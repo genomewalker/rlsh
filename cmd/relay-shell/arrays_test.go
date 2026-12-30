@@ -1,0 +1,48 @@
+package main
+
+import (
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestNativeArrays(t *testing.T) {
+	for _, key := range []string{"a", "i", "v", "b"} {
+		t.Setenv(key, "")
+	}
+	for _, tc := range []struct{ src, want string }{
+		{`a=(one "two words" ""); a+=(four); print "$a[1]:${a[2]}:$a[-1]:${a[-2]}:$#a:${#a}:${#a[@]}:${#a[2]}"`, "one:two words:four::4:4:4:9\n"},
+		{`a=(a b); a[4]=d; a[2]+=x; a+=e; for v in "${a[@]}"; do print "<$v>"; done`, "<a>\n<bx>\n<>\n<d>\n<e>\n"},
+		{`a=("a b" "" "*" '$(false)'); for v in "$a[@]"; do print "<$v>"; done`, "<a b>\n<>\n<*>\n<$(false)>\n"},
+		{`a=(first second); for i in 1 2; do print "$a[$i] ${a[i]}"; done`, "first first\nsecond second\n"},
+		{`a=(x y); b=("${a[@]}"); a=(); print "$#a:$b"; unset b; print "<$b>"`, "0:x y\n<>\n"},
+		{`a=(x y); a[65537]=bad || print "$a"; a[0]=bad || print "$a"; a[999999999999999999999]=bad || print "$a"`, "x y\nx y\nx y\n"},
+	} {
+		out, status, err := runCaseProgram(t, tc.src)
+		if err != nil || status != 0 || out != tc.want {
+			t.Errorf("%s: got %q status %d err %v", tc.src, out, status, err)
+		}
+	}
+}
+func TestNativeArrayFields(t *testing.T) {
+	env := wordEnv{pipeline: []string{"1", "0"}, arrays: map[string][]string{"a": {"a b", "", "c"}, "b": {}}}
+	for _, tc := range []struct {
+		src  string
+		want []string
+	}{
+		{`$a "$a" "${a[@]}" "$b[@]" tail`, []string{"a b", "c", "a b  c", "a b", "", "c", "tail"}},
+		{`$pipestatus[1] "${pipestatus[2]}" "$#pipestatus" "$PIPESTATUS"`, []string{"1", "0", "2", "1 0"}},
+		{`$a[1`, nil}, {`$a[]`, nil}, {`$a[999999999999999999999]`, nil},
+	} {
+		file, err := syntax.NewParser().Parse(strings.NewReader("print "+tc.src), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		fields, err := arrayFields(&expand.Config{Env: env}, file.Stmts[0].Cmd.(*syntax.CallExpr).Args[1:]...)
+		if (err != nil) != (tc.want == nil) || !slices.Equal(fields, tc.want) {
+			t.Errorf("%s: fields %#v err %v", tc.src, fields, err)
+		}
+	}
+}

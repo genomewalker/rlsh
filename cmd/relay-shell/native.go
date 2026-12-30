@@ -23,6 +23,7 @@ import (
 // The native evaluator owns process creation, terminal control and the journal.
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
+	arrays                   map[string][]string
 	procedures               map[string]*syntax.Stmt
 	frame                    *callFrame
 	aliases                  map[string][]string
@@ -308,6 +309,7 @@ type redir struct {
 // Consult the live environment on demand. Only expansions that enumerate
 // variable names need to build and sort a complete environment.
 type wordEnv struct {
+	arrays   map[string][]string
 	status   int
 	pipeline []string
 	assigned []string
@@ -329,10 +331,11 @@ func (e wordEnv) Get(name string) expand.Variable {
 	case "$":
 		value = strconv.Itoa(os.Getpid())
 	case "pipestatus", "PIPESTATUS":
-		value = strings.Join(e.pipeline, " ")
-		if len(e.pipeline) == 0 {
-			value = strconv.Itoa(e.status)
+		list := e.pipeline
+		if len(list) == 0 {
+			list = []string{strconv.Itoa(e.status)}
 		}
+		return expand.Variable{Set: true, Kind: expand.Indexed, List: list, Str: strings.Join(list, " ")}
 	default:
 		if len(name) > 0 && name[0] >= '1' && name[0] <= '9' {
 			if n, err := strconv.Atoi(name); err == nil && n <= len(e.args) {
@@ -345,6 +348,9 @@ func (e wordEnv) Get(name string) expand.Variable {
 			if k == name {
 				return shellString(v)
 			}
+		}
+		if list, ok := e.arrays[name]; ok {
+			return expand.Variable{Set: true, Kind: expand.Indexed, List: list}
 		}
 		v, ok := os.LookupEnv(name)
 		if !ok {
@@ -418,7 +424,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			return
 		}
 	}
-	env := wordEnv{status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args}
+	env := wordEnv{arrays: m.arrays, status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args}
 	m.pipe = nil
 	cfg := &expand.Config{Env: env, ReadDir2: os.ReadDir, NoUnset: m.nounset}
 	subStatus := 0
@@ -444,6 +450,17 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		return err
 	}
 	if loop, ok := s.Cmd.(*syntax.ForClause); ok {
+		if it, ok := loop.Loop.(*syntax.WordIter); ok && it.InPos.IsValid() {
+			items, err := arrayWords(cfg.Env, it.Items...)
+			if err != nil {
+				m.fail(err)
+				return
+			}
+			copyIter, copyLoop := *it, *loop
+			copyIter.Items = items
+			copyLoop.Loop = &copyIter
+			loop = &copyLoop
+		}
 		m.forWords(loop, cfg, src)
 		return
 	}
@@ -469,6 +486,8 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	env.assigned = scratch.Env(nil)
 	cfg.Env = env
 	var cmds []command
+	var arrayName string
+	var arrayValues []string
 	var add func(*syntax.Stmt) error
 	add = func(st *syntax.Stmt) error {
 		if st.Negated || st.Coprocess {
@@ -501,7 +520,19 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		values := *cfg
 		local := env
 		for _, a := range assignments {
-			if a.Name == nil || a.Index != nil || a.Array != nil || a.Append {
+			if a.Name != nil && (a.Index != nil || a.Array != nil || a.Append && values.Env.Get(a.Name.Value).Kind == expand.Indexed) {
+				if _, ok := st.Cmd.(*syntax.CallExpr); !ok || st != s || len(args) != 0 || len(assignments) != 1 || st.Background || len(st.Redirs) != 0 {
+					return errors.New("use a standalone array assignment")
+				}
+				list, err := arrayAssignment(&values, a)
+				if err != nil {
+					return err
+				}
+				arrayName, arrayValues = a.Name.Value, list
+				c.declaration = true
+				continue
+			}
+			if a.Name == nil || a.Append {
 				return errors.New("use NAME=value")
 			}
 			v := ""
@@ -510,7 +541,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			if a.Value != nil {
-				val, e := expand.Literal(&values, a.Value)
+				val, e := arrayLiteral(&values, a.Value)
 				if e != nil {
 					return e
 				}
@@ -521,7 +552,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			values.Env = local
 		}
 		var e error
-		c.argv, e = expand.Fields(cfg, args...)
+		c.argv, e = arrayFields(cfg, args...)
 		if e != nil {
 			return e
 		}
@@ -550,7 +581,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 				value, e = heredocBody(cfg, r, src)
 			} else {
-				value, e = expand.Literal(cfg, r.Word)
+				value, e = arrayLiteral(cfg, r.Word)
 				if r.Op == syntax.WordHdoc {
 					if fd != 0 {
 						return errors.New("here-strings require stdin")
@@ -579,6 +610,12 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				m.fail(errors.New("use standalone assignments"))
 				return
 			}
+			if arrayName != "" {
+				if err := m.setArray(arrayName, arrayValues); err != nil {
+					m.fail(err)
+					return
+				}
+			}
 			for _, v := range c.env {
 				k, val, _ := strings.Cut(v, "=")
 				if decl, ok := s.Cmd.(*syntax.DeclClause); ok && decl.Variant.Value == "local" {
@@ -588,6 +625,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					m.fail(err)
 					return
 				}
+				delete(m.arrays, k)
 			}
 			m.status = subStatus
 			return
@@ -851,6 +889,7 @@ func (m *machine) builtin(a []string) error {
 	case "unset":
 		for _, v := range a[1:] {
 			delete(m.types, v)
+			delete(m.arrays, v)
 			if e := os.Unsetenv(v); e != nil {
 				return e
 			}

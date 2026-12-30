@@ -1,0 +1,312 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// Bound sparse writes before allocating holes. Index arithmetic is deliberately
+// restricted to signed decimal numbers and simple scalar references.
+const maxArraySize = 1 << 16
+
+func arrayIndexText(expr syntax.ArithmExpr) (string, error) {
+	sign := ""
+	if u, ok := expr.(*syntax.UnaryArithm); ok {
+		sign = u.Op.String()
+		if u.Post || (sign != "-" && sign != "+") {
+			return "", errors.New("invalid array index")
+		}
+		expr = u.X
+	}
+	if w, ok := expr.(*syntax.Word); ok && len(w.Parts) == 1 {
+		switch p := w.Parts[0].(type) {
+		case *syntax.Lit:
+			return sign + p.Value, nil
+		case *syntax.ParamExp:
+			if p.Short && namePattern.MatchString(p.Param.Value) {
+				return sign + p.Param.Value, nil
+			}
+		}
+	}
+	return "", errors.New("expected a simple array index")
+}
+
+func arrayOffset(env expand.Environ, index string, size int) (int, error) {
+	sign := ""
+	if strings.HasPrefix(index, "-") || strings.HasPrefix(index, "+") {
+		sign, index = index[:1], index[1:]
+	}
+	if namePattern.MatchString(index) {
+		index = env.Get(index).Str
+	}
+	n, err := strconv.Atoi(sign + index)
+	if err != nil || n > maxArraySize || n < -maxArraySize {
+		return 0, errors.New("invalid or oversized array index")
+	}
+	if n < 0 {
+		return size + n, nil
+	}
+	return n - 1, nil
+}
+
+func (m *machine) setArray(name string, list []string) error {
+	if m.types[name] != "" || name == "pipestatus" || name == "PIPESTATUS" {
+		return fmt.Errorf("cannot assign array to %s", name)
+	}
+	if err := os.Unsetenv(name); err != nil {
+		return err
+	}
+	if m.arrays == nil {
+		m.arrays = make(map[string][]string)
+	}
+	m.arrays[name] = list
+	return nil
+}
+
+func arrayAssignment(cfg *expand.Config, a *syntax.Assign) ([]string, error) {
+	prev := cfg.Env.Get(a.Name.Value)
+	var list []string
+	if a.Append || a.Index != nil {
+		if prev.Kind == expand.Indexed {
+			list = append(list, prev.List...)
+		} else if prev.IsSet() {
+			list = []string{prev.Str}
+		}
+	}
+	if a.Array != nil {
+		if a.Index != nil {
+			return nil, errors.New("nested arrays unsupported")
+		}
+		for _, elem := range a.Array.Elems {
+			if elem.Value == nil || elem.Index != nil {
+				return nil, errors.New("expected array values")
+			}
+			fields, err := arrayFields(cfg, elem.Value)
+			if err != nil {
+				return nil, err
+			}
+			if len(fields) > maxArraySize-len(list) {
+				return nil, errors.New("array too large")
+			}
+			list = append(list, fields...)
+		}
+		return list, nil
+	}
+	value, err := arrayLiteral(cfg, a.Value)
+	if err != nil {
+		return nil, err
+	}
+	if a.Index == nil {
+		if len(list) >= maxArraySize {
+			return nil, errors.New("array too large")
+		}
+		return append(list, value), nil
+	}
+	idx, err := arrayIndexText(a.Index)
+	if err != nil {
+		return nil, err
+	}
+	i, err := arrayOffset(cfg.Env, idx, len(list))
+	if err != nil || i < 0 {
+		return nil, errors.New("invalid array assignment index")
+	}
+	if i >= len(list) {
+		list = append(list, make([]string, i+1-len(list))...)
+	}
+	if a.Append {
+		value = list[i] + value
+	}
+	list[i] = value
+	return list, nil
+}
+
+// Resolve a short subscript from the adjacent literal only. Never reparse
+// expanded data as shell source, or modify ASTs reused by functions and loops.
+func arrayParam(env expand.Environ, p *syntax.ParamExp, next *syntax.Lit, quoted bool) ([]string, int, bool, error) {
+	name := p.Param.Value
+	length := p.Length
+	used := 0
+	suffix := ""
+	if p.Short && next != nil {
+		suffix = next.Value
+		if name == "#" {
+			end := strings.IndexFunc(suffix, func(r rune) bool {
+				return !(r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
+			})
+			if end < 0 {
+				end = len(suffix)
+			}
+			name, suffix, used, length = suffix[:end], suffix[end:], end, true
+		}
+	}
+	if !namePattern.MatchString(name) {
+		return nil, 0, false, nil
+	}
+	v := env.Get(name)
+	if v.Kind != expand.Indexed {
+		return nil, 0, false, nil
+	}
+	idx := ""
+	if p.Index != nil {
+		var err error
+		idx, err = arrayIndexText(p.Index)
+		if err != nil {
+			return nil, 0, false, err
+		}
+	} else if strings.HasPrefix(suffix, "[") {
+		var found bool
+		idx, _, found = strings.Cut(suffix[1:], "]")
+		if !found || idx == "" {
+			return nil, 0, false, errors.New("invalid array subscript")
+		}
+		used += len(idx) + 2
+	}
+	if p.Exp != nil || p.Slice != nil || p.Repl != nil || p.Excl || p.Names != 0 {
+		return nil, 0, false, errors.New("unsupported array expansion")
+	}
+	list := v.List
+	count := len(list)
+	single := idx != "" && idx != "@" && idx != "*"
+	if single {
+		i, err := arrayOffset(env, idx, count)
+		if err != nil {
+			return nil, 0, false, err
+		}
+		value := ""
+		if i >= 0 && i < count {
+			value = list[i]
+		}
+		count = utf8.RuneCountInString(value)
+		list = []string{value}
+	}
+	if length {
+		return []string{strconv.Itoa(count)}, used, true, nil
+	}
+	if quoted && idx != "@" {
+		return []string{strings.Join(list, " ")}, used, true, nil
+	}
+	if !quoted {
+		var nonempty []string
+		for _, s := range list {
+			if s != "" {
+				nonempty = append(nonempty, s)
+			}
+		}
+		list = nonempty
+	}
+	return list, used, true, nil
+}
+
+func arrayWords(env expand.Environ, words ...*syntax.Word) ([]*syntax.Word, error) {
+	var out []*syntax.Word
+	for _, w := range words {
+		start := len(out)
+		changed := false
+		var parts []syntax.WordPart
+		flush := func() {
+			if len(parts) > 0 {
+				out = append(out, &syntax.Word{Parts: parts})
+				parts = nil
+			}
+		}
+		var visit func([]syntax.WordPart, bool) error
+		visit = func(in []syntax.WordPart, quoted bool) error {
+			for i := 0; i < len(in); i++ {
+				part := in[i]
+				if q, ok := part.(*syntax.DblQuoted); ok && len(q.Parts) > 0 {
+					if err := visit(q.Parts, true); err != nil {
+						return err
+					}
+					continue
+				}
+				if p, ok := part.(*syntax.ParamExp); ok {
+					var next *syntax.Lit
+					if i+1 < len(in) {
+						next, _ = in[i+1].(*syntax.Lit)
+					}
+					// A short $a[$i] spans four parts in the Bash parser.
+					skip := 0
+					if p.Short && next != nil && next.Value == "[" && i+3 < len(in) {
+						ref, ok := in[i+2].(*syntax.ParamExp)
+						end, isLit := in[i+3].(*syntax.Lit)
+						if ok && ref.Short && namePattern.MatchString(ref.Param.Value) && isLit && strings.HasPrefix(end.Value, "]") {
+							next = &syntax.Lit{Value: "[" + ref.Param.Value + end.Value}
+							skip = 2
+						}
+					}
+					values, n, handled, err := arrayParam(env, p, next, quoted)
+					if err != nil {
+						return err
+					}
+					if handled {
+						changed = true
+						for j, v := range values {
+							if j > 0 {
+								flush()
+							}
+							parts = append(parts, &syntax.SglQuoted{Value: v})
+						}
+						if n == 0 {
+							continue
+						}
+						i += 1 + skip
+						if n == len(next.Value) {
+							continue
+						}
+						rest := *next
+						rest.Value = rest.Value[n:]
+						part = &rest
+					}
+				}
+				if quoted {
+					part = &syntax.DblQuoted{Parts: []syntax.WordPart{part}}
+				}
+				parts = append(parts, part)
+			}
+			return nil
+		}
+		if err := visit(w.Parts, false); err != nil {
+			return nil, err
+		}
+		if changed {
+			flush()
+		} else {
+			out = append(out[:start], w)
+		}
+	}
+	return out, nil
+}
+
+func arrayFields(cfg *expand.Config, words ...*syntax.Word) ([]string, error) {
+	args, err := arrayWords(cfg.Env, words...)
+	if err != nil {
+		return nil, err
+	}
+	return expand.Fields(cfg, args...)
+}
+
+func arrayLiteral(cfg *expand.Config, w *syntax.Word) (string, error) {
+	if w == nil {
+		return "", nil
+	}
+	words, err := arrayWords(cfg.Env, w)
+	if err != nil {
+		return "", err
+	}
+	var values []string
+	for _, word := range words {
+		v, err := expand.Literal(cfg, word)
+		if err != nil {
+			return "", err
+		}
+		values = append(values, v)
+	}
+	return strings.Join(values, " "), nil
+}
