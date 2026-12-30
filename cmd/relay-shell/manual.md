@@ -200,6 +200,20 @@ incoming settings until you change them. Test options with
 GLOB_DOTS, SH_WORD_SPLIT, EQUALS and ALIASES. The option list covers the
 native subset. LOCAL_TRAPS and LOCAL_PATTERNS record option state only.
 
+Use `zstyle` to store settings for matching contexts. More specific
+patterns win. For equal specificity the first definition wins.
+
+    zstyle ':report:*' fields path size
+    zstyle ':report:brief' fields path
+    zstyle -a :report:brief fields columns
+    print -l -- "$columns[@]"
+
+Read a string with `-s`, a boolean with `-b`, or an array with `-a`.
+Use simple variable names for destinations. Test with `-t`, `-T` or
+`-m`. Inspect definitions with `-g` or `-L` and remove them with `-d`.
+Only use `-e` with trusted shell code. It runs on lookup and sets
+`reply`. Contexts use native pattern syntax.
+
 Use `zparseopts` inside a function to separate flags from file names.
 
     report() {

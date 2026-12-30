@@ -25,6 +25,7 @@ import (
 // The native evaluator owns process creation, terminal control and the journal.
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
+	styles                           []styleRule
 	aliasText                        map[string]string
 	preparsed                        bool
 	commandAliases                   map[string]string
@@ -108,6 +109,13 @@ func native(root string, args []string) error {
 			raw, prelude, ok := strings.Cut(args[3][9:], "\n")
 			if !ok || json.Unmarshal([]byte(raw), &m.aliasText) != nil {
 				return errors.New("invalid child aliases")
+			}
+			args[3] = prelude
+		}
+		if header, ok := strings.CutPrefix(args[3], "@styles:"); ok {
+			raw, prelude, ok := strings.Cut(header, "\n")
+			if !ok || m.loadStyles(raw) != nil {
+				return errors.New("invalid child styles")
 			}
 			args[3] = prelude
 		}
@@ -1112,7 +1120,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			continue
 		}
 		switch a[0] {
-		case "autoload", "unfunction", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "zparseopts", "setopt", "unsetopt", "set", "path-unique", "integer", "bind", "cd", "exit", "unset", "goal", "resume", "again", "fg", "bg", "jobs":
+		case "autoload", "unfunction", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "zparseopts", "zstyle", "setopt", "unsetopt", "set", "path-unique", "integer", "bind", "cd", "exit", "unset", "goal", "resume", "again", "fg", "bg", "jobs":
 			if !single || len(c.env) > 0 {
 				m.fail(errors.New("stateful command must run alone in foreground"))
 				return
@@ -1166,6 +1174,10 @@ func (m *machine) builtin(a []string) error {
 		}
 		m.done = true
 		m.status = prev
+	case "zstyle":
+		if err := m.zstyle(a[1:]); err != nil {
+			return fmt.Errorf("zstyle: %w", err)
+		}
 	case "zparseopts":
 		if err := m.parseOptions(a[1:]); err != nil {
 			return fmt.Errorf("zparseopts: %w", err)

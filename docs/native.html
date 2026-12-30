@@ -115,6 +115,18 @@ incoming settings until you change them. Test options with
 <code>[[ -o pipefail ]]</code> or read <code>$options[pipefail]</code>. Native mode also supports
 GLOB_DOTS, SH_WORD_SPLIT, EQUALS and ALIASES. The option list covers the
 native subset. LOCAL_TRAPS and LOCAL_PATTERNS record option state only.</p>
+<p>Use <code>zstyle</code> to store settings for matching contexts. More specific
+patterns win. For equal specificity the first definition wins.</p>
+<pre><code>zstyle ':report:*' fields path size
+zstyle ':report:brief' fields path
+zstyle -a :report:brief fields columns
+print -l -- "$columns[@]"
+</code></pre>
+<p>Read a string with <code>-s</code>, a boolean with <code>-b</code>, or an array with <code>-a</code>.
+Use simple variable names for destinations. Test with <code>-t</code>, <code>-T</code> or
+<code>-m</code>. Inspect definitions with <code>-g</code> or <code>-L</code> and remove them with <code>-d</code>.
+Only use <code>-e</code> with trusted shell code. It runs on lookup and sets
+<code>reply</code>. Contexts use native pattern syntax.</p>
 <p>Use <code>zparseopts</code> inside a function to separate flags from file names.</p>
 <pre><code>report() {
     local -a verbose output

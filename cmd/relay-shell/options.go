@@ -127,6 +127,9 @@ func (m *machine) subshell(sub *syntax.Subshell, src string) {
 func (m *machine) childCommand(body *bytes.Buffer, start int, zero string, args []string) []string {
 	text := body.String()
 	prelude := text[:start]
+	if len(m.styles) > 0 {
+		prelude = m.childStyles() + prelude
+	}
 	if len(m.aliasText) > 0 {
 		prelude = "@aliases:" + m.childAliases() + "\n" + prelude
 	}
