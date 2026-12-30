@@ -33,7 +33,7 @@ type scriptJob struct {
 	result     childStatus // published by closing done
 }
 
-func (b *scriptJobs) start(j *job, copies []<-chan error) {
+func (b *scriptJobs) start(j *job, copies []<-chan error, detached bool) {
 	b.collect(false)
 	if b.active == nil {
 		b.active = make(map[int]*scriptJob)
@@ -48,7 +48,11 @@ func (b *scriptJobs) start(j *job, copies []<-chan error) {
 	b.take(j.lastPID) // a PID may have been reused
 	b.serial++
 	a := &scriptJob{order: b.serial, stages: j.stages, dir: j.dir, pid: j.lastPID, desc: j.desc, done: make(chan struct{})}
-	b.active[id] = a
+	if detached {
+		j.group = 0
+	} else {
+		b.active[id] = a
+	}
 	// Only the waiter owns the process handles and scratch after launch.
 	// Reap while the script runs, even if it never explicitly calls wait.
 	go func() {
@@ -212,4 +216,47 @@ func (m *machine) waitFor(args []string) int {
 		return 127
 	}
 	return code
+}
+
+// Drop job control and wait visibility without abandoning child reaping.
+// Script jobs already have an independent waiter. A terminal job instead
+// transfers ownership of its pending PIDs and scratch to a private waiter.
+func (m *machine) detach(id int) {
+	if m.background.subshell != nil && id == 1 {
+		m.background.subshell = nil
+		return
+	}
+	delete(m.background.active, id)
+	if j := m.jobs[id]; j != nil {
+		delete(m.jobs, id)
+		j.group = 0 // reap exact PIDs, ignoring terminal stop notifications
+		go j.wait(true)
+	}
+}
+
+func (m *machine) disown(args []string) int {
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
+	}
+	implicit := len(args) == 0
+	if implicit {
+		args = []string{"%"}
+	}
+	// Current and previous selectors stay fixed for this invocation.
+	// Name searches still see removals made by earlier operands.
+	initial := m.jobTable()
+	for _, arg := range args {
+		table := m.jobTable()
+		table.current, table.previous = initial.current, initial.previous
+		j, err := table.lookup(arg)
+		if err != nil {
+			m.reportCommandError("disown", err)
+			if implicit {
+				return 1
+			}
+			return 127
+		}
+		m.detach(j.id)
+	}
+	return 0
 }

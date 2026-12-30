@@ -47,7 +47,7 @@ func (m *machine) reclaim() {
 		m.done = true
 	}
 }
-func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeeping.Scratch) (status int) {
+func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *housekeeping.Scratch) (status int) {
 	if scratch == nil {
 		var err error
 		scratch, err = newScratch(m.stateHome, "rlsh", m.goal, m.runRef)
@@ -248,9 +248,9 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 	}
 	closeAll()
 	handed = true
-	if bg && !m.tty {
+	if bg && (!m.tty || detached) {
 		m.lastBG = j.lastPID
-		m.background.start(j, copies)
+		m.background.start(j, copies, detached)
 		copies = nil
 		return 0
 	}

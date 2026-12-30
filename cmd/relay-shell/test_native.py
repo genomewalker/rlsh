@@ -266,6 +266,7 @@ time.sleep(.35)
 send('\x03')
 read(rb'rlsh [^\n]+ !130 > ')
 line('print OK',rb'\nOK')
+line('sleep .25 & disown; wait $!; print detached=$?',rb'\ndetached=127')
 # Prompt reaping, bare wait and job-spec waits all preserve a PID status.
 line("sh -c 'exit 7' &",rb'\[\d+\] running')
 line("sleep 0.1; print REAP",rb'\nREAP(?:\n\[\d+\] done [^\n]*)?')

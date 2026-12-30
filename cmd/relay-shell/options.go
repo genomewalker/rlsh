@@ -95,7 +95,7 @@ func (m *machine) childOptions(body *bytes.Buffer) error {
 	// travel separately and never become shell program text.
 	for name, stmt := range m.procedures {
 		body.WriteString(name + "() ")
-		if err := syntax.NewPrinter().Print(body, stmt); err != nil {
+		if err := printChild(body, stmt); err != nil {
 			return err
 		}
 		body.WriteByte('\n')
@@ -114,13 +114,13 @@ func (m *machine) subshell(sub *syntax.Subshell, src string) {
 	}
 	start := body.Len()
 	body.WriteString("{ ")
-	if err := syntax.NewPrinter().Print(&body, &syntax.File{Stmts: sub.Stmts}); err != nil {
+	if err := printChild(&body, &syntax.File{Stmts: sub.Stmts}); err != nil {
 		m.fail(err)
 		return
 	}
 	body.WriteString("\n}")
 	argv := m.subshellCommand(&body, start, sub == m.finalSub)
-	m.status = m.spawn([]command{{argv: argv, env: m.shellVarsEnv()}}, false, src, nil)
+	m.status = m.spawn([]command{{argv: argv, env: m.shellVarsEnv()}}, false, false, src, nil)
 }
 
 func (m *machine) subshellCommand(body *bytes.Buffer, start int, final bool) []string {

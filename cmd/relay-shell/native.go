@@ -413,7 +413,7 @@ func (m *machine) reportCommandError(cmd string, e error) {
 	prefix := clean(name) + ":"
 	message := e.Error()
 	switch cmd {
-	case "dirs", "cd", "pushd", "popd", "chdir", "print", "wait", "jobs":
+	case "dirs", "cd", "pushd", "popd", "chdir", "print", "wait", "jobs", "disown":
 		prefix += cmd + ":"
 		message = strings.TrimPrefix(message, cmd+": ")
 	}
@@ -463,7 +463,7 @@ func (m *machine) line(src string, next func() (string, error)) error {
 		if q == "" {
 			q = "help"
 		}
-		m.status = m.spawn([]command{{argv: []string{filepath.Join(filepath.Dir(m.exe), "relay-sh"), q}}}, false, src, nil)
+		m.status = m.spawn([]command{{argv: []string{filepath.Join(filepath.Dir(m.exe), "relay-sh"), q}}}, false, false, src, nil)
 	} else {
 		stmts, full, err := parseCommand(src, next)
 		if err != nil {
@@ -673,7 +673,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		}
 		return
 	}
-	if s.Coprocess {
+	if s.Coprocess && !s.Background {
 		m.fail(errors.New("unsupported statement"))
 		return
 	}
@@ -681,7 +681,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		m.testList([]*syntax.Stmt{b.X}, src)
 		if !m.stopList() && (m.status == 0) == (b.Op == syntax.AndStmt) {
 			tail := *b.Y
-			tail.Background = s.Background
+			tail.Background, tail.Coprocess = s.Background, s.Coprocess
 			m.eval(&tail, src)
 		}
 		return
@@ -726,7 +726,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		}
 		start := buf.Len()
 		for _, st := range sub.Stmts {
-			if err := syntax.NewPrinter().Print(&buf, st); err != nil {
+			if err := printChild(&buf, st); err != nil {
 				return err
 			}
 			buf.WriteByte('\n')
@@ -788,7 +788,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	canInline := !s.Background && (last == s || !m.tty)
 	var add func(*syntax.Stmt) error
 	add = func(st *syntax.Stmt) error {
-		if st.Negated || st.Coprocess {
+		if st.Negated || (st.Coprocess && !st.Background) {
 			return errors.New("unsupported stage")
 		}
 		if b, ok := st.Cmd.(*syntax.BinaryCmd); ok && (b.Op == syntax.Pipe || b.Op == syntax.PipeAll) {
@@ -835,14 +835,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 
 		childStage := func() error {
 			bare := *st
-			bare.Background = false
+			bare.Background, bare.Coprocess = false, false
 			bare.Redirs = nil
 			var body bytes.Buffer
 			if err := m.childOptions(&body); err != nil {
 				return err
 			}
 			start := body.Len()
-			if err := syntax.NewPrinter().Print(&body, &bare); err != nil {
+			if err := printChild(&body, &bare); err != nil {
 				return err
 			}
 			c.argv = m.childCommand(&body, start, m.zero, m.args)
@@ -1106,7 +1106,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		if s.Background || m.tty {
 			var desc bytes.Buffer
 			bare := *st
-			bare.Background = false
+			bare.Background, bare.Coprocess = false, false
 			if syntax.NewPrinter().Print(&desc, &bare) == nil {
 				c.jobText = clean(desc.String())
 			}
@@ -1403,8 +1403,8 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "wait", "jobs", "cd", "chdir", "pushd", "popd":
-			if (a[0] == "wait" || a[0] == "jobs") && (!canInline || i != len(cmds)-1) {
+		case "wait", "jobs", "disown", "cd", "chdir", "pushd", "popd":
+			if (a[0] == "wait" || a[0] == "jobs" || a[0] == "disown") && (!canInline || i != len(cmds)-1) {
 				line := m.sourceLine
 				if m.tty {
 					line = 0
@@ -1463,12 +1463,12 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	if s.Background && !m.tty {
 		var desc bytes.Buffer
 		bare := *s
-		bare.Background = false
+		bare.Background, bare.Coprocess = false, false
 		if syntax.NewPrinter().Print(&desc, &bare) == nil {
 			src = desc.String()
 		}
 	}
-	m.status = m.spawn(cmds, s.Background, src, scratch)
+	m.status = m.spawn(cmds, s.Background, s.Coprocess, src, scratch)
 	scratch = nil
 }
 func (m *machine) builtin(a, previousPipe []string) error {
@@ -1648,6 +1648,8 @@ func (m *machine) builtin(a, previousPipe []string) error {
 			return e
 		}
 		m.draft = ":" + a[1] + " " + clean(s)
+	case "disown":
+		m.status = m.disown(a[1:])
 	case "wait":
 		m.status = m.waitFor(a[1:])
 	case "jobs":

@@ -84,6 +84,8 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	// Only mask syntax at a parser-reported error, never a lookalike in
 	// literal data. Keep byte positions stable for jobs, functions and
 	// diagnostics. Cap the number of reparses of a single statement.
+	suffix := map[int]bool{}
+	separators := map[int]int{}
 	masks := map[int]string{}
 	qualifiers := map[int]string{}
 	// A filter suffix becomes part of the variable name for one parse.
@@ -98,6 +100,12 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		for pos := range in.apostrophes {
 			buf[pos] = '.'
 		}
+		for _, pos := range separators {
+			buf[pos] = ' '
+		}
+		for pos := range suffix {
+			buf[pos] = ' '
+		}
 		for at, word := range masks {
 			fill := "_"
 			if qualifiers[at+len(word)] != "" {
@@ -110,7 +118,11 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		return parse(lang)
 	}
 
-	for len(masks) < 128 {
+	for attempts := 0; attempts < 128; attempts++ {
+		if maskDisown(in.source.String(), result, err, suffix) {
+			err = replay(syntax.LangBash)
+			continue
+		}
 		e, ok := err.(syntax.ParseError)
 		if !ok {
 			break
@@ -119,6 +131,19 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		src := in.source.String()
 		if at < 0 || at >= len(src) || masks[at] != "" {
 			break
+		}
+		// Zsh allows an optional semicolon after a background operator.
+		// Confirm the exact terminator on the final parse below.
+		if src[at] == ';' && !strings.HasPrefix(src[at:], ";;") && !strings.HasPrefix(src[at:], ";&") {
+			end := len(strings.TrimRight(src[:at], " \t"))
+			if suffix[end-1] {
+				end--
+			}
+			if end > 0 && src[end-1] == '&' && separators[end] == 0 {
+				separators[end] = at
+				err = replay(syntax.LangBash)
+				continue
+			}
 		}
 		var mask string
 		if probe && src[at] == '}' && strings.Contains(e.Text, "can only be used to close a block") {
@@ -204,6 +229,15 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	for _, st := range result {
 		syntax.Walk(st, func(n syntax.Node) bool {
 			switch b := n.(type) {
+			case *syntax.Stmt:
+				if b.Background {
+					i := int(b.Semicolon.Offset()) + 1
+					delete(separators, i)
+					if suffix[i] {
+						b.Coprocess = true
+						delete(suffix, i)
+					}
+				}
 			case *syntax.Word:
 				if err == nil {
 					b.Parts, err = joinShortModifiers(b.Parts, in.source.String())
@@ -290,6 +324,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 			return err == nil
 		})
+	}
+	if (len(suffix) > 0 || len(separators) > 0) && err == nil {
+		err = errors.New("invalid background operator")
 	}
 	if len(modifierMasks) > 0 && err == nil {
 		err = errors.New("invalid parameter modifier")

@@ -10,7 +10,7 @@ cases = [
 ('script background redirects 2', 'mkfifo p; cat <p | tr a-z A-Z >got & pid=$!; print ok >p; wait $pid; cat got'),
 ('script background redirects 4', 'sh -c "sleep .12; echo hi" >a >b &'),
 ('script background redirects 5', 'mkfifo p; cat <p >got & pid=$!; print ok >p & q=$!; wait $pid; wait $q; cat got'),
-('script background redirects 6', 'mkfifo p; cat <p >got >other & pid=$!; print ok >p; wait $pid; cat got other'),
+('script background redirects 6', 'mkfifo p barrier; cat barrier >copy & reader=$!; cat <p >got >other >barrier & pid=$!; print ok >p; wait $pid; wait $reader; cat got other copy'),
 ('script background redirects 7', "mkfifo p; sh -c 'echo $$; cat' <p >got & pid=$!; print ok >p; wait $pid; read q <got; : >got; [[ $q = $pid ]]; print $?"),
 ('script background redirects 8', 'print hi | cat <<<there >file & wait; cat file'),
 ('script background redirects 9', 'print hi >a | cat >b & wait; cat a b'),
@@ -96,6 +96,18 @@ cases = [
 ('job isolation 6', '(jobs %9); print $?'),
 ('job isolation 7', 'sleep .22 & v=$(jobs %1); print $? "$v"; wait'),
 ('job isolation 8', '(sleep .14 & jobs; wait)'),
+('auto disown', 'sleep .2 &! jobs; sleep .1 | cat &| jobs; wait $! 2>/dev/null; print $?'),
+('auto disown attached', 'sleep .12 &!print ok; sleep .1 &|print again; jobs; wait'),
+('auto disown function', 'f(){ sleep .12 &! jobs; }; f; (f; jobs); :'),
+('auto disown literals', "print '&!' '&|'; cat <<'EOF'\n&! &|\nEOF\nsleep .1 &!"),
+('disown same selector', 'sleep .18 & sleep .16 & disown %+ %+; print $?; jobs; wait'),
+('background separators', 'sleep .18 &!; sleep .16 &| ; sleep .15 &; jobs; wait'),
+('disown missing', 'disown; print $?; disown %+; print $?; disown -h; print $?'),
+('disown selector', 'sleep .2 & sleep .18 & disown -- %?18; jobs; disown; jobs; wait'),
+('disown earlier operand', 'sleep .15 & disown %1 %9; print $?; jobs; wait'),
+('disown producer', 'sleep .15 & disown | cat; print $pipestatus; jobs; wait'),
+('disown reuse', 'sleep .2 & disown; sleep .1 & jobs; wait'),
+('disown pid status', 'sleep .2 & disown; wait $! 2>/dev/null; print $?; whence -w disown'),
 ('job isolation 10', '(sleep .14 & jobs; wait); :'),
 ('job isolation 11', 'true && (sleep .18 & sleep .20 & jobs %+ %-; wait %+; wait)'),
 ('job isolation 12', '(sleep .14 & jobs; wait)\n:'),
@@ -3107,6 +3119,12 @@ with tempfile.TemporaryDirectory() as d:
     for script,expected in [("popd",b"rlsh:popd:1: directory stack empty\n"),("print ~5; print unreachable",b"rlsh:1: not enough directory stack entries.\n")]:
         p=sp.run([exe,'-fc',script],env=env,cwd=d,timeout=10,capture_output=True)
         assert (p.returncode,p.stdout,p.stderr)==(1,b'',expected),p
+    # Zsh's multio helper can outlive wait $pid. The paired fixture waits
+    # for EOF on a third output. Keep the stricter immediate read for rlsh.
+    with tempfile.TemporaryDirectory(dir=d) as cwd:
+        p=sp.run([exe,'-c','mkfifo p; cat <p >got >other & pid=$!; print ok >p; wait $pid; cat got other'],env=env,cwd=cwd,timeout=10,capture_output=True)
+        assert (p.returncode,p.stdout,p.stderr)==(0,b'ok\nok\n',b''),p
+        assert all(Path(cwd,name).read_bytes()==b'ok\n' for name in ('got','other')),p
     for k,s in cases:
         out=[]
         for argv in ([exe,'-c'],[zsh,'-f','-c']):
