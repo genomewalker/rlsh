@@ -7,9 +7,10 @@ import (
 )
 
 type savedLocal struct {
-	state varState
-	kind  string
-	typed bool
+	state  varState
+	kind   string
+	typed  bool
+	unique bool
 }
 
 type callFrame struct {
@@ -53,6 +54,7 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string) {
 	m.suppressAliases = savedAliases
 	for k, old := range m.frame.locals {
 		m.restoreVar(k, old.state)
+		m.markUnique(k, old.unique)
 		if old.typed {
 			m.types[k] = old.kind
 		} else {
@@ -73,8 +75,12 @@ func (m *machine) saveLocal(k string) {
 		return
 	}
 	kind, typed := m.types[k]
-	m.frame.locals[k] = savedLocal{m.varState(k), kind, typed}
+	m.frame.locals[k] = savedLocal{m.varState(k), kind, typed, m.unique[k]}
+	delete(m.unique, k)
 	delete(m.types, k)
+	if peer := pathPeer(k); peer != "" {
+		m.saveLocal(peer)
+	}
 }
 
 func (m *machine) returnFrom(argv []string, status int) error {

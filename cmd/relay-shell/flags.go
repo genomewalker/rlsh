@@ -74,15 +74,7 @@ func (f paramFlags) apply(values []string) ([]string, error) {
 		}
 	}
 	if f.has("u") {
-		seen := map[string]bool{}
-		unique := out[:0]
-		for _, v := range out {
-			if !seen[v] {
-				seen[v] = true
-				unique = append(unique, v)
-			}
-		}
-		out = unique
+		out = uniqueValues(out)
 	}
 	if f.has("O") {
 		sort.Sort(sort.Reverse(sort.StringSlice(out)))
@@ -195,4 +187,16 @@ func explicitFields(w *syntax.Word) bool {
 	flags, name := parseFlags(p.Param.Value)
 	idx, ok := p.Index.(*syntax.Word)
 	return name == "@" || flags.has("@") || ok && idx.Lit() == "@"
+}
+
+func uniqueValues(values []string) []string {
+	seen := make(map[string]bool, len(values))
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
 }

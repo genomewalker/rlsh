@@ -28,6 +28,14 @@ func (m *machine) setArray(name string, list []string) error {
 	if m.types[name] != "" || name == "pipestatus" || name == "PIPESTATUS" {
 		return fmt.Errorf("cannot assign array to %s", name)
 	}
+	if m.unique[name] {
+		list = uniqueValues(list)
+	}
+	if scalar := pathScalar(name); scalar != "" {
+		if err := m.storeScalar(scalar, strings.Join(list, ":")); err != nil {
+			return err
+		}
+	}
 	if err := m.unsetVar(name); err != nil {
 		return err
 	}

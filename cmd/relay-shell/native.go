@@ -47,6 +47,7 @@ type machine struct {
 	types                            map[string]string
 	vars                             map[string]string
 	pending                          map[string]bool
+	unique                           map[string]bool
 	exe, goal, draft, runRef         string
 	status                           int
 	interrupted                      bool
@@ -368,8 +369,8 @@ type command struct {
 	redirects   []redir
 	// Native declaration builtins: export, local, typeset and declare.
 	variant string
-	export  bool
-	decls   []declItem
+	declOptions
+	decls []declItem
 }
 type redir struct {
 	fd    int
@@ -398,14 +399,9 @@ type wordEnv struct {
 
 func (e wordEnv) Get(name string) expand.Variable {
 	var value string
-	if name == "FPATH" {
-		if dirs, ok := e.arrays["fpath"]; ok {
-			return shellString(strings.Join(dirs, ":"))
-		}
-	}
-	if name == "fpath" {
-		if _, ok := e.arrays["fpath"]; !ok {
-			if v := e.Get("FPATH"); v.Set {
+	if scalar := pathScalar(name); scalar != "" {
+		if _, ok := e.arrays[name]; !ok {
+			if v := e.Get(scalar); v.Set {
 				return expand.Variable{Set: true, Kind: expand.Indexed, List: strings.Split(v.Str, ":")}
 			}
 		}
@@ -627,7 +623,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		var c command
 		var args []*syntax.Word
 		var assignments []*syntax.Assign
-		var indexed, associative bool
+
 		switch x := st.Cmd.(type) {
 		case *syntax.Block, *syntax.Subshell, *syntax.IfClause, *syntax.ForClause, *syntax.WhileClause, *syntax.CaseClause:
 			bare := *st
@@ -666,21 +662,13 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					if e != nil {
 						return e
 					}
-					if (f == "-a" || f == "-A") && c.variant != "export" {
-						indexed = indexed || f == "-a"
-						associative = associative || f == "-A"
-						if indexed && associative {
-							return errors.New("conflicting array types")
-						}
-						continue
-					}
 					flags = append(flags, f)
 					continue
 				}
 				assignments = append(assignments, a)
 			}
 			var e error
-			if c.export, e = declFlags(c.variant, flags); e != nil {
+			if c.declOptions, e = declFlags(c.variant, flags); e != nil {
 				return e
 			}
 			c.declaration = len(assignments) > 0
@@ -692,11 +680,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		values := *cfg
 		local := env
 		for _, a := range assignments {
-			if a.Name != nil && c.variant != "" && (indexed || associative || a.Array != nil) {
+			if a.Name != nil && c.variant != "" && (c.indexed || c.associative || a.Array != nil) {
 				if a.Index != nil || a.Append || c.export || c.variant == "export" || (!a.Naked && a.Array == nil) {
 					return errors.New("use local or typeset with -a or -A and NAME or NAME=(values)")
 				}
-				if associative {
+				if c.associative {
 					pairs, err := assocAssignment(&values, a)
 					if err != nil {
 						return err
@@ -843,7 +831,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 			}
 			if c.variant != "" {
-				if err := m.declare(c.variant, c.export, c.decls); err != nil {
+				if err := m.declare(c.variant, c.declOptions, c.decls); err != nil {
 					m.fail(err)
 					return
 				}
@@ -1236,6 +1224,13 @@ func (m *machine) builtin(a []string) error {
 				continue
 			}
 			delete(m.types, v)
+			if peer := pathPeer(v); peer != "" {
+				delete(m.unique, peer)
+				if err := m.unsetVar(peer); err != nil {
+					return err
+				}
+			}
+			delete(m.unique, v)
 			if e := m.unsetVar(v); e != nil {
 				return e
 			}

@@ -86,9 +86,20 @@ func (m *machine) markPending(k string) {
 
 // Assign keeps the existing export state of a name.
 func (m *machine) setVar(k, v string) error {
-	if k == "FPATH" {
-		delete(m.arrays, "fpath")
+	if pathScalar(k) != "" {
+		return m.setArray(k, []string{v})
 	}
+	if k == "PATH" || k == "FPATH" {
+		delete(m.arrays, pathPeer(k))
+		if m.unique[k] {
+			v = strings.Join(uniqueValues(strings.Split(v, ":")), ":")
+		}
+	}
+	return m.storeScalar(k, v)
+}
+
+// A write through the array side uses its own -U attribute, not the scalar's.
+func (m *machine) storeScalar(k, v string) error {
 	delete(m.arrays, k)
 	delete(m.assoc, k)
 	if _, ok := os.LookupEnv(k); ok || m.pending[k] {
@@ -137,10 +148,11 @@ type declItem struct {
 // declare runs export, local, typeset and declare. In a function, local,
 // typeset and declare create a dynamic local that hides any outer value,
 // including an exported one, until the function returns.
-func (m *machine) declare(variant string, export bool, items []declItem) error {
+func (m *machine) declare(variant string, opts declOptions, items []declItem) error {
+	export := opts.export
 	// zsh GLOBAL_EXPORT: typeset -x in a function affects the global
 	// unless the name is already local there; local -x stays local.
-	scoped := m.frame != nil && (variant == "local" || (variant != "export" && !export))
+	scoped := !opts.global && m.frame != nil && (variant == "local" || (variant != "export" && !export))
 	for _, it := range items {
 		k := it.name
 		if variant == "export" {
@@ -155,6 +167,44 @@ func (m *machine) declare(variant string, export bool, items []declItem) error {
 			continue
 		}
 		_, isLocal := m.frameLocal(k)
+		if opts.unique || opts.clearUnique {
+			fresh := scoped && !isLocal
+			if fresh {
+				m.saveLocal(k)
+			}
+			m.markUnique(k, opts.unique)
+			if it.naked && !export && !opts.associative {
+				if scalar := pathScalar(k); scalar != "" {
+					list, exists := m.arrays[k]
+					if !exists {
+						if v, ok := m.lookupVar(scalar); ok {
+							list = strings.Split(v, ":")
+						}
+					}
+					if fresh {
+						list = nil
+					}
+					if err := m.setArray(k, list); err != nil {
+						return err
+					}
+					continue
+				}
+				if !fresh {
+					if list, ok := m.arrays[k]; ok {
+						if err := m.setArray(k, list); err != nil {
+							return err
+						}
+						continue
+					}
+					if v, ok := m.lookupVar(k); ok && !it.indexed {
+						if err := m.setVar(k, v); err != nil {
+							return err
+						}
+						continue
+					}
+				}
+			}
+		}
 		if it.assoc != nil {
 			if scoped && !isLocal {
 				m.saveLocal(k)
@@ -169,7 +219,7 @@ func (m *machine) declare(variant string, export bool, items []declItem) error {
 		if it.indexed {
 			if scoped && !isLocal {
 				m.saveLocal(k)
-			} else if _, exists := m.arrays[k]; exists && it.naked {
+			} else if _, exists := m.arrays[k]; (exists || pathScalar(k) != "") && it.naked {
 				continue
 			}
 			if err := m.setArray(k, it.list); err != nil {
@@ -208,21 +258,62 @@ func (m *machine) declare(variant string, export bool, items []declItem) error {
 	return nil
 }
 
-// declFlags accepts the scalar options supported natively.
-func declFlags(variant string, flags []string) (bool, error) {
-	export := false
-	for _, f := range flags {
-		if variant == "export" || len(f) < 2 || f[0] != '-' || strings.Trim(f[1:], "x") != "" {
-			return false, errors.New("use " + variant + " [-x] NAME[=value]")
-		}
-		export = true
+func pathScalar(name string) string {
+	if name == "path" || name == "fpath" {
+		return strings.ToUpper(name)
 	}
-	return export, nil
+	return ""
+}
+
+func pathPeer(name string) string {
+	if name == "PATH" || name == "FPATH" {
+		return strings.ToLower(name)
+	}
+	return pathScalar(name)
+}
+
+func (m *machine) markUnique(name string, enabled bool) {
+	if !enabled {
+		delete(m.unique, name)
+		return
+	}
+	if m.unique == nil {
+		m.unique = make(map[string]bool)
+	}
+	m.unique[name] = true
+}
+
+type declOptions struct{ global, unique, clearUnique, export, indexed, associative bool }
+
+func declFlags(variant string, flags []string) (declOptions, error) {
+	var opts declOptions
+	for _, f := range flags {
+		if f == "+U" && variant != "export" {
+			opts.unique = false
+			opts.clearUnique = true
+			continue
+		}
+		if variant == "export" || len(f) < 2 || f[0] != '-' || strings.Trim(f[1:], "aAxgU") != "" {
+			return opts, errors.New("use " + variant + " [-agUx] NAME[=value]")
+		}
+		opts.global = opts.global || strings.Contains(f, "g")
+		opts.indexed = opts.indexed || strings.Contains(f, "a")
+		opts.associative = opts.associative || strings.Contains(f, "A")
+		if opts.indexed && opts.associative {
+			return opts, errors.New("conflicting array types")
+		}
+		if strings.Contains(f, "U") {
+			opts.unique = true
+			opts.clearUnique = false
+		}
+		opts.export = opts.export || strings.Contains(f, "x")
+	}
+	return opts, nil
 }
 
 // Pass shell-only scalars to a native child shell.
 func (m *machine) shellVarsEnv() []string {
-	if len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 {
+	if len(m.unique) == 0 && len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 {
 		return nil
 	}
 	b, err := json.Marshal(struct {
@@ -230,7 +321,8 @@ func (m *machine) shellVarsEnv() []string {
 		Arrays  map[string][]string          `json:"arrays,omitempty"`
 		Vars    map[string]string            `json:"vars,omitempty"`
 		Pending []string                     `json:"pending,omitempty"`
-	}{m.assoc, m.arrays, m.vars, sortedKeys(m.pending)})
+		Unique  []string                     `json:"unique,omitempty"`
+	}{m.assoc, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
@@ -244,6 +336,7 @@ func (m *machine) loadShellVars() {
 	}
 	_ = os.Unsetenv(shellVarsKey)
 	var in struct {
+		Unique  []string
 		Assoc   map[string]map[string]string `json:"assoc,omitempty"`
 		Arrays  map[string][]string          `json:"arrays,omitempty"`
 		Vars    map[string]string            `json:"vars"`
@@ -260,6 +353,11 @@ func (m *machine) loadShellVars() {
 	for k, list := range in.Arrays {
 		if namePattern.MatchString(k) && len(list) <= maxArraySize {
 			if _, exported := os.LookupEnv(k); !exported {
+				if scalar := pathScalar(k); scalar != "" {
+					if v, ok := os.LookupEnv(scalar); ok && v != strings.Join(list, ":") {
+						continue
+					}
+				}
 				_ = m.setArray(k, list)
 			}
 		}
@@ -269,6 +367,11 @@ func (m *machine) loadShellVars() {
 			if _, exported := os.LookupEnv(k); !exported {
 				m.setShell(k, v)
 			}
+		}
+	}
+	for _, k := range in.Unique {
+		if namePattern.MatchString(k) {
+			m.markUnique(k, true)
 		}
 	}
 	for _, k := range in.Pending {

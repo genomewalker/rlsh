@@ -516,6 +516,54 @@ esac"""),
 ("inherited status",'set -u; f(){ print "$?"; }; (exit 16); (f); (exit 12); a=$(print $?); print "$a"'),
 ("and","false || { echo failed; exit 9; }"),
 ("path","PATH=/no-such-bin cat /dev/null || echo missing"),
+("declarations 0", "typeset -gA opts; opts[foo]=yes; print $opts[foo]"),
+("declarations 1", "f(){ typeset -gA opts=(foo one); opts[bar]=two; }; f; print $opts[foo] $opts[bar]"),
+("declarations 2", "f(){ typeset -ga ps; ps+=(one two); }; f; print -l $ps"),
+("declarations 3", "f(){ typeset -g foo=ok; }; f; print $foo"),
+("declarations 4", "typeset -gU path; path=(/bin /usr/bin /bin); print $path $PATH"),
+("declarations 5", "typeset -U path fpath; fpath=(. . /tmp); print $fpath $FPATH"),
+("declarations 6", "typeset -Ua a=(a b a c); a+=(b d); print -l $a"),
+("declarations 7", "typeset -aU a=('a b' '' 'a b' '' foo); print -rl -- \"$a[@]\""),
+("declarations 8", "a=(one two one); typeset -U a; print $a; a[2]=one; print $a"),
+("declarations 9", "a=(x x y); f(){ typeset -U a; print in:$+a:$#a; a=(a b a); print $a; }; f; print out:$a"),
+("declarations 10", "typeset -U a; a=(x y x); f(){ local -a a=(a b a); print $a; }; f; a+=(x y z); print $a"),
+("declarations 11", "typeset -U a; a=(x y x); (a+=(x z); print $a); print $a; unset a; a=(x x); print $a"),
+("declarations 12", "path=(/bin /usr/bin); /usr/bin/printenv PATH; print \"$PATH\"; print -l $path"),
+("declarations 13", "PATH=/bin:/usr/bin:/bin; typeset -U path; print $PATH; PATH=/bin:/bin:/usr/bin; print $PATH $path; path+=(/bin); print $PATH $path"),
+("declarations 14", "path=(/bin /bin /usr/bin); typeset -U PATH; print $PATH; path+=(/bin); print $PATH; PATH=/bin:/bin:/usr/bin; print $PATH"),
+("declarations 15", "path=(/bin /bin /usr/bin); typeset -U PATH path; path+=(/bin); print $PATH; PATH=/bin:/bin:/usr/bin; print $PATH"),
+("declarations 16", "path=(/bin /usr/bin); f(){ local -U path; print in:$path:$PATH; path=(/usr/bin /usr/bin); print $PATH; }; f; print out:$path:$PATH"),
+("declarations 17", "path=(/bin /usr/bin); f(){ local PATH=/tmp:/bin; print $path; }; f; print $path"),
+("declarations 18", "fpath=(); print $#fpath:$FPATH; FPATH=\"\"; print $#fpath"),
+("declarations 19", "fpath=(. /tmp); f(){ local -a fpath=(/usr); print $FPATH; }; f; print $FPATH $fpath"),
+("declarations 20", "typeset -U fpath; fpath=(. .); (fpath+=(. /tmp); print $FPATH); print $FPATH"),
+("declarations 21", "typeset -U path; path=(/bin /usr/bin); (path+=(/bin); print $PATH); print $PATH"),
+("declarations 22", "typeset -U path; path=(/bin /bin); unset path; print $+PATH $+path"),
+("declarations 23", "typeset -U fpath; fpath=(. .); unset FPATH; print $+FPATH $+fpath"),
+("declarations 24", "fpath=(.); typeset -gU fpath; fpath=(. $fpath); print 'print loaded' >hello; autoload -Uz hello; hello"),
+("declarations 25", "typeset -g -a -U a=(hi hi hello); print $a"),
+("declarations 26", "typeset -a a=(one one); typeset -U a; (print $a); print $a"),
+("declarations 27", "typeset -aU list=('$(touch marker)' '$(touch marker)' '*'); print -rl -- \"$list[@]\""),
+("path assignments 0", "path=(/bin /usr/bin); path=/tmp; print result:$path:$PATH"),
+("path assignments 1", "path=(/bin); path+=/tmp; print -l $path; print $PATH"),
+("path assignments 2", "fpath=(. .); typeset -U fpath; fpath=/tmp; print $FPATH $fpath"),
+("path assignments 3", "a=(x x); typeset -U a; f(){ local a=(a b a); print $a; }; f; print $a"),
+("path assignments 4", "f(){ typeset -gU path; path=(/bin /bin); }; f; print $path"),
+("path assignments 5", "a=(x x); typeset -U a; unset a; a=(x x); print $a"),
+("path assignments 6", "a=(x x); typeset -U a; a+=(x y); print $a"),
+("path assignments 7", "typeset -U FPATH fpath; FPATH=.:.:/tmp; print $FPATH $fpath"),
+("path assignments 8", "x=before; f(){ local x=local; typeset -g x=after; print $x; }; f; print $x"),
+("path assignments 9", "typeset -U fpath; fpath=(. .); FPATH=/tmp:/tmp; fpath+=(/usr); print $FPATH"),
+("path assignments 10", "typeset -U fpath; fpath=(. .); f(){ local -a fpath=(/tmp /tmp); print $FPATH; }; f; print $FPATH"),
+("path assignments 11", "path=(/bin /usr/bin); f(){ local -a path; print $#path:$PATH; path=(/tmp); /usr/bin/printenv PATH; }; f; print out:$PATH"),
+("path assignments 12", "typeset -U foo; foo=bar; print $foo"),
+("path assignments 13", "typeset -gA a=(a b); typeset -gA a; print $a[a]"),
+("path assignments 14", "typeset -U a; a=(x x); typeset +U a; a+=(x); print $a"),
+("path assignments 15", "typeset -U path; path=(/bin /bin); typeset +U path; path+=(/bin); print $PATH"),
+("path assignments 16", "path=\"aa:bb\"; print $#path:$PATH; path=\"\"; print $#path:$PATH"),
+("path assignments 17", "mkdir one two; print 'print one' >one/check; print 'print two' >two/check; fpath=(one); fpath=two; autoload -Uz check; check"),
+("relative path guard", "mkdir one two; print '#!/bin/sh\\necho one' >one/demo; print '#!/bin/sh\\necho two' >two/demo; chmod +x one/demo two/demo; path=(one); path=two; demo"),
+("absolute path 0", "mkdir one two; print '#!/bin/sh\\necho one' >one/demo; print '#!/bin/sh\\necho two' >two/demo; chmod +x one/demo two/demo; path=(\"$PWD/one\"); path=\"$PWD/two\"; demo"),
 ]
 with tempfile.TemporaryDirectory() as d:
     env=dict(os.environ, HOME=d,LC_ALL="C",PWD=d,GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',RLSH_NO_PROFILE="1")
@@ -533,14 +581,19 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-        if k == "conditional error":
+        if k == "relative path guard":
+            # Never implicitly execute from a relative PATH entry.
+            assert out[0][:2] == (127, b"") and b"relative" in diag, (k,out,diag)
+            assert out[1][:2] == (0,b"two\n") and out[0][2] == out[1][2], (k,out)
+            print("Relative PATH guard statuses (native, Zsh)",out[0][0],out[1][0])
+        elif k == "conditional error":
             # System Zsh can stop on the failed expansion yet report success.
             # Native scripts always report failure on an unbound variable.
             assert out[0]==(1,b"",{}) and out[1][1:]==(b"",{}), (k,out,diag)
             print("Unbound conditional statuses (native, Zsh)",out[0][0],out[1][0])
         else:
             assert out[0]==out[1], (k, out, diag)
-    print(len(cases)-1,'native Zsh comparisons passed')
+    print(len(cases)-2,'native Zsh comparisons passed')
     # Compare the direct execution mode separately. Never count these as
     # native coverage. Use a disposable ZDOTDIR and no real user config.
     env.update(ZDOTDIR=d)

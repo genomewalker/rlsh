@@ -227,7 +227,17 @@ have run. Use ! to invert a command's success status.</p>
 one to external commands. A name inherited from the environment stays
 exported when reassigned. Use <code>unset NAME</code> to remove it. In a function,
 <code>local</code> and <code>typeset</code> give the function and its callees a temporary binding.</p>
-<pre><code>files=(go.mod "build notes.txt")
+<p>Use <code>typeset -g</code> inside a function to update a surrounding binding.
+Use <code>typeset -U</code> to keep the first occurrence of each array element,
+including on subsequent appends. <code>typeset +U</code> allows duplicates again.
+The arrays <code>path</code> and <code>fpath</code> share values with the colon-separated
+scalars <code>PATH</code> and <code>FPATH</code>. Set <code>-U</code> on both names to remove duplicates
+when assigning through either name.</p>
+<pre><code>typeset -U path PATH fpath FPATH
+path=(/usr/local/bin $path)
+typeset -gaU plugins=(git git history)
+
+files=(go.mod "build notes.txt")
 files+=(cmd/relay-shell/main.go)
 print -r -- "$files[2]"
 print -r -- "$files[-1]"

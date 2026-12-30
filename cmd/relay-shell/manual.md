@@ -329,6 +329,17 @@ one to external commands. A name inherited from the environment stays
 exported when reassigned. Use `unset NAME` to remove it. In a function,
 `local` and `typeset` give the function and its callees a temporary binding.
 
+Use `typeset -g` inside a function to update a surrounding binding.
+Use `typeset -U` to keep the first occurrence of each array element,
+including on subsequent appends. `typeset +U` allows duplicates again.
+The arrays `path` and `fpath` share values with the colon-separated
+scalars `PATH` and `FPATH`. Set `-U` on both names to remove duplicates
+when assigning through either name.
+
+    typeset -U path PATH fpath FPATH
+    path=(/usr/local/bin $path)
+    typeset -gaU plugins=(git git history)
+
     files=(go.mod "build notes.txt")
     files+=(cmd/relay-shell/main.go)
     print -r -- "$files[2]"
