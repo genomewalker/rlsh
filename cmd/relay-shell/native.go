@@ -23,6 +23,10 @@ import (
 // The native evaluator owns process creation, terminal control and the journal.
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
+	lazy                             map[string]bool
+	suppressAliases                  bool
+	extra                            optionState
+	stack                            []string
 	assoc                            map[string]map[string]string
 	descriptors                      [10]*os.File
 	shellPID                         int
@@ -347,6 +351,8 @@ type redir struct {
 // Consult the live environment on demand. Only expansions that enumerate
 // variable names need to build and sort a complete environment.
 type wordEnv struct {
+	opts           optionState
+	stack          []string
 	assignDefault  func(string, string) error
 	assoc          map[string]map[string]string
 	pid            int
@@ -362,7 +368,23 @@ type wordEnv struct {
 
 func (e wordEnv) Get(name string) expand.Variable {
 	var value string
+	if name == "FPATH" {
+		if dirs, ok := e.arrays["fpath"]; ok {
+			return shellString(strings.Join(dirs, ":"))
+		}
+	}
+	if name == "fpath" {
+		if _, ok := e.arrays["fpath"]; !ok {
+			if v := e.Get("FPATH"); v.Set {
+				return expand.Variable{Set: true, Kind: expand.Indexed, List: strings.Split(v.Str, ":")}
+			}
+		}
+	}
 	switch name {
+	case "funcstack":
+		return expand.Variable{Set: true, Kind: expand.Indexed, List: e.stack}
+	case "options":
+		return expand.Variable{Set: true, Kind: expand.Associative, Map: e.opts.parameters()}
 	case "0":
 		value = e.zero
 	case "#":
@@ -482,7 +504,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	if m.vars == nil {
 		m.vars = map[string]string{}
 	}
-	env := wordEnv{assignDefault: func(name, value string) error {
+	env := wordEnv{opts: m.options(), stack: m.stack, assignDefault: func(name, value string) error {
 		return m.assign(name, value, m.types[name])
 	}, pid: m.shellPID, allowUnmatched: m.allowUnmatched, arrays: m.arrays, assoc: m.assoc, status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args, shell: m.vars}
 	m.pipe = nil
@@ -815,7 +837,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			return
 		}
-		if prefix, ok := m.aliases[a[0]]; ok {
+		if prefix, ok := m.aliases[a[0]]; ok && !m.extra.noAliases && !m.suppressAliases {
 			a = append(append([]string{}, prefix...), a[1:]...)
 			c.argv = a
 		}
@@ -827,7 +849,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			continue
 		}
-		if body := m.procedures[a[0]]; body != nil {
+		if _, lazy := m.lazy[a[0]]; lazy && m.procedures[a[0]] == nil && (single || canInline && i == len(cmds)-1) {
+			if err := m.loadFunction(a[0]); err != nil {
+				m.fail(err)
+				return
+			}
+		}
+		if _, lazy := m.lazy[a[0]]; lazy || m.procedures[a[0]] != nil {
+			body := m.procedures[a[0]]
 			if canInline && !single && i == len(cmds)-1 && len(c.env) == 0 {
 				c.inline = func() { m.callFunction(body, a, src) }
 				continue
@@ -941,7 +970,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			continue
 		}
 		switch a[0] {
-		case "source", ".", "eval", "return", "break", "continue", "shift", "setopt", "unsetopt", "set", "path-unique", "alias", "bind", "cd", "exit", "unset", "goal", "resume", "again", "fg", "bg", "jobs":
+		case "autoload", "unfunction", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "setopt", "unsetopt", "set", "path-unique", "alias", "bind", "cd", "exit", "unset", "goal", "resume", "again", "fg", "bg", "jobs":
 			if !single || len(c.env) > 0 {
 				m.fail(errors.New("stateful command must run alone in foreground"))
 				return
@@ -1008,9 +1037,30 @@ func (m *machine) builtin(a []string) error {
 			return errors.New("invalid shift count")
 		}
 		m.args = m.args[n:]
+	case "autoload":
+		return m.autoload(a[1:])
+	case "unfunction":
+		for _, name := range a[1:] {
+			if _, ok := m.lazy[name]; !ok && m.procedures[name] == nil {
+				return fmt.Errorf("no such function: %s", name)
+			}
+			delete(m.lazy, name)
+			delete(m.procedures, name)
+		}
+	case "emulate":
+		if err := m.emulate(a[1:]); err != nil {
+			m.interrupted = true
+			return err
+		}
 	case "setopt", "unsetopt":
 		if len(a) < 2 {
-			return errors.New("expected an option name")
+			if a[0] == "unsetopt" {
+				return errors.New("expected an option name")
+			}
+			for _, opt := range m.options().changed() {
+				fmt.Println(opt)
+			}
+			return nil
 		}
 		flag := "-o"
 		if a[0] == "unsetopt" {

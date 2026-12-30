@@ -113,7 +113,7 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 	}
 	// Distinguish zero matches from a file literally named like the pattern.
 	opts.NullGlob = true
-	values, err := expandGlob(&opts, pattern, strings.Contains(q, "D"))
+	values, err := expandGlob(&opts, pattern, env.opts.globDots || strings.Contains(q, "D"))
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +225,7 @@ func expandGlob(cfg *expand.Config, w *syntax.Word, dots bool) ([]string, error)
 				if err != nil {
 					return nil, err
 				}
-				if dots || strings.Contains("/"+expr, "/**/") {
+				if (dots && pattern.HasMeta(expr, 0)) || strings.Contains("/"+expr, "/**/") {
 					return walkGlob(cfg, expr, dots)
 				}
 				break

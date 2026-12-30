@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"strconv"
-	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -29,32 +28,13 @@ func (m *machine) setOptions(args []string) error {
 	if len(args) == 0 {
 		return fail
 	}
-	e, u, p := m.errexit, m.nounset, m.pipefail
-	allow, null, disabled := m.allowUnmatched, m.nullGlob, m.noGlob
+	opts := m.options()
 	option := func(name string, on bool) error {
-		name = strings.ReplaceAll(strings.ToLower(name), "_", "")
-		if strings.HasPrefix(name, "no") && name != "nounset" && name != "nomatch" {
-			name = strings.TrimPrefix(name, "no")
-			on = !on
+		p, invert := opts.lookup(name)
+		if p == nil {
+			return errors.New("unknown option: " + name)
 		}
-		switch name {
-		case "nomatch":
-			allow = !on
-		case "nullglob":
-			null = on
-		case "glob":
-			disabled = !on
-		case "errexit":
-			e = on
-		case "nounset":
-			u = on
-		case "unset":
-			u = !on
-		case "pipefail":
-			p = on
-		default:
-			return fail
-		}
+		*p = on != invert
 		return nil
 	}
 	for len(args) > 0 {
@@ -73,9 +53,9 @@ func (m *machine) setOptions(args []string) error {
 			case 'f':
 				// Zsh -f disables startup files. Native mode never reads .zshrc.
 			case 'e':
-				e = on
+				opts.errexit = on
 			case 'u':
-				u = on
+				opts.nounset = on
 			case 'o':
 				if i != len(flag)-2 || len(args) == 0 {
 					return fail
@@ -89,29 +69,26 @@ func (m *machine) setOptions(args []string) error {
 			}
 		}
 	}
-	m.allowUnmatched, m.nullGlob, m.noGlob = allow, null, disabled
-	m.errexit, m.nounset, m.pipefail = e, u, p
+	m.applyOptions(opts)
 	return nil
 }
 
 func (m *machine) childOptions(body *bytes.Buffer) error {
-	if m.allowUnmatched {
-		body.WriteString("unsetopt nomatch\n")
+	opts := m.options()
+	if m.testDepth > 0 {
+		opts.errexit = false
 	}
-	if m.nullGlob {
-		body.WriteString("setopt nullglob\n")
+	for _, name := range opts.changed() {
+		body.WriteString("setopt " + name + "\n")
 	}
-	if m.noGlob {
-		body.WriteString("unsetopt glob\n")
-	}
-	if m.errexit && m.testDepth == 0 {
-		body.WriteString("set -e\n")
-	}
-	if m.nounset {
-		body.WriteString("set -u\n")
-	}
-	if m.pipefail {
-		body.WriteString("set -o pipefail\n")
+	for name, suppress := range m.lazy {
+		if m.procedures[name] == nil {
+			opt := "-z"
+			if suppress {
+				opt = "-Uz"
+			}
+			body.WriteString("autoload " + opt + " " + name + "\n")
+		}
 	}
 	// Only serialize parsed definitions. Values and positional parameters
 	// travel separately and never become shell program text.

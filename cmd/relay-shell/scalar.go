@@ -41,6 +41,7 @@ type noMatch string
 func (e noMatch) Error() string { return fmt.Sprintf("no matches found: %s", string(e)) }
 
 func nativeFieldWords(cfg *expand.Config, word *syntax.Word) ([]*syntax.Word, error) {
+	env, _ := cfg.Env.(wordEnv)
 	var words []*syntax.Word
 	var current []syntax.WordPart
 	flush := func() {
@@ -67,7 +68,7 @@ func nativeFieldWords(cfg *expand.Config, word *syntax.Word) ([]*syntax.Word, er
 		single := &syntax.Word{Parts: []syntax.WordPart{part}}
 		switch p := part.(type) {
 		case *syntax.Lit:
-			if len(word.Parts) == 1 && strings.HasPrefix(p.Value, "=") && len(p.Value) > 1 && !strings.ContainsAny(p.Value[1:], "=*?[/\\") {
+			if !env.opts.noEquals && len(word.Parts) == 1 && strings.HasPrefix(p.Value, "=") && len(p.Value) > 1 && !strings.ContainsAny(p.Value[1:], "=*?[/\\") {
 				path, err := exec.LookPath(p.Value[1:])
 				if err != nil {
 					return nil, err
@@ -104,7 +105,12 @@ func nativeFieldWords(cfg *expand.Config, word *syntax.Word) ([]*syntax.Word, er
 			if err != nil {
 				return nil, err
 			}
-			add([]string{value}, false)
+			if env.opts.shWordSplit {
+				values, _, _ := splitCommand(cfg, value)
+				add(values, false)
+			} else {
+				add([]string{value}, false)
+			}
 		case *syntax.CmdSubst:
 			value, err := expand.Document(cfg, single)
 			if err != nil {

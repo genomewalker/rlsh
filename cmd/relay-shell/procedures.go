@@ -19,13 +19,14 @@ type callFrame struct {
 }
 
 func (m *machine) declareFunction(f *syntax.FuncDecl, s *syntax.Stmt) {
-	if !syntax.ValidName(f.Name.Value) || s.Background || len(s.Redirs) != 0 {
+	if !functionName.MatchString(f.Name.Value) || s.Background || len(s.Redirs) != 0 {
 		m.fail(fmt.Errorf("expected a foreground function definition"))
 		return
 	}
 	if m.procedures == nil {
 		m.procedures = make(map[string]*syntax.Stmt)
 	}
+	delete(m.lazy, f.Name.Value)
 	m.procedures[f.Name.Value] = f.Body
 	m.status = 0
 }
@@ -41,10 +42,15 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string) {
 		m.fail(fmt.Errorf("function nesting limit reached"))
 		return
 	}
+	savedOpts := m.options()
+	m.stack = append([]string{argv[0]}, m.stack...)
 	prev, args, zero := m.frame, m.args, m.zero
 	m.frame = &callFrame{locals: make(map[string]savedLocal), depth: depth}
 	m.args, m.zero = argv[1:], argv[0]
+	savedAliases := m.suppressAliases
+	m.suppressAliases = m.lazy[argv[0]]
 	m.eval(body, src)
+	m.suppressAliases = savedAliases
 	for k, old := range m.frame.locals {
 		m.restoreVar(k, old.state)
 		if old.typed {
@@ -52,6 +58,12 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string) {
 		} else {
 			delete(m.types, k)
 		}
+	}
+	m.stack = m.stack[1:]
+	if m.extra.localOptions {
+		m.applyOptions(savedOpts)
+	} else {
+		m.extra.localOptions = savedOpts.localOptions
 	}
 	m.frame, m.args, m.zero = prev, args, zero
 }

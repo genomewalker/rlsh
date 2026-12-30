@@ -86,6 +86,9 @@ func (m *machine) markPending(k string) {
 
 // Assign keeps the existing export state of a name.
 func (m *machine) setVar(k, v string) error {
+	if k == "FPATH" {
+		delete(m.arrays, "fpath")
+	}
 	delete(m.arrays, k)
 	delete(m.assoc, k)
 	if _, ok := os.LookupEnv(k); ok || m.pending[k] {

@@ -76,6 +76,9 @@ func testExpression(cfg *expand.Config, expr syntax.TestExpr) (bool, error) {
 			return false, err
 		}
 		switch x.Op {
+		case syntax.TsOptSet:
+			env, _ := cfg.Env.(wordEnv)
+			return env.opts.enabled(v), nil
 		case syntax.TsNempStr:
 			return v != "", nil
 		case syntax.TsEmpStr:

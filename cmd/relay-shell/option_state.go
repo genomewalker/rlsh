@@ -1,0 +1,116 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+type optionState struct {
+	allowUnmatched, nullGlob, noGlob, errexit, nounset, pipefail                        bool
+	localOptions, localTraps, localPatterns, globDots, noEquals, shWordSplit, noAliases bool
+}
+
+func (m *machine) options() optionState {
+	o := m.extra
+	o.allowUnmatched, o.nullGlob, o.noGlob = m.allowUnmatched, m.nullGlob, m.noGlob
+	o.errexit, o.nounset, o.pipefail = m.errexit, m.nounset, m.pipefail
+	return o
+}
+func (m *machine) applyOptions(o optionState) {
+	m.allowUnmatched, m.nullGlob, m.noGlob = o.allowUnmatched, o.nullGlob, o.noGlob
+	m.errexit, m.nounset, m.pipefail = o.errexit, o.nounset, o.pipefail
+	m.extra = o
+}
+
+var optionNames = strings.Fields("aliases equals errexit glob globdots localoptions localpatterns localtraps nomatch nullglob pipefail shwordsplit unset")
+
+func (o *optionState) lookup(name string) (*bool, bool) {
+	name = strings.ReplaceAll(strings.ToLower(name), "_", "")
+	neg := strings.HasPrefix(name, "no") && name != "nomatch"
+	if neg {
+		name = name[2:]
+	}
+	switch name {
+	case "aliases":
+		return &o.noAliases, !neg
+	case "equals":
+		return &o.noEquals, !neg
+	case "errexit":
+		return &o.errexit, neg
+	case "glob":
+		return &o.noGlob, !neg
+	case "globdots", "dotglob":
+		return &o.globDots, neg
+	case "localoptions":
+		return &o.localOptions, neg
+	case "localpatterns":
+		return &o.localPatterns, neg
+	case "localtraps":
+		return &o.localTraps, neg
+	case "nomatch":
+		return &o.allowUnmatched, !neg
+	case "nullglob":
+		return &o.nullGlob, neg
+	case "pipefail":
+		return &o.pipefail, neg
+	case "shwordsplit":
+		return &o.shWordSplit, neg
+	case "unset":
+		return &o.nounset, !neg
+	}
+	return nil, false
+}
+func (o optionState) enabled(name string) bool {
+	p, invert := o.lookup(name)
+	return p != nil && *p != invert
+}
+func (o optionState) parameters() map[string]string {
+	result := map[string]string{}
+	for _, name := range optionNames {
+		for _, key := range []string{name, "no" + name} {
+			result[key] = "off"
+			if o.enabled(key) {
+				result[key] = "on"
+			}
+		}
+	}
+	return result
+}
+func (o optionState) changed() []string {
+	var names []string
+	for _, name := range optionNames {
+		p, negative := o.lookup(name)
+		if *p {
+			if negative {
+				name = "no" + name
+			}
+			names = append(names, name)
+		}
+	}
+
+	return names
+}
+func (m *machine) emulate(args []string) error {
+	if len(args) == 0 {
+		fmt.Println("zsh")
+		return nil
+	}
+	local := false
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		for _, ch := range args[0][1:] {
+			switch ch {
+			case 'L':
+				local = true
+			case 'R':
+			default:
+				return fmt.Errorf("unsupported emulate flag %c", ch)
+			}
+		}
+		args = args[1:]
+	}
+	if len(args) != 1 || args[0] != "zsh" {
+		return fmt.Errorf("use emulate [-LR] zsh")
+	}
+	m.applyOptions(optionState{localOptions: local, localPatterns: local, localTraps: local})
+	return nil
+}

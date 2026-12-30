@@ -193,6 +193,27 @@ A temporary PATH assignment controls lookup for that command only.
 Some Zsh versions stop there with status 0. The native options errexit,
 nounset and pipefail also accept `setopt` and `unsetopt`.
 
+Use `emulate -L zsh` inside a function to reset the supported options and
+restore the caller's settings on return. `setopt localoptions` keeps the
+incoming settings until you change them. Test options with
+`[[ -o pipefail ]]` or read `$options[pipefail]`. Native mode also supports
+GLOB_DOTS, SH_WORD_SPLIT, EQUALS and ALIASES. The option list covers the
+native subset. LOCAL_TRAPS and LOCAL_PATTERNS record option state only.
+
+To load trusted functions, set `fpath` or `FPATH` explicitly. For example,
+put a function body in `$HOME/functions/report-status` and run
+
+    fpath=("$HOME/functions")
+    autoload -Uz report-status
+    report-status build
+
+The first call parses the file and caches the body. A single definition
+with the same name also works. Use `autoload -Uz +X report-status` to
+load it immediately or `unfunction report-status` to remove it. Only use
+directories you trust. Native mode does not search the system Zsh
+function tree by default, load compiled .zwc files, or provide ZLE
+and the Zsh completion framework. Use `rlsh --zsh` for those.
+
     set -euo pipefail
     report() {
         local file="$1"
