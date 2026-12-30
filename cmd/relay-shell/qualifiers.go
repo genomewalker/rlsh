@@ -186,6 +186,11 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Sort a single expansion before applying qualifier spans and
+	// reverse order. Equal numeric runs use their original spelling.
+	if env.opts.numericGlobSort && len(values) > 1 {
+		slices.SortFunc(values, func(a, b string) int { return compareNumbered(a, b, false) })
+	}
 	if q != "" {
 		if strings.HasPrefix(q, "(#q") && !env.opts.extendedGlob {
 			return nil, fmt.Errorf("unknown file attribute: #")

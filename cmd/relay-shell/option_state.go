@@ -7,7 +7,7 @@ import (
 
 type optionState struct {
 	autoPushd, pushdMinus, pushdIgnoreDups, pushdSilent, pushdToHome                    bool
-	noClobber, chaseDots, chaseLinks                                                    bool
+	numericGlobSort, noClobber, chaseDots, chaseLinks                                   bool
 	extendedGlob, noPromptPercent, promptBang, noMultios                                bool
 	allowUnmatched, nullGlob, noGlob, errexit, nounset, pipefail                        bool
 	localOptions, localTraps, localPatterns, globDots, noEquals, shWordSplit, noAliases bool
@@ -25,7 +25,7 @@ func (m *machine) applyOptions(o optionState) {
 	m.extra = o
 }
 
-var optionNames = strings.Fields("aliases autopushd chasedots chaselinks clobber equals errexit extendedglob glob globdots hashdirs localoptions localpatterns localtraps multios nomatch nullglob pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcs shwordsplit unset")
+var optionNames = strings.Fields("aliases autopushd chasedots chaselinks clobber equals errexit extendedglob glob globdots hashdirs localoptions localpatterns localtraps multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcs shwordsplit unset")
 
 func optionKey(name string) string {
 	return strings.ReplaceAll(strings.ToLower(name), "_", "")
@@ -78,6 +78,8 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 		return &o.allowUnmatched, !neg
 	case "nullglob":
 		return &o.nullGlob, neg
+	case "numericglobsort":
+		return &o.numericGlobSort, neg
 	case "pipefail":
 		return &o.pipefail, neg
 	case "promptpercent":
