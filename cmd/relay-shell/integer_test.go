@@ -63,12 +63,26 @@ func TestIntegerLiteralLimits(t *testing.T) {
 	}
 }
 
+func TestBareRadix(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"0x", "16#0"}, {"0b", "2#0"}, {"0x-10", "-16#A"}, {"0b+11", "2#1011"},
+	} {
+		m := &machine{vars: map[string]string{}}
+		if err := m.assign("n", tc.raw, arithmeticKind); err != nil || m.vars["n"] != tc.want {
+			t.Errorf("%s: got %s, err %v", tc.raw, m.vars["n"], err)
+		}
+		if err := m.assign("strict", tc.raw, "int"); err == nil {
+			t.Errorf("bind accepted %s", tc.raw)
+		}
+	}
+}
+
 func TestIntegerBaseGuards(t *testing.T) {
 	m := &machine{vars: map[string]string{}}
 	if err := m.declareInteger([]string{"-i16", "n=255"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{"1#1", "37#1", "2#2", "0x", "0b123", "16#FF;exit", "16#FF+n++", "16#$(echo x)", "2#1/0"} {
+	for _, bad := range []string{"1#1", "37#1", "2#2", "0xg", "0x_zz", "0b123", "0x+n++", "0b-$(echo 1)", "16#FF;exit", "16#FF+n++", "16#$(echo x)", "2#1/0"} {
 		if err := m.assign("n", bad, m.types["n"]); err == nil || m.vars["n"] != "16#FF" || integerBase(m.types["n"]) != 16 {
 			t.Errorf("accepted or mutated on %q", bad)
 		}

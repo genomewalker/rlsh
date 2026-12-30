@@ -200,6 +200,11 @@ func numberLiteral(raw string, warn bool) (int, int, error) {
 	if err != nil || base == 0 {
 		return 0, 0, err
 	}
+	// A bare 0x or 0b sets the output base and contributes zero.
+	// An adjacent +/- is a binary operator here, unlike the sign in 16#-ff.
+	if !strings.Contains(raw, "#") && strings.Trim(digits, "_") == "" {
+		return 0, base, nil
+	}
 	negative := strings.HasPrefix(digits, "-")
 	if negative || strings.HasPrefix(digits, "+") {
 		digits = digits[1:]
