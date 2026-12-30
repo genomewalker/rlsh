@@ -1,28 +1,45 @@
 # Relay Shell
 
-Relay Shell (`rlsh`) is a shell for work that takes several attempts.
-Name the question, label the commands worth keeping and save the results
-you need to compare. When you return, you can see which check failed,
-what changed in the data and what you planned to try next.
+`rlsh` runs an interactive Zsh session with a local command journal.
+`rlsh native` runs the built-in shell instead. Both use the same journal.
 
-## Why use Relay Shell?
+## Pipeline exit status
 
-A deployment dashboard says every endpoint passed. So did yesterday's.
-Did you test the same endpoints? You need three different records to answer.
+Both pipelines below print `0`. In the first, `grep` reads an empty file.
+In the second, it cannot open the file and writes an error to stderr.
+In both cases `wc -l` receives no lines and exits successfully.
 
-- **Commands.** Start a goal and prefix a command with `:label`. Use `compare`
-  to read its command line, exit codes and elapsed time beside other attempts.
-- **Results.** Use `flow` to check and snapshot JSON rows. Compare two snapshots
-  by a key such as a route or package name. The journal alone omits output.
-- **Decisions.** Save the next check with `work next`. Once you verify the fix,
-  tie the decision to a passing run with `work stop done`.
+Run `rlsh native` in a directory without a file named `missing.log`.
+Enter these commands at the prompt.
 
-Run `rlsh` inside your current terminal. Local work needs no service, account
-or login shell change. Relay adds remote job recovery and supervised agents.
-Chitta lets a second session read a summary you explicitly save.
+    goal logcheck 'Count errors in the log'
+    :empty grep ERROR /dev/null | wc -l
+    :missing grep ERROR missing.log | wc -l
+    compare
 
-Start with [installation](#installation), then [check an API release](#ten-minute-walkthrough).
-If you have your own test command, go straight to [recording a test run](#record-a-test-run).
+The prefixes `:empty` and `:missing` label the two attempts. The
+`status` column in `compare` lists exit codes from left to right.
+These are the relevant columns on macOS.
+
+    attempt       result        status
+    empty         partial       1,0
+    missing       partial       2,0
+
+Here `grep` returned 1 for no matches and 2 for a read error. The final
+zero in each row is the exit code of `wc`, which is also the exit code
+of the pipeline by default.
+
+### Journal contents
+
+A goal groups labelled commands under a name. The journal stores the command,
+directory, time, duration and exit codes of each attempt. It omits stdout
+and stderr. To inspect these attempts in another session on the same host,
+run `goal logcheck` and `compare`. Use `work json` for one JSON object per
+attempt.
+
+[Flow](#query-language) stores query results separately in SQLite.
+The [snapshot example](#ten-minute-walkthrough) compares two JSON files by key.
+Local commands work without Relay or Chitta.
 
 ## Installation
 
@@ -63,7 +80,7 @@ From the terminal where you set PATH, check that both executables respond.
     rlsh --help
     relay-sh help
 
-Start the [release walkthrough](#ten-minute-walkthrough) from this terminal.
+The [snapshot example](#ten-minute-walkthrough) uses the native prompt.
 Use `rlsh native` for the built-in prompt or plain `rlsh` for interactive Zsh.
 Exit either with `exit`. To keep this version on PATH, add the export with
 an absolute directory to your parent shell's startup file.
@@ -257,16 +274,14 @@ Older assignments without a goal link remain viewable. Verification
 leaves the goal open. Close it explicitly with work stop done and the
 passing attempt when the full objective has been met.
 
-## Ten-minute walkthrough
+## Comparing JSON snapshots
 
-### Check an API release
+### Input files
 
-Your team is moving an API to a new router. The release rule is strict.
-The candidate must serve exactly the same paths and response codes.
-Both smoke reports say two endpoints passed. Can you approve the switch?
+Each input file contains one JSON object per HTTP path. The check compares
+the set of paths and the response code for each path. It requires unique
+paths in each file. Start in your usual shell.
 
-Use these two small reports instead of a running service. They represent
-one probe per route, with no duplicate paths. Start in your usual shell.
 The example uses a new directory and persistent local snapshots. If you have
 already used `routes`, `prod`, `rc` or `fixed`, substitute fresh names throughout.
 
@@ -290,8 +305,8 @@ colon labels an attempt. The name after `save` identifies its data.
     :build flow 'json build.jsonl | check code == 200 | save rc'
     compare
 
-Both attempts pass. Each check requires at least one row and a 200 on
-every row. It says nothing about a route absent from the report.
+Both checks pass because each file contains at least one row and every
+row has code 200. Neither check compares the files.
 
 ### Check the contract
 
@@ -307,8 +322,8 @@ The diff shows two changes. Here are the relevant columns.
 
 The diff command succeeds because it computed the differences. The
 `contract` attempt **fails with exit 1** because the release allows zero
-differences. Hold the release. A missing row could mean a missing route
-or a gap in probe coverage. Inspect the router and the probe list.
+differences. The files alone cannot distinguish a missing route from
+a missing probe.
 
     work next 'Verify /refunds in the router and check the probe list'
     exit
@@ -328,9 +343,8 @@ replaced the reports. Use `brief` to find the original directory.
 
 ### Verify the fix
 
-For this exercise, assume you confirmed a route registration error.
-Simulate the **new** probe report in the original example directory.
-In a real rollout, collect fresh probes from the corrected build.
+Create a third file with the same rows as live.jsonl in reverse order.
+Run these commands in the original example directory.
 
     printf '%s\n' '{"path":"/refunds","code":200}' > verified.jsonl
     printf '%s\n' '{"path":"/orders","code":200}' >> verified.jsonl

@@ -1,52 +1,47 @@
-# Relay Shell (rlsh)
+# rlsh
 
-**Pick up a debugging session where you left it.** Group commands by goal,
-compare attempts and keep the data behind a decision. Start `rlsh` in your
-terminal. Your login shell stays as it is.
+`rlsh` runs an interactive Zsh session with a local command journal.
+`rlsh native` runs the built-in shell instead. Both use the same journal.
 
-[Get started](https://genomewalker.github.io/rlsh/install.html) · [Walkthrough](https://genomewalker.github.io/rlsh/guide.html) · [Command reference](https://genomewalker.github.io/rlsh/work.html) · [Apple silicon preview](https://github.com/genomewalker/rlsh/releases/tag/v0.1.0-rc.3)
+[Installation](https://genomewalker.github.io/rlsh/install.html) · [Manual](https://genomewalker.github.io/rlsh/) · [Releases](https://github.com/genomewalker/rlsh/releases)
 
-## Would you ship this API?
+## Pipeline exit status
 
-Two smoke reports. Two endpoints in each. Every response is HTTP 200.
-The new router dropped refunds and added invoices. The pass count hid the change.
+Both pipelines below print `0`. In the first, `grep` reads an empty file.
+In the second, it cannot open the file and writes an error to stderr.
+In both cases `wc -l` receives no lines and exits successfully.
 
-In `rlsh native`, label each check and save the rows it tested.
+Run `rlsh native` in a directory without a file named `missing.log`.
+Enter these commands at the prompt.
 
-```sh
-goal routes 'Preserve every live API route'
-:live flow 'json live.jsonl | check code == 200 | save prod'
-:build flow 'json build.jsonl | check code == 200 | save rc'
-flow 'diff prod rc path | select change key'
-```
+    goal logcheck 'Count errors in the log'
+    :empty grep ERROR /dev/null | wc -l
+    :missing grep ERROR missing.log | wc -l
+    compare
 
-```text
-change     key
-"added"    "/invoices"
-"removed"  "/refunds"
-```
+The prefixes `:empty` and `:missing` label the two attempts. The
+`status` column in `compare` lists exit codes from left to right.
+These are the relevant columns on macOS.
 
-Turn the release rule into a check. It fails with exit 1.
+    attempt       result        status
+    empty         partial       1,0
+    missing       partial       2,0
 
-```sh
-:contract flow 'diff prod rc path | count | check count == 0'
-work next 'Verify /refunds in the router and check the probe list'
-```
+Here `grep` returned 1 for no matches and 2 for a read error. The final
+zero in each row is the exit code of `wc`, which is also the exit code
+of the pipeline by default.
 
-Tomorrow, open a fresh shell and run `goal routes`, `work status` and `compare`.
-The journal shows both passes, the failed contract and your next step.
-The snapshots still hold the rows even if CI overwrote both files.
+### Journal contents
 
-[Run the example with sample reports and verify the fix](https://genomewalker.github.io/rlsh/guide.html).
+A goal groups labelled commands under a name. The journal stores the command,
+directory, time, duration and exit codes of each attempt. It omits stdout
+and stderr. To inspect these attempts in another session on the same host,
+run `goal logcheck` and `compare`. Use `work json` for one JSON object per
+attempt.
 
-## When to use it
-
-- **Debug a failing test.** [Replay a shuffle seed](https://genomewalker.github.io/rlsh/guide.html#record-a-test-run) and keep the passing and failing commands together.
-- **Reconnect after a dropout.** With Relay, [recover the original job](https://genomewalker.github.io/rlsh/jobs.html) before deciding whether another submission is safe.
-- **Hand off an investigation.** With Chitta, [save a reviewed summary](https://genomewalker.github.io/rlsh/handoff.html). The source files and command output stay behind.
-
-Local use works offline. A labelled command records timing, directory and exit codes.
-Save important output separately. Journals and snapshots are plaintext.
+[Flow](https://genomewalker.github.io/rlsh/flow.html) stores query results separately in SQLite.
+The [snapshot example](https://genomewalker.github.io/rlsh/guide.html) compares two JSON files by key.
+Local commands work without Relay or Chitta.
 
 ## Build from source
 
@@ -70,4 +65,4 @@ The default prompt uses Zsh. Use `rlsh native` for the built-in shell and
 
 ## Development
 
-Run `make test` with Python 3 and Zsh installed. The terminal checks exercise real pseudo-terminals. To regenerate the static site, install `Markdown==3.8.2` in a Python virtual environment and run `make docs`. Commit the generated page alongside the manual.
+Run `make test` with Python 3 and Zsh installed. The terminal checks exercise real pseudo-terminals. To regenerate the static site, install `Markdown==3.8.2` in a Python virtual environment and run `make docs`. Commit the generated pages alongside the manual.
