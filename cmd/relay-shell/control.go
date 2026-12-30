@@ -208,6 +208,10 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				if err == nil {
 					b.Parts, err = joinShortModifiers(b.Parts, in.source.String())
 				}
+			case *syntax.SglQuoted:
+				if b.Dollar {
+					b.Value = normalizeDollarQuote(b.Value)
+				}
 			case *syntax.DblQuoted:
 				if err == nil {
 					b.Parts, err = joinShortModifiers(b.Parts, in.source.String())

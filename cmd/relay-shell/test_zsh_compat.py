@@ -5,6 +5,28 @@ zsh=shutil.which('zsh')
 if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 cases = [
+('dollar quote 0', "print -rl -- $'\\0' $'\\1' $'\\7' $'\\00' $'\\07' $'\\77' $'\\000' $'\\377' $'\\777' $'\\400' $'\\78' $'\\8' $'\\9' $'\\0123' $'\\08'"),
+('dollar quote 1', "print -rl -- $'\\x' $'\\x0' $'\\x1' $'\\xf' $'\\xF' $'\\x00' $'\\x00z' $'\\x41' $'\\xff' $'\\xfg' $'\\xyz'"),
+('dollar quote UTF-8 2', "print -rl -- $'\\u' $'\\u0' $'\\u41' $'\\u3bb' $'\\u2039' $'\\U' $'\\U1' $'\\U0001F3B9' $'\\uabcZ'"),
+('dollar quote 3', "print -rl -- $'\\a' $'\\b' $'\\c' $'\\ca' $'\\d' $'\\E' $'\\e' $'\\f' $'\\n' $'\\r' $'\\t' $'\\v' $'\\\\' $'\\'' $'\\?' $'\\*' $'\\$' $'\\C-A' $'\\C-?' $'\\M-a' $'\\M-\\C-A' $'\\M-\\n'"),
+('dollar quote 4', "print -r -- pre$'\\1'post"),
+('dollar quote 5', 'x=$\'\\x0\'; print -r -- "<$x>" '),
+('dollar quote UTF-8 6', 'a=($\'\\0\' $\'\\x2\' $\'\\u3bb\'); print -rl -- "${a[@]}" '),
+('dollar quote 7', "print -r -- ${undef:-$'\\1'}"),
+('dollar quote 8', "[[ $'\\7' = $'\\007' ]] && print yes"),
+('dollar quote 9', "case $'\\x1' in $'\\1') print yes;; esac"),
+('dollar quote 10', "f() { print -r -- $'\\1'; }; f; (f)"),
+('dollar quote 11', "(print -r -- $'\\047; touch injected; #')"),
+('dollar quote 12', "print -r -- $'\\047$(touch injected)\\047' | cat"),
+('dollar quote 13', 'print -r -- "$(print -r -- $\'\\x3\')" '),
+('dollar quote 14', 'print -r -- $\'\\\\0\' \'\\0\' "\\0" '),
+('dollar quote 15', "print -r -- $'a\\x00b\\0c' "),
+('dollar quote UTF-8 16', 'for x in $\'\\1\' $\'\\x2\' $\'\\u3bb\'; do print -r -- "$x"; done'),
+('dollar quote 17', "print -r -- $'\\x24(touch injected)\\n\\047; touch injected; \\047' "),
+('dollar quote 18', "print -r -- $'abc\\'d' "),
+('dollar quote 19', "(print -r -- $'\\x00')"),
+('dollar quote 20', "print -r -- $'\\M-?' $'\\C-@' $'\\C-a' "),
+('dollar quote 21', "print -r -- $'foo\\x0' $'' $'\\x'"),
 ('pattern and minimal quoting 0', 'for x in \'\' \'abc\' \'abc-d\' \'a b\' \'a#b\' \'~a\' \'a~\' \'a=b\' \'=b\' \'-\' \'!\' \'a\'\\\'\'\' \'\'\\\'\'xyz\' \'a\'\\\'\'b\' \'\'\\\'\'a\'\\\'\' b\' \'a b\'\\\'\'c d\' \'a\'\\\'\'\'\\\'\'b c\' \'a\'\\\'\'foo\'\\\'\'\' \'"$env\' \'a\\b\'; do print -r -- "<${(b)x}>"; done'),
 ('pattern and minimal quoting 1', 'for x in \'!\' \'"\' \'#\' \'$\' \'%\' \'&\' \'\'\\\'\'\' \'(\' \')\' \'*\' \'+\' \',\' \'-\' \'.\' \'/\' \':\' \';\' \'<\' \'=\' \'>\' \'?\' \'@\' \'[\' \'\\\' \']\' \'^\' \'_\' \'`\' \'{\' \'|\' \'}\' \'~\'; do print -r -- "<${(b)x}>"; done'),
 ('pattern and minimal quoting 2', 'for x in \'a!\' \'a"\' \'a#\' \'a$\' \'a%\' \'a&\' \'a\'\\\'\'\' \'a(\' \'a)\' \'a*\' \'a+\' \'a,\' \'a-\' \'a.\' \'a/\' \'a:\' \'a;\' \'a<\' \'a=\' \'a>\' \'a?\' \'a@\' \'a[\' \'a\\\' \'a]\' \'a^\' \'a_\' \'a`\' \'a{\' \'a|\' \'a}\' \'a~\'; do print -r -- "<${(b)x}>"; done'),
@@ -2610,7 +2632,9 @@ with tempfile.TemporaryDirectory() as d:
                     # reads the whole program before it runs definitions.
                     Path(cwd,'job').write_text(s+'\n')
                     invocation=[*argv[:-1],'./job']
-                p=sp.run([*invocation,'two words','','$(echo injected)'],env=env,cwd=cwd,timeout=10,capture_output=True)
+                # Unicode escape handling depends on the active locale.
+                run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith('dollar quote UTF-8 ') else env
+                p=sp.run([*invocation,'two words','','$(echo injected)'],env=run_env,cwd=cwd,timeout=10,capture_output=True)
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]

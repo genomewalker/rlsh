@@ -308,3 +308,28 @@ func printDigits(value string, base, width int) (rune, string) {
 	}
 	return n, value[i:]
 }
+
+// normalizeDollarQuote uses Zsh's escape rules for $'...'. mvdan v3.12.0
+// reads past short numeric escapes at EOF and truncates hex NULs. Retain
+// the quoted AST node and use complete octal escapes so a printer round
+// trip through a child shell cannot turn decoded bytes into program text.
+func normalizeDollarQuote(s string) string {
+	if !strings.Contains(s, "\\") {
+		return s
+	}
+	var raw, encoded strings.Builder
+	decodeEscapes(&raw, s, false, false, true)
+	v := raw.String()
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if c >= ' ' && c < 127 && c != '\'' && c != '\\' {
+			encoded.WriteByte(c)
+			continue
+		}
+		encoded.WriteByte('\\')
+		encoded.WriteByte('0' + c>>6)
+		encoded.WriteByte('0' + (c>>3)&7)
+		encoded.WriteByte('0' + c&7)
+	}
+	return encoded.String()
+}
