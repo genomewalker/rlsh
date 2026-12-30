@@ -123,7 +123,7 @@ func (m *machine) forWords(loop *syntax.ForClause, cfg *expand.Config, src strin
 	items := m.args
 	if words.InPos.IsValid() {
 		var err error
-		items, err = expand.Fields(cfg, words.Items...)
+		items, err = arrayFields(cfg, words.Items...)
 		if err != nil {
 			m.fail(err)
 			return

@@ -289,7 +289,7 @@ func arrayFields(cfg *expand.Config, words ...*syntax.Word) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return expand.Fields(cfg, args...)
+	return nativeFields(cfg, args...)
 }
 
 func arrayLiteral(cfg *expand.Config, w *syntax.Word) (string, error) {
