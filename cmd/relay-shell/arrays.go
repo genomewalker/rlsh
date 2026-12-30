@@ -130,7 +130,8 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign) ([]string, error) {
 // expanded data as shell source, or modify ASTs reused by functions and loops.
 func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted bool) ([]string, int, bool, error) {
 	env := cfg.Env
-	name := p.Param.Value
+	flags, name := parseFlags(p.Param.Value)
+	flagged := name != p.Param.Value
 	length := p.Length
 	used := 0
 	suffix := ""
@@ -146,23 +147,28 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 			name, suffix, used, length = suffix[:end], suffix[end:], end, true
 		}
 	}
-	if !namePattern.MatchString(name) {
+	if !namePattern.MatchString(name) && !flagged {
 		return nil, 0, false, nil
 	}
 	v := env.Get(name)
 	mods, consumed := pathModifiers(p, suffix)
 	used += consumed
-	scalar := v.Kind != expand.Indexed
-	if scalar && mods == "" && p.Index == nil && !strings.HasPrefix(suffix, "[") && !(length && used > 0) {
+	assoc := v.Kind == expand.Associative
+	scalar := !assoc && v.Kind != expand.Indexed
+	if scalar && !flagged && mods == "" && p.Index == nil && !strings.HasPrefix(suffix, "[") && !(length && used > 0) {
 		return nil, 0, false, nil
 	}
-	if scalar && !v.IsSet() && cfg.NoUnset && p.Exp == nil {
+	if !v.IsSet() && !flags.has("+") && cfg.NoUnset && p.Exp == nil {
 		return nil, 0, false, expand.UnsetParameterError{Node: p, Message: "unbound variable"}
 	}
 	idx := ""
 	if p.Index != nil {
 		var err error
-		idx, err = arrayIndexText(p.Index)
+		if assoc {
+			idx, err = assocKey(cfg, p.Index)
+		} else {
+			idx, err = arrayIndexText(p.Index)
+		}
 		if err != nil {
 			return nil, 0, false, err
 		}
@@ -173,34 +179,84 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 			return nil, 0, false, errors.New("invalid array subscript")
 		}
 		used += len(idx) + 2
+		if key, ok := strings.CutPrefix(idx, "$"); ok {
+			if !namePattern.MatchString(key) {
+				return nil, 0, false, errors.New("invalid subscript reference")
+			}
+			if assoc {
+				ref := env.Get(key)
+				if !ref.IsSet() && cfg.NoUnset {
+					return nil, 0, false, expand.UnsetParameterError{Node: p, Message: "unbound key"}
+				}
+				idx = ref.Str
+			} else {
+				idx = key
+			}
+		}
 	}
-	if p.Exp != nil || (p.Slice != nil && mods == "") || p.Repl != nil || p.Excl || p.Names != 0 {
+	if (p.Slice != nil && mods == "") || p.Repl != nil || p.Excl || p.Names != 0 {
 		return nil, 0, false, errors.New("unsupported array expansion")
 	}
 	list := v.List
+	if assoc {
+		list = nil
+	}
 	count := len(list)
-	single := idx != "" && idx != "@" && idx != "*"
+	single := (p.Index != nil || strings.HasPrefix(suffix, "[")) && idx != "@" && idx != "*"
+	if assoc && !single {
+		list = flags.entries(v.Map)
+		count = len(v.Map)
+	}
+	set := v.IsSet()
+	if !single && p.Exp != nil {
+		return nil, 0, false, errors.New("unsupported array expansion")
+	}
 	if scalar {
 		list = []string{v.Str}
 		count = utf8.RuneCountInString(v.Str)
 	}
 	if single {
-		i, err := arrayOffset(env, idx, count)
-		if err != nil {
-			return nil, 0, false, err
-		}
 		value := ""
-		if i >= 0 && i < count {
-			if scalar {
-				value = string([]rune(v.Str)[i])
-			} else {
-				value = list[i]
+		if assoc {
+			value, set = v.Map[idx]
+		} else {
+			i, err := arrayOffset(env, idx, count)
+			if err != nil {
+				return nil, 0, false, err
 			}
-		} else if cfg.NoUnset && (!scalar || idx == "0") {
+			set = set && i >= 0 && i < count
+			if set {
+				if scalar {
+					value = string([]rune(v.Str)[i])
+				} else {
+					value = list[i]
+				}
+			}
+		}
+		if p.Exp != nil {
+			var err error
+			value, err = elementDefault(cfg, p.Exp, value, set)
+			if err != nil {
+				return nil, 0, false, err
+			}
+		} else if !set && cfg.NoUnset && !flags.has("+") && (!scalar || idx == "0") {
 			return nil, 0, false, expand.UnsetParameterError{Node: p, Message: "subscript [" + idx + "] not set"}
 		}
 		count = utf8.RuneCountInString(value)
 		list = []string{value}
+	}
+	if flags.has("+") {
+		if set {
+			return []string{"1"}, used, true, nil
+		}
+		return []string{"0"}, used, true, nil
+	}
+	if flagged {
+		var err error
+		list, err = flags.apply(list)
+		if err != nil {
+			return nil, 0, false, err
+		}
 	}
 	if mods != "" {
 		// Avoid changing a list shared by the shell or a function frame.
@@ -218,10 +274,10 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 	if length {
 		return []string{strconv.Itoa(count)}, used, true, nil
 	}
-	if quoted && idx != "@" {
+	if quoted && idx != "@" && !flags.has("@") && flags.split == nil {
 		return []string{strings.Join(list, " ")}, used, true, nil
 	}
-	if !quoted {
+	if !quoted || (flags.split != nil && !flags.has("@")) {
 		var nonempty []string
 		for _, s := range list {
 			if s != "" {
@@ -266,7 +322,7 @@ func arrayWords(cfg *expand.Config, words ...*syntax.Word) ([]*syntax.Word, erro
 						ref, ok := in[i+2].(*syntax.ParamExp)
 						end, isLit := in[i+3].(*syntax.Lit)
 						if ok && ref.Short && namePattern.MatchString(ref.Param.Value) && isLit && strings.HasPrefix(end.Value, "]") {
-							next = &syntax.Lit{Value: "[" + ref.Param.Value + end.Value}
+							next = &syntax.Lit{Value: "[$" + ref.Param.Value + end.Value}
 							skip = 2
 						}
 					}

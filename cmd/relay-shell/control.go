@@ -56,13 +56,42 @@ func parseCommand(first string, next func() (string, error)) ([]*syntax.Stmt, st
 		return false
 	}
 	err := parser.Interactive(in, consume)
+	// Only mask syntax at a parser-reported error, never a lookalike in
+	// literal data. Keep byte positions stable for jobs, functions and
+	// diagnostics. Cap the number of reparses of a single statement.
+	masks := map[int]string{}
+	replay := func(lang syntax.LangVariant) error {
+		buf := []byte(in.source.String())
+		for at, word := range masks {
+			copy(buf[at:], strings.Repeat("_", len(word)))
+		}
+		in.rest = string(buf) + "\n"
+		parser = syntax.NewParser(syntax.Variant(lang))
+		result = nil
+		return parser.Interactive(in, consume)
+	}
+
+	for len(masks) < 128 {
+		e, ok := err.(syntax.ParseError)
+		if !ok {
+			break
+		}
+		at := int(e.Pos.Offset())
+		src := in.source.String()
+		if at < 2 || at >= len(src) || src[at-2:at] != "$"+"{" || masks[at] != "" {
+			break
+		}
+		flag := flagPrefix.FindString(src[at:])
+		if flag == "" {
+			break
+		}
+		masks[at] = flag
+		err = replay(syntax.LangBash)
+	}
 	// The Korn grammar recognizes ;| as a case terminator. Replay the
 	// buffered input only on a parse error, without editing quoted text.
 	if err != nil && strings.Contains(in.source.String(), ";|") {
-		in.rest = in.source.String() + "\n"
-		parser = syntax.NewParser(syntax.Variant(syntax.LangMirBSDKorn))
-		result = nil
-		err = parser.Interactive(in, consume)
+		err = replay(syntax.LangMirBSDKorn)
 	}
 	if err == nil && result == nil {
 		err = errors.New("incomplete command")
@@ -72,6 +101,10 @@ func parseCommand(first string, next func() (string, error)) ([]*syntax.Stmt, st
 	for _, st := range result {
 		syntax.Walk(st, func(n syntax.Node) bool {
 			switch b := n.(type) {
+			case *syntax.ParamExp:
+				if flag := masks[int(b.Param.Pos().Offset())]; flag != "" && len(b.Param.Value) >= len(flag) {
+					b.Param.Value = flag + b.Param.Value[len(flag):]
+				}
 			case *syntax.IfClause:
 				if b.ThenPos.IsValid() && len(b.Cond) == 0 {
 					err = errors.New("missing if condition")

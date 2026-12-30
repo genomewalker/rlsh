@@ -283,8 +283,26 @@ exported when reassigned. Use `unset NAME` to remove it. In a function,
 Indexes start at one. Use negative indexes to count from the end. Use
 `$#files` for the element count. A scalar subscript selects a character.
 Use simple decimal or variable indexes. Native arrays hold up to 65,536
-elements. Use a standalone assignment to update an element. Ranges and
-associative arrays need Zsh.
+elements. Use a standalone assignment to update an element. Use Zsh for ranges.
+
+    typeset -A builds=(mac ready linux pending)
+    key=linux
+    builds[$key]=running
+    print -r -- "$builds[mac]" "$builds[$key]"
+    print -rl -- "${(ok)builds}"
+    print -r -- "${builds[other]:-unknown}"
+
+Associative arrays accept key/value pairs and individual updates. A bare
+key is literal. Use a variable for keys containing spaces or punctuation.
+Use `unset 'builds[linux]'` to remove one entry. Use `${+builds[mac]}`
+to test whether a key exists. Native enumeration uses key order, which can
+differ from Zsh. Use `(ok)` for sorted keys or `(ov)` for sorted values.
+
+Common parameter flags include `(U)` and `(L)` for case conversion,
+`(o)` and `(O)` for sorting, `(u)` for unique values and `(@)` to
+preserve separate quoted fields. Use `${(j:,:)files}` to join with commas
+or `${(s:,:)text}` to split. The flags `(F)` and `(f)` join and split on
+newlines. Use Zsh for nested flag expressions and full locale semantics.
 
     file=logs/build.out
     print -r -- "${file:h}" "${file:t}" "${file:r}" "${file:e}"

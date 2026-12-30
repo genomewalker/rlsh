@@ -23,6 +23,7 @@ import (
 // The native evaluator owns process creation, terminal control and the journal.
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
+	assoc                            map[string]map[string]string
 	descriptors                      [10]*os.File
 	shellPID                         int
 	allowUnmatched, nullGlob, noGlob bool
@@ -254,7 +255,7 @@ func (m *machine) self(in string, args ...string) (string, error) {
 func (m *machine) fail(e error) {
 	var unset expand.UnsetParameterError
 	var unmatched noMatch
-	if errors.As(e, &unset) || errors.As(e, &unmatched) {
+	if errors.As(e, &unset) || errors.As(e, &unmatched) || errors.Is(e, errMissingPair) {
 		m.interrupted = true
 	}
 	m.pipe = nil
@@ -346,6 +347,7 @@ type redir struct {
 // Consult the live environment on demand. Only expansions that enumerate
 // variable names need to build and sort a complete environment.
 type wordEnv struct {
+	assoc          map[string]map[string]string
 	pid            int
 	allowUnmatched bool
 	arrays         map[string][]string
@@ -388,6 +390,9 @@ func (e wordEnv) Get(name string) expand.Variable {
 			if k == name {
 				return shellString(v)
 			}
+		}
+		if a, ok := e.assoc[name]; ok {
+			return expand.Variable{Set: true, Kind: expand.Associative, Map: a}
 		}
 		if list, ok := e.arrays[name]; ok {
 			return expand.Variable{Set: true, Kind: expand.Indexed, List: list}
@@ -476,7 +481,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	if m.vars == nil {
 		m.vars = map[string]string{}
 	}
-	env := wordEnv{pid: m.shellPID, allowUnmatched: m.allowUnmatched, arrays: m.arrays, status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args, shell: m.vars}
+	env := wordEnv{pid: m.shellPID, allowUnmatched: m.allowUnmatched, arrays: m.arrays, assoc: m.assoc, status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args, shell: m.vars}
 	m.pipe = nil
 	cfg := &expand.Config{Env: env, ReadDir2: os.ReadDir, GlobStar: true, NullGlob: m.nullGlob, NoUnset: m.nounset}
 	if m.noGlob {
@@ -540,6 +545,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	var cmds []command
 	var arrayName string
 	var arrayValues []string
+	var pairs map[string]string
 	last := s
 	for {
 		b, ok := last.Cmd.(*syntax.BinaryCmd)
@@ -563,7 +569,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		var c command
 		var args []*syntax.Word
 		var assignments []*syntax.Assign
-		var indexed bool
+		var indexed, associative bool
 		switch x := st.Cmd.(type) {
 		case *syntax.Block, *syntax.Subshell, *syntax.IfClause, *syntax.ForClause, *syntax.WhileClause, *syntax.CaseClause:
 			bare := *st
@@ -602,8 +608,12 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					if e != nil {
 						return e
 					}
-					if f == "-a" && c.variant != "export" {
-						indexed = true
+					if (f == "-a" || f == "-A") && c.variant != "export" {
+						indexed = indexed || f == "-a"
+						associative = associative || f == "-A"
+						if indexed && associative {
+							return errors.New("conflicting array types")
+						}
 						continue
 					}
 					flags = append(flags, f)
@@ -624,9 +634,17 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		values := *cfg
 		local := env
 		for _, a := range assignments {
-			if a.Name != nil && c.variant != "" && (indexed || a.Array != nil) {
+			if a.Name != nil && c.variant != "" && (indexed || associative || a.Array != nil) {
 				if a.Index != nil || a.Append || c.export || c.variant == "export" || (!a.Naked && a.Array == nil) {
-					return errors.New("use local -a NAME or typeset -a NAME=(values)")
+					return errors.New("use local or typeset with -a or -A and NAME or NAME=(values)")
+				}
+				if associative {
+					pairs, err := assocAssignment(&values, a)
+					if err != nil {
+						return err
+					}
+					c.decls = append(c.decls, declItem{name: a.Name.Value, assoc: pairs, naked: a.Naked})
+					continue
 				}
 				var list []string
 				if a.Array != nil {
@@ -639,9 +657,19 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				c.decls = append(c.decls, declItem{name: a.Name.Value, indexed: true, list: list, naked: a.Naked})
 				continue
 			}
-			if a.Name != nil && (a.Index != nil || a.Array != nil || a.Append && values.Env.Get(a.Name.Value).Kind == expand.Indexed) {
+			if a.Name != nil && (a.Index != nil || a.Array != nil || a.Append && (values.Env.Get(a.Name.Value).Kind == expand.Indexed || values.Env.Get(a.Name.Value).Kind == expand.Associative)) {
 				if _, ok := st.Cmd.(*syntax.CallExpr); !ok || st != s || len(args) != 0 || len(assignments) != 1 || st.Background || len(st.Redirs) != 0 {
 					return errors.New("use a standalone array assignment")
+				}
+				if values.Env.Get(a.Name.Value).Kind == expand.Associative {
+					var err error
+					pairs, err = assocAssignment(&values, a)
+					if err != nil {
+						return err
+					}
+					arrayName = a.Name.Value
+					c.declaration = true
+					continue
 				}
 				list, err := arrayAssignment(&values, a)
 				if err != nil {
@@ -745,7 +773,12 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				m.fail(errors.New("use standalone assignments"))
 				return
 			}
-			if arrayName != "" {
+			if pairs != nil {
+				if err := m.setAssoc(arrayName, pairs); err != nil {
+					m.fail(err)
+					return
+				}
+			} else if arrayName != "" {
 				if err := m.setArray(arrayName, arrayValues); err != nil {
 					m.fail(err)
 					return
@@ -1069,6 +1102,10 @@ func (m *machine) builtin(a []string) error {
 		return m.assign(k, a[2], t)
 	case "unset":
 		for _, v := range a[1:] {
+			if name, key, ok := strings.Cut(v, "["); ok && strings.HasSuffix(key, "]") && m.assoc[name] != nil {
+				delete(m.assoc[name], key[:len(key)-1])
+				continue
+			}
 			delete(m.types, v)
 			if e := m.unsetVar(v); e != nil {
 				return e

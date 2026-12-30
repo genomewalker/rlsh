@@ -17,6 +17,7 @@ import (
 const shellVarsKey = "RLSH_SHELL_VARS"
 
 type varState struct {
+	assoc                  map[string]string
 	array                  []string
 	indexed                bool
 	value                  string
@@ -31,6 +32,9 @@ func (m *machine) lookupVar(k string) (string, bool) {
 }
 
 func (m *machine) varState(k string) varState {
+	if a := m.assoc[k]; a != nil {
+		return varState{assoc: a}
+	}
 	if list, ok := m.arrays[k]; ok {
 		return varState{indexed: true, array: list}
 	}
@@ -45,6 +49,10 @@ func (m *machine) varState(k string) varState {
 
 func (m *machine) restoreVar(k string, st varState) {
 	m.unsetVar(k)
+	if st.assoc != nil {
+		m.assoc[k] = st.assoc
+		return
+	}
 	if st.indexed {
 		m.arrays[k] = st.array
 		return
@@ -79,6 +87,7 @@ func (m *machine) markPending(k string) {
 // Assign keeps the existing export state of a name.
 func (m *machine) setVar(k, v string) error {
 	delete(m.arrays, k)
+	delete(m.assoc, k)
 	if _, ok := os.LookupEnv(k); ok || m.pending[k] {
 		delete(m.vars, k)
 		delete(m.pending, k)
@@ -89,7 +98,7 @@ func (m *machine) setVar(k, v string) error {
 }
 
 func (m *machine) exportVar(k string) error {
-	if _, ok := m.arrays[k]; ok {
+	if _, ok := m.arrays[k]; ok || m.assoc[k] != nil {
 		return errors.New("cannot export array " + k)
 	}
 	if v, ok := m.vars[k]; ok {
@@ -108,12 +117,14 @@ func (m *machine) exportVar(k string) error {
 
 func (m *machine) unsetVar(k string) error {
 	delete(m.arrays, k)
+	delete(m.assoc, k)
 	delete(m.vars, k)
 	delete(m.pending, k)
 	return os.Unsetenv(k)
 }
 
 type declItem struct {
+	assoc       map[string]string
 	indexed     bool
 	list        []string
 	name, value string
@@ -141,6 +152,17 @@ func (m *machine) declare(variant string, export bool, items []declItem) error {
 			continue
 		}
 		_, isLocal := m.frameLocal(k)
+		if it.assoc != nil {
+			if scoped && !isLocal {
+				m.saveLocal(k)
+			} else if m.assoc[k] != nil && it.naked {
+				continue
+			}
+			if err := m.setAssoc(k, it.assoc); err != nil {
+				return err
+			}
+			continue
+		}
 		if it.indexed {
 			if scoped && !isLocal {
 				m.saveLocal(k)
@@ -197,14 +219,15 @@ func declFlags(variant string, flags []string) (bool, error) {
 
 // Pass shell-only scalars to a native child shell.
 func (m *machine) shellVarsEnv() []string {
-	if len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 {
+	if len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 {
 		return nil
 	}
 	b, err := json.Marshal(struct {
-		Arrays  map[string][]string `json:"arrays,omitempty"`
-		Vars    map[string]string   `json:"vars,omitempty"`
-		Pending []string            `json:"pending,omitempty"`
-	}{m.arrays, m.vars, sortedKeys(m.pending)})
+		Assoc   map[string]map[string]string `json:"assoc,omitempty"`
+		Arrays  map[string][]string          `json:"arrays,omitempty"`
+		Vars    map[string]string            `json:"vars,omitempty"`
+		Pending []string                     `json:"pending,omitempty"`
+	}{m.assoc, m.arrays, m.vars, sortedKeys(m.pending)})
 	if err != nil {
 		return nil
 	}
@@ -218,12 +241,18 @@ func (m *machine) loadShellVars() {
 	}
 	_ = os.Unsetenv(shellVarsKey)
 	var in struct {
-		Arrays  map[string][]string `json:"arrays,omitempty"`
-		Vars    map[string]string   `json:"vars"`
-		Pending []string            `json:"pending"`
+		Assoc   map[string]map[string]string `json:"assoc,omitempty"`
+		Arrays  map[string][]string          `json:"arrays,omitempty"`
+		Vars    map[string]string            `json:"vars"`
+		Pending []string                     `json:"pending"`
 	}
 	if json.Unmarshal([]byte(raw), &in) != nil {
 		return
+	}
+	for k, a := range in.Assoc {
+		if _, exported := os.LookupEnv(k); !exported && namePattern.MatchString(k) && a != nil && len(a) <= maxArraySize {
+			_ = m.setAssoc(k, a)
+		}
 	}
 	for k, list := range in.Arrays {
 		if namePattern.MatchString(k) && len(list) <= maxArraySize {

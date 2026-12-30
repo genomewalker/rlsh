@@ -2,7 +2,7 @@
 
 `rlsh` starts the built-in shell and keeps a local command journal.
 Use `rlsh zsh` for interactive Zsh with the same journal.
-Use `rlsh --zsh` for your normal Zsh environment or `rlsh --zsh -f script.zsh` for a Zsh script. Native mode supports indexed arrays, shell functions and local variables. Use Zsh for associative arrays, advanced parameter flags and plugins.
+Use `rlsh --zsh` for your normal Zsh environment or `rlsh --zsh -f script.zsh` for a Zsh script. Native mode supports indexed and associative arrays, common parameter flags, shell functions and local variables. Use Zsh for advanced expansions and plugins.
 The downloadable rc.3 still starts Zsh by default. Run `rlsh native` there.
 
 [Installation](https://genomewalker.github.io/rlsh/install.html) · [Manual](https://genomewalker.github.io/rlsh/) · [Releases](https://github.com/genomewalker/rlsh/releases)
