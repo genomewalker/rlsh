@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -9,39 +10,199 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// The parser represents ${path:h} and ${path:h:t} as arithmetic slices.
-// Recognize only literal modifiers. Never interpret variable contents as code.
-func pathModifiers(p *syntax.ParamExp, suffix string) (string, int) {
-	const supported = "htreulaA"
-	if p.Short {
-		var mods strings.Builder
-		n := 0
-		for len(suffix) >= 2 && suffix[0] == ':' && strings.IndexByte(supported, suffix[1]) >= 0 {
-			mods.WriteByte(suffix[1])
-			n += 2
-			suffix = suffix[2:]
+// A braced modifier is parsed as a slice by the Bash grammar. Keep
+// its exact source, including literal replacement text, in a word.
+type parameterModifier struct {
+	kind     byte
+	from, to string
+	all      bool
+}
+
+func parseModifiers(s string, braced bool) ([]parameterModifier, int) {
+	var mods []parameterModifier
+	i := 0
+	for i+1 < len(s) && s[i] == ':' {
+		c := s[i+1]
+		if strings.IndexByte("htreulaAqQ", c) >= 0 {
+			mods = append(mods, parameterModifier{kind: c})
+			i += 2
+			continue
 		}
-		return mods.String(), n
+		j := i + 1
+		all := c == 'g'
+		if all {
+			j++
+		}
+		if j+1 >= len(s) || s[j] != 's' {
+			break
+		}
+		sep := s[j+1]
+		if sep <= 32 || sep >= 127 || strings.IndexByte("\\\"'{}", sep) >= 0 {
+			break
+		}
+		j += 2
+		field := func(match string, last bool) (string, bool) {
+			var out strings.Builder
+			for j < len(s) {
+				c := s[j]
+				j++
+				switch {
+				case c == sep:
+					return out.String(), true
+				case c == '\\' && j < len(s):
+					out.WriteByte(s[j])
+					j++
+				case last && c == '&':
+					if out.Len()+len(match) > 1<<20 {
+						return "", false
+					}
+					out.WriteString(match)
+				default:
+					out.WriteByte(c)
+				}
+			}
+			return out.String(), last
+		}
+		from, ok := field("", false)
+		if !ok || from == "" {
+			break
+		}
+		to, ok := field(from, true)
+		if !ok {
+			break
+		}
+		mods = append(mods, parameterModifier{kind: 's', from: from, to: to, all: all})
+		i = j
+	}
+	if braced && i != len(s) {
+		return nil, 0
+	}
+	return mods, i
+}
+
+func pathModifiers(p *syntax.ParamExp, suffix string) ([]parameterModifier, int) {
+	if p.Short {
+		return parseModifiers(suffix, false)
 	}
 	if p.Slice == nil {
-		return "", 0
+		return nil, 0
 	}
-	mods := ""
+	var s string
 	for _, x := range []syntax.ArithmExpr{p.Slice.Offset, p.Slice.Length} {
 		if x == nil {
 			break
 		}
 		w, ok := x.(*syntax.Word)
-		if !ok || len(w.Lit()) != 1 || !strings.Contains(supported, w.Lit()) {
-			return "", 0
+		if !ok || w.Lit() == "" {
+			return nil, 0
 		}
-		mods += w.Lit()
+		s += ":" + w.Lit()
 	}
+	mods, _ := parseModifiers(s, true)
 	return mods, 0
+}
+
+func (m parameterModifier) apply(s string) (string, error) {
+	if len(s) > 16<<20 {
+		return "", errors.New("modifier result too large")
+	}
+	switch m.kind {
+	case 'Q':
+		v, err := commandText(s, false, 1)
+		if err != nil {
+			return "", err
+		}
+		return v[0], nil
+	case 's':
+		n := 1
+		if m.all {
+			n = strings.Count(s, m.from)
+		}
+		if growth := len(m.to) - len(m.from); growth > 0 && n > (16<<20-len(s))/growth {
+			return "", errors.New("substitution result too large")
+		}
+		return strings.Replace(s, m.from, m.to, n), nil
+	}
+	return modifyPath(s, rune(m.kind)), nil
+}
+
+// Only mask complete modifier chains inside a braced name. Check
+// the parser offset and require an exact AST match during restoration.
+func modifierMask(src string, at int) (int, string) {
+	start := strings.LastIndex(src[:at], "$"+"{")
+	if start < 0 {
+		return 0, ""
+	}
+	start += 2
+	end := strings.IndexByte(src[start:], '}')
+	if end < 0 || end > 16384 || start+end < at {
+		return 0, ""
+	}
+	body := src[start : start+end]
+	skip := len(flagPrefix.FindString(body))
+	start += skip
+	body = body[skip:]
+	name, tail, ok := strings.Cut(body, ":")
+	if !ok || strings.ContainsAny(tail, "\r\n{}") {
+		return 0, ""
+	}
+	base, sub, has := strings.Cut(strings.TrimPrefix(name, "#"), "[")
+	if !namePattern.MatchString(base) || has && !strings.HasSuffix(sub, "]") {
+		return 0, ""
+	}
+	pos := start + len(name) + 1
+	if pos > at {
+		return 0, ""
+	}
+	if mods, _ := parseModifiers(":"+tail, true); len(mods) > 0 {
+		return pos, tail
+	}
+	return 0, ""
+}
+
+// Do not let a malformed substitution fall back to arithmetic evaluation
+// or expansion of the individual words inside its operands.
+func startsSubstitution(s string) bool {
+	for _, prefix := range []string{":s", ":gs"} {
+		if strings.HasPrefix(s, prefix) && len(s) > len(prefix) {
+			c := s[len(prefix)]
+			return c > 32 && c < 127 && !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_')
+		}
+	}
+	return false
+}
+
+func restoreModifiers(p *syntax.ParamExp, src string, masked map[int]bool) error {
+	if p.Short || p.Slice == nil || p.Slice.Offset == nil {
+		return nil
+	}
+	start := p.Slice.Offset.Pos()
+	i, j := int(start.Offset()), int(p.End().Offset())-1
+	if i < 1 || j <= i || j >= len(src) || src[i-1] != ':' || src[j] != '}' {
+		return nil
+	}
+	raw := src[i-1 : j]
+	mods, used := parseModifiers(raw, false)
+	if used != len(raw) {
+		if startsSubstitution(raw[used:]) {
+			return errors.New("bad substitution")
+		}
+		for _, mod := range mods {
+			if mod.kind == 's' {
+				return errors.New("unrecognized modifier")
+			}
+		}
+		return nil
+	}
+	p.Slice = &syntax.Slice{Offset: &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{ValuePos: start, ValueEnd: p.Rbrace, Value: src[i:j]}}}}
+	delete(masked, i)
+	return nil
 }
 
 func modifyPath(s string, mod rune) string {
 	switch mod {
+	case 'q':
+		return quoteParameter(s, 0)
 	case 'a', 'A':
 		if s == "" {
 			return ""
@@ -116,4 +277,75 @@ func resolveExistingPrefix(path string) string {
 		return false
 	})
 	return filepath.Join(resolved, strings.Join(parts[firstMissing:], "/"))
+}
+
+// A short substitution may span several syntax nodes. Its operands
+// are literal source, even when the Bash parser saw a parameter or a
+// command. Merge only the nodes covered by the substitution.
+func joinShortModifiers(parts []syntax.WordPart, src string) ([]syntax.WordPart, error) {
+	for i := 0; i+2 < len(parts); i++ {
+		p, ok := parts[i].(*syntax.ParamExp)
+		if !ok || !p.Short {
+			continue
+		}
+		lit, ok := parts[i+1].(*syntax.Lit)
+		if !ok {
+			continue
+		}
+		anchor := i + 1
+		suffix := lit.Value
+		if p.Param.Value == "#" {
+			suffix = strings.TrimLeft(suffix, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
+		}
+		if strings.HasPrefix(suffix, "[") {
+			// A computed subscript spans several nodes. Leave those
+			// intact for shortIndex and start at its closing literal.
+			for ; anchor < len(parts) && anchor <= i+129; anchor++ {
+				var found bool
+				if lit, ok = parts[anchor].(*syntax.Lit); ok {
+					_, suffix, found = strings.Cut(lit.Value, "]")
+					if found {
+						break
+					}
+				}
+			}
+			if anchor >= len(parts) || anchor > i+129 || lit == nil {
+				continue
+			}
+		}
+		if !strings.HasPrefix(suffix, ":") || !(strings.Contains(suffix, ":s") || strings.Contains(suffix, ":gs")) {
+			continue
+		}
+		start, end := int(lit.Pos().Offset()), int(parts[len(parts)-1].End().Offset())
+		if end > len(src) || end < start || !strings.HasPrefix(src[start:end], lit.Value) {
+			return nil, errors.New("invalid modifier span")
+		}
+		pos := start + len(lit.Value) - len(suffix)
+		_, used := parseModifiers(src[pos:end], false)
+		if startsSubstitution(src[pos+used : end]) {
+			return nil, errors.New("bad substitution")
+		}
+		if used <= len(suffix) {
+			continue
+		}
+		last := anchor + 1
+		for last < len(parts) && int(parts[last].End().Offset()) < pos+used {
+			last++
+		}
+		if last >= len(parts) {
+			return nil, errors.New("invalid modifier operand")
+		}
+		stop := parts[last].End()
+		if int(stop.Offset()) > pos+used {
+			if _, ok := parts[last].(*syntax.Lit); !ok {
+				return nil, errors.New("invalid modifier boundary")
+			}
+		}
+		if int(stop.Offset()) > end {
+			return nil, errors.New("invalid modifier end")
+		}
+		parts[anchor] = &syntax.Lit{ValuePos: lit.Pos(), ValueEnd: stop, Value: src[start:stop.Offset()]}
+		parts = append(parts[:anchor+1], parts[last+1:]...)
+	}
+	return parts, nil
 }

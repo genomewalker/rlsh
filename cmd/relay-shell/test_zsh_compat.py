@@ -5,6 +5,82 @@ zsh=shutil.which('zsh')
 if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 cases = [
+('substitution boundary 00', 's=1; foo=1; a=(foo); i=1; v=foo; print -r -- "$v:s//$(touch BAD)/"'),
+('substitution boundary 01', 's=1; foo=1; a=(foo); i=1; v=foo; print -r -- "$v:s/$(touch BAD)"'),
+('substitution boundary 02', 's=1; foo=1; a=(foo); i=1; v=foo; print -r -- "${v:s/foo/$(touch BAD)/g}"'),
+('substitution boundary 03', 'v=foo; print -r -- "${v:s/foo/`touch BAD`/}"'),
+('substitution boundary 04', 'v=foo; print -r -- "$v:s/foo/`touch BAD`/"'),
+('substitution boundary 05', 'a=(foo); i=1; v=x; print -r -- "$a[$((i++))]:s/foo/$v/" "$i"'),
+('literal and quoted modifiers 00', 'x=YES; v="foo foo a*"; print -r -- "${v:q}"'),
+('literal and quoted modifiers 01', 'x=YES; v="foo foo a*"; print -r -- "$v:q"'),
+('literal and quoted modifiers 02', 'x=YES; v="foo foo a*"; print -r -- "${v:Q}"'),
+('literal and quoted modifiers 03', 'x=YES; v="foo foo a*"; print -r -- "$v:Q"'),
+('literal and quoted modifiers 04', 'x=YES; v="foo foo a*"; print -r -- "${v:s/foo/zip/}"'),
+('literal and quoted modifiers 05', 'x=YES; v="foo foo a*"; print -r -- "$v:s/foo/zip/"'),
+('literal and quoted modifiers 06', 'x=YES; v="foo foo a*"; print -r -- "${v:gs/foo/zip/}"'),
+('literal and quoted modifiers 07', 'x=YES; v="foo foo a*"; print -r -- "$v:gs/foo/zip/"'),
+('literal and quoted modifiers 08', 'x=YES; v="foo foo a*"; print -r -- "${v:s|foo|zip|}"'),
+('literal and quoted modifiers 09', 'x=YES; v="foo foo a*"; print -r -- "$v:s|foo|zip|"'),
+('literal and quoted modifiers 10', 'x=YES; v="foo foo a*"; print -r -- "${v:s/foo/[&]/}"'),
+('literal and quoted modifiers 11', 'x=YES; v="foo foo a*"; print -r -- "$v:s/foo/[&]/"'),
+('literal and quoted modifiers 12', 'x=YES; v="foo foo a*"; print -r -- "${v:s/foo/zip/:u}"'),
+('literal and quoted modifiers 13', 'x=YES; v="foo foo a*"; print -r -- "$v:s/foo/zip/:u"'),
+('literal and quoted modifiers 14', 'x=YES; v="foo foo a*"; print -r -- "${v:s/foo/zip}"'),
+('literal and quoted modifiers 15', 'x=YES; v="foo foo a*"; print -r -- "$v:s/foo/zip"'),
+('literal and quoted modifiers 16', 'x=YES; v="foo foo a*"; print -r -- "${v:s/f*/ok/}"'),
+('literal and quoted modifiers 17', 'x=YES; v="foo foo a*"; print -r -- "$v:s/f*/ok/"'),
+('literal and quoted modifiers 18', 'x=YES; v="foo foo a*"; print -r -- "${v:s/oo//}"'),
+('literal and quoted modifiers 19', 'x=YES; v="foo foo a*"; print -r -- "$v:s/oo//"'),
+('literal and quoted modifiers 20', 'x=YES; v="foo foo a*"; print -r -- "${v:u:s/FOO/ZIP/}"'),
+('literal and quoted modifiers 21', 'x=YES; v="foo foo a*"; print -r -- "$v:u:s/FOO/ZIP/"'),
+('literal and quoted modifiers 22', 'x=YES; v="foo foo a*"; print -r -- "${v:s/a/b/}"'),
+('literal and quoted modifiers 23', 'x=YES; v="foo foo a*"; print -r -- "$v:s/a/b/"'),
+('literal and quoted modifiers 24', 'x=YES; v="foo foo a*"; print -r -- "${v:s/foo/hi there/}"'),
+('literal and quoted modifiers 25', 'x=YES; v="foo foo a*"; print -r -- "$v:s/foo/hi there/"'),
+('literal and quoted modifiers 26', 'x=YES; v="foo foo a*"; print -r -- "${v:s/foo/$x/}"'),
+('literal and quoted modifiers 27', 'x=YES; v="foo foo a*"; print -r -- "$v:s/foo/$x/"'),
+('literal and quoted modifiers 28', 'x=YES; v="foo foo a*"; print -r -- "${v:s/foo/\\&/}"'),
+('literal and quoted modifiers 29', 'x=YES; v="foo foo a*"; print -r -- "$v:s/foo/\\&/"'),
+('literal and quoted modifiers 30', 'x=YES; v="foo foo a*"; print -r -- "${v:s/foo/&&/}"'),
+('literal and quoted modifiers 31', 'x=YES; v="foo foo a*"; print -r -- "$v:s/foo/&&/"'),
+('literal and quoted modifiers 32', 'x=YES; v="foo foo a*"; print -r -- "$v:s/foo/FOO/g"'),
+('literal and quoted modifiers 33', 'a=(foo food); print -rl -- ${a:s/foo/X/} "$a[2]:s/foo/X/" "${a[1]:gs/o/a/}"'),
+('literal and quoted modifiers 34', 'v=\'foo\'; print -r -- \'${v:s/foo/bar/}\' "${v:s/foo/zip/:u:l}"'),
+('literal and quoted modifiers 35', 'v="foo/bar"; print -r -- "${v:s/\\//-/}" "${v:s|/|-|}"'),
+('literal and quoted modifiers 36', 'v="foo/bar"; print -r -- "${v:h:t:u}" "${v:gs/o/OO/:l}"'),
+('literal and quoted modifiers 37', 'v=foo; f(){ print -r -- "${v:s/foo/a b/}"; }; f | cat'),
+('literal and quoted modifiers 38', 'v=\'foo\'; print -r -- "${v:s/foo/zip/}" "${v:s/foo/zap/}"'),
+('literal and quoted modifiers 39', 'v=foo; print -r -- "${v:s/foo/ok/}" | cat'),
+('literal and quoted modifiers 40', 'x=\'\'; print -r -- "${x:q}" "$x:q" "${x:Q}" "$x:Q" "${(q)x}" "${(qq)x}" "${(qqq)x}" "${(qqqq)x}"'),
+('literal and quoted modifiers 41', 'x=\'hi\'; print -r -- "${x:q}" "$x:q" "${x:Q}" "$x:Q" "${(q)x}" "${(qq)x}" "${(qqq)x}" "${(qqqq)x}"'),
+('literal and quoted modifiers 42', 'x=\'a b\'; print -r -- "${x:q}" "$x:q" "${x:Q}" "$x:Q" "${(q)x}" "${(qq)x}" "${(qqq)x}" "${(qqqq)x}"'),
+('literal and quoted modifiers 43', 'x=\'a\'\\\'\'b\'; print -r -- "${x:q}" "$x:q" "${x:Q}" "$x:Q" "${(q)x}" "${(qq)x}" "${(qqq)x}" "${(qqqq)x}"'),
+('literal and quoted modifiers 44', 'x=\'a"b\'; print -r -- "${x:q}" "$x:q" "${x:Q}" "$x:Q" "${(q)x}" "${(qq)x}" "${(qqq)x}" "${(qqqq)x}"'),
+('literal and quoted modifiers 45', 'x=\'\'\\\'\'hello world\'\\\'\'\'; print -r -- "${x:q}" "$x:q" "${x:Q}" "$x:Q" "${(q)x}" "${(qq)x}" "${(qqq)x}" "${(qqqq)x}"'),
+('literal and quoted modifiers 46', 'x=\'\\$a\'; print -r -- "${x:q}" "$x:q" "${x:Q}" "$x:Q" "${(q)x}" "${(qq)x}" "${(qqq)x}" "${(qqqq)x}"'),
+('literal and quoted modifiers 47', 'x=\'$(touch SHOULD_NOT_RUN)\'; print -r -- "${x:q}" "$x:q" "${x:Q}" "$x:Q" "${(q)x}" "${(qq)x}" "${(qqq)x}" "${(qqqq)x}"'),
+('literal and quoted modifiers 48', 'x=\'~u\'; print -r -- "${x:q}" "$x:q" "${x:Q}" "$x:Q" "${(q)x}" "${(qq)x}" "${(qqq)x}" "${(qqqq)x}"'),
+('literal and quoted modifiers 49', 'x=\'=cat\'; print -r -- "${x:q}" "$x:q" "${x:Q}" "$x:Q" "${(q)x}" "${(qq)x}" "${(qqq)x}" "${(qqqq)x}"'),
+('literal and quoted modifiers 50', 'x=\'a\\ b\'; print -r -- "${x:q}" "$x:q" "${x:Q}" "$x:Q" "${(q)x}" "${(qq)x}" "${(qqq)x}" "${(qqqq)x}"'),
+('literal and quoted modifiers 51', 'x=\'*[ab]?\'; print -r -- "${x:q}" "$x:q" "${x:Q}" "$x:Q" "${(q)x}" "${(qq)x}" "${(qqq)x}" "${(qqqq)x}"'),
+('literal and quoted modifiers 52', 'x=\'a|b&c!\'; print -r -- "${x:q}" "$x:q" "${x:Q}" "$x:Q" "${(q)x}" "${(qq)x}" "${(qqq)x}" "${(qqqq)x}"'),
+('literal and quoted modifiers 53', 'x=\'a#b\'; print -r -- "${x:q}" "$x:q" "${x:Q}" "$x:Q" "${(q)x}" "${(qq)x}" "${(qqq)x}" "${(qqqq)x}"'),
+('literal and quoted modifiers 54', 'x=\'αβ\'; print -r -- "${x:q}" "$x:q" "${x:Q}" "$x:Q" "${(q)x}" "${(qq)x}" "${(qqq)x}" "${(qqqq)x}"'),
+('literal and quoted modifiers 55', 'x=\'hello`printf hi`\'; print -r -- "${x:q}" "$x:q" "${x:Q}" "$x:Q" "${(q)x}" "${(qq)x}" "${(qqq)x}" "${(qqqq)x}"'),
+('literal and quoted modifiers 56', 'x=\'x=(a)\'; print -r -- "${x:q}" "$x:q" "${x:Q}" "$x:Q" "${(q)x}" "${(qq)x}" "${(qqq)x}" "${(qqqq)x}"'),
+('literal and quoted modifiers 57', 'x=$\'a\\tb\\nc\'; print -r -- "${x:q}" "${(q)x}" "${(qqqq)x}"'),
+('literal and quoted modifiers 58', 'a=(\'a b\' \'c*d\' \'\'); print -rl -- ${(q)a} "${a:q}" "${(qq)a}"'),
+('literal and quoted modifiers 59', 'a=(\'a b\' \'c*d\' \'\'); print -rl -- "${(@q)a}" "$a[2]:q"'),
+('literal and quoted modifiers 60', 'x=\'ab */c\'; print -r -- "${x:q:Q}" "${(Q)${(q)x}}"'),
+('literal and quoted modifiers 61', 'x=\'a b\'; print -r -- "${x:q:u}" "${x:u:q}"'),
+('literal and quoted modifiers 62', 'x=\'$(touch BAD)\'; print -r -- "${x:q:Q}"; [[ ! -e BAD ]]'),
+('literal and quoted modifiers 63', 'x=YES; v=foo; print -r -- "$v:s/foo/$x/"'),
+('literal and quoted modifiers 64', 'x=YES; v=foo; print -r -- "$v:s/foo/$x"'),
+('literal and quoted modifiers 65', 'x=YES; v=foo; print -r -- "$v:s/foo/zip tail"'),
+('literal and quoted modifiers 66', 'x=YES; v=foo; print -r -- "$v:s/foo/a:b/"'),
+('literal and quoted modifiers 67', 'x=YES; v=foo; print -r -- "$v:s/foo/hi there/"'),
+('literal and quoted modifiers 68', 'x=YES; v=foo; print -r -- "$v:s/foo/"'),
+('literal and quoted modifiers 69', 'x=YES; v=foo; print -r -- "$v:s/foo/bar/then$x"'),
 ('absolute path 00', 'mkdir -p sub/dir; ln -s sub/dir link; ln -s absent broken; b=$(/bin/pwd -P); p=\'link\'; [[ "${p:a}" == "$b/link" ]] && print absolute; [[ "$p:A" == "$b/sub/dir" ]] && print resolved'),
 ('absolute path 01', 'mkdir -p sub/dir; ln -s sub/dir link; ln -s absent broken; b=$(/bin/pwd -P); p=\'link/no/file\'; [[ "${p:a}" == "$b/link/no/file" ]] && print absolute; [[ "$p:A" == "$b/sub/dir/no/file" ]] && print resolved'),
 ('absolute path 02', 'mkdir -p sub/dir; ln -s sub/dir link; ln -s absent broken; b=$(/bin/pwd -P); p=\'link/../file\'; [[ "${p:a}" == "$b/file" ]] && print absolute; [[ "$p:A" == "$b/file" ]] && print resolved'),
@@ -1671,6 +1747,14 @@ for index, (params, specs) in enumerate([
         'print -r -- "$? / $#v ${(j:,:)v} / $#w ${(j:,:)w} / ${(@ok)k} ${k[-a]} ${k[-b]} ${k[keep]} / $# $*"'))
 with tempfile.TemporaryDirectory() as d:
     env=dict(os.environ, HOME=d,LC_ALL="C",PWD=d,GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',RLSH_NO_PROFILE="1")
+    # Replacement operands must never run as separate commands. Check
+    # filesystem effects even when a shell reports a parse error.
+    for expr in ["$v:s/foo/$(touch BAD)/","${v:s/foo/$(touch BAD)/}","$a[$i]:s/foo/$(touch BAD)/","$a[$((i++))]:s/foo/$(touch BAD)/","$v:s/foo/bar/:gs//$(touch BAD)/","$v:s//$(touch BAD)/","${v:s/foo/$(touch BAD)/g}"]:
+        script = 's=1; foo=1; a=(foo); i=1; v=foo; print -r -- "' + expr + '"'
+        with tempfile.TemporaryDirectory(dir=d) as cwd:
+            p=sp.run([exe,'-fc',script],env=env,cwd=cwd,timeout=10,capture_output=True)
+            assert not Path(cwd,'BAD').exists(), (expr,p)
+            assert p.returncode != 0 or p.stdout == b'$(touch BAD)\n', (expr,p)
     for k,s in cases:
         out=[]
         for argv in ([exe,'-c'],[zsh,'-f','-c']):

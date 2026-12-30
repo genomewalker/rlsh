@@ -384,6 +384,16 @@ Use <code>:A</code> to also follow symbolic links in the existing part of the pa
 For example, if <code>link</code> points to <code>src</code>, then with <code>p=link/new</code>,
 <code>${p:a}</code> ends in <code>/link/new</code> and <code>${p:A}</code> ends in <code>/src/new</code> even if
 <code>new</code> does not exist.</p>
+<p>Use <code>:q</code> to quote special characters and <code>:Q</code> to remove one quoting
+layer. The flags <code>${(q)x}</code>, <code>${(qq)x}</code>, <code>${(qqq)x}</code> and <code>${(qqqq)x}</code> use
+backslashes, single quotes, double quotes and dollar-single quotes,
+respectively. For an empty value, <code>:q</code> leaves it empty and <code>(q)</code> emits
+two single quotes.</p>
+<p>Use <code>:s/old/new/</code> to replace the first literal match and <code>:gs/old/new/</code>
+to replace every match. Use <code>&amp;</code> in the replacement for the matched text.
+For example, with <code>p=src/src</code>, <code>${p:gs|src|lib|}</code> yields <code>lib/lib</code>.
+Replacement text is data. Command-like operands can produce different
+diagnostics in Zsh. Reusing an earlier substitution is unsupported.</p>
 <p>Use <code>:u</code> for uppercase and <code>:l</code> for lowercase. These modifiers also work
 after array subscripts. For example, with <code>files=(logs/build.out src/main.go)</code>,
 <code>"$files[1]:t:r"</code> gives <code>build</code>. Use <code>"$files[@]:t"</code> to get each filename

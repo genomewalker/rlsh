@@ -505,6 +505,18 @@ For example, if `link` points to `src`, then with `p=link/new`,
 `${p:a}` ends in `/link/new` and `${p:A}` ends in `/src/new` even if
 `new` does not exist.
 
+Use `:q` to quote special characters and `:Q` to remove one quoting
+layer. The flags `${(q)x}`, `${(qq)x}`, `${(qqq)x}` and `${(qqqq)x}` use
+backslashes, single quotes, double quotes and dollar-single quotes,
+respectively. For an empty value, `:q` leaves it empty and `(q)` emits
+two single quotes.
+
+Use `:s/old/new/` to replace the first literal match and `:gs/old/new/`
+to replace every match. Use `&` in the replacement for the matched text.
+For example, with `p=src/src`, `${p:gs|src|lib|}` yields `lib/lib`.
+Replacement text is data. Command-like operands can produce different
+diagnostics in Zsh. Reusing an earlier substitution is unsupported.
+
 Use `:u` for uppercase and `:l` for lowercase. These modifiers also work
 after array subscripts. For example, with `files=(logs/build.out src/main.go)`,
 `"$files[1]:t:r"` gives `build`. Use `"$files[@]:t"` to get each filename

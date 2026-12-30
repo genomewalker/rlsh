@@ -194,7 +194,7 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 	assoc := v.Kind == expand.Associative
 	scalar := !assoc && v.Kind != expand.Indexed
 	transform := p.Repl != nil || removesPattern(p.Exp)
-	if scalar && !transform && filter == "" && !inner && nested == nil && !(ordered && !p.Excl && p.Names == 0 && p.Slice == nil) && !flagged && !hasDefault && mods == "" && p.Index == nil && !strings.HasPrefix(suffix, "[") && !(length && used > 0) {
+	if scalar && !transform && filter == "" && !inner && nested == nil && !(ordered && !p.Excl && p.Names == 0 && p.Slice == nil) && !flagged && !hasDefault && len(mods) == 0 && p.Index == nil && !strings.HasPrefix(suffix, "[") && !(length && used > 0) {
 		return nil, 0, false, nil
 	}
 	if !v.IsSet() && !flags.has("+") && cfg.NoUnset && p.Exp == nil {
@@ -354,7 +354,7 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		count = utf8.RuneCountInString(value)
 		list = []string{value}
 	}
-	if p.Slice != nil && mods == "" {
+	if p.Slice != nil && len(mods) == 0 {
 		start, end, err := sliceBounds(cfg, p.Slice, count)
 		if err != nil {
 			return nil, 0, false, err
@@ -431,7 +431,7 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 			return nil, 0, false, err
 		}
 	}
-	if mods != "" {
+	if len(mods) > 0 {
 		// In quotes, apply modifiers to the joined value except when
 		// the subscript or flags explicitly preserve separate fields.
 		if quoted && !length && !preserveFields && name != "@" && idx != "@" && !flags.has("@") && !flags.splits() {
@@ -442,7 +442,11 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		}
 		for i, s := range list {
 			for _, mod := range mods {
-				s = modifyPath(s, mod)
+				var err error
+				s, err = mod.apply(s)
+				if err != nil {
+					return nil, 0, false, err
+				}
 			}
 			list[i] = s
 		}

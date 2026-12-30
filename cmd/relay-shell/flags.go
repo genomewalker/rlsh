@@ -11,7 +11,7 @@ import (
 
 // Keep the grammar deliberately small. The text is restored to the AST
 // before printing child programs. No expansion value becomes source.
-var flagPrefix = regexp.MustCompile("^([+]|[(]([kvULoOu@fFMzQtP]|[js](:[^:\\n()$\\x60\\\\]*:|/[^/\\n()$\\x60\\\\]*/|[.][^.\\n()$\\x60\\\\]*[.]))+[)])~*|^~+")
+var flagPrefix = regexp.MustCompile("^([+]|[(]([kvULoOu@fFMzQqtP]|[js](:[^:\\n()$\\x60\\\\]*:|/[^/\\n()$\\x60\\\\]*/|[.][^.\\n()$\\x60\\\\]*[.]))+[)])~*|^~+")
 
 type paramFlags struct {
 	opts        string
@@ -107,6 +107,14 @@ func (f paramFlags) apply(values []string) ([]string, error) {
 			}
 		}
 		out = fields
+	}
+	if level := strings.Count(f.opts, "q"); level > 0 {
+		if level > 4 {
+			return nil, errors.New("invalid quoting flags")
+		}
+		for i, s := range out {
+			out[i] = quoteParameter(s, level)
+		}
 	}
 	if f.has("u") {
 		out = uniqueValues(out)

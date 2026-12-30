@@ -71,6 +71,7 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 	groups := map[int]string{}
 	searches := map[int]bool{}
 	arrayEquals := map[int]bool{}
+	modifierMasks := map[int]bool{}
 	replay := func(lang syntax.LangVariant) error {
 		buf := []byte(in.source.String())
 		for at, word := range masks {
@@ -101,6 +102,9 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 			// Accept only a leading equals sign in a verified array word.
 			mask = "="
 			arrayEquals[at] = true
+		} else if pos, sub := modifierMask(src, at); sub != "" && masks[pos] == "" {
+			at, mask = pos, sub
+			modifierMasks[pos] = true
 		} else if pos, sub := searchAt(src, at); sub != "" && masks[pos] == "" {
 			at, mask = pos, sub
 			searches[at] = true
@@ -169,6 +173,14 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 	for _, st := range result {
 		syntax.Walk(st, func(n syntax.Node) bool {
 			switch b := n.(type) {
+			case *syntax.Word:
+				if err == nil {
+					b.Parts, err = joinShortModifiers(b.Parts, in.source.String())
+				}
+			case *syntax.DblQuoted:
+				if err == nil {
+					b.Parts, err = joinShortModifiers(b.Parts, in.source.String())
+				}
 			case *syntax.ArrayElem:
 				if b.Value != nil && len(b.Value.Parts) > 0 {
 					pos := int(b.Value.Pos().Offset())
@@ -191,6 +203,9 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 					b.Value = b.Value[:len(b.Value)-len(q)] + q
 				}
 			case *syntax.ParamExp:
+				if err == nil {
+					err = restoreModifiers(b, in.source.String(), modifierMasks)
+				}
 				// Even a valid arithmetic tree like (R)*b means a search
 				// in a parameter. Use only its span in the original input.
 				if b.Index != nil {
@@ -240,6 +255,9 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 			}
 			return err == nil
 		})
+	}
+	if len(modifierMasks) > 0 && err == nil {
+		err = errors.New("invalid parameter modifier")
 	}
 	if len(arrayEquals) > 0 && err == nil {
 		err = errors.New("invalid array element")
