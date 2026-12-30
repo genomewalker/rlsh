@@ -41,6 +41,8 @@ type machine struct {
 	stack                            []string
 	assoc                            map[string]map[string]string
 	descriptors                      [10]*os.File
+	stdoutFailed                     bool
+	streamCopies                     []<-chan error
 	shellPID                         int
 	allowUnmatched, nullGlob, noGlob bool
 	arrays                           map[string][]string
@@ -74,6 +76,8 @@ func (e exitStatus) Error() string { return fmt.Sprintf("exit %d", e) }
 
 func native(home string, args []string) error {
 	m := &machine{stateHome: home, zero: "rlsh", args: []string{}, jobs: make(map[int]*job)}
+	in, out, errOut := os.Stdin, os.Stdout, os.Stderr
+	defer func() { os.Stdin, os.Stdout, os.Stderr = in, out, errOut }()
 	m.inheritDescriptors()
 	defer m.closeDescriptors()
 	if len(args) >= 2 && (args[0] == printStage || args[0] == promptStage) && (args[1] == "print" || args[1] == "echo") {
@@ -390,7 +394,7 @@ func (m *machine) reportCommandError(cmd string, e error) {
 	prefix := clean(name) + ":"
 	message := e.Error()
 	switch cmd {
-	case "dirs", "cd", "pushd", "popd", "chdir":
+	case "dirs", "cd", "pushd", "popd", "chdir", "print":
 		prefix += cmd + ":"
 		message = strings.TrimPrefix(message, cmd+": ")
 	}
@@ -482,6 +486,7 @@ func (m *machine) line(src string, next func() (string, error)) error {
 
 type command struct {
 	printBuiltin bool
+	persist      bool
 	inline       func()
 	readFiles    *[10]*os.File
 	argv, env    []string
@@ -1115,14 +1120,17 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			return
 		}
 		if len(a) == 1 && a[0] == "exec" && len(c.redirects) > 0 && len(cmds) == 1 && !s.Background && len(c.env) == 0 {
-			m.status = 0
-			for _, r := range c.redirects {
-				if err := m.persistFD(r, scratch.Path); err != nil {
-					m.fail(err)
+			// Use the same ordered redirect plan as ordinary commands.
+			// Install it only once every redirect has succeeded.
+			if m.tty {
+				targets := redirectTargets(c.redirects)
+				if targets[0] || targets[1] || targets[2] {
+					m.fail(errors.New("exec: persistent terminal redirection unavailable"))
 					return
 				}
 			}
-			return
+			c.persist = true
+			continue
 		}
 		if prefix, ok := m.aliases[a[0]]; ok && !m.extra.noAliases && !m.suppressAliases {
 			a = append(append([]string{}, prefix...), a[1:]...)
@@ -1247,6 +1255,15 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			return
 		}
 		if single && len(c.env) == 0 {
+			// Zsh reports a buffered stdout failure after a builtin, without
+			// changing its exit status. It clears when stdout is reopened.
+			if listed(nativeBuiltins, a[0]) || a[0] == "echo" || a[0] == "print" {
+				defer func() {
+					if m.stdoutFailed && os.Stdout == nil {
+						m.reportCommandError("", errors.New("write error: bad file descriptor"))
+					}
+				}()
+			}
 			switch a[0] {
 			case "print", "echo":
 				m.status = m.runPrint(a, m.printContext(a))

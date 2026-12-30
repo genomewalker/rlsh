@@ -5,6 +5,77 @@ zsh=shutil.which('zsh')
 if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 cases = [
+('standard streams 0', 'exec >out; print hello; echo world'),
+('standard streams 1', 'exec 2>err; print -u2 hi; print stdout'),
+('standard streams 2', 'exec >out 2>&1; print -u2 stderr; print stdout'),
+('standard streams 3', 'exec 3>&1; exec >out; print tofile; exec >&3 3>&-; print back; cat out'),
+('standard streams 4', 'exec 4>&2; exec 2>err; print -u2 log; exec 2>&4; cat err'),
+('standard streams 5', 'print abc >file; exec <file; read x; print "$x"'),
+('standard streams 6', 'exec <<<one; cat'),
+('standard streams 7', 'exec <<END\nhi\nEND\nread x; print "$x"'),
+('standard streams 8', 'exec 0<<<one; read x; print "$x"'),
+('standard streams 9', 'exec 1>&2; print a; /bin/echo b'),
+('standard streams 10', 'exec 2>&1; print -u2 a; /bin/sh -c "echo b >&2"'),
+('standard streams 11', 'exec >out; print first; exec >>out; print more'),
+('standard streams 12', 'exec >a; print 1; exec >b; print 2'),
+('standard streams 13', 'exec >a; { print 1; } >b; print 2'),
+('standard streams 14', 'exec >out; print $(print sub); print hi | cat; cat <<<hey'),
+('standard streams 15', 'exec >&-; print hi; print -u2 $?'),
+('standard streams 16', 'exec <&-; read a; print $?'),
+('standard streams 17', 'exec 2>&-; print -u2 bad; print $?'),
+('standard streams 18', 'exec 3>&1; exec >&-; exec >&3; print ok'),
+('standard streams 19', 'exec 3<&0; exec <<<alt; cat; exec <&3; cat'),
+('standard streams 21', 'exec >a 2>err; print o; print -u2 e; false'),
+('standard streams 22', 'exec >missing/out; print status $?'),
+('standard streams 23', 'exec >&9; print status $?'),
+('standard streams 24', 'exec >a 8>&9; print hi'),
+('standard streams 25', 'exec >a 2>missing/out; print hi'),
+('standard streams 26', 'exec 3>&1; f(){ exec >a; print i; }; f; print o; exec >&3; cat a'),
+('standard streams 27', 'exec 3>&1; f(){ exec >a; print i; }; f >b; print o; exec >&3; cat a b'),
+('standard streams 28', 'exec 3>&1; f(){ exec >a; print i; }; f 2>b; print o; exec >&3; cat a b'),
+('standard streams 29', 'exec >a; exec 3>&1; exec >b; print -u3 a; print b'),
+('standard streams 30', 'exec >&-; echo hi; echo $? >&2'),
+('standard streams 31', 'exec >&-; print hi; exec 1>&2; print done'),
+('standard streams 32', 'exec <&-; cat; print $?'),
+('standard streams 33', 'exec 2>&-; print -u2 err; echo $?; echo after'),
+('standard streams 35', 'exec &>out; print o; print -u2 e'),
+('standard streams 36', 'exec >out; exec >missing/out; print status $?'),
+('standard streams 37', 'exec 8>&9; print $?'),
+('standard streams 38', 'exec 3>&1; exec 1>&2 2>&3; print x; print -u2 y'),
+('standard streams 39', 'exec 0<&-; print hi'),
+('standard streams 40', 'exec 1>&-; print -u2 hi'),
+('standard streams 41', 'exec >&-; true'),
+('standard streams 42', 'exec 2>&-; true'),
+('standard streams 43', 'exec >a; exec 1>&1; print y'),
+('standard streams 44', 'exec 5>&1; exec >a; exec 5>&-; print hi'),
+('standard streams 45', 'exec >&-; print hi'),
+('standard streams 46', 'exec >&-; echo hi'),
+('standard streams 47', 'exec >&-; print -u2 hi'),
+('standard streams 48', 'exec >&-; print -u1 hi; print -u2 status=$?'),
+('standard streams 49', 'exec >&-; print -n; print -u2 status=$?'),
+('standard streams 50', 'exec >&-; print hi; print -u2 hi; print -u2 bye'),
+('standard streams 51', 'exec >&-; print hi; exec >&2; print ok'),
+('standard streams 52', 'exec >&-; print -u2 hi; print -u2 hey'),
+('standard streams 53', 'exec >&-; print hi; echo $? >&2'),
+('standard streams 54', 'exec >&-; echo hi; print -u2 $?'),
+('standard streams 55', 'exec >&-; print hi; echo hi; echo $? >&2'),
+('standard streams 56', 'exec >&-; print -u1 hi; echo $? >&2'),
+('standard streams 57', 'exec >&-; print hi; print hi; true'),
+('standard streams 58', 'exec >&-; print hi; print -u2 hi; exec >&2; print hi'),
+('standard streams 59', 'exec <&-; read -u0 a; print status=$?'),
+('standard streams 60', 'exec 2>&-; print -u2 err; echo $?'),
+('standard streams 61', 'exec >a; { exec >b; print hi; } >f; print bye'),
+('standard streams 62', 'exec >a; { exec >b; print hi; } 2>f; print bye'),
+('standard streams 63', 'exec >a; { exec >b; print hi; }; print bye'),
+('standard streams 64', 'exec >a; x=$(print hi); print x=$x'),
+('standard streams 65', 'exec >a; exec 3>&1; exec 1>&-; exec 1>&3 3>&-; print pass'),
+('standard streams 66', 'exec <<<x; read x; print $x; read y; print $?'),
+('standard streams 67', 'exec 0<<<x; exec 6<&0; read -u6 x; cat; print $x'),
+('standard streams 70', 'exec 3>&1; exec 1>file; echo one; exec 1>&3; cat file'),
+('standard streams 71', 'exec 3>out; exec >file 3>&- 2>&9; print hi; print -u3 after'),
+('standard streams 72', 'exec 2>err 1>&9; print -u2 $?; print ok'),
+('standard streams 73', 'exec >a; exec 3>&1 1>&2 2>&3; print err; print -u2 out'),
+('standard streams 74', 'exec 0<<<abc; f(){ read x; print "$x"; }; f <<<def; f'),
 ('persistent descriptors 0', 'exec 3>out; print -u3 a; print -u3 b; print -u3 c | cat; exec 3>&-; cat out'),
 ('persistent descriptors 1', 'exec 3>out; { print -u3 a; } 3>g; print -u3 b; exec 3>&-; cat g out'),
 ('persistent descriptors 2', 'exec 3>out; (print -u3 a); print -u3 b; exec 3>&-; cat out'),
@@ -2943,11 +3014,12 @@ with tempfile.TemporaryDirectory() as d:
                     invocation=[*argv[:-1],'./job']
                 # Unicode escape handling depends on the active locale.
                 run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith('dollar quote UTF-8 ') else env
-                p=sp.run([*invocation,'two words','','$(echo injected)'],env=run_env,cwd=cwd,timeout=10,capture_output=True)
+                p=sp.run([*invocation,'two words','','$(echo injected)'],env=run_env,cwd=cwd,timeout=10,capture_output=True,
+                         input=b'input\n' if k.startswith("standard streams ") else None)
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("pipe stderr ", "multiple inputs ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("pipe stderr ", "multiple inputs ", "standard streams ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

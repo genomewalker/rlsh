@@ -91,7 +91,7 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 	}
 	defer closeAll()
 	for i, c := range cmds {
-		if c.inline == nil {
+		if c.inline == nil && !c.persist {
 			path, e := commandPath(c)
 			if e != nil {
 				m.fail(e)
@@ -161,7 +161,7 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 			return nil
 		}
 		failStage := func(err error) {
-			if files[i][2] == os.Stderr || i == len(cmds)-1 && (c.inline != nil || c.printBuiltin) {
+			if files[i][2] == os.Stderr || i == len(cmds)-1 && (c.inline != nil || c.printBuiltin || c.persist) {
 				m.reportCommandError("", err)
 			}
 			j.codes[i] = 1
@@ -266,6 +266,18 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 				return 1
 			}
 		}
+	}
+	if len(cmds) == 1 && cmds[0].persist {
+		if j.codes[0] != 0 {
+			return j.codes[0]
+		}
+		if err := m.persistStreams(cmds[0].redirects, files[0]); err != nil {
+			m.fail(err)
+			return 1
+		}
+		m.streamCopies = append(m.streamCopies, copies...)
+		copies = nil
+		return 0
 	}
 	if !bg && m.tty && cmds[0].inline == nil {
 		defer m.reclaim()
@@ -660,6 +672,27 @@ func (m *machine) runRedirected(c command, fds [10]*os.File) error {
 			}()
 		}
 	}
-	withStreams([3]*os.File(fds[:3]), c.inline)
+	// Only restore streams overridden by this command. A function
+	// can persist an unrelated stream across its return.
+	targets := redirectTargets(c.redirects)
+	for fd, slot := range standardStreams() {
+		if !targets[fd] && *slot == fds[fd] {
+			continue
+		}
+		if fd == 1 {
+			failed := m.stdoutFailed
+			m.stdoutFailed = false
+			defer func() { m.stdoutFailed = failed }()
+		}
+		previous, owned := *slot, m.descriptors[fd]
+		*slot, m.descriptors[fd] = fds[fd], nil
+		defer func() {
+			if f := m.descriptors[fd]; f != nil {
+				f.Close()
+			}
+			*slot, m.descriptors[fd] = previous, owned
+		}()
+	}
+	c.inline()
 	return nil
 }

@@ -16,9 +16,9 @@ import (
 const printStage = "--print-stage"
 
 type printOptions struct {
-	raw, noEnd, lines, nul, bindkey, prompt bool
-	context                                 *promptContext
-	fd                                      int
+	raw, noEnd, lines, nul, bindkey, prompt, explicitFD bool
+	context                                             *promptContext
+	fd                                                  int
 }
 
 func parsePrint(args []string) (printOptions, []string, error) {
@@ -51,6 +51,7 @@ func parsePrint(args []string) (printOptions, []string, error) {
 			case 'N':
 				opt.nul = true
 			case 'u':
+				opt.explicitFD = true
 				value := flag[i+1:]
 				if value == "" {
 					if len(args) == 0 {
@@ -142,6 +143,16 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 	if err == nil {
 		opt.context = context
 		text := printText(args, opt, name == "echo")
+		if out == nil {
+			if opt.explicitFD {
+				m.reportCommandError(name, fmt.Errorf("bad file number: %d", opt.fd))
+				return 1
+			}
+			if text != "" {
+				m.stdoutFailed = true
+			}
+			return 0
+		}
 		_, err = io.WriteString(out, text)
 	}
 	if err != nil {

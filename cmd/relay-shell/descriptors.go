@@ -3,51 +3,66 @@ package main
 import (
 	"fmt"
 	"os"
-	"strconv"
 
 	"golang.org/x/sys/unix"
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// Keep extra descriptors in shell state, never overwrite the Go runtime's
-// own descriptors. ProcAttr maps these handles to the requested numbers.
-func (m *machine) persistFD(r redir, dir string) error {
-	if r.fd < 3 || r.fd >= len(m.descriptors) {
-		return fmt.Errorf("exec: use descriptors 3 through 9")
-	}
-	var f *os.File
-	var err error
-	switch r.op {
-	case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
-		f, err = heredocInput(dir, r.value)
-	case syntax.RdrInOut:
-		f, err = os.OpenFile(r.value, os.O_CREATE|os.O_RDWR, 0666)
-	case syntax.RdrIn:
-		f, err = os.Open(r.value)
-	case syntax.RdrOut, syntax.ClbOut:
-		f, err = os.Create(r.value)
-	case syntax.AppOut:
-		f, err = os.OpenFile(r.value, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0666)
-	case syntax.DplIn, syntax.DplOut:
-		if r.value != "-" {
-			n, e := strconv.Atoi(r.value)
-			files := m.descriptors
-			files[0], files[1], files[2] = os.Stdin, os.Stdout, os.Stderr
-			if e != nil || n < 0 || n >= len(files) || files[n] == nil {
-				return fmt.Errorf("%s: bad file descriptor", r.value)
-			}
-			f, err = copyDescriptor(files[n])
+// The runtime owns the real standard descriptors. Only switch the file
+// objects used by the evaluator and mapped into children by ProcAttr.
+func standardStreams() [3]**os.File {
+	return [3]**os.File{&os.Stdin, &os.Stdout, &os.Stderr}
+}
+
+func redirectTargets(redirects []redir) (targets [10]bool) {
+	for _, r := range redirects {
+		if r.op == syntax.RdrAll || r.op == syntax.AppAll {
+			targets[1], targets[2] = true, true
+		} else {
+			targets[r.fd] = true
 		}
-	default:
-		return fmt.Errorf("exec: unsupported redirection")
 	}
-	if err != nil {
-		return err
+	return targets
+}
+
+// Duplicate each target separately so closing one alias leaves the other
+// usable. Never take ownership of the caller's or pipeline's handles.
+func (m *machine) persistStreams(redirects []redir, files [10]*os.File) error {
+	targets := redirectTargets(redirects)
+	var owned [10]*os.File
+	for fd, changed := range targets {
+		if !changed {
+			continue
+		}
+		if files[fd] != nil {
+			local, err := copyDescriptor(files[fd])
+			if err != nil {
+				for _, f := range owned {
+					if f != nil {
+						f.Close()
+					}
+				}
+				return err
+			}
+			owned[fd] = local
+		}
 	}
-	if old := m.descriptors[r.fd]; old != nil {
-		old.Close()
+	std := standardStreams()
+	for fd, changed := range targets {
+		if !changed {
+			continue
+		}
+		if old := m.descriptors[fd]; old != nil {
+			old.Close()
+		}
+		m.descriptors[fd] = owned[fd]
+		if fd == 1 {
+			m.stdoutFailed = false
+		}
+		if fd < len(std) {
+			*std[fd] = owned[fd]
+		}
 	}
-	m.descriptors[r.fd] = f
 	return nil
 }
 
@@ -66,9 +81,16 @@ func (m *machine) inheritDescriptors() {
 }
 
 func (m *machine) closeDescriptors() {
-	for _, f := range m.descriptors[3:] {
+	for _, f := range m.descriptors {
 		if f != nil {
 			f.Close()
+		}
+	}
+	// Persistent multios outlive the exec statement. Drain only after
+	// releasing every shell-owned pipe handle, including duplicates.
+	for _, done := range m.streamCopies {
+		if err := <-done; err != nil {
+			fmt.Fprintln(os.Stderr, "rlsh:", clean(err.Error()))
 		}
 	}
 }

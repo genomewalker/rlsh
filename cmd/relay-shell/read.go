@@ -12,15 +12,6 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// The evaluator is synchronous. Children receive these same file objects
-// via ProcAttr.Files. Restore them before reporting job completion.
-func withStreams(fds [3]*os.File, run func()) {
-	in, out, errOut := os.Stdin, os.Stdout, os.Stderr
-	defer func() { os.Stdin, os.Stdout, os.Stderr = in, out, errOut }()
-	os.Stdin, os.Stdout, os.Stderr = fds[0], fds[1], fds[2]
-	run()
-}
-
 type readOptions struct {
 	raw, array, echo, echoOnly bool
 	delimiter                  string
@@ -201,6 +192,10 @@ func (m *machine) readLine(cfg *expand.Config, args, assignments []string, files
 	o, names, err := parseRead(args)
 	if err != nil {
 		return err
+	}
+	if o.fd == 0 && files[0] == nil {
+		m.status = 1
+		return nil
 	}
 	if o.fd >= len(files) || files[o.fd] == nil {
 		return fmt.Errorf("read: bad file descriptor: %d", o.fd)
