@@ -19,13 +19,13 @@ import (
 )
 
 type job struct {
-	scratch           *housekeeping.Scratch
-	id, group         int
-	desc              string
-	pending           map[int]int
-	codes             []int
-	stopped, pipefail bool
-	interruptCode     int
+	scratch            *housekeeping.Scratch
+	id, group, lastPID int
+	desc               string
+	pending            map[int]int
+	codes              []int
+	stopped, pipefail  bool
+	interruptCode      int
 }
 
 func (m *machine) terminal(group int) error {
@@ -60,10 +60,6 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 			scratch.Finish()
 		}
 	}()
-	if bg && !m.tty {
-		m.fail(errors.New("background jobs require interactive mode"))
-		return 2
-	}
 	j := &job{scratch: scratch, pipefail: m.pipefail, pending: map[int]int{}, desc: clean(src), codes: make([]int, len(cmds))}
 	var handles []*os.File
 	var files [][10]*os.File
@@ -94,10 +90,15 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 		if c.inline == nil && !c.persist {
 			path, e := commandPath(c)
 			if e != nil {
-				m.fail(e)
-				return 127
+				if !bg || m.tty || !errors.Is(e, exec.ErrNotFound) || m.exe == "" {
+					m.fail(e)
+					return 127
+				}
+				m.reportCommandError("", fmt.Errorf("command not found: %s", c.argv[0]))
+				j.codes[i] = 127
+			} else {
+				cmds[i].argv[0] = path
 			}
-			cmds[i].argv[0] = path
 		}
 		fds := m.descriptors
 		fds[0], fds[1], fds[2] = os.Stdin, os.Stdout, os.Stderr
@@ -117,7 +118,7 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 	for i, c := range cmds {
 		// In scripts the implicit pipeline is the first redirect. Freeze a
 		// combined stream before a duplication takes a snapshot of its fd.
-		script := !bg && !m.tty
+		script := !m.tty
 		multios := script && !m.extra.noMultios
 		var inputs, outputs [10][]*os.File
 		var closedMulti [10]bool
@@ -283,8 +284,13 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 		defer m.reclaim()
 	}
 	for i, c := range cmds {
-		if j.codes[i] != 0 { // redirection failed before launch
-			continue
+		if j.codes[i] != 0 {
+			if !bg || m.tty {
+				continue
+			}
+			// A failed asynchronous stage still has a PID and a waitable
+			// status. Never launch the original command after a failed open.
+			c.argv = []string{m.exe, "native", "-fc", "exit " + strconv.Itoa(j.codes[i])}
 		}
 		if c.inline != nil {
 			// Only a foreground tail runs here. Close our copies of every
@@ -337,6 +343,7 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 			j.group = p.Pid
 		}
 		j.pending[p.Pid] = i
+		j.lastPID = p.Pid
 		p.Release()
 		// Zsh starts a builtin before the next stage opens its redirects.
 		// When that stage failed, allow a finite print to put its first
@@ -357,7 +364,14 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 	}
 	closeAll()
 	handed = true
+	if bg && !m.tty {
+		m.lastBG = j.lastPID
+		m.background.start(j, copies)
+		copies = nil
+		return 0
+	}
 	if bg {
+		m.lastBG = j.lastPID
 		m.keep(j)
 		return 0
 	}

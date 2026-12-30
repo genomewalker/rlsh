@@ -5,6 +5,40 @@ zsh=shutil.which('zsh')
 if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 cases = [
+('script background 1', 'print -r -- "<$!>" "${!}" "$?"'),
+('script background 2', 'sleep 0.02 & p=$!; print $((p > 0)); wait "$p"; print $? $pipestatus'),
+('script background 3', 'false & wait $!; print $? $pipestatus'),
+('script background 4', 'false & wait; print $? $pipestatus'),
+('script background 7', "sh -c 'exit 7' & p=$!; sleep 0.12; wait; print $?; wait $p; print $?"),
+('script background 8', "sh -c 'exit 7' & p=$!; wait; print $?; wait $p; print $?"),
+('script background 9', "sh -c 'exit 7' & p=$!; sh -c 'exit 8' & q=$!; wait $q $p; print $?"),
+('script background 10', "sh -c 'exit 7' & p=$!; sh -c 'exit 8' & q=$!; wait $p $q; print $?"),
+('script background 11', 'false | true & wait $!; print $? $pipestatus'),
+('script background 12', 'setopt pipefail; false | true & wait $!; print $? $pipestatus'),
+('script background 13', 'true | false & wait $!; print $? $pipestatus'),
+('script background 16', 'cat >got & wait; cat got'),
+('script background 17', 'sleep 0.04 & wait %1; print $?'),
+('script background 18', 'wait 999999; print $?'),
+('script background 19', 'wait foo; print $?'),
+('script background 20', 'wait -n; print $?'),
+('script background 21', 'sleep 0.02 & wait -- $!; print $?'),
+('script background 22', 'true & p=$!; wait $!; [[ $p = $! ]]; print $?'),
+('script background 23', '{ print ok; } & wait'),
+('script background 24', 'n=3; print $((++n)) >out$((++n)) & wait; print $n'),
+('script background 25', 'false && print no & wait $!; print $?'),
+('script background 26', 'f(){ return 8; }; f & wait $!; print $?'),
+('script background 27', "sh -c 'kill -TERM $$' & wait $!; print $?"),
+('script background 30', 'sleep 0.1 & p=$!; wait 999999 $p; print $?'),
+('script background 31', 'true && false & wait $!; print $?'),
+('script background 32', 'false || true & wait $!; print $?'),
+('script background 33', 'cat <missing & print $?; wait $!; print $?'),
+('script background 34', 'nonexistent_rlsh88 & print $?; wait $!; print $?'),
+('script background 35', 'sh -c \'exit 9\' & p=$!; wait $p; wait "$p" 2>/dev/null; print $?'),
+('script background 36', 'print hi >a >b & wait $!; cat a b'),
+('script background 37', "sh -c 'exit 3' & wait %1; print $?; wait $!; print $?"),
+('script background 38', 'sleep 0.1 & p=$!; kill -TERM $p; wait $p; print $?'),
+('script background 39', 'sleep 0.1 & p=$!; wait 999999 2>/dev/null; print $?; wait $p; print $?'),
+('script background actual pid', "print hi | sh -c 'echo $$' >got & p=$!; wait $p; read q <got; : >got; [[ $q = $p ]]; print $?"),
 ('standard streams 0', 'exec >out; print hello; echo world'),
 ('standard streams 1', 'exec 2>err; print -u2 hi; print stdout'),
 ('standard streams 2', 'exec >out 2>&1; print -u2 stderr; print stdout'),
@@ -3015,11 +3049,11 @@ with tempfile.TemporaryDirectory() as d:
                 # Unicode escape handling depends on the active locale.
                 run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith('dollar quote UTF-8 ') else env
                 p=sp.run([*invocation,'two words','','$(echo injected)'],env=run_env,cwd=cwd,timeout=10,capture_output=True,
-                         input=b'input\n' if k.startswith("standard streams ") else None)
+                         input=b'input\n' if k.startswith(("standard streams ", "script background ")) else None)
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("pipe stderr ", "multiple inputs ", "standard streams ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

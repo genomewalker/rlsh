@@ -43,7 +43,8 @@ type machine struct {
 	descriptors                      [10]*os.File
 	stdoutFailed                     bool
 	streamCopies                     []<-chan error
-	shellPID                         int
+	shellPID, lastBG                 int
+	background                       scriptJobs
 	allowUnmatched, nullGlob, noGlob bool
 	arrays                           map[string][]string
 	source                           *sourceFrame
@@ -394,7 +395,7 @@ func (m *machine) reportCommandError(cmd string, e error) {
 	prefix := clean(name) + ":"
 	message := e.Error()
 	switch cmd {
-	case "dirs", "cd", "pushd", "popd", "chdir", "print":
+	case "dirs", "cd", "pushd", "popd", "chdir", "print", "wait":
 		prefix += cmd + ":"
 		message = strings.TrimPrefix(message, cmd+": ")
 	}
@@ -557,6 +558,11 @@ func (e wordEnv) Get(name string) expand.Variable {
 		return expand.Variable{Set: true, Kind: expand.Indexed, List: e.args}
 	case "?":
 		value = strconv.Itoa(e.status)
+	case "!":
+		value = "0"
+		if e.machine != nil {
+			value = strconv.Itoa(e.machine.lastBG)
+		}
 	case "$":
 		value = strconv.Itoa(e.pid)
 	case "pipestatus", "PIPESTATUS":
@@ -637,23 +643,17 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		return
 	}
 	if b, ok := s.Cmd.(*syntax.BinaryCmd); ok && (b.Op == syntax.AndStmt || b.Op == syntax.OrStmt) {
-		if s.Background {
-			m.fail(errors.New("background a single pipeline"))
-			return
-		}
 		m.testList([]*syntax.Stmt{b.X}, src)
 		if !m.stopList() && (m.status == 0) == (b.Op == syntax.AndStmt) {
-			m.eval(b.Y, src)
+			tail := *b.Y
+			tail.Background = s.Background
+			m.eval(&tail, src)
 		}
 		return
 	}
-	if len(s.Redirs) == 0 {
+	if len(s.Redirs) == 0 && !s.Background {
 		switch x := s.Cmd.(type) {
 		case *syntax.IfClause, *syntax.ForClause, *syntax.WhileClause, *syntax.CaseClause, *syntax.Block, *syntax.Subshell:
-			if s.Background || len(s.Redirs) != 0 {
-				m.fail(errors.New("run a foreground block and redirect individual commands"))
-				return
-			}
 			switch block := x.(type) {
 			case *syntax.Block:
 				m.statements(block.Stmts, src)
@@ -1209,7 +1209,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				c.inline = func() { m.callFunction(body, a, src) }
 				continue
 			}
-			if len(cmds) > 1 && !s.Background {
+			if len(cmds) > 1 || s.Background {
 				// Use the normal stage plumbing for pipes, signals and status.
 				// Even the function name travels as data, outside the program.
 				var program bytes.Buffer
@@ -1353,7 +1353,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "cd", "chdir", "pushd", "popd":
+		case "wait", "jobs", "cd", "chdir", "pushd", "popd":
 			if !single && canInline && i == len(cmds)-1 && len(c.env) == 0 {
 				c.inline = func() {
 					if err := m.builtin(a, env.pipeline); err != nil {
@@ -1363,7 +1363,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "autoload", "unfunction", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "setopt", "unsetopt", "set", "path-unique", "integer", "bind", "exit", "unset", "goal", "resume", "again", "fg", "bg", "jobs":
+		case "autoload", "unfunction", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "setopt", "unsetopt", "set", "path-unique", "integer", "bind", "exit", "unset", "goal", "resume", "again", "fg", "bg":
 			if !single || len(c.env) > 0 {
 				m.fail(errors.New("stateful command must run alone in foreground"))
 				return
@@ -1399,6 +1399,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			c.argv = append(c.argv, a[1:]...)
 			// Prefix assignments do not affect these builtins.
 			c.env = nil
+		}
+	}
+	if s.Background && !m.tty {
+		var desc bytes.Buffer
+		bare := *s
+		bare.Background = false
+		if syntax.NewPrinter().Print(&desc, &bare) == nil {
+			src = desc.String()
 		}
 	}
 	m.status = m.spawn(cmds, s.Background, src, scratch)
@@ -1581,7 +1589,15 @@ func (m *machine) builtin(a, previousPipe []string) error {
 			return e
 		}
 		m.draft = ":" + a[1] + " " + clean(s)
+	case "wait":
+		m.status = m.waitFor(a[1:])
 	case "jobs", "fg", "bg":
+		if !m.tty {
+			if a[0] != "jobs" {
+				return errors.New("no job control in this shell")
+			}
+			return m.background.list(a[1:])
+		}
 		return m.jobControl(a)
 	}
 	return nil

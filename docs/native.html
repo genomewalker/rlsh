@@ -537,8 +537,19 @@ the rightmost nonzero status, or zero when every stage succeeds. Use
 Use <code>$pipestatus[1]</code> for the first stage. Native mode also accepts
 <code>PIPESTATUS</code>.</p>
 <p>Journal entries retain individual stage statuses either way. In the native
-terminal, use Tab, Ctrl-R, Ctrl-Z, jobs, bg, fg, and Ctrl-C. Background
-jobs require the interactive prompt. Label a single foreground pipeline.
+terminal, use Tab, Ctrl-R, Ctrl-Z, jobs, bg, fg, and Ctrl-C. In scripts, start a pipeline with a trailing <code>&amp;</code>. Save <code>$!</code> before
+starting another job. It identifies the last process in that pipeline.</p>
+<pre><code>check_source &gt;source.log &amp;
+first=$!
+check_tests &gt;tests.log &amp;
+second=$!
+wait "$first" || print -u2 'source check failed'
+wait "$second" || print -u2 'tests failed'
+</code></pre>
+<p>Use <code>wait</code> without arguments to join all background jobs. Native scripts
+retain up to 4,096 completed statuses for later PID waits. Use <code>jobs</code>
+to list running jobs. Terminal job control via <code>fg</code> and <code>bg</code> requires
+the interactive prompt. Label a single foreground pipeline.
 Tab completes commands from PATH, including after a pipe, and quotes
 spaces in file names. Type a leading dot to include hidden files.
 A comma starts a Flow query.</p><footer><a href="#top">Back to top</a><a href="daily.html">Interactive Zsh</a></footer></article></main>

@@ -62,7 +62,9 @@ assert program('true | false\nprint "$PIPESTATUS"\nprint "$PIPESTATUS"') == '0 1
 assert program('unset N; V=; print "${N-default}:${V-default}:${V:-default}"; V=value; print "$V"; unset V; print "${V-back}"') == 'default::default\nvalue\nback\n'
 assert program('N=old; N=first N=second T=$N sh -c \'echo "$N $T $1"\' sh "$N"; print "$N"') == 'second second old\nold\n'
 program("exit 23", 23)
-program("sleep 5 &", 2)
+program('sleep 0.02 & p=$!; ((p > 0)) && wait "$p"', 0)
+program('sh -c "exit 7" & wait $!', 7)
+program('wait -1', 127)
 assert program("print abc >x; print def >>x; cat <x | tr a-z A-Z") == 'ABC\nDEF\n'
 program("goal trial 'measure pipeline'\n:one false | true")
 packet = json.loads(program("goal trial\nwork packet 'inspect results'").splitlines()[-1])
@@ -138,9 +140,9 @@ assert program('set -o pipefail; x=1; while test -n "$x"; do x=; false | true; d
 assert program("while true; do /bin/sh -c 'kill -INT $$'; touch wrong; done\ntouch wrong",130) == ''
 assert program("/bin/sh -c 'kill -INT $$' | cat\ntouch wrong",130) == ''
 assert program("/bin/sh -c 'exit 130'\nprint $?") == '130\n'
+assert program('until false; do print ok; break; touch wrong; done & wait $!') == 'ok\n'
 for src in ['break','continue','for x in a; do continue 2; done','for x in a; do break 0; done',
             'for x in a; do break junk; done','for x in a; do continue 1 2; done',
-            'until false; do touch wrong; done &',
             'while ; do touch wrong; done','until false; do done','while true; do touch wrong']:
     program(src, 1)
 assert not Path("wrong").exists()
