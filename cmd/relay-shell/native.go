@@ -287,8 +287,9 @@ func (m *machine) self(in string, args ...string) (string, error) {
 }
 func (m *machine) fail(e error) {
 	var unset expand.UnsetParameterError
+	var missing missingCommand
 	var unmatched noMatch
-	if errors.As(e, &unset) || errors.As(e, &unmatched) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) {
+	if errors.As(e, &unset) || errors.As(e, &unmatched) || errors.As(e, &missing) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) {
 		m.interrupted = true
 	}
 	m.pipe = nil
@@ -757,7 +758,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			if a.Value != nil {
-				val, e := arrayLiteral(&values, a.Value)
+				val, e := assignmentLiteral(&values, a.Value)
 				if e != nil {
 					return e
 				}

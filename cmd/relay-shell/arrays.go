@@ -64,7 +64,11 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign) ([]string, error) {
 			if elem.Value == nil || elem.Index != nil {
 				return nil, errors.New("expected array values")
 			}
-			fields, err := arrayFields(cfg, elem.Value)
+			words, err := arrayWords(cfg, true, elem.Value)
+			if err != nil {
+				return nil, err
+			}
+			fields, err := expandFieldWords(cfg, true, words...)
 			if err != nil {
 				return nil, err
 			}
@@ -75,7 +79,7 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign) ([]string, error) {
 		}
 		return list, nil
 	}
-	value, err := arrayLiteral(cfg, a.Value)
+	value, err := assignmentLiteral(cfg, a.Value)
 	if err != nil {
 		return nil, err
 	}
@@ -591,6 +595,14 @@ func arrayFields(cfg *expand.Config, words ...*syntax.Word) ([]string, error) {
 }
 
 func arrayLiteral(cfg *expand.Config, w *syntax.Word) (string, error) {
+	return literalWords(cfg, w, expand.Literal)
+}
+
+func assignmentLiteral(cfg *expand.Config, w *syntax.Word) (string, error) {
+	return literalWords(cfg, w, assignmentValue)
+}
+
+func literalWords(cfg *expand.Config, w *syntax.Word, literal func(*expand.Config, *syntax.Word) (string, error)) (string, error) {
 	if w == nil {
 		return "", nil
 	}
@@ -600,7 +612,7 @@ func arrayLiteral(cfg *expand.Config, w *syntax.Word) (string, error) {
 	}
 	var values []string
 	for _, word := range words {
-		v, err := expand.Literal(cfg, word)
+		v, err := literal(cfg, word)
 		if err != nil {
 			return "", err
 		}

@@ -70,6 +70,7 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 	filters := map[int]string{}
 	groups := map[int]string{}
 	searches := map[int]bool{}
+	arrayEquals := map[int]bool{}
 	replay := func(lang syntax.LangVariant) error {
 		buf := []byte(in.source.String())
 		for at, word := range masks {
@@ -96,7 +97,11 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 			break
 		}
 		var mask string
-		if pos, sub := searchAt(src, at); sub != "" && masks[pos] == "" {
+		if src[at] == '=' && e.Text == "array element values must be words" {
+			// Accept only a leading equals sign in a verified array word.
+			mask = "="
+			arrayEquals[at] = true
+		} else if pos, sub := searchAt(src, at); sub != "" && masks[pos] == "" {
 			at, mask = pos, sub
 			searches[at] = true
 		} else if at >= 2 && src[at-2:at] == "$"+"{" {
@@ -164,6 +169,14 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 	for _, st := range result {
 		syntax.Walk(st, func(n syntax.Node) bool {
 			switch b := n.(type) {
+			case *syntax.ArrayElem:
+				if b.Value != nil && len(b.Value.Parts) > 0 {
+					pos := int(b.Value.Pos().Offset())
+					if lit, ok := b.Value.Parts[0].(*syntax.Lit); ok && arrayEquals[pos] && strings.HasPrefix(lit.Value, "_") {
+						lit.Value = "=" + lit.Value[1:]
+						delete(arrayEquals, pos)
+					}
+				}
 			case *syntax.Lit:
 				for pos, g := range groups {
 					i := pos - int(b.Pos().Offset())
@@ -227,6 +240,9 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 			}
 			return err == nil
 		})
+	}
+	if len(arrayEquals) > 0 && err == nil {
+		err = errors.New("invalid array element")
 	}
 	if len(searches) > 0 && err == nil {
 		err = errors.New("invalid search subscript")

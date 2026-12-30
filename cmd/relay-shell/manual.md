@@ -983,6 +983,12 @@ replacement commands are unsupported. Use `command -v`, `type`, `which`
 or `whence` for lookup. Use `command NAME` to run an executable or
 `builtin NAME` to bypass a function with the same name.
 
+Use `print -r -- =cat` to print the executable path or `tools==cat:=ls`
+to store two paths separated by a colon. Arrays also accept executable
+paths, as in `tools=(=cat =ls)`. Quote the leading equals sign
+or run `unsetopt equals` to keep it literal. By default a missing program
+stops the command list. With `unsetopt nomatch` the word stays literal.
+
 Plugins can check for names before defining a command.
 
     if (( $+commands[git] && ! $+functions[git-summary] )); then

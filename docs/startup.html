@@ -106,6 +106,11 @@ command name to skip expansion. Global and suffix aliases and compound
 replacement commands are unsupported. Use <code>command -v</code>, <code>type</code>, <code>which</code>
 or <code>whence</code> for lookup. Use <code>command NAME</code> to run an executable or
 <code>builtin NAME</code> to bypass a function with the same name.</p>
+<p>Use <code>print -r -- =cat</code> to print the executable path or <code>tools==cat:=ls</code>
+to store two paths separated by a colon. Arrays also accept executable
+paths, as in <code>tools=(=cat =ls)</code>. Quote the leading equals sign
+or run <code>unsetopt equals</code> to keep it literal. By default a missing program
+stops the command list. With <code>unsetopt nomatch</code> the word stays literal.</p>
 <p>Plugins can check for names before defining a command.</p>
 <pre><code>if (( $+commands[git] &amp;&amp; ! $+functions[git-summary] )); then
     git-summary() { command git status --short; }

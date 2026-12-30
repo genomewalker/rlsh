@@ -13,18 +13,44 @@ import (
 // Keep expansion results quoted for pathname expansion while leaving literal
 // patterns in the original syntax. Command substitutions still split on IFS.
 func nativeFields(cfg *expand.Config, words ...*syntax.Word) ([]string, error) {
+	return expandFieldWords(cfg, false, words...)
+}
+
+func expandFieldWords(cfg *expand.Config, assignment bool, words ...*syntax.Word) ([]string, error) {
 	var fields []string
 	for _, word := range words {
 		parts, err := nativeFieldWords(cfg, word)
 		if err != nil {
 			return nil, err
 		}
+		env, _ := cfg.Env.(wordEnv)
+		resolve := !env.opts.noEquals && equalsWord(word)
 		for _, part := range parts {
 			variants := []*syntax.Word{part}
 			if syntax.SplitBraces(part) {
 				variants = expand.Braces(part)
 			}
 			for _, v := range variants {
+				if assignment && !env.opts.noEquals && assignmentEquals(v) {
+					value, err := assignmentValue(cfg, v)
+					if err != nil {
+						return nil, err
+					}
+					fields = append(fields, value)
+					continue
+				}
+				if resolve && equalsWord(v) {
+					value, err := expand.Literal(cfg, literalEscapes(v))
+					if err != nil {
+						return nil, err
+					}
+					path, err := lookupEquals(value, env.opts)
+					if err != nil {
+						return nil, err
+					}
+					fields = append(fields, path)
+					continue
+				}
 				values, err := globFields(cfg, v)
 				if err != nil {
 					return nil, err
@@ -68,14 +94,6 @@ func nativeFieldWords(cfg *expand.Config, word *syntax.Word) ([]*syntax.Word, er
 		single := &syntax.Word{Parts: []syntax.WordPart{part}}
 		switch p := part.(type) {
 		case *syntax.Lit:
-			if !env.opts.noEquals && len(word.Parts) == 1 && strings.HasPrefix(p.Value, "=") && len(p.Value) > 1 && !strings.ContainsAny(p.Value[1:], "=*?[/\\") {
-				path, err := exec.LookPath(p.Value[1:])
-				if err != nil {
-					return nil, err
-				}
-				add([]string{path}, true)
-				continue
-			}
 			// Keep escaped metacharacters quoted through pathname expansion.
 			lit := p.Value
 			for i := 0; i+1 < len(lit); i++ {
@@ -180,4 +198,146 @@ func splitCommand(cfg *expand.Config, value string) ([]string, bool, bool) {
 	start, _ := utf8.DecodeRuneInString(value)
 	end, _ := utf8.DecodeLastRuneInString(value)
 	return strings.FieldsFunc(value, isSeparator), isSeparator(start), isSeparator(end)
+}
+
+// expand.Literal retains unquoted backslashes. Quote only escaped source
+// characters, before expansion, so bytes supplied by variables remain intact.
+func literalEscapes(w *syntax.Word) *syntax.Word {
+	if w == nil {
+		return nil
+	}
+	var parts []syntax.WordPart
+	for i, part := range w.Parts {
+		lit, ok := part.(*syntax.Lit)
+		if !ok || !strings.Contains(lit.Value, "\\") {
+			if parts != nil {
+				parts = append(parts, part)
+			}
+			continue
+		}
+		if parts == nil {
+			parts = append(make([]syntax.WordPart, 0, len(w.Parts)+1), w.Parts[:i]...)
+		}
+		s := lit.Value
+		for len(s) > 0 {
+			j := strings.IndexByte(s, '\\')
+			if j < 0 {
+				parts = append(parts, &syntax.Lit{Value: s})
+				break
+			}
+			if j > 0 {
+				parts = append(parts, &syntax.Lit{Value: s[:j]})
+			}
+			s = s[j+1:]
+			if len(s) == 0 {
+				break
+			}
+			_, n := utf8.DecodeRuneInString(s)
+			parts = append(parts, &syntax.SglQuoted{Value: s[:n]})
+			s = s[n:]
+		}
+	}
+	if parts == nil {
+		return w
+	}
+	return &syntax.Word{Parts: parts}
+}
+
+type missingCommand string
+
+func (e missingCommand) Error() string { return string(e) + " not found" }
+
+// Only a literal leading equals sign enables lookup. Do not reinterpret a
+// parameter containing "=name" or parse the resulting path as shell code.
+func equalsWord(w *syntax.Word) bool {
+	if w == nil || len(w.Parts) == 0 {
+		return false
+	}
+	lit, ok := w.Parts[0].(*syntax.Lit)
+	return ok && strings.HasPrefix(lit.Value, "=")
+}
+
+func lookupEquals(value string, opts optionState) (string, error) {
+	if len(value) <= 1 || value[0] != '=' {
+		return value, nil
+	}
+	path, err := exec.LookPath(value[1:])
+	if err == nil {
+		return path, nil
+	}
+	if opts.allowUnmatched {
+		return value, nil
+	}
+	return "", missingCommand(value[1:])
+}
+
+func assignmentEquals(w *syntax.Word) bool {
+	for _, part := range w.Parts {
+		if lit, ok := part.(*syntax.Lit); ok && (strings.HasPrefix(lit.Value, "=") || strings.Contains(lit.Value, ":=")) {
+			return true
+		}
+	}
+	return false
+}
+
+// A colon in an expanded prefix starts a new path component, but the
+// equals sign must come from unquoted syntax. Keep those offsets as we
+// expand once, without reinterpreting arbitrary data as shell source.
+func assignmentValue(cfg *expand.Config, w *syntax.Word) (string, error) {
+	env, _ := cfg.Env.(wordEnv)
+	w = literalEscapes(w)
+	if env.opts.noEquals || !assignmentEquals(w) {
+		return expand.Literal(cfg, w)
+	}
+	var raw strings.Builder
+	var starts []int
+	start := 0
+	flush := func(end int) error {
+		if end == start {
+			return nil
+		}
+		value, err := expand.Literal(cfg, &syntax.Word{Parts: w.Parts[start:end]})
+		if err != nil {
+			return err
+		}
+		raw.WriteString(value)
+		return nil
+	}
+	for i, part := range w.Parts {
+		lit, ok := part.(*syntax.Lit)
+		if !ok || (!strings.HasPrefix(lit.Value, "=") && !strings.Contains(lit.Value, ":=")) {
+			continue
+		}
+		if err := flush(i); err != nil {
+			return "", err
+		}
+		for j := 0; j < len(lit.Value); j++ {
+			if lit.Value[j] == '=' && (raw.Len() == 0 || raw.String()[raw.Len()-1] == ':') {
+				starts = append(starts, raw.Len())
+			}
+			raw.WriteByte(lit.Value[j])
+		}
+		start = i + 1
+	}
+	if err := flush(len(w.Parts)); err != nil {
+		return "", err
+	}
+	value := raw.String()
+	if len(starts) == 0 {
+		return value, nil
+	}
+	var out strings.Builder
+	last := 0
+	for _, pos := range starts {
+		out.WriteString(value[last:pos])
+		component, _, _ := strings.Cut(value[pos:], ":")
+		path, err := lookupEquals(component, env.opts)
+		if err != nil {
+			return "", err
+		}
+		out.WriteString(path)
+		last = pos + len(component)
+	}
+	out.WriteString(value[last:])
+	return out.String(), nil
 }
