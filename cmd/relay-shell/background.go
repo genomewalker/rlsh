@@ -58,11 +58,21 @@ func (b *scriptJobs) finish(id int) int {
 	<-a.done
 	delete(b.active, id)
 	// Bare wait and job-spec waits leave a status for a later PID wait.
+	b.remember(a.result)
+	return a.result.code
+}
+
+// A prompt notification or job-spec wait must not consume the PID
+// status. Keep the same bounded history for terminal and script jobs.
+func (b *scriptJobs) remember(result childStatus) {
+	if result.pid <= 0 {
+		return
+	}
+	b.take(result.pid)
 	if len(b.completed) >= 4096 {
 		b.completed = b.completed[1:]
 	}
-	b.completed = append(b.completed, a.result)
-	return a.result.code
+	b.completed = append(b.completed, result)
 }
 
 func (b *scriptJobs) collect(block bool) {
@@ -142,6 +152,7 @@ func (m *machine) waitFor(args []string) int {
 					return 1
 				}
 				if !j.stopped {
+					b.remember(childStatus{j.lastPID, j.codes[len(j.codes)-1]})
 					delete(m.jobs, id)
 				}
 			}
@@ -197,6 +208,9 @@ func (m *machine) waitFor(args []string) int {
 			if !j.stopped {
 				delete(m.jobs, id)
 				code = j.codes[len(j.codes)-1]
+				if spec {
+					b.remember(childStatus{j.lastPID, code})
+				}
 				continue
 			}
 		}

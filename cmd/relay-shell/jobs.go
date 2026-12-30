@@ -371,6 +371,7 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 		return 0
 	}
 	if bg {
+		m.background.take(j.lastPID) // discard a prior use of this PID
 		m.lastBG = j.lastPID
 		m.keep(j)
 		return 0
@@ -585,6 +586,7 @@ func (m *machine) reap() {
 		}
 		if len(j.pending) == 0 {
 			j.print()
+			m.background.remember(childStatus{j.lastPID, j.codes[len(j.codes)-1]})
 			delete(m.jobs, id)
 		}
 	}
