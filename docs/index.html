@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>rlsh · Relay Shell manual</title>
-<meta name="description" content="Install rlsh, write native scripts, query files with Flow and recover work across sessions.">
+<meta name="description" content="Compare commands, spot failed pipeline stages and resume an investigation from your local shell journal.">
 <style>
 *{box-sizing:border-box}
 :root{color-scheme:light dark;--paper:#fbfbf6;--ink:#172e31;--muted:#4e6465;--rule:#d8dfd9;--tint:#e9efea;--accent:#006951;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
@@ -40,6 +40,7 @@ pre code{font:inherit;background:none;padding:0}
 <div class="layout">
 <nav aria-label="Manual"><details open><summary>CONTENTS</summary><div class="toc">
 <ul>
+<li><a href="#why-use-relay-shell">Why use Relay Shell?</a></li>
 <li><a href="#installation">Installation</a><ul>
 <li><a href="#apple-silicon">Apple silicon</a></li>
 <li><a href="#build-on-macos-or-linux">Build on macOS or Linux</a></li>
@@ -80,10 +81,30 @@ pre code{font:inherit;background:none;padding:0}
 </div>
 <a href="#top">Back to top ↑</a></details></nav>
 <main><h1 id="rlsh-relay-shell">rlsh · Relay Shell</h1>
-<p>A shell for keeping track of experiments. Label a command, compare pipeline
-statuses and inspect the evidence before handing work to another session.
-The native shell, Zsh frontend, journals and Flow queries run locally.
-Only the features that talk to Relay, Chitta or another host need a connection.</p>
+<p>Relay Shell keeps a local journal for command-line work that takes more than
+one attempt. Group commands under a goal, compare their results and reopen
+the goal in a later session. You can use it inside your usual terminal
+without changing your login shell.</p>
+<h2 id="why-use-relay-shell">Why use Relay Shell?</h2>
+<p>Imagine a log check that reports zero events. The log might be empty.
+Or the command that reads it might have failed. In both cases the last
+stage, <code>wc -l</code>, can print zero and exit successfully.</p>
+<p>Here is what <code>compare</code> shows for two labelled attempts, with timing omitted.</p>
+<pre><code>attempt   result    status   command
+typo      partial   1,0      cat event.log | wc -l
+fixed     passed    0,0      cat events.log | wc -l
+</code></pre>
+<p>The first command looked for <code>event.log</code> instead of <code>events.log</code>.
+The status pair <code>1,0</code> tells you that <code>cat</code> failed and <code>wc</code> succeeded.
+The second attempt ran both stages successfully. A passing status tells
+you the commands succeeded. You still need to check the count itself.</p>
+<p>Use <code>compare</code> to see the commands, stage results and elapsed times together.
+Use <code>brief</code> to show a teammate when and where each attempt ran. Both read
+the journal without running the commands again. The journal keeps these
+details locally, so you can close the terminal and return to the same goal.</p>
+<p>The native shell, Zsh frontend and Flow queries work offline. Relay adds
+remote job tracking and recovery. Chitta lets you share a checkpoint
+with another session. Both connections are optional.</p>
 <h2 id="installation">Installation</h2>
 <h3 id="apple-silicon">Apple silicon</h3>
 <p>Download <code>rlsh-v0.1.0-rc.2-darwin-arm64.tar.gz</code> and <code>SHA256SUMS</code> from the

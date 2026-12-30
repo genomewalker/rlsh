@@ -1,8 +1,24 @@
-# rlsh
+# rlsh · Relay Shell
 
-Relay Shell records what you tried, the status of each pipeline stage and the evidence behind a decision. Start with a native script, use the interactive Zsh frontend, or query files and JSON with Flow. Local work runs without a Relay desktop or Chitta account.
+Relay Shell keeps a local record of the commands you try while solving a problem. Give the problem a name, label each attempt, and compare what ran, how long it took and which steps failed. Close the terminal and you can pick up the same investigation tomorrow.
 
-[Read the manual](https://genomewalker.github.io/rlsh/) · [Download the Apple silicon preview](https://github.com/genomewalker/rlsh/releases/tag/v0.1.0-rc.2) · [Review status](REVIEW.md)
+[Read the manual](https://genomewalker.github.io/rlsh/) · [Download the Apple silicon preview](https://github.com/genomewalker/rlsh/releases/tag/v0.1.0-rc.2)
+
+## Why use it?
+
+Suppose a pipeline counts **zero events**. Was the log empty, or did the command that reads it fail? Both cases can give you a zero count and a successful exit code. Shell history can bring back the command. With `rlsh`, you can also see what happened when you ran it.
+
+Here are two attempts from the same investigation, with the timing columns omitted.
+
+```text
+attempt   result    status   command
+typo      partial   1,0      cat event.log | wc -l
+fixed     passed    0,0      cat events.log | wc -l
+```
+
+The first filename is missing an **s**. `cat` failed, but `wc` successfully counted the empty input. The second attempt read the intended file. You can show a teammate exactly what changed without rerunning either command.
+
+Run `rlsh` inside your usual terminal when you need that record. It leaves your login shell alone. Local work needs no Relay app, account or network connection. If you use Relay, you can also check a remote job after a disconnect. With Chitta, you can pass a goal and its history to another session.
 
 ## Build from source
 
@@ -15,21 +31,27 @@ make build
 export PATH="$PWD/dist/bin:$PATH"
 rlsh -c 'print hello'
 relay-sh --json 'files | count'
-rlsh native
 ```
 
-At the native prompt, try the following commands one line at a time.
+## Try the log example
+
+After installation, run these commands in your usual shell. The temporary directory keeps the example separate from your files.
 
 ```sh
-goal demo 'Find the stage that failed'
-:before false | cat
-print "$? $PIPESTATUS"
-:after print ready | cat
-work status
+cd "$(mktemp -d)" && printf 'alpha\nbeta\n' > events.log && rlsh native
+```
+
+At the `rlsh native` prompt, enter one line at a time. Use a fresh goal name if `count` already exists.
+
+```sh
+goal count 'Count the events in the log'
+:typo cat event.log | wc -l
+:fixed cat events.log | wc -l
+compare
 exit
 ```
 
-The first pipeline ends successfully even though its first stage fails. Use `set -o pipefail` when you want a failed stage to affect the overall result.
+Expect a missing-file error and a count of zero, followed by a count of two. Start `rlsh native` again, enter `goal count`, then `compare`. Both attempts are still there. Use `brief` to see when and where they ran.
 
 ## Find a topic
 

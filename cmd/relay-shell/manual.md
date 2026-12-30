@@ -1,9 +1,35 @@
 # rlsh · Relay Shell
 
-A shell for keeping track of experiments. Label a command, compare pipeline
-statuses and inspect the evidence before handing work to another session.
-The native shell, Zsh frontend, journals and Flow queries run locally.
-Only the features that talk to Relay, Chitta or another host need a connection.
+Relay Shell keeps a local journal for command-line work that takes more than
+one attempt. Group commands under a goal, compare their results and reopen
+the goal in a later session. You can use it inside your usual terminal
+without changing your login shell.
+
+## Why use Relay Shell?
+
+Imagine a log check that reports zero events. The log might be empty.
+Or the command that reads it might have failed. In both cases the last
+stage, `wc -l`, can print zero and exit successfully.
+
+Here is what `compare` shows for two labelled attempts, with timing omitted.
+
+    attempt   result    status   command
+    typo      partial   1,0      cat event.log | wc -l
+    fixed     passed    0,0      cat events.log | wc -l
+
+The first command looked for `event.log` instead of `events.log`.
+The status pair `1,0` tells you that `cat` failed and `wc` succeeded.
+The second attempt ran both stages successfully. A passing status tells
+you the commands succeeded. You still need to check the count itself.
+
+Use `compare` to see the commands, stage results and elapsed times together.
+Use `brief` to show a teammate when and where each attempt ran. Both read
+the journal without running the commands again. The journal keeps these
+details locally, so you can close the terminal and return to the same goal.
+
+The native shell, Zsh frontend and Flow queries work offline. Relay adds
+remote job tracking and recovery. Chitta lets you share a checkpoint
+with another session. Both connections are optional.
 
 ## Installation
 
