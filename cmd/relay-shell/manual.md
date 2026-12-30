@@ -313,7 +313,15 @@ Common parameter flags include `(U)` and `(L)` for case conversion,
 `(o)` and `(O)` for sorting, `(u)` for unique values and `(@)` to
 preserve separate quoted fields. Use `${(j:,:)files}` to join with commas
 or `${(s:,:)text}` to split. The flags `(F)` and `(f)` join and split on
-newlines. Use Zsh for nested flag expressions and full locale semantics.
+newlines. Defaults run only when selected. For example, `${(U)name:-guest}`
+returns `GUEST` if `name` is unset or empty. Use `${name:=guest}` to
+assign a scalar default, or `${name:?missing name}` to stop with an error.
+An array range such as `${items[2,-1]}` includes both endpoints. A slice
+such as `${items:1:2}` uses a zero-based offset and a length. Use
+`${items##*/}` to strip directory prefixes from each element.
+
+Use Zsh for complex nested flags, arithmetic subscripts, assignment
+to an array element through a default, and full locale semantics.
 
     file=logs/build.out
     print -r -- "${file:h}" "${file:t}" "${file:r}" "${file:e}"

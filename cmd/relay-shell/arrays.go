@@ -126,9 +126,17 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign) ([]string, error) {
 	return list, nil
 }
 
+func positionalName(name string) bool {
+	if name == "@" || name == "*" {
+		return true
+	}
+	_, err := strconv.ParseUint(name, 10, 32)
+	return err == nil
+}
+
 // Resolve a short subscript from the adjacent literal only. Never reparse
 // expanded data as shell source, or modify ASTs reused by functions and loops.
-func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted bool) ([]string, int, bool, error) {
+func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted, ordered bool) ([]string, int, bool, error) {
 	env := cfg.Env
 	flags, name := parseFlags(p.Param.Value)
 	flagged := name != p.Param.Value
@@ -147,7 +155,8 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 			name, suffix, used, length = suffix[:end], suffix[end:], end, true
 		}
 	}
-	if !namePattern.MatchString(name) && !flagged {
+	hasDefault := defaultOperator(p.Exp)
+	if !namePattern.MatchString(name) && !flagged && !(hasDefault && positionalName(name)) {
 		return nil, 0, false, nil
 	}
 	v := env.Get(name)
@@ -155,7 +164,7 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 	used += consumed
 	assoc := v.Kind == expand.Associative
 	scalar := !assoc && v.Kind != expand.Indexed
-	if scalar && !flagged && mods == "" && p.Index == nil && !strings.HasPrefix(suffix, "[") && !(length && used > 0) {
+	if scalar && !(ordered && !length && p.Exp == nil && p.Repl == nil && !p.Excl && p.Names == 0 && p.Slice == nil) && !flagged && !hasDefault && mods == "" && p.Index == nil && !strings.HasPrefix(suffix, "[") && !(length && used > 0) {
 		return nil, 0, false, nil
 	}
 	if !v.IsSet() && !flags.has("+") && cfg.NoUnset && p.Exp == nil {
@@ -167,7 +176,7 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		if assoc {
 			idx, err = assocKey(cfg, p.Index)
 		} else {
-			idx, err = arrayIndexText(p.Index)
+			idx, err = readIndex(p.Index)
 		}
 		if err != nil {
 			return nil, 0, false, err
@@ -194,7 +203,7 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 			}
 		}
 	}
-	if (p.Slice != nil && mods == "") || p.Repl != nil || p.Excl || p.Names != 0 {
+	if p.Excl || p.Names != 0 {
 		return nil, 0, false, errors.New("unsupported array expansion")
 	}
 	list := v.List
@@ -208,12 +217,29 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		count = len(v.Map)
 	}
 	set := v.IsSet()
-	if !single && p.Exp != nil {
-		return nil, 0, false, errors.New("unsupported array expansion")
-	}
+
 	if scalar {
 		list = []string{v.Str}
 		count = utf8.RuneCountInString(v.Str)
+	}
+	if single && !assoc && strings.Contains(idx, ",") {
+		left, right, _ := strings.Cut(idx, ",")
+		start, err := arrayOffset(env, left, count)
+		if err != nil {
+			return nil, 0, false, err
+		}
+		end, err := arrayOffset(env, right, count)
+		if err != nil {
+			return nil, 0, false, err
+		}
+		// Zero at the start means the first element. Negative starts that
+		// precede the array are out of range, unlike scalar substrings.
+		if start < 0 && !scalar && strings.HasPrefix(left, "-") {
+			end = -1
+		}
+		list, count = subsequence(list, scalar, count, start, end+1)
+		set = set && count > 0
+		single = false
 	}
 	if single {
 		value := ""
@@ -233,17 +259,44 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 				}
 			}
 		}
-		if p.Exp != nil {
-			var err error
-			value, err = elementDefault(cfg, p.Exp, value, set)
-			if err != nil {
-				return nil, 0, false, err
-			}
-		} else if !set && cfg.NoUnset && !flags.has("+") && (!scalar || idx == "0") {
+		if !hasDefault && !set && cfg.NoUnset && !flags.has("+") && (!scalar || idx == "0") {
 			return nil, 0, false, expand.UnsetParameterError{Node: p, Message: "subscript [" + idx + "] not set"}
 		}
 		count = utf8.RuneCountInString(value)
 		list = []string{value}
+	}
+	if p.Slice != nil && mods == "" {
+		start, end, err := sliceBounds(env, p.Slice, count)
+		if err != nil {
+			return nil, 0, false, err
+		}
+		list, count = subsequence(list, scalar || single, count, start, end)
+	}
+	if p.Repl != nil || p.Exp != nil && !hasDefault {
+		var err error
+		list, err = transformElements(cfg, p, list)
+		if err != nil {
+			return nil, 0, false, err
+		}
+		if (single || scalar) && len(list) > 0 {
+			count = utf8.RuneCountInString(list[0])
+		}
+	}
+	preserveFields := false
+	if hasDefault {
+		var replaced bool
+		var err error
+		list, replaced, err = parameterDefault(cfg, p, name, list, set, scalar && !single && p.Index == nil && namePattern.MatchString(name))
+		if err != nil {
+			return nil, 0, false, err
+		}
+		if replaced {
+			preserveFields = explicitFields(p.Exp.Word)
+			count = len(list)
+			if count == 1 {
+				count = utf8.RuneCountInString(list[0])
+			}
+		}
 	}
 	if flags.has("+") {
 		if set {
@@ -267,14 +320,14 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 			}
 			list[i] = s
 		}
-		if single || scalar {
+		if (single || scalar) && len(list) > 0 {
 			count = utf8.RuneCountInString(list[0])
 		}
 	}
 	if length {
 		return []string{strconv.Itoa(count)}, used, true, nil
 	}
-	if quoted && idx != "@" && !flags.has("@") && flags.split == nil {
+	if quoted && !preserveFields && name != "@" && idx != "@" && !flags.has("@") && flags.split == nil {
 		return []string{strings.Join(list, " ")}, used, true, nil
 	}
 	if !quoted || (flags.split != nil && !flags.has("@")) {
@@ -290,6 +343,20 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 }
 
 func arrayWords(cfg *expand.Config, words ...*syntax.Word) ([]*syntax.Word, error) {
+	// arrayWords runs before the ordinary scalar pass. Snapshot plain
+	// references in lexical order when a later default can write a scalar.
+	ordered := false
+	for _, w := range words {
+		syntax.Walk(w, func(n syntax.Node) bool {
+			if p, ok := n.(*syntax.ParamExp); ok && p.Exp != nil && (p.Exp.Op == syntax.AssignUnsetOrNull || p.Exp.Op == syntax.AssignUnset) {
+				ordered = true
+			}
+			return !ordered
+		})
+		if ordered {
+			break
+		}
+	}
 	var out []*syntax.Word
 	for _, w := range words {
 		start := len(out)
@@ -326,7 +393,7 @@ func arrayWords(cfg *expand.Config, words ...*syntax.Word) ([]*syntax.Word, erro
 							skip = 2
 						}
 					}
-					values, n, handled, err := arrayParam(cfg, p, next, quoted)
+					values, n, handled, err := arrayParam(cfg, p, next, quoted, ordered)
 					if err != nil {
 						return err
 					}

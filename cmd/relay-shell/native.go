@@ -347,6 +347,7 @@ type redir struct {
 // Consult the live environment on demand. Only expansions that enumerate
 // variable names need to build and sort a complete environment.
 type wordEnv struct {
+	assignDefault  func(string, string) error
 	assoc          map[string]map[string]string
 	pid            int
 	allowUnmatched bool
@@ -481,7 +482,9 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	if m.vars == nil {
 		m.vars = map[string]string{}
 	}
-	env := wordEnv{pid: m.shellPID, allowUnmatched: m.allowUnmatched, arrays: m.arrays, assoc: m.assoc, status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args, shell: m.vars}
+	env := wordEnv{assignDefault: func(name, value string) error {
+		return m.assign(name, value, m.types[name])
+	}, pid: m.shellPID, allowUnmatched: m.allowUnmatched, arrays: m.arrays, assoc: m.assoc, status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args, shell: m.vars}
 	m.pipe = nil
 	cfg := &expand.Config{Env: env, ReadDir2: os.ReadDir, GlobStar: true, NullGlob: m.nullGlob, NoUnset: m.nounset}
 	if m.noGlob {

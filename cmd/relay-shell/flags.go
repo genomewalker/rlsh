@@ -111,22 +111,88 @@ func (f paramFlags) entries(a map[string]string) []string {
 	return values
 }
 
-// Evaluate the fallback lazily, including any command substitutions.
-func elementDefault(cfg *expand.Config, e *syntax.Expansion, value string, set bool) (string, error) {
-	use := !set
+func defaultOperator(e *syntax.Expansion) bool {
+	if e == nil {
+		return false
+	}
 	switch e.Op {
-	case syntax.DefaultUnsetOrNull, syntax.AlternateUnsetOrNull:
-		use = use || value == ""
-	case syntax.DefaultUnset, syntax.AlternateUnset:
-	default:
-		return "", errors.New("unsupported array element expansion")
+	case syntax.DefaultUnset, syntax.DefaultUnsetOrNull, syntax.AlternateUnset, syntax.AlternateUnsetOrNull,
+		syntax.ErrorUnset, syntax.ErrorUnsetOrNull, syntax.AssignUnset, syntax.AssignUnsetOrNull:
+		return true
+	}
+	return false
+}
+
+// Evaluate only the chosen branch. A substitution in the other branch
+// must never run. Keep an existing array as separate fields until quoting
+// and flags have been applied. Assign the original value before conversion.
+func parameterDefault(cfg *expand.Config, p *syntax.ParamExp, name string, values []string, set, assignable bool) ([]string, bool, error) {
+	e := p.Exp
+	missing := !set
+	switch e.Op {
+	case syntax.DefaultUnsetOrNull, syntax.AlternateUnsetOrNull, syntax.ErrorUnsetOrNull, syntax.AssignUnsetOrNull:
+		missing = missing || len(values) == 0 || len(values) == 1 && values[0] == ""
 	}
 	if e.Op == syntax.AlternateUnset || e.Op == syntax.AlternateUnsetOrNull {
-		use = !use
-		value = ""
+		if missing {
+			return []string{""}, true, nil
+		}
+	} else if !missing {
+		return values, false, nil
 	}
-	if use {
-		return arrayLiteral(cfg, e.Word)
+	assigning := e.Op == syntax.AssignUnset || e.Op == syntax.AssignUnsetOrNull
+	if assigning && !assignable {
+		return nil, false, errors.New("expected a scalar for default assignment")
 	}
-	return value, nil
+	if !assigning && e.Op != syntax.ErrorUnset && e.Op != syntax.ErrorUnsetOrNull && e.Word != nil {
+		// Do not collapse a fallback array into a space-separated scalar.
+		words, err := arrayWords(cfg, e.Word)
+		if err != nil {
+			return nil, false, err
+		}
+		values := make([]string, 0, len(words))
+		for _, w := range words {
+			field, err := expand.Literal(cfg, w)
+			if err != nil {
+				return nil, false, err
+			}
+			values = append(values, field)
+		}
+		return values, true, nil
+	}
+	value, err := arrayLiteral(cfg, e.Word)
+	if err != nil {
+		return nil, false, err
+	}
+	if e.Op == syntax.ErrorUnset || e.Op == syntax.ErrorUnsetOrNull {
+		if value == "" {
+			value = "parameter not set"
+		}
+		return nil, false, expand.UnsetParameterError{Node: p, Message: value}
+	}
+	if assigning {
+		env, ok := cfg.Env.(wordEnv)
+		if !ok || env.assignDefault == nil {
+			return nil, false, errors.New("read-only environment")
+		}
+		if err := env.assignDefault(name, value); err != nil {
+			return nil, false, err
+		}
+	}
+	return []string{value}, true, nil
+}
+
+// A selected explicit array expansion keeps its boundaries even inside
+// a quoted default. A bare array in the same position joins with spaces.
+func explicitFields(w *syntax.Word) bool {
+	if w == nil || len(w.Parts) != 1 {
+		return false
+	}
+	p, ok := w.Parts[0].(*syntax.ParamExp)
+	if !ok {
+		return false
+	}
+	flags, name := parseFlags(p.Param.Value)
+	idx, ok := p.Index.(*syntax.Word)
+	return name == "@" || flags.has("@") || ok && idx.Lit() == "@"
 }
