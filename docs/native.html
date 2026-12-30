@@ -503,6 +503,12 @@ layer. The flags <code>${(q)x}</code>, <code>${(qq)x}</code>, <code>${(qqq)x}</c
 backslashes, single quotes, double quotes and dollar-single quotes,
 respectively. For an empty value, <code>:q</code> leaves it empty and <code>(q)</code> emits
 two single quotes.</p>
+<p>Use <code>${(q-)x}</code> to quote only where needed. <code>${(q+)x}</code> also makes
+control bytes such as tabs and newlines visible. In a C locale this
+can escape individual bytes in UTF-8 text.</p>
+<p>Use <code>${(b)x}</code> to escape pattern characters while leaving spaces alone.
+For example, <code>x='a*b'; pat=${(b)x}; [[ $x = ${~pat} ]]</code> matches a
+literal asterisk. This flag does not quote a command for execution.</p>
 <p>Use <code>:s/old/new/</code> to replace the first literal match and <code>:gs/old/new/</code>
 to replace every match. Use <code>&amp;</code> in the replacement for the matched text.
 For example, with <code>p=src/src</code>, <code>${p:gs|src|lib|}</code> yields <code>lib/lib</code>.

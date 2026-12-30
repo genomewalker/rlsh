@@ -444,6 +444,15 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 				flags.prompt.Percent, flags.prompt.Bang = true, false
 			}
 		}
+		if flags.quoteStyle == '+' {
+			flags.byteMode = true
+			for _, key := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+				if value := cfg.Env.Get(key).String(); value != "" {
+					flags.byteMode = value == "C" || value == "POSIX"
+					break
+				}
+			}
+		}
 		list, err = flags.apply(list)
 		if err != nil {
 			return nil, 0, false, err

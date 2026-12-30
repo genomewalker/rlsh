@@ -646,6 +646,14 @@ backslashes, single quotes, double quotes and dollar-single quotes,
 respectively. For an empty value, `:q` leaves it empty and `(q)` emits
 two single quotes.
 
+Use `${(q-)x}` to quote only where needed. `${(q+)x}` also makes
+control bytes such as tabs and newlines visible. In a C locale this
+can escape individual bytes in UTF-8 text.
+
+Use `${(b)x}` to escape pattern characters while leaving spaces alone.
+For example, `x='a*b'; pat=${(b)x}; [[ $x = ${~pat} ]]` matches a
+literal asterisk. This flag does not quote a command for execution.
+
 Use `:s/old/new/` to replace the first literal match and `:gs/old/new/`
 to replace every match. Use `&` in the replacement for the matched text.
 For example, with `p=src/src`, `${p:gs|src|lib|}` yields `lib/lib`.

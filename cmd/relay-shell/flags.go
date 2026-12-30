@@ -16,11 +16,13 @@ import (
 const separatorEscape = `\\[a-zA-Z0-9\\]`
 const separatorArg = `:(?:[^:\n()$\x60\\]|` + separatorEscape + `)*:|/(?:[^/\n()$\x60\\]|` + separatorEscape + `)*/|[.](?:[^.\n()$\x60\\]|` + separatorEscape + `)*[.]`
 
-var flagPrefix = regexp.MustCompile(`^([+]|[(]([kvULCoOu@fFMzQqtP%inawWp-]|[js](` + separatorArg + `))+[)])~*|^~+`)
+var flagPrefix = regexp.MustCompile(`^([+]|[(](q[+-]|[bkvULCoOu@fFMzQqtP%inawWp-]|[js](` + separatorArg + `))+[)])~*|^~+`)
 
 type paramFlags struct {
 	prompt      *promptContext
 	opts        string
+	quoteStyle  byte
+	byteMode    bool
 	join, split *string
 }
 
@@ -39,6 +41,22 @@ func parseFlags(s string) (paramFlags, string) {
 		c := raw[0]
 		raw = raw[1:]
 		switch c {
+		case 'q':
+			f.opts += "q"
+			if len(raw) != 0 && (raw[0] == '-' || raw[0] == '+') {
+				f.quoteStyle = raw[0]
+				raw = raw[1:]
+				if strings.Contains(f.opts, "Q") {
+					f.quoteStyle = '!'
+				}
+			}
+		case 'b':
+			if strings.Contains(f.opts, "Q") {
+				f.quoteStyle = '!'
+			} else {
+				f.quoteStyle = 'b'
+			}
+			f.opts += "b"
 		case 'p':
 			decode = true
 		case 'j', 's', 'f', 'F':
@@ -118,10 +136,17 @@ func (f paramFlags) apply(values []string) ([]string, error) {
 			out[i] = f.prompt.render(s)
 		}
 	}
-	if f.has("Q") || f.has("z") {
+	// q and Q cancel each other. The number of q flags still selects
+	// the quoting style if the net operation is positive.
+	level := strings.Count(f.opts, "q") + strings.Count(f.opts, "b")
+	net := level - strings.Count(f.opts, "Q")
+	if level > 4 || f.quoteStyle == '!' || f.quoteStyle != 0 && level > 1 {
+		return nil, errors.New("invalid quoting flags")
+	}
+	if net < 0 || f.has("z") {
 		var fields []string
 		for _, s := range out {
-			for n := strings.Count(f.opts, "Q"); n > 0; n-- {
+			for n := -net; n > 0; n-- {
 				v, err := commandText(s, false, 1)
 				if err != nil {
 					return nil, err
@@ -143,12 +168,16 @@ func (f paramFlags) apply(values []string) ([]string, error) {
 		}
 		out = fields
 	}
-	if level := strings.Count(f.opts, "q"); level > 0 {
-		if level > 4 {
-			return nil, errors.New("invalid quoting flags")
-		}
+	if net > 0 {
 		for i, s := range out {
-			out[i] = quoteParameter(s, level)
+			switch f.quoteStyle {
+			case 'b':
+				out[i] = quotePattern(s)
+			case '-', '+':
+				out[i] = quoteMinimal(s, f.quoteStyle == '+', f.byteMode)
+			default:
+				out[i] = quoteParameter(s, level)
+			}
 		}
 	}
 	if f.has("u") {
