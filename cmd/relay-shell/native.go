@@ -370,7 +370,8 @@ type command struct {
 	// Native declaration builtins: export, local, typeset and declare.
 	variant string
 	declOptions
-	decls []declItem
+	decls        []declItem
+	integerBases map[string]int
 }
 type redir struct {
 	fd    int
@@ -754,17 +755,30 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 				v = val
 			}
-			if c.variant == "" && m.types[a.Name.Value] == arithmeticKind {
-				n, err := integerValue(local, v)
+			if c.variant == "" && isIntegerKind(m.types[a.Name.Value]) {
+				n, base, err := integerValue(local, v)
 				if err != nil {
 					return err
 				}
 				if a.Append {
-					prev, _ := strconv.ParseInt(values.Env.Get(a.Name.Value).Str, 10, 64)
-					delta, _ := strconv.ParseInt(n, 10, 64)
-					n = strconv.FormatInt(prev+delta, 10)
+					prev, err := integerNumber(values.Env.Get(a.Name.Value).Str)
+					if err != nil {
+						return err
+					}
+					n += prev
 				}
-				v = n
+				key := a.Name.Value
+				if fixed := integerBase(m.types[key]); fixed != 0 {
+					base = fixed
+				} else if fixed := c.integerBases[key]; fixed != 0 {
+					base = fixed
+				} else if base != 0 {
+					if c.integerBases == nil {
+						c.integerBases = make(map[string]int)
+					}
+					c.integerBases[key] = base
+				}
+				v = formatInteger(n, base)
 			} else if a.Append {
 				v = values.Env.Get(a.Name.Value).Str + v
 			}
@@ -886,7 +900,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			for _, v := range c.env {
 				k, val, _ := strings.Cut(v, "=")
-				if err := m.assign(k, val, m.types[k]); err != nil {
+				if err := m.assignBase(k, val, m.types[k], c.integerBases[k]); err != nil {
 					m.fail(err)
 					return
 				}
@@ -1261,7 +1275,7 @@ func (m *machine) builtin(a []string) error {
 			return errors.New("bind NAME:TYPE VALUE")
 		}
 		k, t, _ := strings.Cut(a[1], ":")
-		if !namePattern.MatchString(k) || t == "" || t == arithmeticKind {
+		if !namePattern.MatchString(k) || t == "" || isIntegerKind(t) {
 			return errors.New("bind NAME:TYPE VALUE")
 		}
 		return m.assign(k, a[2], t)

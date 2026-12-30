@@ -334,12 +334,15 @@ one to external commands. A name inherited from the environment stays
 exported when reassigned. Use `unset NAME` to remove it. In a function,
 `local` and `typeset` give the function and its callees a temporary binding.
 
-Declare a decimal integer with `integer n=2`, `typeset -i n=2` or
+Declare an integer with `integer n=2`, `typeset -i n=2` or
 `local -i n=2`. Assignments such as `n='(n + 1) * 3'` use arithmetic and
 `n+=4` adds four. Use `typeset +i n` to return to string assignments.
-Expressions accept decimal operands and numeric scalar names. They cannot
-run commands, write other variables or evaluate expressions stored in those
-names. Other output bases are unsupported. The separate `bind n:int`
+Use `typeset -i 16 n=255` to print `16#FF`. Bases 2 through 36 work with
+`-i BASE` and `-iBASE`. Without a specified base, an explicit literal such
+as `0xff`, `0b11` or `8#17` sets the output base for later assignments.
+Ordinary leading zeroes stay decimal. Assignment expressions can use numeric
+scalar names. They cannot run commands, write other variables or evaluate
+expressions stored in those names. The separate `bind n:int`
 command still requires a decimal value.
 
 Use `typeset -g` inside a function to update a surrounding binding.

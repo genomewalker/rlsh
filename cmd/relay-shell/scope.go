@@ -228,7 +228,7 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 			}
 			continue
 		}
-		if opts.clearInteger && !opts.integer && (!scoped || isLocal) && m.types[k] == arithmeticKind {
+		if opts.clearInteger && !opts.integer && (!scoped || isLocal) && isIntegerKind(m.types[k]) {
 			delete(m.types, k)
 			if it.naked && !export {
 				continue
@@ -249,13 +249,13 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 				it.value, _ = m.lookupVar(k)
 			}
 			if export && it.naked && (fresh || !existed) {
-				if err := m.assign(k, "0", arithmeticKind); err != nil {
+				if err := m.assignBase(k, "0", arithmeticKind, opts.base); err != nil {
 					return err
 				}
 				m.markPending(k)
 				continue
 			}
-			if err := m.assign(k, it.value, arithmeticKind); err != nil {
+			if err := m.assignBase(k, it.value, arithmeticKind, opts.base); err != nil {
 				return err
 			}
 			if export {
@@ -321,11 +321,27 @@ func (m *machine) markUnique(name string, enabled bool) {
 	m.unique[name] = true
 }
 
-type declOptions struct{ global, unique, clearUnique, export, indexed, associative, integer, clearInteger bool }
+type declOptions struct {
+	base                                                                             int
+	global, unique, clearUnique, export, indexed, associative, integer, clearInteger bool
+}
 
 func declFlags(variant string, flags []string) (declOptions, error) {
 	var opts declOptions
-	for _, f := range flags {
+	for i := 0; i < len(flags); i++ {
+		f := flags[i]
+		if strings.HasPrefix(f, "-") && strings.Contains(f, "i") && strings.Trim(f[1:], "ixg") == "" && i+1 < len(flags) && decimalBaseArg(flags[i+1]) {
+			i++
+			f = f[:strings.IndexByte(f, 'i')+1] + flags[i]
+		}
+		if j := strings.IndexByte(f, 'i'); j > 0 && decimalBaseArg(f[j+1:]) {
+			base, err := strconv.Atoi(f[j+1:])
+			if err != nil || base < 2 || base > 36 {
+				return opts, errInteger
+			}
+			opts.base = base
+			f = f[:j+1]
+		}
 		if f == "+i" && variant != "export" {
 			opts.clearInteger = true
 			opts.integer = false
@@ -361,8 +377,12 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 // Pass shell-only scalars to a native child shell.
 func (m *machine) shellVarsEnv() []string {
 	var integers []string
+	bases := map[string]int{}
 	for k, t := range m.types {
-		if t == arithmeticKind {
+		if isIntegerKind(t) {
+			if base := integerBase(t); base != 0 {
+				bases[k] = base
+			}
 			integers = append(integers, k)
 		}
 	}
@@ -371,13 +391,14 @@ func (m *machine) shellVarsEnv() []string {
 		return nil
 	}
 	b, err := json.Marshal(struct {
+		Bases    map[string]int               `json:"bases,omitempty"`
 		Integers []string                     `json:"integers,omitempty"`
 		Assoc    map[string]map[string]string `json:"assoc,omitempty"`
 		Arrays   map[string][]string          `json:"arrays,omitempty"`
 		Vars     map[string]string            `json:"vars,omitempty"`
 		Pending  []string                     `json:"pending,omitempty"`
 		Unique   []string                     `json:"unique,omitempty"`
-	}{integers, m.assoc, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
+	}{bases, integers, m.assoc, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
@@ -391,6 +412,7 @@ func (m *machine) loadShellVars() {
 	}
 	_ = os.Unsetenv(shellVarsKey)
 	var in struct {
+		Bases    map[string]int `json:"bases,omitempty"`
 		Integers []string
 		Unique   []string
 		Assoc    map[string]map[string]string `json:"assoc,omitempty"`
@@ -427,11 +449,15 @@ func (m *machine) loadShellVars() {
 	}
 	for _, k := range in.Integers {
 		if v, ok := m.lookupVar(k); ok && namePattern.MatchString(k) && pathPeer(k) == "" {
-			if n, err := strconv.ParseInt(v, 10, 64); err == nil && strconv.FormatInt(n, 10) == v {
+			base := in.Bases[k]
+			if base != 0 && (base < 2 || base > 36) {
+				continue
+			}
+			if n, err := integerNumber(v); err == nil && formatInteger(n, base) == v {
 				if m.types == nil {
 					m.types = make(map[string]string)
 				}
-				m.types[k] = arithmeticKind
+				m.types[k] = integerKind(base)
 			}
 		}
 	}

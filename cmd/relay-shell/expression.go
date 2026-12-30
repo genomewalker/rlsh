@@ -16,10 +16,22 @@ import (
 type arithmeticEnv struct {
 	wordEnv
 	shell *machine
+	// Track the last evaluated literal, including short-circuit branches.
+	literalBase *int
+}
+
+func (e arithmeticEnv) Get(name string) expand.Variable {
+	v := e.wordEnv.Get(name)
+	if v.Kind == expand.String && strings.Contains(v.Str, "#") {
+		if n, err := integerNumber(v.Str); err == nil {
+			v.Str = strconv.Itoa(n)
+		}
+	}
+	return v
 }
 
 func (e arithmeticEnv) Set(name string, v expand.Variable) error {
-	if !syntax.ValidName(name) || v.Kind != expand.String {
+	if e.shell == nil || !syntax.ValidName(name) || v.Kind != expand.String {
 		return fmt.Errorf("invalid arithmetic variable %q", name)
 	}
 	if kind := e.Get(name).Kind; kind == expand.Indexed || kind == expand.Associative {
@@ -33,7 +45,11 @@ func (e arithmeticEnv) Set(name string, v expand.Variable) error {
 			}
 		}
 	}
-	return e.shell.assign(name, v.Str, e.shell.types[name])
+	kind := e.shell.types[name]
+	if kind == arithmeticKind && e.literalBase != nil {
+		return e.shell.assignBase(name, v.Str, kind, *e.literalBase)
+	}
+	return e.shell.assign(name, v.Str, kind)
 }
 
 func (m *machine) expression(s *syntax.Stmt, cfg *expand.Config) {
@@ -47,7 +63,7 @@ func (m *machine) expression(s *syntax.Stmt, cfg *expand.Config) {
 	case *syntax.TestClause:
 		ok, err = testExpression(cfg, x.X)
 	case *syntax.ArithmCmd:
-		cfg.Env = arithmeticEnv{cfg.Env.(wordEnv), m}
+		cfg.Env = arithmeticEnv{cfg.Env.(wordEnv), m, new(int)}
 		var n int
 		n, err = arithmetic(cfg, x.X)
 		ok = n != 0
@@ -172,11 +188,11 @@ func testExpression(cfg *expand.Config, expr syntax.TestExpr) (bool, error) {
 			}
 			return f.ModTime().Before(g.ModTime()), nil
 		case "-eq", "-ne", "-ge", "-gt", "-le", "-lt":
-			i, err := strconv.ParseInt(a, 10, 64)
+			i, err := integerNumber(a)
 			if err != nil {
 				return false, err
 			}
-			j, err := strconv.ParseInt(b, 10, 64)
+			j, err := integerNumber(b)
 			if err != nil {
 				return false, err
 			}
@@ -218,13 +234,31 @@ func arithmeticWrite(node syntax.Node) bool {
 func expandArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 	local := *cfg
 	if e, ok := cfg.Env.(wordEnv); ok && e.machine != nil {
-		local.Env = arithmeticEnv{e, e.machine}
+		local.Env = arithmeticEnv{e, e.machine, new(int)}
 	}
 	expr, err := nestedArithmetic(&local, expr)
 	if err != nil {
 		return 0, err
 	}
 	return arithmetic(&local, expr)
+}
+
+// Zsh reads base markers even in skipped branches. Inspect only literal
+// tokens, without expanding words, resolving names or performing writes.
+func skippedBases(cfg *expand.Config, expr syntax.ArithmExpr) {
+	e, ok := cfg.Env.(arithmeticEnv)
+	if !ok || e.literalBase == nil {
+		return
+	}
+	syntax.Walk(expr, func(node syntax.Node) bool {
+		if w, ok := node.(*syntax.Word); ok {
+			if _, base, err := basedNumber(w.Lit()); base != 0 && err == nil {
+				*e.literalBase = base
+			}
+			return false
+		}
+		return true
+	})
 }
 
 // Preserve short-circuiting even in assignments and nested arithmetic.
@@ -236,7 +270,10 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 	switch x := expr.(type) {
 	case *syntax.Word:
 		if raw := x.Lit(); raw != "" {
-			if n, ok, err := basedNumber(raw); ok {
+			if n, base, err := basedNumber(raw); base != 0 || err != nil {
+				if e, ok := cfg.Env.(arithmeticEnv); ok && e.literalBase != nil && err == nil {
+					*e.literalBase = base
+				}
 				return n, err
 			}
 		}
@@ -268,10 +305,12 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 			switch x.Op.String() {
 			case "&&":
 				if a == 0 {
+					skippedBases(cfg, x.Y)
 					return 0, nil
 				}
 			case "||":
 				if a != 0 {
+					skippedBases(cfg, x.Y)
 					return 1, nil
 				}
 			case "?":
@@ -280,8 +319,11 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 					return 0, fmt.Errorf("expected conditional branches")
 				}
 				if a != 0 {
-					return arithmetic(cfg, branches.X)
+					n, err := arithmetic(cfg, branches.X)
+					skippedBases(cfg, branches.Y)
+					return n, err
 				}
+				skippedBases(cfg, branches.X)
 				return arithmetic(cfg, branches.Y)
 			}
 			copy.X = literal(a)

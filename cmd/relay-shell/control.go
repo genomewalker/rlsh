@@ -410,8 +410,9 @@ func (m *machine) whileLoop(loop *syntax.WhileClause, src string) {
 }
 
 func (m *machine) arithmeticLoop(c *syntax.CStyleLoop, body []*syntax.Stmt, cfg *expand.Config, src string) {
-	cfg.Env = arithmeticEnv{cfg.Env.(wordEnv), m}
+	env := cfg.Env.(wordEnv)
 	eval := func(x syntax.ArithmExpr) (int, error) {
+		cfg.Env = arithmeticEnv{env, m, new(int)}
 		if x == nil {
 			return 1, nil
 		}

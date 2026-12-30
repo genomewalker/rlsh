@@ -79,7 +79,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 			kind, special = "array", true
 		}
 	}
-	if m != nil && (m.types[name] == "int" || m.types[name] == arithmeticKind) {
+	if m != nil && (m.types[name] == "int" || isIntegerKind(m.types[name])) {
 		kind = "integer"
 	}
 	if !v.IsSet() && !(m != nil && m.pending[name]) {

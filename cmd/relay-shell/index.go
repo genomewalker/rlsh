@@ -61,8 +61,9 @@ func indexNumber(cfg *expand.Config, expr syntax.ArithmExpr, depth int) (int64, 
 				return 0, nil
 			}
 		}
-		v, err := strconv.ParseInt(raw, 10, 32)
-		if err != nil {
+		n, err := integerNumber(raw)
+		v := int64(n)
+		if err != nil || v < -1<<31 || v > 1<<31-1 {
 			return 0, errIndex
 		}
 		return v, nil

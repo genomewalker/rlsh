@@ -18,8 +18,19 @@ type function struct {
 
 // Bind data as environment values, never as fragments of source text.
 func (m *machine) assign(k, v, kind string) error {
-	if old := m.types[k]; old != "" && old != kind {
+	return m.assignBase(k, v, kind, 0)
+}
+
+func (m *machine) assignBase(k, v, kind string, base int) error {
+	old := m.types[k]
+	if old != "" && old != kind && !(isIntegerKind(old) && isIntegerKind(kind)) {
 		return errors.New("unset before changing type")
+	}
+	if isIntegerKind(kind) {
+		if base == 0 {
+			base = integerBase(old)
+		}
+		kind = arithmeticKind
 	}
 	switch kind {
 	case "", "str":
@@ -27,11 +38,15 @@ func (m *machine) assign(k, v, kind string) error {
 		if pathPeer(k) != "" || k == "pipestatus" || k == "PIPESTATUS" {
 			return errInteger
 		}
-		var err error
-		v, err = integerValue(wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc}, v)
+		n, inferred, err := integerValue(wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc}, v)
 		if err != nil {
 			return err
 		}
+		if base == 0 {
+			base = inferred
+		}
+		v = formatInteger(n, base)
+		kind = integerKind(base)
 	case "int":
 		if _, err := strconv.ParseInt(v, 10, 64); err != nil {
 			return errors.New("expected integer")

@@ -41,3 +41,23 @@ func TestArithmeticExpansionGuards(t *testing.T) {
 		}
 	}
 }
+
+func TestIntegerBaseGuards(t *testing.T) {
+	m := &machine{vars: map[string]string{}}
+	if err := m.declareInteger([]string{"-i16", "n=255"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"1#1", "37#1", "2#2", "0x", "0b123", "16#FF;exit", "16#FF+n++", "16#$(echo x)", "2#1/0"} {
+		if err := m.assign("n", bad, m.types["n"]); err == nil || m.vars["n"] != "16#FF" || integerBase(m.types["n"]) != 16 {
+			t.Errorf("accepted or mutated on %q", bad)
+		}
+	}
+	for _, base := range []string{"1", "37", "99999999999999999999"} {
+		if err := m.declareInteger([]string{"-i", base, "n=2"}); err == nil || m.vars["n"] != "16#FF" {
+			t.Errorf("invalid output base %s", base)
+		}
+	}
+	if err := m.assign("strict", "0xff", "int"); err == nil {
+		t.Error("bind accepted hexadecimal")
+	}
+}
