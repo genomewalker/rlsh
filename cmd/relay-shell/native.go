@@ -90,6 +90,12 @@ func (m *machine) runPrintStage(args []string) error {
 		}
 		args = append(args[:2], args[3:]...)
 	}
+	if context != nil {
+		for _, pair := range context.Operands {
+			k, v, _ := strings.Cut(pair, "=")
+			m.setShell(k, v)
+		}
+	}
 	status := m.runPrint(args[1:], context)
 	if m.stdoutFailed && os.Stdout == nil {
 		m.reportCommandError("", errors.New("write error: bad file descriptor"))
@@ -1357,8 +1363,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			return
 		}
-		if !single && canInline && i == len(cmds)-1 && a[0] == "printf" && len(c.env) == 0 {
-			c.inline = func() { m.status = m.runPrint(a, nil) }
+		if canInline && i == len(cmds)-1 && a[0] == "printf" && (!single || len(c.env) > 0) {
+			prefix := c.env
+			c.env = nil
+			c.inline = func() { m.status = m.runAssignedFormat(a, prefix) }
 			continue
 		}
 		if single && len(c.env) == 0 {
@@ -1503,7 +1511,32 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		case "print", "echo", "printf":
 			c.printBuiltin = true
 			c.argv = []string{m.exe, "native", printStage, a[0]}
-			if context := m.printContext(a); context != nil {
+			context := m.printContext(a)
+			var words []string
+			if a[0] == "printf" {
+				words = a[1:]
+			} else if a[0] == "print" {
+				if opt, w, _ := parsePrint(a[1:]); opt.format != nil {
+					words = w
+				}
+			}
+			if words != nil {
+				if context == nil {
+					context = &promptContext{}
+				}
+				context.Operands = m.formatOperands(words, c.env...)
+				for _, key := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+					v, _ := m.lookupVar(key)
+					for _, pair := range c.env {
+						if val, ok := strings.CutPrefix(pair, key+"="); ok {
+							v = val
+						}
+					}
+					context.Operands = append(context.Operands, key+"="+v)
+				}
+			}
+			c.env = nil
+			if context != nil {
 				data, err := json.Marshal(context)
 				if err != nil {
 					m.fail(err)
@@ -1513,12 +1546,6 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				c.argv = append(c.argv, string(data))
 			}
 			c.argv = append(c.argv[:2], encodePrintArgs(c.argv[2:], a[1:])...)
-			// A formatting stage can resolve arithmetic operands without
-			// placing the entire shell variable map in the child's environment.
-			c.env = nil
-			if a[0] == "printf" {
-				c.env = m.formatOperands(a[1:])
-			}
 
 		}
 	}

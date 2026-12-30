@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"regexp"
 	"strconv"
@@ -18,6 +19,8 @@ type formatPass struct {
 	m          *machine
 	args       []string
 	next, used int
+	failed     bool
+	byteMode   bool
 	out        strings.Builder
 }
 
@@ -51,31 +54,55 @@ func (m *machine) formatNumber(s string, floating bool) (any, error) {
 		}
 		return n, nil
 	}
-	if n, err := integerNumber(s); err == nil {
+	if floating {
+		if f, e := strconv.ParseFloat(s, 64); e == nil {
+			return f, nil
+		}
+	}
+	if n, e := integerNumber(s); e == nil {
 		if floating {
 			return float64(n), nil
 		}
 		return n, nil
 	}
-	if f, err := strconv.ParseFloat(s, 64); err == nil {
-		if floating {
-			return f, nil
-		}
-		return int(f), nil
+	f, parseErr := strconv.ParseFloat(s, 64)
+	if strings.EqualFold(s, "-nan") || strings.EqualFold(s, "+nan") {
+		f, parseErr = math.NaN(), nil
 	}
-	env := wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc}
-	n, _, err := integerValue(env, s)
-	if err != nil {
-		if strings.Contains(err.Error(), "division by zero") {
-			return 0, fmt.Errorf("division by zero")
+	if !floating && parseErr == nil && strings.ContainsAny(s, "pP") {
+		digits := strings.TrimLeft(s, "-+0xX")
+		return 0, fmt.Errorf("bad math expression: operator expected at %c%s'", 96, strings.TrimLeft(digits, "0123456789abcdefABCDEF"))
+	}
+	if parseErr != nil {
+		env := wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc}
+		n, _, err := integerValue(env, s)
+		if err == nil {
+			if floating {
+				return float64(n), nil
+			}
+			return n, nil
 		}
-		tail := strings.TrimLeft(s, "0123456789$")
-		return 0, fmt.Errorf("bad math expression: operator expected at %c%s'", 96, tail)
+		f, parseErr = m.formatExpression(s)
+		if parseErr != nil {
+			if strings.Contains(err.Error(), "division by zero") || strings.Contains(parseErr.Error(), "division by zero") {
+				return 0, fmt.Errorf("division by zero")
+			}
+			tail := strings.TrimLeft(s, "0123456789$")
+			return 0, fmt.Errorf("bad math expression: operator expected at %c%s'", 96, tail)
+		}
 	}
 	if floating {
-		return float64(n), nil
+		return f, nil
 	}
-	return n, nil
+	switch {
+	case math.IsNaN(f):
+		return 0, nil
+	case f >= math.MaxInt:
+		return math.MaxInt, nil
+	case f <= math.MinInt:
+		return math.MinInt, nil
+	}
+	return int(f), nil
 }
 
 func formatDigits(s *string) (int, error) {
@@ -136,6 +163,26 @@ func (p *formatPass) field(s *string) (int, error) {
 
 // Parse directives before decoding escapes. A percent produced by an
 // octal or hex escape must stay literal.
+type formatWriter struct {
+	m *machine
+	*strings.Builder
+	byteMode bool
+}
+
+func (w formatWriter) WriteRune(r rune) (int, error) {
+	if w.byteMode && r > 127 {
+		if !w.m.interrupted {
+			w.m.reportCommandError("", errCharacterRange)
+		}
+		w.m.interrupted = true
+		return 0, errCharacterRange
+	}
+	return w.Builder.WriteRune(r)
+}
+func (p *formatPass) decode(out *strings.Builder, s string, mode printEscapeMode) bool {
+	return decodePrintBytes(formatWriter{p.m, out, p.byteMode}, s, true, false, false, mode)
+}
+
 func (p *formatPass) run(s string, limit int) (stop bool, err error) {
 	for s != "" {
 		if p.out.Len() > limit {
@@ -146,7 +193,7 @@ func (p *formatPass) run(s string, limit int) (stop bool, err error) {
 			if i < 0 {
 				i = len(s)
 			}
-			if !decodePrintBytes(&p.out, s[:i], true, false, false, formatLiteral) {
+			if !p.decode(&p.out, s[:i], formatLiteral) {
 				return true, nil
 			}
 			s = s[i:]
@@ -215,7 +262,7 @@ func (p *formatPass) run(s string, limit int) (stop bool, err error) {
 			switch verb {
 			case 'b':
 				var b strings.Builder
-				stop = !decodePrintBytes(&b, a, true, false, false, formatArgument)
+				stop = !p.decode(&b, a, formatArgument)
 				a = b.String()
 			case 'q':
 				if ok {
@@ -250,9 +297,12 @@ func (p *formatPass) run(s string, limit int) (stop bool, err error) {
 			floating := strings.IndexByte("eEfgG", verb) >= 0
 			v, err := p.m.formatNumber(a, floating)
 			if err != nil {
-				p.out.WriteByte('0')
 				p.m.reportCommandError("", err)
-				return true, errFormatReported
+				p.failed = true
+				v = 0
+				if floating {
+					v = float64(0)
+				}
 			}
 			if !floating {
 				if verb == 'i' {
@@ -268,6 +318,31 @@ func (p *formatPass) run(s string, limit int) (stop bool, err error) {
 						flags = strings.ReplaceAll(flags, "#", "")
 					}
 				}
+				if prec == 0 && v == uint64(0) && verb == 'o' && strings.Contains(flags, "#") {
+					prec = 1
+				}
+				if prec == 0 && v == 0 && strings.ContainsAny(flags, "+ ") {
+					sign := " "
+					if strings.Contains(flags, "+") {
+						sign = "+"
+					}
+					fmt.Fprintf(&p.out, "%*s", signedWidth(flags, width), sign)
+					continue
+				}
+				// Go pads the digits to width before adding the hex prefix.
+				if (verb == 'x' || verb == 'X') && strings.Contains(flags, "#") && strings.Contains(flags, "0") && !strings.Contains(flags, "-") && prec < 0 {
+					width = max(0, width-2)
+				}
+			} else if f := v.(float64); math.IsInf(f, 0) || math.IsNaN(f) {
+				token := "inf"
+				if math.IsNaN(f) {
+					token = "nan"
+				}
+				if math.IsInf(f, -1) {
+					p.out.WriteByte('-')
+				}
+				p.out.WriteString(token)
+				continue
 			} else if prec < 0 {
 				prec = 6
 			}
@@ -284,7 +359,12 @@ func (p *formatPass) run(s string, limit int) (stop bool, err error) {
 	return false, nil
 }
 
-var errFormatReported = fmt.Errorf("format error already reported")
+func signedWidth(flags string, width int) int {
+	if strings.Contains(flags, "-") {
+		return -width
+	}
+	return width
+}
 
 func (m *machine) storeFormatted(name, value string) error {
 	if namePattern.MatchString(name) {
@@ -307,11 +387,9 @@ func (m *machine) storeFormatted(name, value string) error {
 	return m.setArray(key, list)
 }
 
-func (m *machine) runFormat(cmd string, args []string, out *os.File) int {
+func (m *machine) runFormat(cmd string, args []string, out *os.File, once bool) int {
 	fail := func(err error) int {
-		if err != errFormatReported {
-			m.reportCommandError(cmd, err)
-		}
+		m.reportCommandError(cmd, err)
 		return 1
 	}
 	var dest string
@@ -332,10 +410,15 @@ func (m *machine) runFormat(cmd string, args []string, out *os.File) int {
 	_, array := m.arrays[dest]
 	var result strings.Builder
 	var elements []string
+	status := 0
+	byteMode := byteLocale(wordEnv{machine: m, shell: m.vars})
 	remaining := maxFormatted
 	for {
-		p := formatPass{m: m, args: args}
+		p := formatPass{m: m, args: args, byteMode: byteMode}
 		stop, err := p.run(format, remaining)
+		if p.failed {
+			status = 1
+		}
 		remaining -= p.out.Len()
 		if remaining < 0 {
 			return fail(fmt.Errorf("formatted output too large"))
@@ -357,7 +440,7 @@ func (m *machine) runFormat(cmd string, args []string, out *os.File) int {
 		if err != nil {
 			return fail(err)
 		}
-		if stop || p.used == 0 || p.used >= len(args) {
+		if once || stop || p.used == 0 || p.used >= len(args) {
 			break
 		}
 		args = args[p.used:]
@@ -375,15 +458,20 @@ func (m *machine) runFormat(cmd string, args []string, out *os.File) int {
 			return 1
 		}
 	}
-	return 0
+	return status
 }
 
 var formatOperandName = regexp.MustCompile("[a-zA-Z_][a-zA-Z_0-9]*")
 
-func (m *machine) formatOperands(args []string) []string {
+func (m *machine) formatOperands(args []string, prefix ...string) []string {
 	var env []string
-	if len(m.vars) == 0 {
+	if len(m.vars) == 0 && len(prefix) == 0 {
 		return nil
+	}
+	local := map[string]string{}
+	for _, pair := range prefix {
+		k, v, _ := strings.Cut(pair, "=")
+		local[k] = v
 	}
 	seen := make(map[string]bool)
 	for _, arg := range args {
@@ -391,15 +479,39 @@ func (m *machine) formatOperands(args []string) []string {
 			continue
 		}
 		for _, k := range formatOperandName.FindAllString(arg, -1) {
-			v, ok := m.vars[k]
+			v, ok := local[k]
+			if !ok {
+				v, ok = m.vars[k]
+			}
 			if !ok || seen[k] || len(v) > 4096 {
 				continue
 			}
-			if _, err := integerNumber(v); err == nil {
+			_, ie := integerNumber(v)
+			_, fe := strconv.ParseFloat(v, 64)
+			if ie == nil || fe == nil {
 				env = append(env, k+"="+v)
 				seen[k] = true
 			}
 		}
 	}
 	return env
+}
+
+// Run foreground formatting in the parent so -v and %n survive redirects.
+// Only temporary assignment names are restored when the command finishes.
+func (m *machine) runAssignedFormat(a, prefix []string) int {
+	saved := map[string]varState{}
+	defer func() {
+		for k, v := range saved {
+			m.restoreVar(k, v)
+		}
+	}()
+	for _, pair := range prefix {
+		k, v, _ := strings.Cut(pair, "=")
+		if _, ok := saved[k]; !ok {
+			saved[k] = m.varState(k)
+		}
+		m.setShell(k, v)
+	}
+	return m.runPrint(a, nil)
 }

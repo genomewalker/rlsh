@@ -29,3 +29,18 @@ func TestFormatOperandsAreData(t *testing.T) {
 		t.Fatal("modified operand")
 	}
 }
+
+func TestFormatMixedMath(t *testing.T) {
+	m := &machine{vars: map[string]string{"value": "1.75", "code": "1+2", "cmd": "$(echo unsafe)"}}
+	for s, want := range map[string]float64{"value+1": 2.75, "(5/2)*1.5": 3, "3./2": 1.5, "1.5%1": 0.5} {
+		got, e := m.formatNumber(s, true)
+		if e != nil || got != want {
+			t.Errorf("%s: got %v, %v, want %v", s, got, e, want)
+		}
+	}
+	for _, s := range []string{"value++", "1.5+cmd", "code+1.5", "value=0.1", "1.5+$(echo unsafe)", "1.5+arr[1]", "1.5+(1/0)"} {
+		if _, e := m.formatNumber(s, true); e == nil {
+			t.Errorf("accepted %q", s)
+		}
+	}
+}

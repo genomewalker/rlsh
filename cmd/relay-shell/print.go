@@ -164,7 +164,7 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 	var opt printOptions
 	var err error
 	if name == "printf" {
-		return m.runFormat(name, args, os.Stdout)
+		return m.runFormat(name, args, os.Stdout, false)
 	}
 	if name == "echo" {
 		opt, args = parseEcho(args)
@@ -198,7 +198,7 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 	}
 	if err == nil {
 		if opt.format != nil {
-			return m.runFormat(name, append([]string{*opt.format}, args...), out)
+			return m.runFormat(name, append([]string{*opt.format}, args...), out, opt.raw)
 		}
 		opt.context = context
 		text := printText(args, opt, name == "echo")
@@ -215,7 +215,7 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 		_, err = io.WriteString(out, text)
 	}
 	if err != nil {
-		if opt.explicitFD && strings.HasPrefix(err.Error(), "bad file number:") {
+		if opt.explicitFD && (strings.HasPrefix(err.Error(), "bad file number:") || strings.HasPrefix(err.Error(), "number expected after -u:")) {
 			m.reportCommandError(name, err)
 		} else {
 			fmt.Fprintf(os.Stderr, "%s: %s\n", name, err)
@@ -331,7 +331,9 @@ func decodePrintBytes(out escapeWriter, value string, echo, bindkey, separator b
 				var n rune
 				n, value = printDigits(value, 16, width)
 				if c != 'x' {
-					out.WriteRune(n)
+					if _, err := out.WriteRune(n); err == errCharacterRange {
+						return mode == formatArgument
+					}
 					continue
 				}
 				c = byte(n)

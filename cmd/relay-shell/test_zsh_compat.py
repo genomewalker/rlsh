@@ -5,6 +5,42 @@ zsh=shutil.which('zsh')
 if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 cases = [
+('printf precision 45', "printf '[% .0d]' 0 -1 23"),
+('printf precision 56', "printf '[%#08o]' 0 -1 23"),
+('printf precision 57', "printf '[%#08x]' 0 -1 23"),
+('printf precision 58', "printf '[%#08X]' 0 -1 23"),
+('printf precision 65', "printf '[%+#10.4o]' 0 -1 23"),
+('printf precision 66', "printf '[%+#10.4x]' 0 -1 23"),
+('printf precision 81', "printf '[%d]' 1e2"),
+('printf precision 82', "printf '[%d]' 0.3+1.5"),
+('printf precision 84', "printf '[%d]' 3./2"),
+('printf precision 86', "printf '[%d]' inf"),
+('printf precision 87', "printf '[%d]' nan"),
+('printf precision 91', "printf '[%d]' 0x1p+2"),
+('printf precision 99', "printf '[%d]' 1/0 4"),
+('printf precision 100', "printf '[%d]' 12a 33"),
+('printf precision 102', "printf '[%.3f]' 0.3+1.5"),
+('printf precision 104', "printf '[%.3f]' 3./2"),
+('printf precision 111', "printf '[%.3f]' 0x1p+2"),
+('printf precision 119', "printf '[%.3f]' 1/0 4"),
+('printf precision 120', "printf '[%.3f]' 12a 33"),
+('printf precision 149', "print -rf '[%s]' a b"),
+('printf precision 165', "print -uf '[%s]' a b"),
+('printf precision 183', "n=7; n=9 printf '%d' n+1 | cat; print :$n"),
+('printf precision 187', "n=7; print -f '%d' n >file; print :$n"),
+('printf precision 190', "n=7; n=9 print -f '%d' n >file; print :$n"),
+('printf precision 196', "n=7; n=9 print -f '%d' n+1 >file; print :$n"),
+('printf precision 203', "printf '[%b]X' '\\u263a'"),
+('printf precision 217', "n=7; n=9 printf -v x '%d' n; print :$x:$n"),
+('printf precision 218', "n=7; n=9 printf -v n '%g' 2; print :$n"),
+('printf precision 219', "n=7; n=9 printf -v x '%d' n >f; print :$x:$n"),
+('printf precision 220', "n=7; print ok | n=9 printf -v x '%d' n; print :$x:$n"),
+('printf precision 221', "n=1.5; printf '%g' 'n+1' | cat"),
+('printf precision 222', "printf '[%+08g][%G]' inf nan -inf -nan"),
+('printf precision 223', "printf '[%g]' '1/2+0.1' '2*1.25' '1.5%1' '1.5**2'"),
+('printf precision 224', "printf '[%b]X' 'a\\u263ab' 'B\\u00e9C'; print after"),
+('printf precision 225', "LC_ALL=en_US.UTF-8 printf '%b' '\\u263a' | cat"),
+('printf precision 226', "printf 'x\\u00e9b%s' hi; print after"),
 ('printf fit 0', 'print -n "a\\x00b c\\n\\n" >a; printf "%s" "$(<a)"'),
 ('printf fit 2', 'print -n "a\\x00b c\\n\\n" >a; builtin printf "%s" "$(<a)"'),
 ('printf fit 4', 'print -n "a\\x00b c\\n\\n" >a; printf "[%s]\\n" "$(<a)" end'),
@@ -105,7 +141,7 @@ cases = [
 ('script background redirects 0', 'mkfifo p; cat <p >got & pid=$!; print ok >p; wait $pid; cat got'),
 ('script background redirects 1', 'mkfifo p; print out >p & pid=$!; cat p; wait $pid'),
 ('script background redirects 2', 'mkfifo p; cat <p | tr a-z A-Z >got & pid=$!; print ok >p; wait $pid; cat got'),
-('script background redirects 4', 'sh -c "sleep .12; echo hi" >a >b &'),
+('script background redirects 4', 'mkfifo done; sh -c "sleep .12; echo hi" >a >b >done & pid=$!; cat done >/dev/null; wait $pid'),
 ('script background redirects 5', 'mkfifo p; cat <p >got & pid=$!; print ok >p & q=$!; wait $pid; wait $q; cat got'),
 ('script background redirects 6', 'mkfifo p barrier; cat barrier >copy & reader=$!; cat <p >got >other >barrier & pid=$!; print ok >p; wait $pid; wait $reader; cat got other copy'),
 ('script background redirects 7', "mkfifo p; sh -c 'echo $$; cat' <p >got & pid=$!; print ok >p; wait $pid; read q <got; : >got; [[ $q = $pid ]]; print $?"),
@@ -3225,6 +3261,11 @@ with tempfile.TemporaryDirectory() as d:
         p=sp.run([exe,'-c','mkfifo p; cat <p >got >other & pid=$!; print ok >p; wait $pid; cat got other'],env=env,cwd=cwd,timeout=10,capture_output=True)
         assert (p.returncode,p.stdout,p.stderr)==(0,b'ok\nok\n',b''),p
         assert all(Path(cwd,name).read_bytes()==b'ok\n' for name in ('got','other')),p
+    # Also require both files at native shell exit without an explicit wait.
+    with tempfile.TemporaryDirectory(dir=d) as cwd:
+        p=sp.run([exe,'-c','sh -c "sleep .12; echo hi" >a >b &','job','two words','','$(echo injected)'],env=env,cwd=cwd,timeout=10,capture_output=True,input=b'input\n')
+        files={f.name:f.read_bytes() for f in Path(cwd).iterdir() if f.is_file()}
+        assert (p.returncode,p.stdout,p.stderr,files)==(0,b'',b'',{'a':b'hi\n','b':b'hi\n'}),(p,files)
     for k,s in cases:
         out=[]
         for argv in ([exe,'-c'],[zsh,'-f','-c']):
@@ -3242,7 +3283,7 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:
