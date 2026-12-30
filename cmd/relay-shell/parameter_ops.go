@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"strings"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
@@ -104,4 +105,62 @@ func transformElements(cfg *expand.Config, p *syntax.ParamExp, list []string) ([
 		out[i] = next
 	}
 	return out, nil
+}
+
+// Keep the operator in the name so the syntax printer can reproduce it
+// for native children. Ignore colons inside a nested parameter.
+func splitFilter(name string) (string, string) {
+	if i := strings.LastIndexByte(name, ':'); i > 0 {
+		op := name[i:]
+		if op == ":" || len(op) > 2 && (op[1] == '|' || op[1] == '*') && namePattern.MatchString(op[2:]) {
+			return name[:i], op
+		}
+	}
+	return name, ""
+}
+
+// Compile one matcher per expansion. In particular, a substitution in
+// the pattern must not run again for each array element.
+func filterElements(cfg *expand.Config, p *syntax.ParamExp, list []string, op string, keep bool) ([]string, error) {
+	var matches func(string) bool
+	if op == ":" {
+		if p.Exp == nil || p.Exp.Op != syntax.RemSmallPrefix {
+			return nil, errors.New("invalid pattern filter")
+		}
+		env, _ := cfg.Env.(wordEnv)
+		var pattern string
+		if w := p.Exp.Word; w != nil {
+			s, active, err := zPattern(cfg, w, env.opts.extendedGlob, true)
+			if err != nil {
+				return nil, err
+			}
+			if !active {
+				s, err = expand.Pattern(cfg, w)
+				if err != nil {
+					return nil, err
+				}
+			}
+			pattern = s
+		}
+		m, err := compileZPattern(pattern, env.opts.extendedGlob)
+		if err != nil {
+			return nil, err
+		}
+		matches = m.matches
+	} else {
+		other := cfg.Env.Get(op[2:])
+		set := make(map[string]bool, len(other.List))
+		for _, s := range other.List {
+			set[s] = true
+		}
+		keep = op[1] == '*'
+		matches = func(s string) bool { return set[s] }
+	}
+	var result []string
+	for _, s := range list {
+		if matches(s) == keep {
+			result = append(result, s)
+		}
+	}
+	return result, nil
 }

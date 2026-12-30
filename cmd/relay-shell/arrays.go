@@ -117,9 +117,10 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 	env := cfg.Env
 	flags, name := parseFlags(p.Param.Value)
 	flagged := name != p.Param.Value
+	name, filter := splitFilter(name)
 	inner := strings.HasPrefix(name, "$"+"{")
-	if strings.HasPrefix(name, "#$"+"{") {
-		inner = true
+	if strings.HasPrefix(name, "#$"+"{") || filter != "" && strings.HasPrefix(name, "#") {
+		inner = strings.HasPrefix(name, "#$"+"{")
 		name = name[1:]
 		copy := *p
 		copy.Length = true
@@ -141,10 +142,13 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		}
 	}
 	hasDefault := defaultOperator(p.Exp)
-	if !namePattern.MatchString(name) && !flagged && !inner && !(hasDefault && positionalName(name)) && !(nested != nil && positionalName(name)) {
+	if !namePattern.MatchString(name) && !flagged && !inner && !(name == "" && hasDefault) && !(hasDefault && positionalName(name)) && !(nested != nil && positionalName(name)) {
 		return nil, 0, false, nil
 	}
 	v := env.Get(name)
+	if name == "" {
+		v = expand.Variable{}
+	}
 	if inner {
 		var err error
 		v, err = nestedValue(cfg, name, quoted)
@@ -156,7 +160,7 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 	used += consumed
 	assoc := v.Kind == expand.Associative
 	scalar := !assoc && v.Kind != expand.Indexed
-	if scalar && !inner && nested == nil && !(ordered && !p.Excl && p.Names == 0 && p.Slice == nil) && !flagged && !hasDefault && mods == "" && p.Index == nil && !strings.HasPrefix(suffix, "[") && !(length && used > 0) {
+	if scalar && filter == "" && !inner && nested == nil && !(ordered && !p.Excl && p.Names == 0 && p.Slice == nil) && !flagged && !hasDefault && mods == "" && p.Index == nil && !strings.HasPrefix(suffix, "[") && !(length && used > 0) {
 		return nil, 0, false, nil
 	}
 	if !v.IsSet() && !flags.has("+") && cfg.NoUnset && p.Exp == nil {
@@ -277,7 +281,21 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		}
 		list, count = subsequence(list, scalar || single, count, start, end)
 	}
-	if p.Repl != nil || p.Exp != nil && !hasDefault {
+	if filter != "" {
+		if quoted && !flags.has("@") && !length && !scalar {
+			list = []string{strings.Join(list, " ")}
+			scalar = true
+		}
+		var err error
+		list, err = filterElements(cfg, p, list, filter, flags.has("M"))
+		if err != nil {
+			return nil, 0, false, err
+		}
+		count = len(list)
+		if scalar && count == 1 {
+			count = utf8.RuneCountInString(list[0])
+		}
+	} else if p.Repl != nil || p.Exp != nil && !hasDefault {
 		var err error
 		list, err = transformElements(cfg, p, list)
 		if err != nil {
@@ -288,6 +306,7 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		}
 	}
 	preserveFields := false
+	keepEmpty := false
 	if hasDefault {
 		var replaced bool
 		var err error
@@ -297,6 +316,14 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		}
 		if replaced {
 			preserveFields = explicitFields(p.Exp.Word)
+			if name == "" && p.Exp.Op == syntax.DefaultUnsetOrNull && p.Exp.Word != nil {
+				for _, part := range p.Exp.Word.Parts {
+					switch part.(type) {
+					case *syntax.SglQuoted, *syntax.DblQuoted:
+						keepEmpty = true
+					}
+				}
+			}
 			count = len(list)
 			if count == 1 {
 				count = utf8.RuneCountInString(list[0])
@@ -344,7 +371,7 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 	if quoted && !preserveFields && name != "@" && idx != "@" && !flags.has("@") && flags.split == nil {
 		return []string{strings.Join(list, " ")}, used, true, nil
 	}
-	if nested == nil && !quoted || (flags.split != nil && !flags.has("@")) {
+	if nested == nil && !quoted && !keepEmpty || (flags.split != nil && !flags.has("@")) {
 		var nonempty []string
 		for _, s := range list {
 			if s != "" {

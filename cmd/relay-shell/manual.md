@@ -374,6 +374,14 @@ or `${(s:,:)text}` to split. The flags `(F)` and `(f)` join and split on
 newlines. Defaults run only when selected. For example, `${(U)name:-guest}`
 returns `GUEST` if `name` is unset or empty. Use `${name:=guest}` to
 assign a scalar default, or `${name:?missing name}` to stop with an error.
+
+Use a nameless default to transform a literal or an expansion. For example,
+`${(U):-guest}` returns `GUEST` and `${${:-foo}#f}` returns `oo`.
+Filter an array with `${files:#*.tmp}` to drop matches or `${(M)files:#*.go}`
+to keep matches. Inside double quotes, use `${(@M)files:#*.go}` to match
+each file separately. With a second array named `skip`, `${files:|skip}`
+excludes its members and `${files:*skip}` keeps them.
+
 An array range such as `${items[2,-1]}` includes both endpoints. A slice
 such as `${items:1:2}` uses a zero-based offset and a length. Use
 `${items##*/}` to strip directory prefixes from each element.

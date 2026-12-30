@@ -65,6 +65,9 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 	// diagnostics. Cap the number of reparses of a single statement.
 	masks := map[int]string{}
 	qualifiers := map[int]string{}
+	// A filter suffix becomes part of the variable name for one parse.
+	// Require the corresponding parameter node before accepting the input.
+	filters := map[int]string{}
 	groups := map[int]string{}
 	replay := func(lang syntax.LangVariant) error {
 		buf := []byte(in.source.String())
@@ -94,6 +97,11 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 		var mask string
 		if at >= 2 && src[at-2:at] == "$"+"{" {
 			mask = nestedMask(src, at)
+			// A nameless default is an unset parameter. Mask the colon
+			// as its name and leave the operand to the normal word parser.
+			if strings.HasPrefix(src[at:], ":-") || strings.HasPrefix(src[at:], ":+") {
+				mask = ":"
+			}
 			if mask == "" {
 				mask = flagPrefix.FindString(src[at:])
 			}
@@ -104,6 +112,25 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 			}
 		} else if at >= 3 && src[at-3:at] == "$"+"{#" && strings.HasPrefix(src[at:], "$"+"{") {
 			mask = nestedMask(src, at)
+		} else if at > 0 && strings.HasPrefix(src[at-1:], ":#") {
+			// The Bash parser rejects a length plus a prefix operator.
+			// Preserve the length marker as part of this filter's name.
+			start := strings.LastIndex(src[:at-1], "$"+"{#")
+			if start >= 0 && namePattern.MatchString(src[start+3:at-1]) && masks[start+2] == "" {
+				at, mask = start+2, "#"
+			}
+		} else if strings.HasPrefix(src[at:], ":#") {
+			mask = ":"
+			filters[at+1] = mask
+		} else if at > 0 && src[at-1] == ':' && (src[at] == '|' || src[at] == '*') {
+			if ref, _, ok := strings.Cut(src[at+1:], "}"); ok && namePattern.MatchString(ref) {
+				at--
+				if masks[at] != "" {
+					break
+				}
+				mask = src[at : at+2+len(ref)]
+				filters[at+len(mask)] = mask
+			}
 		} else if src[at] == '(' {
 			mask = qualifierAt(src, at)
 			if mask != "" {
@@ -149,6 +176,22 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 			case *syntax.ParamExp:
 				if flag := masks[int(b.Param.Pos().Offset())]; flag != "" && len(b.Param.Value) >= len(flag) {
 					b.Param.Value = flag + b.Param.Value[len(flag):]
+					if flag == ":" && b.Exp != nil {
+						b.Param.Value = ""
+						switch b.Exp.Op {
+						case syntax.DefaultUnset:
+							b.Exp.Op = syntax.DefaultUnsetOrNull
+						case syntax.AlternateUnset:
+							b.Exp.Op = syntax.AlternateUnsetOrNull
+						default:
+							err = errors.New("invalid nameless parameter")
+						}
+					}
+				}
+				end := int(b.Param.End().Offset())
+				if op := filters[end]; op != "" && len(b.Param.Value) > len(op) && strings.HasSuffix(b.Param.Value, strings.Repeat("_", len(op))) {
+					b.Param.Value = b.Param.Value[:len(b.Param.Value)-len(op)] + op
+					delete(filters, end)
 				}
 			case *syntax.IfClause:
 				if b.ThenPos.IsValid() && len(b.Cond) == 0 {
@@ -161,6 +204,9 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 			}
 			return err == nil
 		})
+	}
+	if len(filters) != 0 && err == nil {
+		err = errors.New("invalid parameter filter")
 	}
 	if short && err == nil {
 		if revised := bracePresence(in.source.String(), result); revised != in.source.String() {

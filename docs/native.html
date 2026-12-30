@@ -268,8 +268,14 @@ preserve separate quoted fields. Use <code>${(j:,:)files}</code> to join with co
 or <code>${(s:,:)text}</code> to split. The flags <code>(F)</code> and <code>(f)</code> join and split on
 newlines. Defaults run only when selected. For example, <code>${(U)name:-guest}</code>
 returns <code>GUEST</code> if <code>name</code> is unset or empty. Use <code>${name:=guest}</code> to
-assign a scalar default, or <code>${name:?missing name}</code> to stop with an error.
-An array range such as <code>${items[2,-1]}</code> includes both endpoints. A slice
+assign a scalar default, or <code>${name:?missing name}</code> to stop with an error.</p>
+<p>Use a nameless default to transform a literal or an expansion. For example,
+<code>${(U):-guest}</code> returns <code>GUEST</code> and <code>${${:-foo}#f}</code> returns <code>oo</code>.
+Filter an array with <code>${files:#*.tmp}</code> to drop matches or <code>${(M)files:#*.go}</code>
+to keep matches. Inside double quotes, use <code>${(@M)files:#*.go}</code> to match
+each file separately. With a second array named <code>skip</code>, <code>${files:|skip}</code>
+excludes its members and <code>${files:*skip}</code> keeps them.</p>
+<p>An array range such as <code>${items[2,-1]}</code> includes both endpoints. A slice
 such as <code>${items:1:2}</code> uses a zero-based offset and a length. Use
 <code>${items##*/}</code> to strip directory prefixes from each element.</p>
 <p>Nest braced parameters to combine transformations. For example,
