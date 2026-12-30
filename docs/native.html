@@ -238,7 +238,10 @@ exported when reassigned. Use <code>unset NAME</code> to remove it. In a functio
 Use <code>typeset -i 16 n=255</code> to print <code>16#FF</code>. Bases 2 through 36 work with
 <code>-i BASE</code> and <code>-iBASE</code>. Without a specified base, an explicit literal such
 as <code>0xff</code>, <code>0b11</code> or <code>8#17</code> sets the output base for later assignments.
-Ordinary leading zeroes stay decimal. Assignment expressions can use numeric
+Ordinary leading zeroes stay decimal. A sign can follow the base marker,
+as in <code>16#-ff</code>. When the magnitude exceeds the signed integer range,
+literal input warns and keeps the longest prefix that fits. Computed
+integer results still wrap. Assignment expressions can use numeric
 scalar names. They cannot run commands, write other variables or evaluate
 expressions stored in those names. The separate <code>bind n:int</code>
 command still requires a decimal value.</p>

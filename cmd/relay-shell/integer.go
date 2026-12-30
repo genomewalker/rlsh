@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
@@ -107,6 +109,9 @@ func integerOperands(env wordEnv, expr syntax.ArithmExpr, depth int) bool {
 	case *syntax.UnaryArithm:
 		return x.Op != syntax.Inc && x.Op != syntax.Dec && check(x.X)
 	case *syntax.BinaryArithm:
+		if joined := signedRadix(x); joined != nil {
+			return check(joined)
+		}
 		switch x.Op.String() {
 		case "+", "-", "*", "/", "%", "**", "&", "|", "^", "<<", ">>", "<", ">", "<=", ">=", "==", "!=", "&&", "||", "?", ":":
 			return check(x.X) && check(x.Y)
@@ -125,7 +130,7 @@ func integerOperands(env wordEnv, expr syntax.ArithmExpr, depth int) bool {
 			if raw == "" {
 				raw = "0"
 			}
-		} else if _, base, err := basedNumber(raw); base != 0 || err != nil {
+		} else if _, base, err := numberLiteral(raw, false); base != 0 || err != nil || decimalToken(raw) {
 			return err == nil
 		}
 		n, err := integerNumber(raw)
@@ -169,6 +174,41 @@ func (m *machine) declareInteger(args []string) error {
 
 // Ordinary leading zeroes stay decimal unless an explicit base is present.
 func basedNumber(raw string) (int, int, error) {
+	base, digits, err := splitBase(raw)
+	if base == 0 || err != nil {
+		return 0, 0, err
+	}
+	n, err := strconv.ParseUint(strings.ReplaceAll(digits, "_", ""), base, 64)
+	if err != nil {
+		return 0, 0, errInteger
+	}
+	return int(n), base, nil
+}
+
+func decimalToken(s string) bool {
+	return len(s) > 0 && s[0] >= '0' && s[0] <= '9' && strings.Trim(s, "0123456789_") == ""
+}
+
+// Stored values may include the minimum integer, whose unsigned magnitude
+// exceeds MaxInt. Only truncate input literals, never formatted results.
+func numberLiteral(raw string, warn bool) (int, int, error) {
+	if decimalToken(raw) {
+		n, err := literalDigits(raw, 10, false, warn)
+		return n, 0, err
+	}
+	base, digits, err := splitBase(raw)
+	if err != nil || base == 0 {
+		return 0, 0, err
+	}
+	negative := strings.HasPrefix(digits, "-")
+	if negative || strings.HasPrefix(digits, "+") {
+		digits = digits[1:]
+	}
+	n, err := literalDigits(digits, base, negative, warn)
+	return n, base, err
+}
+
+func splitBase(raw string) (int, string, error) {
 	var base int
 	switch {
 	case strings.HasPrefix(raw, "0x"), strings.HasPrefix(raw, "0X"):
@@ -178,19 +218,126 @@ func basedNumber(raw string) (int, int, error) {
 	default:
 		prefix, digits, ok := strings.Cut(raw, "#")
 		if !ok {
-			return 0, 0, nil
+			return 0, "", nil
 		}
 		base, _ = strconv.Atoi(prefix)
 		if base < 2 || base > 36 {
-			return 0, 0, errInteger
+			return 0, "", errInteger
 		}
 		raw = digits
 	}
-	n, err := strconv.ParseUint(strings.ReplaceAll(raw, "_", ""), base, 64)
-	if err != nil {
-		return 0, 0, errInteger
+	return base, raw, nil
+}
+
+// Zsh stops accumulating digits before a signed overflow. Keep checking
+// the remaining characters so truncation cannot hide an invalid suffix.
+func literalDigits(raw string, base int, negative, warn bool) (int, error) {
+	limit := uint(^uint(0) >> 1)
+	if negative {
+		limit++
 	}
-	return int(n), base, nil
+	var n uint
+	count, overflow := 0, false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if c == '_' {
+			continue
+		}
+		var digit uint
+		switch {
+		case c >= '0' && c <= '9':
+			digit = uint(c - '0')
+		case c >= 'a' && c <= 'z':
+			digit = uint(c-'a') + 10
+		case c >= 'A' && c <= 'Z':
+			digit = uint(c-'A') + 10
+		default:
+			return 0, errInteger
+		}
+		if digit >= uint(base) {
+			return 0, errInteger
+		}
+		if n > (limit-digit)/uint(base) {
+			overflow = true
+		}
+		if !overflow {
+			n = n*uint(base) + digit
+		}
+		count++
+	}
+	if count == 0 {
+		return 0, errInteger
+	}
+	if overflow && warn {
+		fmt.Fprintf(os.Stderr, "rlsh: number truncated after %d digits: %s\n", len(raw)-1, raw)
+	}
+	if negative {
+		return -int(n), nil
+	}
+	return int(n), nil
+}
+
+// The parser sees the sign in 16#-ff as a binary operator. Join only
+// literal digits immediately following the sign. Neither side may expand a parameter or run
+// a substitution to produce digits. Keep the original loop tree intact.
+func signedRadix(op *syntax.BinaryArithm) syntax.ArithmExpr {
+	sign := op.Op.String()
+	if sign != "+" && sign != "-" {
+		return nil
+	}
+	// Preserve operator precedence on each side of the merged literal.
+	// For example, 1 + 2 * 16#-ff / 3 must divide the product.
+	var join func(syntax.ArithmExpr, syntax.ArithmExpr, int) syntax.ArithmExpr
+	join = func(x, y syntax.ArithmExpr, depth int) syntax.ArithmExpr {
+		if depth > 64 {
+			return nil
+		}
+		left, lok := x.(*syntax.BinaryArithm)
+		right, rok := y.(*syntax.BinaryArithm)
+		// A sum on the left stays outside the product on the right.
+		// Multiplication and division associate left, powers right.
+		sum := lok && (left.Op.String() == "+" || left.Op.String() == "-")
+		if rok && !sum && (right.Op.String() != "**" || !lok) {
+			switch right.Op.String() {
+			case "*", "/", "%", "**":
+				inner := join(x, right.X, depth+1)
+				if inner == nil {
+					return nil
+				}
+				copy := *right
+				copy.X = inner
+				return &copy
+			}
+			return nil
+		}
+		if lok {
+			inner := join(left.Y, y, depth+1)
+			if inner == nil {
+				return nil
+			}
+			copy := *left
+			copy.Y = inner
+			return &copy
+		}
+		if unary, ok := x.(*syntax.UnaryArithm); ok && !unary.Post {
+			copy := *unary
+			copy.X = join(unary.X, y, depth+1)
+			if copy.X == nil {
+				return nil
+			}
+			return &copy
+		}
+		a, ok := x.(*syntax.Word)
+		if !ok || !strings.HasSuffix(a.Lit(), "#") || !decimalBaseArg(strings.TrimSuffix(a.Lit(), "#")) {
+			return nil
+		}
+		b, ok := y.(*syntax.Word)
+		if !ok || b.Pos().Offset() != op.OpPos.Offset()+1 || b.Lit() == "" {
+			return nil
+		}
+		return &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: a.Lit() + sign + b.Lit()}}}
+	}
+	return join(op.X, op.Y, 0)
 }
 
 func decimalBaseArg(s string) bool {

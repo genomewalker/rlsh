@@ -340,7 +340,10 @@ Declare an integer with `integer n=2`, `typeset -i n=2` or
 Use `typeset -i 16 n=255` to print `16#FF`. Bases 2 through 36 work with
 `-i BASE` and `-iBASE`. Without a specified base, an explicit literal such
 as `0xff`, `0b11` or `8#17` sets the output base for later assignments.
-Ordinary leading zeroes stay decimal. Assignment expressions can use numeric
+Ordinary leading zeroes stay decimal. A sign can follow the base marker,
+as in `16#-ff`. When the magnitude exceeds the signed integer range,
+literal input warns and keeps the longest prefix that fits. Computed
+integer results still wrap. Assignment expressions can use numeric
 scalar names. They cannot run commands, write other variables or evaluate
 expressions stored in those names. The separate `bind n:int`
 command still requires a decimal value.

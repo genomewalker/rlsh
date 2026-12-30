@@ -1078,6 +1078,48 @@ esac"""),
 ("integer base 81", "integer n=1; ((n=1 || 0xff)); print $n"),
 ("integer base 82", "integer n=0; ((n=0 && 0xff)); print $n"),
 ("integer base 83", "integer n=0; n=16#10 n=2 m=$n; print $n $m"),
+("radix limits 0", "integer x=16#-ff; print $x"),
+("radix limits 1", "print $((16#-ff*2)) $((2*16#-ff)) $((16#+10)) $((16#-ff+1))"),
+("radix limits 2", "print $((16#-1)) $((16#-a)) $((16#)) $((16# - 1))"),
+("radix limits 3", "integer n=2; n=16#-ff; print $n"),
+("radix limits 4", "integer n=16#+ff; print $n"),
+("radix limits 5", "print $((0xffffffffffffffff)) $((16#FFFFFFFFFFFFFFFF)) $((0x10000000000000000))"),
+("radix limits 6", "integer n=0xffffffffffffffff; print $n"),
+("radix limits 7", "integer n=16#FFFFFFFFFFFFFFFF; print $n"),
+("radix limits 8", "print $((9223372036854775808)) $((18446744073709551615))"),
+("radix limits 9", "integer n=9223372036854775808; print $n"),
+("radix limits 10", "integer n=16#7fffffffffffffff; ((++n)); print $n $((n)); n+=1; print $n"),
+("radix limits 11", "integer n=0; n=0x10000000000000000; print $n"),
+("radix limits 12", "print $((2#-11)) $((16#-ff**2)) $((-16#-aa))"),
+("radix limits 13", "print $((16#-0x10)) "),
+("radix limits 14", "print $((16#-ff + 2#11))"),
+("radix limits 15", "print $((2#-2))"),
+("radix limits 16", "print $((0 && 0xffffffffffffffff))"),
+("radix limits 17", "print $((16#ff + 16#-1))"),
+("radix limits 18", "print $((16# + 10))"),
+("radix limits 19", "print $((16# +10))"),
+("radix limits 20", "print $((16#+ 10))"),
+("radix limits 21", "print $((1+2*16#-ff/3)) $((1+10/16#-2*3)) $((10*16#-2**2))"),
+("radix limits 22", "print $((16#-ff+16#-1)) $((2#-11*16#-10)) $((16#-ff/16#-2))"),
+("radix limits 23", "integer x='2*16#-ff'; print $x"),
+("radix limits 24", "integer y=9223372036854775807; ((++y)); print $y $((y)); y+=1; print $y"),
+("radix limits 25", "integer n=0x7fffffffffffffff; n+=1; print $n $((n)); (print $n)"),
+("radix limits 26", "print $((16#-8000000000000000)) $((16#-8000000000000001))"),
+("radix limits 27", "integer n=16#-8000000000000000; print $n $((n)); ((++n)); print $n"),
+("radix limits 28", "print $((10#-9223372036854775808)) $((16#-ff/2))"),
+("radix limits 29", "print $((0x7fffffffffffffff+1)) $((16#7fff_ffff_ffff_ffff))"),
+("radix limits 30", "print $((0b1111111111111111111111111111111111111111111111111111111111111111))"),
+("radix limits 31", "integer n=0; n='0 ? 0xFFFFFFFFFFFFFFFF : 2'; print $n"),
+("radix limits 32", "print $((0 && 16#-ff)) $((1 || 16#-ff))"),
+("radix limits 33", "integer n=0; n='16#-ff + 2#11'; print $n"),
+("radix limits 34", "print $((16#-F+2*16#-10)) $((16#-F+16#-10*2))"),
+("radix limits 35", "integer n=16#-ff; ((n+=16#-a)); print $n"),
+("radix limits 36", "print $((0xffffffffffffffff + 1)) $((0x10000000000000000))"),
+("radix limits 37", "print $((0x8000000000000000)) $((16#FFFF_FFFF_FFFF_FFFF))"),
+("radix limits 38", "integer n=9223372036854775807; n+=1; print $n"),
+("radix limits 39", "integer n=0xffffffffffffffff; n+=1; print $n"),
+("radix limits 40", "print $((0xfffffffffffffffff)) $((16#ffff_ffff_ffff_ffff))"),
+("radix limits 41", "print $((18446744073709551616)) $((10#9223372036854775808))"),
 ]
 with tempfile.TemporaryDirectory() as d:
     env=dict(os.environ, HOME=d,LC_ALL="C",PWD=d,GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',RLSH_NO_PROFILE="1")
@@ -1095,6 +1137,11 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
+                if k.startswith("radix limits "):
+                    if argv[0]==exe:
+                        warnings=p.stderr.count(b"number truncated after")
+                    else:
+                        assert warnings==p.stderr.count(b"number truncated after"),(k,diag,p.stderr)
         if k == "relative path guard":
             # Never implicitly execute from a relative PATH entry.
             assert out[0][:2] == (127, b"") and b"relative" in diag, (k,out,diag)

@@ -42,6 +42,27 @@ func TestArithmeticExpansionGuards(t *testing.T) {
 	}
 }
 
+func TestIntegerLiteralLimits(t *testing.T) {
+	for _, s := range []string{"16#-gg", "16#-ff;exit", "16#-ff+n++", "16#-$(echo f)", "16#-ff/0", "0xffffffffffffffffg", "2#-2", "16#-ff++"} {
+		m := &machine{vars: map[string]string{"n": "3"}}
+		if err := m.assign("n", s, arithmeticKind); err == nil || m.vars["n"] != "3" {
+			t.Errorf("accepted or mutated on %q", s)
+		}
+	}
+	for _, tc := range []struct {
+		raw  string
+		want int
+	}{
+		{"0xffffffffffffffff", 0xfffffffffffffff}, {"0x10000000000000000", 0x1000000000000000},
+		{"16#-8000000000000000", -1 << 63}, {"16#-8000000000000001", -0x800000000000000},
+		{"9223372036854775808", 922337203685477580},
+	} {
+		if n, _, err := numberLiteral(tc.raw, false); err != nil || n != tc.want {
+			t.Errorf("%s: got %d err %v", tc.raw, n, err)
+		}
+	}
+}
+
 func TestIntegerBaseGuards(t *testing.T) {
 	m := &machine{vars: map[string]string{}}
 	if err := m.declareInteger([]string{"-i16", "n=255"}); err != nil {

@@ -900,6 +900,16 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			for _, v := range c.env {
 				k, val, _ := strings.Cut(v, "=")
+				// Integer assignments were evaluated before formatting c.env.
+				// Pass the computed result through, including MinInt.
+				if isIntegerKind(m.types[k]) {
+					n, err := integerNumber(val)
+					if err != nil {
+						m.fail(err)
+						return
+					}
+					val = strconv.Itoa(n)
+				}
 				if err := m.assignBase(k, val, m.types[k], c.integerBases[k]); err != nil {
 					m.fail(err)
 					return

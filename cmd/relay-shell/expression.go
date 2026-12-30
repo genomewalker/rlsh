@@ -252,7 +252,7 @@ func skippedBases(cfg *expand.Config, expr syntax.ArithmExpr) {
 	}
 	syntax.Walk(expr, func(node syntax.Node) bool {
 		if w, ok := node.(*syntax.Word); ok {
-			if _, base, err := basedNumber(w.Lit()); base != 0 && err == nil {
+			if _, base, err := numberLiteral(w.Lit(), true); base != 0 && err == nil {
 				*e.literalBase = base
 			}
 			return false
@@ -270,8 +270,8 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 	switch x := expr.(type) {
 	case *syntax.Word:
 		if raw := x.Lit(); raw != "" {
-			if n, base, err := basedNumber(raw); base != 0 || err != nil {
-				if e, ok := cfg.Env.(arithmeticEnv); ok && e.literalBase != nil && err == nil {
+			if n, base, err := numberLiteral(raw, true); base != 0 || err != nil || decimalToken(raw) {
+				if e, ok := cfg.Env.(arithmeticEnv); ok && e.literalBase != nil && base != 0 && err == nil {
 					*e.literalBase = base
 				}
 				return n, err
@@ -296,6 +296,9 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 		copy.X = literal(v)
 		return expand.Arithm(cfg, &copy)
 	case *syntax.BinaryArithm:
+		if joined := signedRadix(x); joined != nil {
+			return arithmetic(cfg, joined)
+		}
 		copy := *x
 		if !arithmeticWrite(x) {
 			a, err := arithmetic(cfg, x.X)
