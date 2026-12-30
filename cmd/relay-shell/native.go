@@ -193,48 +193,8 @@ func (m *machine) interactive(root string) error {
 }
 
 // Completion is lexical only. Never expand command substitutions on Tab.
-func (m *machine) Do(line []rune, pos int) (out [][]rune, length int) {
-	s := string(line[:pos])
-	i := strings.LastIndexAny(s, " \t|;") + 1
-	prefix := s[i:]
-	choices := strings.Fields("fn bind agent work goal compare budget brief again flow jobs fg bg cd exit export unset print alias pwd set true false if then elif else fi for in while until do done break continue cap path-unique")
-	for k := range m.aliases {
-		choices = append(choices, k)
-	}
-	for k := range m.functions {
-		choices = append(choices, k)
-	}
-	if i > 0 {
-		choices = nil
-	}
-	if s[:i] == "agent " {
-		choices = strings.Fields("run status watch list show doctor")
-	}
-	if s[:i] == "work " {
-		choices = strings.Fields("help manual here on saved inspect export import resume goal list status next stop reopen plan limits advance timeline view verify jobs recover compare again brief json budget packet save agent")
-	}
-	dir, base := filepath.Split(prefix)
-	path := dir
-	if path == "" {
-		path = "."
-	}
-	entries, _ := os.ReadDir(path)
-	for _, f := range entries {
-		if !strings.HasPrefix(f.Name(), base) || !valid.MatchString(f.Name()) {
-			continue
-		}
-		name := dir + f.Name()
-		if f.IsDir() {
-			name += "/"
-		}
-		choices = append(choices, name)
-	}
-	for _, v := range choices {
-		if strings.HasPrefix(v, prefix) {
-			out = append(out, []rune(v[len(prefix):]))
-		}
-	}
-	return out, len([]rune(prefix))
+func (m *machine) Do(line []rune, pos int) ([][]rune, int) {
+	return m.complete(line, pos)
 }
 func (m *machine) self(in string, args ...string) (string, error) {
 	c := exec.Command(m.exe, args...)
