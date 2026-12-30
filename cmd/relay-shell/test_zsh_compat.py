@@ -5,6 +5,36 @@ zsh=shutil.which('zsh')
 if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 cases = [
+("function producer", 'v=outside; f(){ v=inside; print -r -- "$0" "$v" "$@"; }; f "a b" "" "\\$(touch marker)" | cat; print $v'),
+("function filter", 'up(){ tr a-z A-Z; }; print abc | up | cat'),
+("function consumer", 'f(){ cat; return 7; }; print hello | f; print -r -- "$? $pipestatus"'),
+("function pipefail", 'set -o pipefail; f(){ return 6; }; f | cat; print -r -- "$? $pipestatus"'),
+
+("strict array", 'set -u; a=(aa bb); print -r -- "$a[3]"; print unsafe'),
+("strict braced array", 'set -u; a=(aa bb); print -r -- "${a[0]}"; print unsafe'),
+("scalar subscripts", 'v=abcd; i=2; print -r -- "$v[1]" "$v[$i]" "${v[-1]}" "$v[9]"'),
+("path modifiers", 'for p in a/b.c.d /a/b/ .abc / "" "a b/c d"; do print -r -- "${p:h}" "$p:t" "${p:r}" "$p:e" "${p:h:t}"; done'),
+("path list copy", 'a=(a/b "x/t w"); print -rl -- ${a:t}; print -rl -- "$a[@]"'),
+("subshell literal", 'x="\\$(touch marker)"; unused(){ touch marker; }; f(){ print -r -- "$x"; }; (f); print -r -- "$(f)"'),
+("private subshell", 'secret=private; (print "$secret"; env | grep -E "^(secret|RLSH_SHELL_VARS)=" || true)'),
+
+("integration 0", 'a=(one \'two words\'); f(){ local a=hello; print "$a"; }; f; print "$a[2]"'),
+("integration 1", 'v="a b"; a=($v \'*\' ""); for x in "${a[@]}"; do print -r -- "<$x>"; done'),
+("integration 2", 'a=(one \'two words\'); (print "$a[2]"); print "$(print $a[2])"'),
+("integration 3", 'f(){ local -a ar=(one two); print "$ar[2]"; }; f'),
+("integration 4", 'typeset -a a; a+=(x y); print "$a"'),
+("integration 5", 'a=(x y); [[ $a[2] = y ]] && print hit'),
+("integration 6", 'a=(x y); case $a[2] in y) print hit;; esac'),
+("integration 7", 'a=(x y); print "${a[1]}"; print "${a[2]}"'),
+("integration 8", 'a=(x y); print "$a[2]$a[1]"'),
+("integration 9", 'v=foo; v+=bar; print $v'),
+("integration 10", 'f(){ print "$x-$1"; }; x=yes; print "$(f hi)"; (f yo)'),
+("integration 11", 'a=(a b); print -r -- $a[2] "$a" $a[1]'),
+("integration 12", 'v=hi; print "$v"; /usr/bin/env | grep -E \'^v=|^RLSH_SHELL_VARS=\' || :'),
+("integration 13", 'v=\'a b\'; export v; f(){ local v=\'c d\'; print "$(print $v)"; }; f; print $v'),
+("integration 14", 'a=(x y); a=s; print $a; print "$#a"'),
+("integration 15", 'set -e; print foo; false | true; print -l $pipestatus'),
+
 ("function", 'f() { local a=$1; print "$0 $a"; return 3; print unsafe; }; a=outer; f "two words"; print "$? $a $0 $1"'),
 ("nested locals", 'x=one; g() { local x=three; print "$x"; }; f() { local x=two; g; print "$x"; }; f; print "$x"'),
 ("return in loop", 'f() { for x in a b; do if [[ $x == a ]]; then return 7; fi; print wrong; done; }; f || print "$?"'),

@@ -54,7 +54,7 @@ func testWord(cfg *expand.Config, expr syntax.TestExpr) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("expected a conditional operand")
 	}
-	return expand.Literal(cfg, w)
+	return arrayLiteral(cfg, w)
 }
 
 // Evaluate only the selected branch. A substitution in a skipped test must
@@ -64,7 +64,7 @@ func testExpression(cfg *expand.Config, expr syntax.TestExpr) (bool, error) {
 	case *syntax.ParenTest:
 		return testExpression(cfg, x.X)
 	case *syntax.Word:
-		v, err := expand.Literal(cfg, x)
+		v, err := arrayLiteral(cfg, x)
 		return v != "", err
 	case *syntax.UnaryTest:
 		if x.Op == syntax.TsNot {

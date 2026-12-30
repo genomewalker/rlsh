@@ -114,6 +114,8 @@ func (m *machine) unsetVar(k string) error {
 }
 
 type declItem struct {
+	indexed     bool
+	list        []string
 	name, value string
 	naked       bool
 }
@@ -139,6 +141,17 @@ func (m *machine) declare(variant string, export bool, items []declItem) error {
 			continue
 		}
 		_, isLocal := m.frameLocal(k)
+		if it.indexed {
+			if scoped && !isLocal {
+				m.saveLocal(k)
+			} else if _, exists := m.arrays[k]; exists && it.naked {
+				continue
+			}
+			if err := m.setArray(k, it.list); err != nil {
+				return err
+			}
+			continue
+		}
 		if v, set := m.lookupVar(k); it.naked && !export && set && (isLocal || !scoped) {
 			// zsh lists a name already declared in this scope.
 			fmt.Println(k + "=" + zshQuote(v))

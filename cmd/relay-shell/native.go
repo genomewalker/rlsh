@@ -456,7 +456,9 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	subStatus := 0
 	cfg.CmdSubst = func(w io.Writer, sub *syntax.CmdSubst) error {
 		var buf bytes.Buffer
-		m.childOptions(&buf)
+		if err := m.childOptions(&buf); err != nil {
+			return err
+		}
 		for _, st := range sub.Stmts {
 			if err := syntax.NewPrinter().Print(&buf, st); err != nil {
 				return err
@@ -477,17 +479,6 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		return err
 	}
 	if loop, ok := s.Cmd.(*syntax.ForClause); ok {
-		if it, ok := loop.Loop.(*syntax.WordIter); ok && it.InPos.IsValid() {
-			items, err := arrayWords(cfg.Env, it.Items...)
-			if err != nil {
-				m.fail(err)
-				return
-			}
-			copyIter, copyLoop := *it, *loop
-			copyIter.Items = items
-			copyLoop.Loop = &copyIter
-			loop = &copyLoop
-		}
 		m.forWords(loop, cfg, src)
 		return
 	}
@@ -529,6 +520,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		var c command
 		var args []*syntax.Word
 		var assignments []*syntax.Assign
+		var indexed bool
 		switch x := st.Cmd.(type) {
 		case *syntax.CallExpr:
 			args = x.Args
@@ -550,6 +542,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					if e != nil {
 						return e
 					}
+					if f == "-a" && c.variant != "export" {
+						indexed = true
+						continue
+					}
 					flags = append(flags, f)
 					continue
 				}
@@ -568,6 +564,21 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		values := *cfg
 		local := env
 		for _, a := range assignments {
+			if a.Name != nil && c.variant != "" && (indexed || a.Array != nil) {
+				if a.Index != nil || a.Append || c.export || c.variant == "export" || (!a.Naked && a.Array == nil) {
+					return errors.New("use local -a NAME or typeset -a NAME=(values)")
+				}
+				var list []string
+				if a.Array != nil {
+					var err error
+					list, err = arrayAssignment(&values, a)
+					if err != nil {
+						return err
+					}
+				}
+				c.decls = append(c.decls, declItem{name: a.Name.Value, indexed: true, list: list, naked: a.Naked})
+				continue
+			}
 			if a.Name != nil && (a.Index != nil || a.Array != nil || a.Append && values.Env.Get(a.Name.Value).Kind == expand.Indexed) {
 				if _, ok := st.Cmd.(*syntax.CallExpr); !ok || st != s || len(args) != 0 || len(assignments) != 1 || st.Background || len(st.Redirs) != 0 {
 					return errors.New("use a standalone array assignment")
@@ -580,7 +591,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				c.declaration = true
 				continue
 			}
-			if a.Name == nil || a.Append {
+			if a.Name == nil || (a.Append && c.variant != "") {
 				return errors.New("use NAME=value")
 			}
 			v := ""
@@ -594,6 +605,9 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					return e
 				}
 				v = val
+			}
+			if a.Append {
+				v = values.Env.Get(a.Name.Value).Str + v
 			}
 			if c.variant != "" {
 				c.decls = append(c.decls, declItem{name: a.Name.Value, value: v})
@@ -693,8 +707,21 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			c.argv = a
 		}
 		if body := m.procedures[a[0]]; body != nil {
+			if len(cmds) > 1 && !s.Background {
+				// Use the normal stage plumbing for pipes, signals and status.
+				// Even the function name travels as data, outside the program.
+				var program bytes.Buffer
+				if err := m.childOptions(&program); err != nil {
+					m.fail(err)
+					return
+				}
+				program.WriteString(`"$0" "$@"`)
+				c.env = append(c.env, m.shellVarsEnv()...)
+				c.argv = append([]string{m.exe, "-c", program.String()}, a...)
+				continue
+			}
 			if !single || len(c.env) > 0 {
-				m.fail(errors.New("run shell functions alone in the foreground"))
+				m.fail(errors.New("run standalone functions in the foreground without redirects or assignment prefixes"))
 				return
 			}
 			m.callFunction(body, a, src)

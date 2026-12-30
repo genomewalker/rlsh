@@ -83,7 +83,7 @@ func (m *machine) setOptions(args []string) error {
 	return nil
 }
 
-func (m *machine) childOptions(body *bytes.Buffer) {
+func (m *machine) childOptions(body *bytes.Buffer) error {
 	if m.errexit && m.testDepth == 0 {
 		body.WriteString("set -e\n")
 	}
@@ -93,6 +93,16 @@ func (m *machine) childOptions(body *bytes.Buffer) {
 	if m.pipefail {
 		body.WriteString("set -o pipefail\n")
 	}
+	// Only serialize parsed definitions. Values and positional parameters
+	// travel separately and never become shell program text.
+	for name, stmt := range m.procedures {
+		body.WriteString(name + "() ")
+		if err := syntax.NewPrinter().Print(body, stmt); err != nil {
+			return err
+		}
+		body.WriteByte('\n')
+	}
+	return nil
 }
 
 // Use a fresh native process for isolated directory and environment state.
@@ -100,7 +110,10 @@ func (m *machine) childOptions(body *bytes.Buffer) {
 // command so line-level prompt shortcuts cannot reinterpret its words.
 func (m *machine) subshell(sub *syntax.Subshell, src string) {
 	var body bytes.Buffer
-	m.childOptions(&body)
+	if err := m.childOptions(&body); err != nil {
+		m.fail(err)
+		return
+	}
 	body.WriteString("{\n")
 	if err := syntax.NewPrinter().Print(&body, &syntax.File{Stmts: sub.Stmts}); err != nil {
 		m.fail(err)

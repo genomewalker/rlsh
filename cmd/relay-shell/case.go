@@ -21,7 +21,7 @@ func (m *machine) caseClause(c *syntax.CaseClause, cfg *expand.Config, src strin
 			return
 		}
 	}
-	subject, err := expand.Literal(cfg, c.Word)
+	subject, err := arrayLiteral(cfg, c.Word)
 	if err != nil {
 		m.fail(err)
 		return

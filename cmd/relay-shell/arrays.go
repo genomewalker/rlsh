@@ -128,7 +128,8 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign) ([]string, error) {
 
 // Resolve a short subscript from the adjacent literal only. Never reparse
 // expanded data as shell source, or modify ASTs reused by functions and loops.
-func arrayParam(env expand.Environ, p *syntax.ParamExp, next *syntax.Lit, quoted bool) ([]string, int, bool, error) {
+func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted bool) ([]string, int, bool, error) {
+	env := cfg.Env
 	name := p.Param.Value
 	length := p.Length
 	used := 0
@@ -149,8 +150,14 @@ func arrayParam(env expand.Environ, p *syntax.ParamExp, next *syntax.Lit, quoted
 		return nil, 0, false, nil
 	}
 	v := env.Get(name)
-	if v.Kind != expand.Indexed {
+	mods, consumed := pathModifiers(p, suffix)
+	used += consumed
+	scalar := v.Kind != expand.Indexed
+	if scalar && mods == "" && p.Index == nil && !strings.HasPrefix(suffix, "[") && !(length && used > 0) {
 		return nil, 0, false, nil
+	}
+	if scalar && !v.IsSet() && cfg.NoUnset && p.Exp == nil {
+		return nil, 0, false, expand.UnsetParameterError{Node: p, Message: "unbound variable"}
 	}
 	idx := ""
 	if p.Index != nil {
@@ -167,12 +174,16 @@ func arrayParam(env expand.Environ, p *syntax.ParamExp, next *syntax.Lit, quoted
 		}
 		used += len(idx) + 2
 	}
-	if p.Exp != nil || p.Slice != nil || p.Repl != nil || p.Excl || p.Names != 0 {
+	if p.Exp != nil || (p.Slice != nil && mods == "") || p.Repl != nil || p.Excl || p.Names != 0 {
 		return nil, 0, false, errors.New("unsupported array expansion")
 	}
 	list := v.List
 	count := len(list)
 	single := idx != "" && idx != "@" && idx != "*"
+	if scalar {
+		list = []string{v.Str}
+		count = utf8.RuneCountInString(v.Str)
+	}
 	if single {
 		i, err := arrayOffset(env, idx, count)
 		if err != nil {
@@ -180,10 +191,29 @@ func arrayParam(env expand.Environ, p *syntax.ParamExp, next *syntax.Lit, quoted
 		}
 		value := ""
 		if i >= 0 && i < count {
-			value = list[i]
+			if scalar {
+				value = string([]rune(v.Str)[i])
+			} else {
+				value = list[i]
+			}
+		} else if cfg.NoUnset && (!scalar || idx == "0") {
+			return nil, 0, false, expand.UnsetParameterError{Node: p, Message: "subscript [" + idx + "] not set"}
 		}
 		count = utf8.RuneCountInString(value)
 		list = []string{value}
+	}
+	if mods != "" {
+		// Avoid changing a list shared by the shell or a function frame.
+		list = append([]string(nil), list...)
+		for i, s := range list {
+			for _, mod := range mods {
+				s = modifyPath(s, mod)
+			}
+			list[i] = s
+		}
+		if single || scalar {
+			count = utf8.RuneCountInString(list[0])
+		}
 	}
 	if length {
 		return []string{strconv.Itoa(count)}, used, true, nil
@@ -203,7 +233,7 @@ func arrayParam(env expand.Environ, p *syntax.ParamExp, next *syntax.Lit, quoted
 	return list, used, true, nil
 }
 
-func arrayWords(env expand.Environ, words ...*syntax.Word) ([]*syntax.Word, error) {
+func arrayWords(cfg *expand.Config, words ...*syntax.Word) ([]*syntax.Word, error) {
 	var out []*syntax.Word
 	for _, w := range words {
 		start := len(out)
@@ -240,7 +270,7 @@ func arrayWords(env expand.Environ, words ...*syntax.Word) ([]*syntax.Word, erro
 							skip = 2
 						}
 					}
-					values, n, handled, err := arrayParam(env, p, next, quoted)
+					values, n, handled, err := arrayParam(cfg, p, next, quoted)
 					if err != nil {
 						return err
 					}
@@ -284,7 +314,7 @@ func arrayWords(env expand.Environ, words ...*syntax.Word) ([]*syntax.Word, erro
 }
 
 func arrayFields(cfg *expand.Config, words ...*syntax.Word) ([]string, error) {
-	args, err := arrayWords(cfg.Env, words...)
+	args, err := arrayWords(cfg, words...)
 	if err != nil {
 		return nil, err
 	}
@@ -295,7 +325,7 @@ func arrayLiteral(cfg *expand.Config, w *syntax.Word) (string, error) {
 	if w == nil {
 		return "", nil
 	}
-	words, err := arrayWords(cfg.Env, w)
+	words, err := arrayWords(cfg, w)
 	if err != nil {
 		return "", err
 	}
