@@ -416,7 +416,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		return
 	}
 	switch x := s.Cmd.(type) {
-	case *syntax.IfClause, *syntax.ForClause, *syntax.WhileClause:
+	case *syntax.IfClause, *syntax.ForClause, *syntax.WhileClause, *syntax.CaseClause:
 		if s.Background || len(s.Redirs) != 0 {
 			m.fail(errors.New("run a foreground block and redirect individual commands"))
 			return
@@ -448,6 +448,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	}
 	if loop, ok := s.Cmd.(*syntax.ForClause); ok {
 		m.forWords(loop, cfg, src)
+		return
+	}
+	if c, ok := s.Cmd.(*syntax.CaseClause); ok {
+		m.caseClause(c, cfg, src)
 		return
 	}
 	scratch, err := newScratch("rlsh", m.goal, m.runRef)
