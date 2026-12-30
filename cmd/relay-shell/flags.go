@@ -11,7 +11,7 @@ import (
 
 // Keep the grammar deliberately small. The text is restored to the AST
 // before printing child programs. No expansion value becomes source.
-var flagPrefix = regexp.MustCompile("^([+]|[(]([kvULoOu@fFMzQqtP%]|[js](:[^:\\n()$\\x60\\\\]*:|/[^/\\n()$\\x60\\\\]*/|[.][^.\\n()$\\x60\\\\]*[.]))+[)])~*|^~+")
+var flagPrefix = regexp.MustCompile("^([+]|[(]([kvULoOu@fFMzQqtP%ina-]|[js](:[^:\\n()$\\x60\\\\]*:|/[^/\\n()$\\x60\\\\]*/|[.][^.\\n()$\\x60\\\\]*[.]))+[)])~*|^~+")
 
 type paramFlags struct {
 	prompt      *promptContext
@@ -129,11 +129,7 @@ func (f paramFlags) apply(values []string) ([]string, error) {
 	if f.has("u") {
 		out = uniqueValues(out)
 	}
-	if f.has("O") {
-		sort.Sort(sort.Reverse(sort.StringSlice(out)))
-	} else if f.has("o") {
-		sort.Strings(out)
-	}
+	f.sortValues(out)
 	return out, nil
 }
 

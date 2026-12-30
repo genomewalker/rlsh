@@ -437,6 +437,13 @@ or <code>${(s:,:)text}</code> to split. The flags <code>(F)</code> and <code>(f)
 newlines. Defaults run only when selected. For example, <code>${(U)name:-guest}</code>
 returns <code>GUEST</code> if <code>name</code> is unset or empty. Use <code>${name:=guest}</code> to
 assign a scalar default, or <code>${name:?missing name}</code> to stop with an error.</p>
+<p>With <code>files=(run10 run2 run1)</code>, <code>${(on)files}</code> gives <code>run1 run2 run10</code>.
+Use <code>(On)</code> for descending numeric order, <code>(oi)</code> to ignore case, and
+<code>(Oa)</code> to reverse the array in its original order. Use <code>(o-)</code> to include
+minus signs in numbers. Native sorting compares each digit group in
+turn and keeps the input order for equal keys. Use <code>rlsh --zsh</code> for
+locale-specific ordering or to match Zsh exactly on case ties and
+strings with multiple signed numbers such as <code>-10-1</code>.</p>
 <p>Use <code>${(t)name}</code> to inspect a parameter. For example, a local indexed
 array reports <code>array-local</code> and an exported scalar reports <code>scalar-export</code>.
 An unset name returns an empty string unless <code>nounset</code> is active.</p>

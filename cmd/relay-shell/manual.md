@@ -568,6 +568,14 @@ newlines. Defaults run only when selected. For example, `${(U)name:-guest}`
 returns `GUEST` if `name` is unset or empty. Use `${name:=guest}` to
 assign a scalar default, or `${name:?missing name}` to stop with an error.
 
+With `files=(run10 run2 run1)`, `${(on)files}` gives `run1 run2 run10`.
+Use `(On)` for descending numeric order, `(oi)` to ignore case, and
+`(Oa)` to reverse the array in its original order. Use `(o-)` to include
+minus signs in numbers. Native sorting compares each digit group in
+turn and keeps the input order for equal keys. Use `rlsh --zsh` for
+locale-specific ordering or to match Zsh exactly on case ties and
+strings with multiple signed numbers such as `-10-1`.
+
 Use `${(t)name}` to inspect a parameter. For example, a local indexed
 array reports `array-local` and an exported scalar reports `scalar-export`.
 An unset name returns an empty string unless `nounset` is active.
