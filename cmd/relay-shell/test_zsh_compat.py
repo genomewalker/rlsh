@@ -5,6 +5,15 @@ zsh=shutil.which('zsh')
 if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 cases = [
+('read silent 0', 'read -s x <<< abc; print -r -- "$? $x"'),
+('read silent 1', 'print \'a b\' | read -rs a b; print -r -- "$? $a $b"'),
+('read silent 2', 'read -s -u3 a 3<<< xyz; print -r -- "$? $a"'),
+('read silent 3', 'read -sA a <<< \'a b\'; print -rl -- "$?" "${a[@]}"'),
+('read silent 4', 'read -s -d : a <<< \'a:b\'; print -r -- "$? $a"'),
+('read silent 5', 'read -sE a <<< \'a b\'; print -r -- "$? $a"'),
+('read silent 6', 'printf \'abc\' | read -s; print -r -- "$? $REPLY"'),
+('read silent 7', 'read -s x </dev/null; print -r -- "$? $x"'),
+('read silent 8', 'read -sk2 -u0 x <<< \'ab\'; print -r -- "$? $x"'),
 ("read descriptors 0", "printf old >f; exec 3<f; read -u3 -k2 x 3<<< abc; read -u3 -k3 y; print -r -- \"$x $y\"; exec 3<&-"),
 ("read descriptors 1", "read -u4 -k2 x 4<<EOF\nabc\nEOF\nprint \"$? $x\""),
 ("read descriptors 2", "printf abcd >f; exec 3<f; read -u3 -k2 x; read -u3 -k2 y; print \"$x $y\"; exec 3<&-"),

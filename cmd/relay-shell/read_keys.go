@@ -39,39 +39,19 @@ func keyRecord(in io.Reader, count int, byteMode bool) (string, int, error) {
 	return string(data), 0, nil
 }
 
-func (m *machine) readKeys(input *os.File, o readOptions, name string, byteMode bool) error {
-	var value string
-	var status int
-	var err error
-	if o.explicitFD {
-		value, status, err = keyRecord(input, o.count, byteMode)
-	} else {
-		value, status, err = terminalKeys(o, byteMode, m.signals)
-	}
-	if err != nil {
-		var sig keyInterrupt
-		if errors.As(err, &sig) {
-			m.interrupted = true
-			m.status, m.pipe = 128+int(sig), nil
-			m.jump = loopJump{}
-			if sig == keyInterrupt(syscall.SIGTERM) || sig == keyInterrupt(syscall.SIGHUP) {
-				// Forward termination once terminalKeys has restored the tty.
-				syscall.Kill(os.Getpid(), syscall.Signal(sig))
-			}
-			return nil
+func (m *machine) readError(err error) error {
+	var sig keyInterrupt
+	if errors.As(err, &sig) {
+		m.interrupted = true
+		m.status, m.pipe = 128+int(sig), nil
+		m.jump = loopJump{}
+		if sig == keyInterrupt(syscall.SIGTERM) || sig == keyInterrupt(syscall.SIGHUP) {
+			// Forward termination once readInput has restored the tty.
+			syscall.Kill(os.Getpid(), syscall.Signal(sig))
 		}
-		return err
+		return nil
 	}
-	m.status = status
-	if o.echo {
-		if _, err := fmt.Fprint(os.Stdout, value); err != nil {
-			return err
-		}
-		if o.echoOnly {
-			return nil
-		}
-	}
-	return m.assign(name, value, m.types[name])
+	return err
 }
 
 type keyInterrupt syscall.Signal
@@ -80,6 +60,7 @@ func (s keyInterrupt) Error() string { return syscall.Signal(s).String() }
 
 type terminalInput struct {
 	file                 *os.File
+	canonical            bool
 	signals, interactive <-chan os.Signal
 }
 
@@ -95,12 +76,30 @@ func (in terminalInput) Read(p []byte) (int, error) {
 			return 0, keyInterrupt(s.(syscall.Signal))
 		default:
 		}
+		// In canonical mode keep editing, line buffering and Ctrl-D intact.
+		// VTIME cannot interrupt a canonical read, so wait for readiness.
+		if in.canonical {
+			fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+			n, err := unix.Poll(fds, 100)
+			if err == unix.EINTR {
+				continue
+			}
+			if err != nil {
+				return 0, err
+			}
+			if n == 0 {
+				continue
+			}
+		}
 		n, err := unix.Read(fd, p)
 		if err == unix.EINTR {
 			continue
 		}
 		if err != nil {
 			return 0, err
+		}
+		if n == 0 && in.canonical {
+			return 0, io.EOF
 		}
 		if n > 0 {
 			return n, nil
@@ -112,14 +111,29 @@ func (in terminalInput) Read(p []byte) (int, error) {
 	}
 }
 
-func terminalKeys(o readOptions, byteMode bool, interactive <-chan os.Signal) (value string, status int, err error) {
-	tty, err := os.OpenFile("/dev/tty", os.O_RDONLY|syscall.O_NOCTTY, 0)
-	if err != nil {
-		return "", 1, fmt.Errorf("not interactive and can't open terminal")
+func readInput(tty *os.File, o readOptions, byteMode bool, interactive <-chan os.Signal) (value string, status int, err error) {
+	record := func(r io.Reader) (string, int, error) {
+		if o.keys {
+			return keyRecord(r, o.count, byteMode)
+		}
+		return readRecord(r, o)
 	}
-	defer tty.Close()
+	keyboard := o.keys && !o.explicitFD
+	if keyboard {
+		tty, err = os.OpenFile("/dev/tty", os.O_RDONLY|syscall.O_NOCTTY, 0)
+		if err != nil {
+			return "", 1, fmt.Errorf("not interactive and can't open terminal")
+		}
+		defer tty.Close()
+	} else if !o.silent {
+		return record(tty)
+	}
 	fd := int(tty.Fd())
 	saved, err := unix.IoctlGetTermios(fd, getTTYAttrs)
+	// Darwin returns ENODEV for /dev/null and ENOTTY for regular files.
+	if !keyboard && (errors.Is(err, unix.ENOTTY) || errors.Is(err, unix.ENODEV)) {
+		return record(tty)
+	}
 	if err != nil {
 		return "", 1, err
 	}
@@ -139,11 +153,16 @@ func terminalKeys(o readOptions, byteMode bool, interactive <-chan os.Signal) (v
 	}
 	defer signal.Stop(signals)
 	mode := *saved
-	mode.Lflag &^= unix.ICANON
+	if keyboard {
+		mode.Lflag &^= unix.ICANON
+	}
 	if o.silent {
 		mode.Lflag &^= unix.ECHO | unix.ECHONL
 	}
-	mode.Cc[unix.VMIN], mode.Cc[unix.VTIME] = 0, 1
+	canonical := mode.Lflag&unix.ICANON != 0
+	if !canonical {
+		mode.Cc[unix.VMIN], mode.Cc[unix.VTIME] = 0, 1
+	}
 	if err = unix.IoctlSetTermios(fd, setTTYAttrs, &mode); err != nil {
 		return "", 1, err
 	}
@@ -152,5 +171,5 @@ func terminalKeys(o readOptions, byteMode bool, interactive <-chan os.Signal) (v
 			err = fmt.Errorf("read: restore terminal: %w", restore)
 		}
 	}()
-	return keyRecord(terminalInput{tty, signals, interactive}, o.count, byteMode)
+	return record(terminalInput{file: tty, canonical: canonical, signals: signals, interactive: interactive})
 }

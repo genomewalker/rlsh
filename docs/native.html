@@ -243,10 +243,12 @@ Use <code>-d</code> to choose a delimiter, <code>-d ''</code> for NUL, and <code
 an open descriptor. <code>-e</code> prints fields and <code>-E</code> prints and assigns them.
 A partial record at EOF is assigned with status 1.</p>
 <p>Use <code>read -k</code> for one key from the controlling terminal or <code>read -k2</code> for
-two. Add <code>-s</code> to suppress terminal echo in this mode. To consume characters
-from a pipe or file instead, specify the descriptor, as in <code>read -u0 -k2</code>.
-This leaves the descriptor's terminal settings unchanged. Fixed-length reads
+two. To read from a specific descriptor, use <code>read -u0 -k2</code>. An explicit
+descriptor keeps the terminal's normal line buffering. Fixed-length reads
 keep whitespace and backslashes and assign partial input with status 1.</p>
+<p>Use <code>read -rs value</code> for a line without terminal echo or <code>read -sk</code> for
+a single silent key. The shell restores terminal settings when the read
+finishes or is interrupted. The <code>-s</code> flag has no effect on files or pipes.</p>
 <pre><code>IFS=: read -rA fields &lt;&lt;&lt; 'one::three'
 print -r -- "$fields[3]"
 </code></pre>

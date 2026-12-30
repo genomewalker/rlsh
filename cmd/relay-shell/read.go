@@ -102,9 +102,6 @@ func parseRead(args []string) (readOptions, []string, error) {
 			args = []string{"REPLY"}
 		}
 	}
-	if o.silent && !o.keys {
-		return o, nil, fmt.Errorf("read: -s requires -k in native mode")
-	}
 	if o.keys {
 		args = args[:1]
 	}
@@ -232,17 +229,25 @@ func (m *machine) readLine(cfg *expand.Config, args, assignments []string, files
 			break
 		}
 	}
-	if o.keys {
-		return m.readKeys(input, o, names[0], byteMode)
-	}
 	if byteMode {
 		o.delimiter = o.delimiter[:1]
 	}
-	line, status, err := readRecord(input, o)
+	line, status, err := readInput(input, o, byteMode, m.signals)
 	if err != nil {
-		return err
+		return m.readError(err)
 	}
 	m.status = status
+	if o.keys {
+		if o.echo {
+			if _, err := fmt.Fprint(os.Stdout, line); err != nil {
+				return err
+			}
+			if o.echoOnly {
+				return nil
+			}
+		}
+		return m.assign(names[0], line, m.types[names[0]])
+	}
 	limit := len(names)
 	if o.array {
 		limit = 0

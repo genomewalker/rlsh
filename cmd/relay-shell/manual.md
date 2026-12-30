@@ -349,10 +349,13 @@ an open descriptor. `-e` prints fields and `-E` prints and assigns them.
 A partial record at EOF is assigned with status 1.
 
 Use `read -k` for one key from the controlling terminal or `read -k2` for
-two. Add `-s` to suppress terminal echo in this mode. To consume characters
-from a pipe or file instead, specify the descriptor, as in `read -u0 -k2`.
-This leaves the descriptor's terminal settings unchanged. Fixed-length reads
+two. To read from a specific descriptor, use `read -u0 -k2`. An explicit
+descriptor keeps the terminal's normal line buffering. Fixed-length reads
 keep whitespace and backslashes and assign partial input with status 1.
+
+Use `read -rs value` for a line without terminal echo or `read -sk` for
+a single silent key. The shell restores terminal settings when the read
+finishes or is interrupted. The `-s` flag has no effect on files or pipes.
 
     IFS=: read -rA fields <<< 'one::three'
     print -r -- "$fields[3]"
