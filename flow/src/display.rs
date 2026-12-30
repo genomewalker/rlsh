@@ -18,10 +18,7 @@ pub fn clean(s: &str, limit: usize) -> String {
     out
 }
 fn cell(v: &Value) -> String {
-    match v {
-        Value::String(s) => clean(s, 52),
-        _ => clean(&v.to_string(), 52),
-    }
+    clean(&v.to_string(), 52)
 }
 pub fn render(rows: &Rows, json: bool) -> Result<()> {
     let mut out = io::stdout().lock();

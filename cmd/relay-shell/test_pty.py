@@ -177,3 +177,26 @@ if Path(binary).with_name('relay-sh').exists():
     print('manual walkthrough passed')
 stop()
 print('restart, completion, recall, directory guard and explicit replay passed')
+
+start()
+for name in ['no-goal','selected']:
+    if name=='selected':
+        line("goal multiline 'Protect continuation input'")
+    Path(name).write_text('must be truncated')
+    line(':> '+name)
+    assert Path(name).read_bytes()==b''
+line("cat > body <<'EOF'")
+line(', files')
+line(':literal text')
+line('EOF')
+assert Path('body').read_bytes()==b', files\n:literal text\n'
+line(':loop for i in a b; do')
+line('print "$i"')
+line('done','passed')
+line('work json > multiline.jsonl')
+runs=[json.loads(s) for s in Path('multiline.jsonl').read_text().splitlines()]
+assert [r['label'] for r in runs]==['loop'],runs
+Path('types.json').write_text('[{"ok":"true"},{"ok":true},{"ok":"·"},{}]')
+table=line("flow 'json types.json'",'"true"')
+assert '"·"' in table and re.search(r'\ntrue\s',table),table
+stop()

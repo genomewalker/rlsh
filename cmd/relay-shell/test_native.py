@@ -231,3 +231,21 @@ with tempfile.TemporaryDirectory() as h:
     items=json.loads(subprocess.check_output([binary,'leftovers','--json'],env=dict(os.environ,HOME=h)))['items']
     scratch=[i for i in items if i['kind']=='scratch']
     assert len(scratch)==1 and (Path(scratch[0]['path'])/'result').read_text().strip()=='keep'
+
+Path('existing').write_text('nonempty')
+program(':> existing')
+assert Path('existing').stat().st_size==0
+program("goal concurrent 'Keep admitted work'")
+def journal(*args,ok=True):
+    p=subprocess.run([binary,*args],input='true',text=True,capture_output=True,timeout=5)
+    assert (p.returncode==0)==ok,(args,p)
+    return p.stdout.strip()
+ref=journal('begin','concurrent')
+journal('stop','concurrent','blocked','waiting')
+journal('begin','concurrent',ok=False)
+record=['record','concurrent','late',os.getcwd(),'0','0','1']
+journal(*record,'rlsh-'+'0'*32,ok=False)
+journal(*record,ok=False)
+journal(*record,ref)
+journal(*record,ref,ok=False)
+assert json.loads(journal('json','concurrent'))['label']=='late'

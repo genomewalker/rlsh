@@ -89,6 +89,10 @@ button{font-size:13px;padding:8px 5px}
 <header><div><a href="index.html"><span>›_</span> Relay Shell</a><a href="guide.html">Guide</a><a href="work.html">Reference</a><a href="https://github.com/genomewalker/rlsh">GitHub</a><input type="search" aria-label="Search the manual" placeholder="Search the manual"></div></header>
 <div id="results" hidden></div>
 <div class="layout"><nav><strong>Start here</strong><a href="install.html">Installation</a><a href="guide.html">Check an API release</a><a href="modes.html">Choose a shell</a><strong>Shell reference</strong><a href="work.html">Goals and attempts</a><a href="flow.html">Flow queries</a><a href="native.html">Native scripts</a><a href="daily.html">Interactive Zsh</a><a href="startup.html">Profiles and short runs</a><strong>Remote work</strong><a href="timeline.html">Goal history in Relay</a><a href="jobs.html">Recover a job</a><a href="remote.html">SSH and adapters</a><a href="handoff.html">Chitta handoffs</a><a href="agents.html">Supervise an agent</a><strong>Local state</strong><a href="plan.html">Bounded automation</a><a href="storage.html" aria-current="page">Storage and recovery</a><a href="scratch.html">Scratch files</a></nav><article><h1 id="storage-and-recovery">Storage and recovery</h1>
+<p>A stop refuses new attempts. Commands admitted before the stop can still
+finish and record their results. An interrupted attempt may leave a hidden
+<code>.pending-rlsh-…</code> file in the goal’s runs directory. This file is not
+evidence of success. Check the original job before running it again.</p>
 <p>History and journals live in <code>~/.local/state/relay-shell</code>. Snapshot data
 lives in <code>~/.relay-sh/history.sqlite</code>. Shared home mounts may expose the
 same state on several hosts. All are plaintext. Ordinary commands can enter

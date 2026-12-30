@@ -261,19 +261,12 @@ func (m *machine) line(src string, next func() (string, error)) error {
 		return nil
 	}
 	label := ""
-	if src[0] == ':' && len(src) > 1 {
+	if src[0] == ':' && len(src) > 1 && valid.MatchString(src[1:2]) {
 		i := strings.IndexAny(src, " \t")
 		if i < 2 || !valid.MatchString(src[1:i]) || m.goal == "" {
 			return errors.New("select a goal and use :label command")
 		}
-		home, e := os.UserHomeDir()
-		if e != nil {
-			return e
-		}
-		if e = checkActive(filepath.Join(home, ".local", "state", "relay-shell", m.goal+".runs")); e != nil {
-			return e
-		}
-		ref, e := newRef()
+		ref, e := m.self("", "begin", m.goal)
 		if e != nil {
 			return e
 		}
@@ -629,6 +622,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					return
 				}
 			}
+		}
+		if a[0] == ":" {
+			// Run through the normal child redirection path.
+			c.argv = []string{m.exe, "-c", "true"}
+			continue
 		}
 		if a[0] == "work" {
 			a = a[1:]

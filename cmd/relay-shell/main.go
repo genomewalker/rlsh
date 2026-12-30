@@ -259,7 +259,7 @@ func run(args []string) error {
 	op, name, rest := args[0], args[1], args[2:]
 	meta := filepath.Join(root, name+".json")
 	dir := filepath.Join(root, name+".runs")
-	if op == "verify" || op == "record" || op == "budget" || op == "stop" || op == "next" || op == "reopen" {
+	if op == "begin" || op == "verify" || op == "record" || op == "budget" || op == "stop" || op == "next" || op == "reopen" {
 		if err = private(dir); err != nil {
 			return err
 		}
@@ -323,6 +323,9 @@ func run(args []string) error {
 		if e != nil {
 			return e
 		}
+		if e = atomic(filepath.Join(dir, ".pending-"+ref), nil, true); e != nil {
+			return e
+		}
 		fmt.Println(ref)
 		return nil
 	}
@@ -334,7 +337,7 @@ func run(args []string) error {
 		}
 		rest = rest[:5]
 	}
-	if op == "check-active" || op == "record" {
+	if op == "check-active" || (op == "record" && ref == "") {
 		if e := checkActive(dir); e != nil || op == "check-active" {
 			return e
 		}
@@ -357,7 +360,21 @@ func run(args []string) error {
 		}
 		a := Attempt{ref, "", time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z"), rest[0], rest[1], string(command), code, rest[3], ms}
 		b, _ := json.Marshal(a)
-		if e = atomic(filepath.Join(dir, fmt.Sprintf("%s-%d.json", a.At, os.Getpid())), b, true); e != nil {
+		dest := filepath.Join(dir, fmt.Sprintf("%s-%d.json", a.At, os.Getpid()))
+		if ref != "" {
+			// Publish by consuming the admission under the decision lock.
+			// A stop blocks new work, but cannot revoke a running command.
+			pending := filepath.Join(dir, ".pending-"+ref)
+			if f, err := os.Lstat(pending); err != nil || !f.Mode().IsRegular() {
+				return errors.New("unknown or completed run reference")
+			}
+			if e = atomic(pending, b, false); e != nil {
+				return e
+			}
+			if e = os.Rename(pending, filepath.Join(dir, a.At+"-"+ref+".json")); e != nil {
+				return e
+			}
+		} else if e = atomic(dest, b, true); e != nil {
 			return e
 		}
 		fmt.Printf("  %s · %s · %d ms · exit %d\n", a.Label, verdict(g, a), a.Millis, a.Exit)

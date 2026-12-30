@@ -4,7 +4,7 @@
 compare attempts and keep the data behind a decision. Start `rlsh` in your
 terminal. Your login shell stays as it is.
 
-[Get started](https://genomewalker.github.io/rlsh/install.html) · [Walkthrough](https://genomewalker.github.io/rlsh/guide.html) · [Command reference](https://genomewalker.github.io/rlsh/work.html) · [Apple silicon preview](https://github.com/genomewalker/rlsh/releases/tag/v0.1.0-rc.2)
+[Get started](https://genomewalker.github.io/rlsh/install.html) · [Walkthrough](https://genomewalker.github.io/rlsh/guide.html) · [Command reference](https://genomewalker.github.io/rlsh/work.html) · [Apple silicon preview](https://github.com/genomewalker/rlsh/releases/tag/v0.1.0-rc.3)
 
 ## Would you ship this API?
 
@@ -21,9 +21,9 @@ flow 'diff prod rc path | select change key'
 ```
 
 ```text
-change    key
-added     /invoices
-removed   /refunds
+change     key
+"added"    "/invoices"
+"removed"  "/refunds"
 ```
 
 Turn the release rule into a check. It fails with exit 1.

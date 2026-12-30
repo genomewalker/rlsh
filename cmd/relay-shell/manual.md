@@ -28,17 +28,17 @@ If you have your own test command, go straight to [recording a test run](#record
 
 ### Apple silicon
 
-Download `rlsh-v0.1.0-rc.2-darwin-arm64.tar.gz` and `SHA256SUMS` from the
-[release](https://github.com/genomewalker/rlsh/releases/tag/v0.1.0-rc.2).
+Download `rlsh-v0.1.0-rc.3-darwin-arm64.tar.gz` and `SHA256SUMS` from the
+[release](https://github.com/genomewalker/rlsh/releases/tag/v0.1.0-rc.3).
 Run these commands together in their download directory. The archive is
 unsigned and has no Apple notarization. The checksum detects damaged files.
 It does not authenticate the publisher.
 
     shasum -a 256 -c SHA256SUMS &&
       mkdir -p "$HOME/.local/opt" &&
-      mkdir "$HOME/.local/opt/rlsh-v0.1.0-rc.2" &&
-      tar -xzf rlsh-v0.1.0-rc.2-darwin-arm64.tar.gz -C "$HOME/.local/opt/rlsh-v0.1.0-rc.2" &&
-      export PATH="$HOME/.local/opt/rlsh-v0.1.0-rc.2/bin:$PATH"
+      mkdir "$HOME/.local/opt/rlsh-v0.1.0-rc.3" &&
+      tar -xzf rlsh-v0.1.0-rc.3-darwin-arm64.tar.gz -C "$HOME/.local/opt/rlsh-v0.1.0-rc.3" &&
+      export PATH="$HOME/.local/opt/rlsh-v0.1.0-rc.3/bin:$PATH"
 
 Keep all three entries together. The rlsh link points to relay-shell,
 which finds the relay-sh query engine beside it. macOS needs the system
@@ -51,7 +51,7 @@ pkg-config and SQLite development headers. For example, on Debian the
 SQLite package is libsqlite3-dev. The default interactive mode needs
 /bin/zsh. Native mode works without Zsh. Python 3 is used for testing.
 
-    git clone --branch v0.1.0-rc.2 https://github.com/genomewalker/rlsh.git
+    git clone --branch v0.1.0-rc.3 https://github.com/genomewalker/rlsh.git
     cd rlsh
     make build
     export PATH="$PWD/dist/bin:$PATH"
@@ -301,9 +301,9 @@ every row. It says nothing about a route absent from the report.
 
 The diff shows two changes. Here are the relevant columns.
 
-    change    key
-    added     /invoices
-    removed   /refunds
+    change     key
+    "added"    "/invoices"
+    "removed"  "/refunds"
 
 The diff command succeeds because it computed the differences. The
 `contract` attempt **fails with exit 1** because the release allows zero
@@ -482,7 +482,13 @@ to and from external tools, use this quoted form. For example,
   If another writer advanced it, inspect history and review the new head.
   Use a fresh name to fork. A snapshot stores rows, never the files themselves.
 
-The interactive table is a shortened preview. Pipe to get JSON or use
+History queries fail explicitly above 10,000 snapshots. A successful
+`save` commits before it prints rows. If the reader closes its pipe early,
+Flow warns and treats the save as successful. Check `from NAME` before
+retrying a save after an output error.
+
+The interactive table is a shortened preview. Strings appear in quotes.
+A bare dot marker (`·`) means the field is missing. Pipe to get JSON or use
 `--json`. A bare `relay-sh` opens a query-only prompt. Use Ctrl-D to leave.
 
 ## Remote work and handoffs
@@ -501,6 +507,11 @@ may access files and the network and can leave child processes. Questions
 are visible in process arguments. No agent is contacted by normal queries.
 
 ## Storage and recovery
+
+A stop refuses new attempts. Commands admitted before the stop can still
+finish and record their results. An interrupted attempt may leave a hidden
+`.pending-rlsh-…` file in the goal’s runs directory. This file is not
+evidence of success. Check the original job before running it again.
 
 History and journals live in `~/.local/state/relay-shell`. Snapshot data
 lives in `~/.relay-sh/history.sqlite`. Shared home mounts may expose the

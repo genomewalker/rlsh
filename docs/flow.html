@@ -123,7 +123,12 @@ flow --json 'files | select name bytes' &gt; rows-example.json
   If another writer advanced it, inspect history and review the new head.
   Use a fresh name to fork. A snapshot stores rows, never the files themselves.</li>
 </ul>
-<p>The interactive table is a shortened preview. Pipe to get JSON or use
+<p>History queries fail explicitly above 10,000 snapshots. A successful
+<code>save</code> commits before it prints rows. If the reader closes its pipe early,
+Flow warns and treats the save as successful. Check <code>from NAME</code> before
+retrying a save after an output error.</p>
+<p>The interactive table is a shortened preview. Strings appear in quotes.
+A bare dot marker (<code>·</code>) means the field is missing. Pipe to get JSON or use
 <code>--json</code>. A bare <code>relay-sh</code> opens a query-only prompt. Use Ctrl-D to leave.</p><footer><a href="#top">Back to top</a><a href="native.html">Native scripts</a></footer></article></div>
 <script src="search.js"></script>
 <script>

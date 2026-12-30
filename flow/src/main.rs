@@ -41,13 +41,19 @@ fn bounded(r: impl Read) -> Result<String> {
 fn parse_rows(s: &str) -> Result<Rows> {
     ensure!(s.len() <= LIMIT, "input too large");
     // Bound node fan-out before constructing a DOM, including nested arrays.
-    ensure!(
-        s.bytes()
-            .filter(|b| matches!(*b, b',' | b'[' | b'{' | b':'))
-            .count()
-            <= 180000,
-        "too many JSON elements"
-    );
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut nodes = 0;
+    for byte in s.bytes() {
+        match byte {
+            _ if escaped => escaped = false,
+            b'\\' if quoted => escaped = true,
+            b'"' => quoted = !quoted,
+            b',' | b'[' | b'{' | b':' if !quoted => nodes += 1,
+            _ => {}
+        }
+    }
+    ensure!(nodes <= 180000, "too many JSON elements");
     let mut rows = Vec::new();
     for item in serde_json::Deserializer::from_str(s).into_iter::<strict::Unique>() {
         match item?.0 {
@@ -132,7 +138,18 @@ fn execute(line: &str, opt: &Options) -> Result<()> {
     if let Some((adapter, question)) = opt.ask {
         rows = sources::ask(adapter, question, rows)?;
     }
-    display::render(&rows, opt.json)
+    match display::render(&rows, opt.json) {
+        Err(err)
+            if saving
+                && err
+                    .downcast_ref::<io::Error>()
+                    .is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe) =>
+        {
+            eprintln!("snapshot committed, output pipe closed early");
+            Ok(())
+        }
+        result => result,
+    }
 }
 fn run() -> Result<()> {
     let args = env::args_os()

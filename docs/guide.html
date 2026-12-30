@@ -122,9 +122,9 @@ every row. It says nothing about a route absent from the report.</p>
 compare
 </code></pre>
 <p>The diff shows two changes. Here are the relevant columns.</p>
-<pre><code>change    key
-added     /invoices
-removed   /refunds
+<pre><code>change     key
+"added"    "/invoices"
+"removed"  "/refunds"
 </code></pre>
 <p>The diff command succeeds because it computed the differences. The
 <code>contract</code> attempt <strong>fails with exit 1</strong> because the release allows zero

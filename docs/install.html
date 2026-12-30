@@ -90,16 +90,16 @@ button{font-size:13px;padding:8px 5px}
 <div id="results" hidden></div>
 <div class="layout"><nav><strong>Start here</strong><a href="install.html" aria-current="page">Installation</a><a class="sub" href="#apple-silicon">Apple silicon</a><a class="sub" href="#build-on-macos-or-linux">Build on macOS or Linux</a><a class="sub" href="#first-session">First session</a><a class="sub" href="#roll-back">Roll back</a><a class="sub" href="#optional-connections">Optional connections</a><a href="guide.html">Check an API release</a><a href="modes.html">Choose a shell</a><strong>Shell reference</strong><a href="work.html">Goals and attempts</a><a href="flow.html">Flow queries</a><a href="native.html">Native scripts</a><a href="daily.html">Interactive Zsh</a><a href="startup.html">Profiles and short runs</a><strong>Remote work</strong><a href="timeline.html">Goal history in Relay</a><a href="jobs.html">Recover a job</a><a href="remote.html">SSH and adapters</a><a href="handoff.html">Chitta handoffs</a><a href="agents.html">Supervise an agent</a><strong>Local state</strong><a href="plan.html">Bounded automation</a><a href="storage.html">Storage and recovery</a><a href="scratch.html">Scratch files</a></nav><article><h1 id="installation">Installation</h1>
 <h3 id="apple-silicon">Apple silicon</h3>
-<p>Download <code>rlsh-v0.1.0-rc.2-darwin-arm64.tar.gz</code> and <code>SHA256SUMS</code> from the
-<a href="https://github.com/genomewalker/rlsh/releases/tag/v0.1.0-rc.2">release</a>.
+<p>Download <code>rlsh-v0.1.0-rc.3-darwin-arm64.tar.gz</code> and <code>SHA256SUMS</code> from the
+<a href="https://github.com/genomewalker/rlsh/releases/tag/v0.1.0-rc.3">release</a>.
 Run these commands together in their download directory. The archive is
 unsigned and has no Apple notarization. The checksum detects damaged files.
 It does not authenticate the publisher.</p>
 <pre><code>shasum -a 256 -c SHA256SUMS &amp;&amp;
   mkdir -p "$HOME/.local/opt" &amp;&amp;
-  mkdir "$HOME/.local/opt/rlsh-v0.1.0-rc.2" &amp;&amp;
-  tar -xzf rlsh-v0.1.0-rc.2-darwin-arm64.tar.gz -C "$HOME/.local/opt/rlsh-v0.1.0-rc.2" &amp;&amp;
-  export PATH="$HOME/.local/opt/rlsh-v0.1.0-rc.2/bin:$PATH"
+  mkdir "$HOME/.local/opt/rlsh-v0.1.0-rc.3" &amp;&amp;
+  tar -xzf rlsh-v0.1.0-rc.3-darwin-arm64.tar.gz -C "$HOME/.local/opt/rlsh-v0.1.0-rc.3" &amp;&amp;
+  export PATH="$HOME/.local/opt/rlsh-v0.1.0-rc.3/bin:$PATH"
 </code></pre>
 <p>Keep all three entries together. The rlsh link points to relay-shell,
 which finds the relay-sh query engine beside it. macOS needs the system
@@ -109,7 +109,7 @@ SQLite library. If your device requires a signed distribution, build locally.</p
 pkg-config and SQLite development headers. For example, on Debian the
 SQLite package is libsqlite3-dev. The default interactive mode needs
 /bin/zsh. Native mode works without Zsh. Python 3 is used for testing.</p>
-<pre><code>git clone --branch v0.1.0-rc.2 https://github.com/genomewalker/rlsh.git
+<pre><code>git clone --branch v0.1.0-rc.3 https://github.com/genomewalker/rlsh.git
 cd rlsh
 make build
 export PATH="$PWD/dist/bin:$PATH"

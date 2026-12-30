@@ -22,7 +22,7 @@ typeset -g _rs_goal='' _rs_pending='' _rs_active='' _rs_ref='' _rs_hint=''
 typeset -gi _rs_running=0
 typeset -g _rs_dir _rs_line _rs_key _rs_start
 typeset -gr _rs_name='^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$'
-typeset -gr _rs_prefix='^:([^[:space:]]+)[[:space:]]+(.+)$'
+typeset -gr _rs_prefix='^:([a-zA-Z0-9][^[:space:]]*)[[:space:]]+(.+)$'
 
 # Resolve the signed sibling, never a similarly named command on PATH.
 typeset -gr _rs_engine=${RELAY_SHELL_BIN:h}/relay-sh
@@ -131,6 +131,10 @@ bindkey '^I' _rs_tab
 # Strip only the explicit label in the line editor. Zsh still parses the
 # original pipeline in the foreground shell, with no eval or subshell.
 _rs_accept() {
+  if [[ $CONTEXT != start ]]; then
+    zle .accept-line
+    return
+  fi
   local -a match
   _rs_pending=''
   if [[ $BUFFER =~ $_rs_prefix ]]; then

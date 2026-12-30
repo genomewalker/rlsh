@@ -134,9 +134,9 @@ impl Store {
         Ok(id)
     }
     pub fn log(&self) -> Result<Rows> {
-        let mut st=self.0.prepare("SELECT id,parent,branch,created,n,elapsed_ms,expression,cwd FROM snapshots ORDER BY id DESC LIMIT 200")?;
-        let rows = st
-            .query_map([], |r| {
+        let mut st=self.0.prepare("SELECT id,parent,branch,created,n,elapsed_ms,expression,cwd FROM snapshots ORDER BY id DESC LIMIT ?1")?;
+        let rows: Rows = st
+            .query_map([MAX_ROWS as i64 + 1], |r| {
                 Ok(json!({
                     "id":r.get::<_,i64>(0)?, "parent":r.get::<_,Option<i64>>(1)?,
                     "branch":r.get::<_,String>(2)?, "utc":r.get::<_,String>(3)?,
@@ -145,6 +145,7 @@ impl Store {
                 }))
             })?
             .collect::<rusqlite::Result<_>>()?;
+        ensure!(rows.len() <= MAX_ROWS, "history exceeds {MAX_ROWS} rows");
         Ok(rows)
     }
 }

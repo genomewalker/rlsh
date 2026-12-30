@@ -193,3 +193,42 @@ fn ambiguous_evidence_cannot_pass_or_persist() {
     }
     assert_eq!(ok(invoke(&h, &["history | count"], ""))[0]["count"], 0);
 }
+
+#[test]
+fn punctuation_in_strings_does_not_consume_structural_budget() {
+    let h = tempdir().unwrap();
+    let data = json!({"payload":format!("\"{}\\", ",:[]{}".repeat(50000))});
+    assert_eq!(
+        ok(invoke(&h, &["json - | count"], &data.to_string()))[0]["count"],
+        1
+    );
+    let nested = format!(r#"{{"payload":[{}0]}}"#, "0,".repeat(180001));
+    let out = invoke(&h, &["json - | count"], &nested);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("too many JSON elements"));
+    fails(out);
+}
+
+#[test]
+fn history_includes_older_snapshots() {
+    let h = tempdir().unwrap();
+    for i in 0..201 {
+        ok(invoke(&h, &[&format!("json - | save b{i}")], "{}"));
+    }
+    assert_eq!(ok(invoke(&h, &["history | count"], ""))[0]["count"], 201);
+}
+
+#[test]
+fn closed_output_pipe_does_not_report_committed_save_as_failed() {
+    let h = tempdir().unwrap();
+    fs::write(h.path().join("input"), r#"{"id":7}"#).unwrap();
+    let (reader, writer) = std::os::unix::net::UnixStream::pair().unwrap();
+    drop(reader);
+    let fd: std::os::fd::OwnedFd = writer.into();
+    let out = launch(&h, &["json input | save kept"])
+        .stdout(Stdio::from(fd))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("output pipe closed early"));
+    assert_eq!(ok(invoke(&h, &["from kept"], ""))[0]["id"], 7);
+}
