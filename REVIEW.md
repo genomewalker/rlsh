@@ -8,10 +8,32 @@ Linux host check, updated recovery code, installation instructions and a static 
 
 ## Review coverage
 
-The same Relay revision was requested for independent review by Mythos,
-Carbon and Opus. No completed report for that revision was available at
-the time of this candidate. Earlier feedback informed the checks below.
-The standalone changes still need review.
+Carbon reviewed the frozen Relay revision read-only. Its report arrived
+after rc.1. The installer and standalone changes were outside that review.
+Mythos and Opus were asked to review the same revision. Neither report
+was available for rc.2.
+
+### Changes after rc.1
+
+- A failed job with no exit code was reported as uncertain. The shell
+  now records the failure and shows the startup error. Tab IDs accept
+  either case. See TestTabTerminalFailure.
+- Watch now saves refusals on matching refresh receipts and checks
+  pending Antigravity bindings. A binding alone cannot prove admission.
+  See TestWatchRecordsRefusal. Status stays passive. Use watch to recover.
+- An existing local Codex proof survives exit with the same process
+  identity. No new proof can be collected after exit. See TestLocalTurnRecovery.
+- Worktree inventory resolves the nearest existing parent of a missing
+  checkout so aliases retain last-use information. See TestProtectedInventory.
+
+### Limits
+
+Refresh still requires the original durable instance. Local fallback
+only supports default Codex storage and a strict first-turn transcript.
+Custom configurations, missing instruction headers in environment messages
+and repeated turn contexts may prevent confirmation. These cases need
+provider evidence before broadening admission. Refusals remain failures
+and cannot serve as verified reports.
 
 ## Findings and checks
 

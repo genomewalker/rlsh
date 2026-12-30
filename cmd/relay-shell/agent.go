@@ -234,8 +234,10 @@ func (m mission) refresh(dir string, r receipt, rpc relayRPC) ([]byte, error) {
 	if json.Unmarshal(data, &next) != nil || next.Created.Pane != r.Created.Pane || next.Launch != r.Launch || next.Endpoint != r.Endpoint || (r.Bound.Session != "" && next.Bound.Session != r.Bound.Session) {
 		return nil, errors.New("Relay identity changed during observation")
 	}
-	if _, err = m.inspect(next); err != nil {
-		return nil, err
+	// Keep a refusal as evidence only for the same pinned request.
+	// observe saves it before inspect reports the failure.
+	if next.ID != r.ID || next.Request != r.Request {
+		return nil, errors.New("request changed during observation")
 	}
 	return data, nil
 }
@@ -256,7 +258,7 @@ func (m mission) observe(dir string, raw []byte, watch bool, rpc relayRPC) error
 		if json.Unmarshal(raw, &r) != nil || !strings.EqualFold(m.ID, r.ID) {
 			return errors.New("missing or wrong launch receipt")
 		}
-		if lookup && watch && !m.canReadTurn(r) && r.State == "started" && m.Provider != "antigravity" {
+		if lookup && watch && !m.canReadTurn(r) && r.State == "started" && r.Provider.Status != "exited" {
 			if state, e := m.inspect(r); e == nil && (state == "unconfirmed" || state == "pending") {
 				raw, e = m.refresh(dir, r, rpc)
 				if e != nil {
@@ -272,9 +274,9 @@ func (m mission) observe(dir string, raw []byte, watch bool, rpc relayRPC) error
 			return e
 		}
 		state, e := m.inspect(r)
-		if e == nil && state == "unconfirmed" && m.canReadTurn(r) {
+		if e == nil && state == "unconfirmed" {
 			state, e = m.savedTurn(dir, r)
-			if e == nil && watch && state == "unconfirmed" {
+			if e == nil && watch && state == "unconfirmed" && m.canReadTurn(r) {
 				if e = m.readTurn(dir, r, rpc); e == nil {
 					state, e = m.savedTurn(dir, r)
 				}
@@ -457,7 +459,7 @@ Checkpoint:
 	if e = atomic(file, []byte(brief), true); e != nil {
 		return e
 	}
-	fmt.Fprintln(os.Stderr, "Request", m.ID, "· recover with rlsh agent status", m.ID)
+	fmt.Fprintln(os.Stderr, "Request", m.ID, "· inspect with rlsh agent status or recover with rlsh agent watch", m.ID)
 	params := m.launchParams(info.Instance, file)
 	raw, e := relayCall("relay_launch_agent", params)
 	if e != nil {

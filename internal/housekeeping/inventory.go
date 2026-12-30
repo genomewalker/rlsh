@@ -77,10 +77,12 @@ func inventoryPath(path string, excluded func(string) bool) (string, bool) {
 			if excluded(real) {
 				return "", false
 			}
-			if path == original {
-				return real, true
+			suffix, err := filepath.Rel(path, original)
+			if err != nil {
+				return "", false
 			}
-			return original, true
+			resolved := filepath.Join(real, suffix)
+			return resolved, !excluded(resolved)
 		}
 		// An unresolved symlink, permission failure or loop is not a trusted
 		// location. For a missing leaf, check the nearest existing parent.

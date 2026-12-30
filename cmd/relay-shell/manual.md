@@ -9,17 +9,17 @@ Only the features that talk to Relay, Chitta or another host need a connection.
 
 ### Apple silicon
 
-Download `rlsh-v0.1.0-rc.1-darwin-arm64.tar.gz` and `SHA256SUMS` from the
-[release](https://github.com/genomewalker/rlsh/releases/tag/v0.1.0-rc.1).
+Download `rlsh-v0.1.0-rc.2-darwin-arm64.tar.gz` and `SHA256SUMS` from the
+[release](https://github.com/genomewalker/rlsh/releases/tag/v0.1.0-rc.2).
 Run these commands together in their download directory. The archive is
 unsigned and has no Apple notarization. The checksum detects damaged files.
 It does not authenticate the publisher.
 
     shasum -a 256 -c SHA256SUMS &&
       mkdir -p "$HOME/.local/opt" &&
-      mkdir "$HOME/.local/opt/rlsh-v0.1.0-rc.1" &&
-      tar -xzf rlsh-v0.1.0-rc.1-darwin-arm64.tar.gz -C "$HOME/.local/opt/rlsh-v0.1.0-rc.1" &&
-      export PATH="$HOME/.local/opt/rlsh-v0.1.0-rc.1/bin:$PATH"
+      mkdir "$HOME/.local/opt/rlsh-v0.1.0-rc.2" &&
+      tar -xzf rlsh-v0.1.0-rc.2-darwin-arm64.tar.gz -C "$HOME/.local/opt/rlsh-v0.1.0-rc.2" &&
+      export PATH="$HOME/.local/opt/rlsh-v0.1.0-rc.2/bin:$PATH"
 
 Keep all three entries together. The rlsh link points to relay-shell,
 which finds the relay-sh query engine beside it. macOS needs the system
@@ -32,7 +32,7 @@ pkg-config and SQLite development headers. For example, on Debian the
 SQLite package is libsqlite3-dev. The default interactive mode needs
 /bin/zsh. Native mode works without Zsh. Python 3 is used for testing.
 
-    git clone --branch v0.1.0-rc.1 https://github.com/genomewalker/rlsh.git
+    git clone --branch v0.1.0-rc.2 https://github.com/genomewalker/rlsh.git
     cd rlsh
     make build
     export PATH="$PWD/dist/bin:$PATH"
@@ -195,11 +195,12 @@ launches require a connected pane and RLSH_RELAY_HOST set to the exact
 local hostname registered with Relay. Aliases are rejected.
 Doctor checks service access only. Run saves the request locally before
 asking Relay for one visible pane. Each run is a new request. On timeout
-or interruption use status or watch with the original ID. Never retry
+or interruption use watch with the original ID to resume recovery. Never retry
 an uncertain launch. Watch checks for about five minutes and leaves
 the pane intact. Agy binding alone cannot establish provider admission.
 
-Status reads the receipt. Watch can ask the same Relay instance to
+Status reads the receipt and can fetch an already confirmed report.
+It does not refresh pending admission. Watch can ask the same Relay instance to
 refresh a retained started request using its original ID and brief.
 If the default local Codex binding arrived before its transcript,
 watch can verify the live pane, process, session, model, directory,

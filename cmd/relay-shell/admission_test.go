@@ -109,6 +109,18 @@ func TestLocalTurnRecovery(t *testing.T) {
 	if err := read(proofPath, &proof); err != nil || proof.PrefixSHA256 != reportDigest([]byte(transcript)) {
 		t.Fatal(err, proof)
 	}
+	ended := r
+	ended.Provider.Status = "exited"
+	if m.canReadTurn(ended) {
+		t.Fatal("live collection after exit")
+	}
+	if state, err := m.savedTurn(dir, ended); state != "admitted-local" || err != nil {
+		t.Fatal(state, err)
+	}
+	ended.Pin.Start++
+	if state, _ := m.savedTurn(dir, ended); confirmed(state) {
+		t.Fatal("changed pin after exit")
+	}
 	proof.Pin.PID++
 	bad, _ := json.Marshal(proof)
 	write(proofPath, bad)

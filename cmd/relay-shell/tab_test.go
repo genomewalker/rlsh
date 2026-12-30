@@ -157,3 +157,23 @@ func TestTabOutputPages(t *testing.T) {
 		})
 	}
 }
+
+func TestTabTerminalFailure(t *testing.T) {
+	root := t.TempDir()
+	j := tabJob{ID: "test", Tab: "ABCDEF12-ABCD-4000-8000-ABCDEF123456", Directory: "/tmp", Host: "test"}
+	rpc := func(tool string, args any) ([]byte, error) {
+		if tool == "relay_workspace_context" {
+			return json.Marshal(map[string]string{"tab_id": strings.ToLower(j.Tab), "host": j.Host, "directory": j.Directory})
+		}
+		if args.(map[string]any)["request"].(map[string]any)["operation"] != "status" {
+			t.Fatal(args)
+		}
+		return []byte(`{"result":{"job":{"job_id":"test","state":"failed","error":"missing program"}}}`), nil
+	}
+	if _, err := j.status(root, rpc, 0); err == nil || !strings.Contains(err.Error(), "failed to start: missing program") || strings.Contains(err.Error(), "unknown") {
+		t.Fatal(err)
+	}
+	if state, err := j.snapshotStatus(root, true, rpc); err != nil || !strings.Contains(state, "checked · failed") {
+		t.Fatal(state, err)
+	}
+}

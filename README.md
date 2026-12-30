@@ -2,7 +2,7 @@
 
 Relay Shell records what you tried, the status of each pipeline stage and the evidence behind a decision. Start with a native script, use the interactive Zsh frontend, or query files and JSON with Flow. Local work runs without a Relay desktop or Chitta account.
 
-[Read the manual](https://genomewalker.github.io/rlsh/) · [Download the Apple silicon preview](https://github.com/genomewalker/rlsh/releases/tag/v0.1.0-rc.1) · [Review status](REVIEW.md)
+[Read the manual](https://genomewalker.github.io/rlsh/) · [Download the Apple silicon preview](https://github.com/genomewalker/rlsh/releases/tag/v0.1.0-rc.2) · [Review status](REVIEW.md)
 
 ## Build from source
 

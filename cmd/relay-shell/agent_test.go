@@ -123,3 +123,42 @@ func TestRefreshRetainedLaunch(t *testing.T) {
 		t.Fatal("unsafe call", calls)
 	}
 }
+
+func TestWatchRecordsRefusal(t *testing.T) {
+	for _, provider := range []string{"codex", "antigravity"} {
+		m, r := sampleReceipt(t)
+		dir := t.TempDir()
+		m.Provider, r.Request.Provider, r.Bound.Provider = provider, provider, provider
+		brief := []byte("bounded task")
+		m.Digest = reportDigest(brief)
+		r.Request.Digest = m.Digest
+		r.Request.Brief = filepath.Join(dir, "brief")
+		if err := os.WriteFile(r.Request.Brief, brief, 0600); err != nil {
+			t.Fatal(err)
+		}
+		r.Endpoint = launchEndpoint{m.ID, "mac-local"}
+		r.Launch = r.Endpoint
+		r.State, r.Provider.Status, r.Bound.Status = "started", "unknown", "pending"
+		r.Provider.Admitted, r.First.Output = false, false
+		calls := 0
+		rpc := func(name string, args any) ([]byte, error) {
+			calls++
+			if calls == 1 && name == "relay_launch_receipt" {
+				return json.Marshal(r)
+			}
+			if calls != 2 || name != "relay_launch_agent" || args.(map[string]string)["request_id"] != m.ID {
+				t.Fatal(name, args)
+			}
+			a := r
+			a.Provider.Status = "refused"
+			return json.Marshal(a)
+		}
+		if err := m.observe(dir, nil, true, rpc); err == nil || calls != 2 {
+			t.Fatal(err, calls)
+		}
+		got, state, err := localReceipt(dir, m)
+		if err == nil || confirmed(state) || got.Provider.Status != "refused" {
+			t.Fatal(got, state, err)
+		}
+	}
+}

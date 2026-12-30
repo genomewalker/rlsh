@@ -46,6 +46,18 @@ func TestProtectedInventory(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
+	alias := filepath.Join(home, "alias")
+	if err := os.Symlink(filepath.Dir(tree), alias); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(admin, "gitdir"), filepath.Join(alias, "linked", ".git")+"\n")
+	if err := os.Rename(tree, tree+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	missing := Scan(home, t.TempDir())
+	if len(missing.Items) != 2 || missing.Items[1].LastUse == nil || missing.Items[1].LastUse.Goal != "goal" {
+		t.Fatal(missing)
+	}
 	write(s.Path+".json", "{}")
 	if Scan(home, t.TempDir()).Items[0].Owner != nil {
 		t.Fatal("guessed owner")

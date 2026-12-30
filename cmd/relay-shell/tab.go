@@ -46,7 +46,7 @@ func target(rpc relayRPC, tab, dir string) (string, error) {
 		Host, Directory string
 		Tab             string `json:"tab_id"`
 	}
-	if json.Unmarshal(ctx, &w) != nil || w.Tab != tab || w.Host == "" || clean(w.Host) != w.Host || w.Directory != filepath.Clean(dir) {
+	if json.Unmarshal(ctx, &w) != nil || !strings.EqualFold(w.Tab, tab) || w.Host == "" || clean(w.Host) != w.Host || w.Directory != filepath.Clean(dir) {
 		return "", errors.New("tab or directory mismatch, inspect workspace context")
 	}
 	return w.Host, nil
@@ -118,6 +118,9 @@ func (j tabJob) status(root string, rpc relayRPC, wait int) ([]byte, error) {
 			return nil, err
 		}
 		v := reply.Result
+		if v.Job.State == "failed" {
+			return nil, fmt.Errorf("job %s failed to start: %s", j.ID, clean(v.Job.Error))
+		}
 		if v.Expired {
 			return nil, fmt.Errorf("job %s output expired", j.ID)
 		}
@@ -158,6 +161,7 @@ type jobReply struct {
 		Job            struct {
 			ID    string `json:"job_id"`
 			State string
+			Error string
 			Exit  *int `json:"exit_code"`
 		}
 	}
@@ -180,6 +184,8 @@ func (j tabJob) page(root string, rpc relayRPC, wait, oo, eo int) (jobReply, err
 	state := "running"
 	if r.State == "exited" && r.Exit != nil {
 		state = fmt.Sprintf("exit %d", *r.Exit)
+	} else if r.State == "failed" && r.Exit == nil {
+		state = "failed"
 	} else if r.State != "running" || r.Exit != nil {
 		return reply, j.uncertain(fmt.Errorf("state %q", clean(r.State)))
 	}

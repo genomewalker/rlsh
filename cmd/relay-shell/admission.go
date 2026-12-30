@@ -33,16 +33,23 @@ type localTurn struct {
 }
 
 func (m mission) canReadTurn(r receipt) bool {
+	return r.Provider.Status == "unknown" && m.matchesTurnPin(r)
+}
+
+func (m mission) matchesTurnPin(r receipt) bool {
 	p := r.Pin
 	return r.Created.Status == "created" && m.Host == "This Mac" && m.Provider == "codex" && r.State == "started" && r.Started.Status == "submitted" &&
-		r.Provider.Status == "unknown" && !r.Provider.Admitted && r.First.Model == "" && r.First.Session == "" && r.First.Match == nil && !r.First.Output &&
+		!r.Provider.Admitted && r.First.Model == "" && r.First.Session == "" && r.First.Match == nil && !r.First.Output &&
 		r.Bound.Status == "bound" && r.Bound.Account == m.Account && p.Provider == m.Provider && p.Pane == r.Created.Pane &&
 		p.Session == r.Bound.Session && panePattern.MatchString(p.Session) && p.PID > 0 && p.Start > 0 && p.PID == r.Bound.PID &&
 		p.Start == r.Bound.Start && p.Config == "" && r.Bound.Config == "" && r.Request.Config == ""
 }
 
 func (m mission) savedTurn(dir string, r receipt) (string, error) {
-	if !m.canReadTurn(r) {
+	// Exit is compatible with a previously pinned proof. Never use an
+	// exited receipt to collect a new proof from a live process.
+	if (r.Provider.Status != "unknown" && r.Provider.Status != "exited") || !m.matchesTurnPin(r) {
+
 		return "unconfirmed", nil
 	}
 	var v localTurn
