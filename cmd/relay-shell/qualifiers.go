@@ -1,20 +1,24 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
-	"mvdan.cc/sh/v3/pattern"
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/pattern"
 	"mvdan.cc/sh/v3/syntax"
 )
 
 // Restrict parser recovery to a trailing qualifier on an existing word.
-var qualifierPrefix = regexp.MustCompile("^\\([ND./@*^-]+\\)")
-var qualifierSuffix = regexp.MustCompile("\\([ND./@*^-]+\\)$")
+const qualifierSyntax = "\\((?:#q|(?:#q)?(?:[ND./@*^-]|[oO][nmL]|\\[-?[0-9]{1,9}(?:,-?[0-9]{1,9})?\\])+)\\)"
+
+var qualifierPrefix = regexp.MustCompile("^" + qualifierSyntax)
+var qualifierSuffix = regexp.MustCompile(qualifierSyntax + "$")
 
 func qualifierAt(src string, at int) string {
 	if at == 0 || strings.ContainsRune(" \t\n;|&(<>{", rune(src[at-1])) {
@@ -62,13 +66,78 @@ func splitQualifier(w *syntax.Word) (*syntax.Word, string) {
 	return &syntax.Word{Parts: parts}, suffix
 }
 
+// Apply the file tests before sorting and slicing. A range that selects
+// nothing from existing matches is not a NOMATCH error.
+var qualifierModifier = regexp.MustCompile("\\[[^]]+\\]|[oO][nmL]")
+
+func filterGlob(values []string, q string) ([]string, string, string) {
+	var order, span string
+	tests := qualifierModifier.ReplaceAllStringFunc(strings.TrimPrefix(q[1:len(q)-1], "#q"), func(s string) string {
+		if s[0] == '[' {
+			span = s[1 : len(s)-1]
+		} else {
+			order = s
+		}
+		return ""
+	})
+	kept := values[:0]
+	for _, v := range values {
+		if qualifies(v, tests) {
+			kept = append(kept, v)
+		}
+	}
+	return kept, order, span
+}
+
+func orderGlob(values []string, order, span string) []string {
+	switch order {
+	case "On":
+		slices.Reverse(values)
+	case "om", "Om", "oL", "OL":
+		keys := make(map[string]int64, len(values))
+		for _, name := range values {
+			if fi, err := os.Lstat(name); err == nil {
+				keys[name] = fi.Size()
+				if order[1] == 'm' {
+					keys[name] = -fi.ModTime().UnixNano()
+				}
+			}
+		}
+		slices.SortStableFunc(values, func(a, b string) int {
+			if order[0] == 'O' {
+				a, b = b, a
+			}
+			return cmp.Compare(keys[a], keys[b])
+		})
+	}
+	if span == "" {
+		return values
+	}
+	index := func(s string) int {
+		n, _ := strconv.Atoi(s)
+		if n < 0 {
+			n += len(values) + 1
+		}
+		return n
+	}
+	left, right, pair := strings.Cut(span, ",")
+	if !pair {
+		right = left
+	}
+	start, stop := max(1, index(left)), min(len(values), index(right))
+	if start > stop {
+		return nil
+	}
+	return values[start-1 : stop]
+}
+
 func qualifies(path, suffix string) bool {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return false
 	}
 	negate, follow := false, false
-	for _, flag := range suffix[1 : len(suffix)-1] {
+	for _, flag := range suffix {
 		switch flag {
 		case 'N', 'D':
 			continue
@@ -113,16 +182,17 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 	}
 	// Distinguish zero matches from a file literally named like the pattern.
 	opts.NullGlob = true
-	values, err := expandGlob(&opts, pattern, env.opts.globDots || strings.Contains(q, "D"))
+	values, err := expandGlob(&opts, pattern, env.opts.globDots || strings.Contains(q, "D"), q != "")
 	if err != nil {
 		return nil, err
 	}
 	if q != "" {
-		kept := values[:0]
-		for _, v := range values {
-			if qualifies(v, q) {
-				kept = append(kept, v)
-			}
+		if strings.HasPrefix(q, "(#q") && !env.opts.extendedGlob {
+			return nil, fmt.Errorf("unknown file attribute: #")
+		}
+		kept, order, span := filterGlob(values, q)
+		if len(kept) > 0 {
+			return orderGlob(kept, order, span), nil
 		}
 		values = kept
 	}
@@ -142,7 +212,7 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 // The library globstar walker enters hidden directories and follows
 // directory symlinks. Zsh **/ does neither. Keep the written prefix
 // (including ./) and only traverse links named by an ordinary component.
-func walkGlob(cfg *expand.Config, expr string, dots bool) ([]string, error) {
+func walkGlob(cfg *expand.Config, expr string, dots, zsh, extended bool) ([]string, error) {
 	dirs := []string{""}
 	parts := strings.Split(expr, "/")
 	for i, part := range parts {
@@ -161,7 +231,7 @@ func walkGlob(cfg *expand.Config, expr string, dots bool) ([]string, error) {
 			}
 			continue
 		}
-		if !pattern.HasMeta(part, 0) && !strings.Contains(part, "\\") {
+		if !(zsh && strings.ContainsAny(part, "(^#~")) && !pattern.HasMeta(part, 0) && !strings.Contains(part, "\\") {
 			for j := range dirs {
 				dirs[j] += part
 				if more {
@@ -170,13 +240,23 @@ func walkGlob(cfg *expand.Config, expr string, dots bool) ([]string, error) {
 			}
 			continue
 		}
-		re, err := pattern.Regexp(part, pattern.EntireString|pattern.NoGlobStar)
-		if err != nil {
-			return nil, err
-		}
-		rx, err := regexp.Compile(re)
-		if err != nil {
-			return nil, err
+		var matches func(string) bool
+		if zsh {
+			m, err := compileZPattern(part, extended)
+			if err != nil {
+				return nil, err
+			}
+			matches = m.matches
+		} else {
+			re, err := pattern.Regexp(part, pattern.EntireString|pattern.NoGlobStar)
+			if err != nil {
+				return nil, err
+			}
+			rx, err := regexp.Compile(re)
+			if err != nil {
+				return nil, err
+			}
+			matches = rx.MatchString
 		}
 		var next []string
 		for _, dir := range dirs {
@@ -185,7 +265,7 @@ func walkGlob(cfg *expand.Config, expr string, dots bool) ([]string, error) {
 				if !dots && e.Name()[0] == '.' && !strings.HasPrefix(part, ".") {
 					continue
 				}
-				if !rx.MatchString(e.Name()) {
+				if !matches(e.Name()) {
 					continue
 				}
 				name := dir + e.Name()
@@ -217,8 +297,15 @@ func dirName(prefix string) string {
 	return prefix
 }
 
-func expandGlob(cfg *expand.Config, w *syntax.Word, dots bool) ([]string, error) {
+func expandGlob(cfg *expand.Config, w *syntax.Word, dots, qualified bool) ([]string, error) {
 	if cfg.ReadDir2 != nil {
+		env, _ := cfg.Env.(wordEnv)
+		if expr, active, err := zPattern(cfg, w, env.opts.extendedGlob, qualified); active {
+			if err != nil {
+				return nil, err
+			}
+			return walkGlob(cfg, expr, dots, true, env.opts.extendedGlob)
+		}
 		for _, p := range w.Parts {
 			if lit, ok := p.(*syntax.Lit); ok && (dots || strings.Contains(lit.Value, "**")) {
 				expr, err := expand.Pattern(cfg, w)
@@ -226,7 +313,7 @@ func expandGlob(cfg *expand.Config, w *syntax.Word, dots bool) ([]string, error)
 					return nil, err
 				}
 				if (dots && pattern.HasMeta(expr, 0)) || strings.Contains("/"+expr, "/**/") {
-					return walkGlob(cfg, expr, dots)
+					return walkGlob(cfg, expr, dots, false, false)
 				}
 				break
 			}

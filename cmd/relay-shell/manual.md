@@ -250,6 +250,21 @@ when checking a file type. A recursive `**/` skips directory symlinks.
     print -rl -- src/**/*.go(N.)
     print -rl -- *(D/)
 
+Sort by name with `on`, by size with `oL` or by modification time with
+`om` (newest first). Replace `o` with `O` to reverse the order. Select
+one entry with `[1]`, the last with `[-1]` or a range with `[1,3]`.
+
+    print -rl -- *.log(N.om[1,3])
+    print -rl -- src/**/*.(go|rs)(N.)
+
+Use `setopt extendedglob` for component patterns such as `^README`
+(any name except README), `*~*.bak` (exclude backups), `a#` (zero or
+more copies of a) and `[0-9]##` (one or more digits). The same operators
+work in simple `case` and `[[ ... ]]` patterns. Quote literal operators.
+The `(#i)` flag enables case-insensitive matching within a component.
+For nested groups, exclusions spanning directories, locale-specific
+sorting or the full set of glob flags and qualifiers use `rlsh --zsh`.
+
 Native mode supports simple literal
 lists in `for x (one two) { print "$x"; }`. Use `rlsh --zsh` for full
 Zsh grammar, plugins and advanced redirections.

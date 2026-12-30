@@ -130,11 +130,11 @@ func testExpression(cfg *expand.Config, expr syntax.TestExpr) (bool, error) {
 			if !ok {
 				return false, fmt.Errorf("expected a pattern")
 			}
-			p, err := expand.Pattern(cfg, w)
+			match, err := matchWord(cfg, w, a)
 			if err != nil {
 				return false, err
 			}
-			return caseMatch(p, a) != (op == "!="), nil
+			return match != (op == "!="), nil
 		}
 		b, err := testWord(cfg, x.Y)
 		if err != nil {

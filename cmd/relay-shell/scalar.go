@@ -82,7 +82,7 @@ func nativeFieldWords(cfg *expand.Config, word *syntax.Word) ([]*syntax.Word, er
 				if lit[i] != '\\' {
 					continue
 				}
-				if !strings.ContainsRune("*?[]\\", rune(lit[i+1])) {
+				if !strings.ContainsRune("*?[]\\^#~()|", rune(lit[i+1])) {
 					i++
 					continue
 				}

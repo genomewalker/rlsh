@@ -6,6 +6,7 @@ import (
 )
 
 type optionState struct {
+	extendedGlob                                                                        bool
 	allowUnmatched, nullGlob, noGlob, errexit, nounset, pipefail                        bool
 	localOptions, localTraps, localPatterns, globDots, noEquals, shWordSplit, noAliases bool
 }
@@ -22,7 +23,7 @@ func (m *machine) applyOptions(o optionState) {
 	m.extra = o
 }
 
-var optionNames = strings.Fields("aliases equals errexit glob globdots localoptions localpatterns localtraps nomatch nullglob pipefail shwordsplit unset")
+var optionNames = strings.Fields("aliases equals errexit extendedglob glob globdots localoptions localpatterns localtraps nomatch nullglob pipefail shwordsplit unset")
 
 func (o *optionState) lookup(name string) (*bool, bool) {
 	name = strings.ReplaceAll(strings.ToLower(name), "_", "")
@@ -37,6 +38,8 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 		return &o.noEquals, !neg
 	case "errexit":
 		return &o.errexit, neg
+	case "extendedglob":
+		return &o.extendedGlob, neg
 	case "glob":
 		return &o.noGlob, !neg
 	case "globdots", "dotglob":

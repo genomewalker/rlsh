@@ -65,6 +65,7 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 	// diagnostics. Cap the number of reparses of a single statement.
 	masks := map[int]string{}
 	qualifiers := map[int]string{}
+	groups := map[int]string{}
 	replay := func(lang syntax.LangVariant) error {
 		buf := []byte(in.source.String())
 		for at, word := range masks {
@@ -87,7 +88,7 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 		}
 		at := int(e.Pos.Offset())
 		src := in.source.String()
-		if at < 1 || at >= len(src) || masks[at] != "" {
+		if at < 0 || at >= len(src) || masks[at] != "" {
 			break
 		}
 		var mask string
@@ -110,7 +111,11 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 			}
 		}
 		if mask == "" {
-			break
+			at, mask = globGroupAt(src, at)
+			if mask == "" || masks[at] != "" {
+				break
+			}
+			groups[at] = mask
 		}
 		masks[at] = mask
 		err = replay(syntax.LangBash)
@@ -129,6 +134,12 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 		syntax.Walk(st, func(n syntax.Node) bool {
 			switch b := n.(type) {
 			case *syntax.Lit:
+				for pos, g := range groups {
+					i := pos - int(b.Pos().Offset())
+					if i >= 0 && i+len(g) <= len(b.Value) && b.Value[i:i+len(g)] == strings.Repeat("_", len(g)) {
+						b.Value = b.Value[:i] + g + b.Value[i+len(g):]
+					}
+				}
 				// A qualifier always ends its literal. Replace only the
 				// exact bytes masked on a parser error, never quoted data.
 				end := int(b.End().Offset())

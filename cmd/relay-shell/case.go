@@ -28,12 +28,12 @@ func (m *machine) caseClause(c *syntax.CaseClause, cfg *expand.Config, src strin
 		if !forced {
 			match := false
 			for _, word := range item.Patterns {
-				pat, err := expand.Pattern(cfg, word)
+				matched, err := matchWord(cfg, word, subject)
 				if err != nil {
 					m.fail(err)
 					return
 				}
-				if caseMatch(pat, subject) {
+				if matched {
 					match = true
 					break
 				}
@@ -55,6 +55,25 @@ func (m *machine) caseClause(c *syntax.CaseClause, cfg *expand.Config, src strin
 	if !ran {
 		m.status, m.pipe = 0, nil
 	}
+}
+
+func matchWord(cfg *expand.Config, w *syntax.Word, subject string) (bool, error) {
+	env, _ := cfg.Env.(wordEnv)
+	if expr, active, err := zPattern(cfg, w, env.opts.extendedGlob, true); active {
+		if err != nil {
+			return false, err
+		}
+		m, err := compileZPattern(expr, env.opts.extendedGlob)
+		if err != nil {
+			return false, err
+		}
+		return m.matches(subject), nil
+	}
+	pat, err := expand.Pattern(cfg, w)
+	if err != nil {
+		return false, err
+	}
+	return caseMatch(pat, subject), nil
 }
 
 // A pattern that is not a valid glob, such as a lone "[", matches itself.
