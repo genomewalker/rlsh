@@ -9,7 +9,7 @@ import (
 // The parser represents ${path:h} and ${path:h:t} as arithmetic slices.
 // Recognize only literal modifiers. Never interpret variable contents as code.
 func pathModifiers(p *syntax.ParamExp, suffix string) (string, int) {
-	const supported = "htre"
+	const supported = "htreul"
 	if p.Short {
 		var mods strings.Builder
 		n := 0
@@ -39,6 +39,10 @@ func pathModifiers(p *syntax.ParamExp, suffix string) (string, int) {
 
 func modifyPath(s string, mod rune) string {
 	switch mod {
+	case 'u':
+		return strings.ToUpper(s)
+	case 'l':
+		return strings.ToLower(s)
 	case 'h', 't':
 		path := strings.TrimRight(s, "/")
 		last := strings.LastIndexByte(path, '/')

@@ -248,6 +248,12 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 			}
 		}
 	}
+	// A short parameter can take path modifiers after its subscript.
+	// used also counts the name in $#name, but suffix excludes it.
+	if p.Short && next != nil && strings.HasPrefix(suffix, "[") && used <= len(next.Value) {
+		mods, consumed = pathModifiers(p, next.Value[used:])
+		used += consumed
+	}
 	if p.Excl || p.Names != 0 {
 		return nil, 0, false, errors.New("unsupported array expansion")
 	}
@@ -414,8 +420,14 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		}
 	}
 	if mods != "" {
-		// Avoid changing a list shared by the shell or a function frame.
-		list = append([]string(nil), list...)
+		// In quotes, apply modifiers to the joined value except when
+		// the subscript or flags explicitly preserve separate fields.
+		if quoted && !length && !preserveFields && name != "@" && idx != "@" && !flags.has("@") && !flags.splits() {
+			list = []string{strings.Join(list, " ")}
+		} else {
+			// Do not modify the array shared with the caller.
+			list = append([]string(nil), list...)
+		}
 		for i, s := range list {
 			for _, mod := range mods {
 				s = modifyPath(s, mod)

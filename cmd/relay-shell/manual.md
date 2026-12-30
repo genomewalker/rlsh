@@ -488,6 +488,11 @@ an array element through a default, and full locale semantics.
 
 This prints `logs build.out logs/build out`. The modifiers select the
 directory, filename, path without the last extension and extension.
+Use `:u` for uppercase and `:l` for lowercase. These modifiers also work
+after array subscripts. For example, with `files=(logs/build.out src/main.go)`,
+`"$files[1]:t:r"` gives `build`. Use `"$files[@]:t"` to get each filename
+separately. With `"$files[*]:t"`, Zsh joins the paths before taking the
+filename, so the result is `main.go`.
 Use `print -r -- "$value"` to preserve backslashes and leading dashes.
 Use `print -rl -- "$@"` to print one argument per line.
 
