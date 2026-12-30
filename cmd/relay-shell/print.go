@@ -182,6 +182,12 @@ func printText(args []string, opt printOptions, echo bool) string {
 // Return false for \c, which ends the entire output, including separators
 // and the final newline.
 func printEscapes(out *strings.Builder, value string, echo, bindkey bool) bool {
+	return decodeEscapes(out, value, echo, bindkey, false)
+}
+
+// A (p) separator accepts print escapes but neither ^X notation nor
+// print's stop-output instruction. In a separator, \c means literal c.
+func decodeEscapes(out *strings.Builder, value string, echo, bindkey, separator bool) bool {
 	var meta, control bool
 	for len(value) != 0 {
 		c := value[0]
@@ -195,7 +201,7 @@ func printEscapes(out *strings.Builder, value string, echo, bindkey bool) bool {
 			case 'b':
 				c = '\b'
 			case 'c':
-				if !bindkey {
+				if !bindkey && !separator {
 					return false
 				}
 			case 'e':

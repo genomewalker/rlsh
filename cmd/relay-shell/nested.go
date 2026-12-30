@@ -14,20 +14,23 @@ import (
 func nestedMask(src string, at int) string {
 	const open = "$" + "{"
 	prefix := flagPrefix.FindString(src[at:])
-	if prefix == "" && strings.HasPrefix(src[at:], "#") {
-		prefix = "#"
+	if strings.HasPrefix(src[at+len(prefix):], "#") {
+		prefix += "#"
 	}
 	start := at + len(prefix)
 	if !strings.HasPrefix(src[start:], open) {
 		return ""
 	}
-	depth := 0
+	depth, flagEnd := 0, 0
 	for i := start; i < len(src) && i-start < 4096; i++ {
 		switch src[i] {
 		case '{':
 			if src[i-1] != '$' {
 				return ""
 			}
+			// Only allow backslashes in recognized flag arguments.
+			// Still inspect every byte for unsafe nested syntax.
+			flagEnd = i + 1 + len(flagPrefix.FindString(src[i+1:]))
 			depth++
 			if depth > 16 {
 				return ""
@@ -37,7 +40,11 @@ func nestedMask(src string, at int) string {
 			if depth == 0 {
 				return src[at : i+1]
 			}
-		case '\n', '\r', '\'', '"', '\\', 96, ';', '|', '&', '<', '>':
+		case '\\':
+			if i >= flagEnd {
+				return ""
+			}
+		case '\n', '\r', '\'', '"', 96, ';', '|', '&', '<', '>':
 			return ""
 		case '$':
 			if strings.HasPrefix(src[i:], "$(") {

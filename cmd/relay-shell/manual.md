@@ -568,6 +568,19 @@ newlines. Defaults run only when selected. For example, `${(U)name:-guest}`
 returns `GUEST` if `name` is unset or empty. Use `${name:=guest}` to
 assign a scalar default, or `${name:?missing name}` to stop with an error.
 
+Use `${(C)name}` to capitalize each word. For example, `foo_BAR` becomes
+`Foo_Bar`. Digits continue a word. When you combine `U`, `L` and `C`,
+the last flag selects the conversion. Native case conversion uses Unicode
+rules. Use `rlsh --zsh` for locale-specific byte handling.
+
+With `text='one  two'`, `${(w)#text}` counts two words and `${(W)#text}`
+counts three fields, including the empty field between spaces. The count
+uses `IFS` unless you specify a separator. For `text='a,,b,'`,
+`${(ws:,:)#text}` counts three fields including the last empty one, and
+`${(Ws:,:)#text}` counts all four. Array counts sum across elements.
+Put `p` before `j` or `s` to decode escapes in a literal separator.
+For example, `"${(pj:\t:)files}"` joins names with tabs.
+
 With `files=(run10 run2 run1)`, `${(on)files}` gives `run1 run2 run10`.
 Use `(On)` for descending numeric order, `(oi)` to ignore case, and
 `(Oa)` to reverse the array in its original order. Use `(o-)` to include

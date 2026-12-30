@@ -437,6 +437,17 @@ or <code>${(s:,:)text}</code> to split. The flags <code>(F)</code> and <code>(f)
 newlines. Defaults run only when selected. For example, <code>${(U)name:-guest}</code>
 returns <code>GUEST</code> if <code>name</code> is unset or empty. Use <code>${name:=guest}</code> to
 assign a scalar default, or <code>${name:?missing name}</code> to stop with an error.</p>
+<p>Use <code>${(C)name}</code> to capitalize each word. For example, <code>foo_BAR</code> becomes
+<code>Foo_Bar</code>. Digits continue a word. When you combine <code>U</code>, <code>L</code> and <code>C</code>,
+the last flag selects the conversion. Native case conversion uses Unicode
+rules. Use <code>rlsh --zsh</code> for locale-specific byte handling.</p>
+<p>With <code>text='one  two'</code>, <code>${(w)#text}</code> counts two words and <code>${(W)#text}</code>
+counts three fields, including the empty field between spaces. The count
+uses <code>IFS</code> unless you specify a separator. For <code>text='a,,b,'</code>,
+<code>${(ws:,:)#text}</code> counts three fields including the last empty one, and
+<code>${(Ws:,:)#text}</code> counts all four. Array counts sum across elements.
+Put <code>p</code> before <code>j</code> or <code>s</code> to decode escapes in a literal separator.
+For example, <code>"${(pj:\t:)files}"</code> joins names with tabs.</p>
 <p>With <code>files=(run10 run2 run1)</code>, <code>${(on)files}</code> gives <code>run1 run2 run10</code>.
 Use <code>(On)</code> for descending numeric order, <code>(oi)</code> to ignore case, and
 <code>(Oa)</code> to reverse the array in its original order. Use <code>(o-)</code> to include

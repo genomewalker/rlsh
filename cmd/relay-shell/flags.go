@@ -11,7 +11,12 @@ import (
 
 // Keep the grammar deliberately small. The text is restored to the AST
 // before printing child programs. No expansion value becomes source.
-var flagPrefix = regexp.MustCompile("^([+]|[(]([kvULoOu@fFMzQqtP%ina-]|[js](:[^:\\n()$\\x60\\\\]*:|/[^/\\n()$\\x60\\\\]*/|[.][^.\\n()$\\x60\\\\]*[.]))+[)])~*|^~+")
+// Separator arguments are literal text. Accept escape sequences, but
+// never consume a delimiter or the start of an expansion as an escape.
+const separatorEscape = `\\[a-zA-Z0-9\\]`
+const separatorArg = `:(?:[^:\n()$\x60\\]|` + separatorEscape + `)*:|/(?:[^/\n()$\x60\\]|` + separatorEscape + `)*/|[.](?:[^.\n()$\x60\\]|` + separatorEscape + `)*[.]`
+
+var flagPrefix = regexp.MustCompile(`^([+]|[(]([kvULCoOu@fFMzQqtP%inawWp-]|[js](` + separatorArg + `))+[)])~*|^~+`)
 
 type paramFlags struct {
 	prompt      *promptContext
@@ -29,14 +34,29 @@ func parseFlags(s string) (paramFlags, string) {
 		return globFlag(f, s)
 	}
 	raw, name, _ := strings.Cut(s[1:], ")")
+	decode := false
 	for len(raw) > 0 {
 		c := raw[0]
 		raw = raw[1:]
 		switch c {
+		case 'p':
+			decode = true
 		case 'j', 's', 'f', 'F':
 			arg := "\n"
 			if c == 'j' || c == 's' {
-				arg, raw, _ = strings.Cut(raw[1:], raw[:1])
+				if len(raw) == 0 {
+					return paramFlags{}, s
+				}
+				var ok bool
+				arg, raw, ok = strings.Cut(raw[1:], raw[:1])
+				if !ok {
+					return paramFlags{}, s
+				}
+				if decode {
+					var sep strings.Builder
+					decodeEscapes(&sep, arg, false, false, true)
+					arg = sep.String()
+				}
 			}
 			if c == 's' || c == 'f' {
 				f.split = &arg
@@ -81,11 +101,16 @@ func (f paramFlags) apply(values []string) ([]string, error) {
 		}
 		out = parts
 	}
-	for i, s := range out {
-		if f.has("U") {
-			out[i] = strings.ToUpper(s)
-		} else if f.has("L") {
-			out[i] = strings.ToLower(s)
+	if last := strings.LastIndexAny(f.opts, "ULC"); last >= 0 {
+		for i, s := range out {
+			switch f.opts[last] {
+			case 'U':
+				out[i] = strings.ToUpper(s)
+			case 'L':
+				out[i] = strings.ToLower(s)
+			case 'C':
+				out[i] = capitalizeWords(s)
+			}
 		}
 	}
 	if f.prompt != nil {

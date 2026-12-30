@@ -1,0 +1,85 @@
+package main
+
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// Digits continue a word, while punctuation (including _) starts another.
+func capitalizeWords(s string) string {
+	initial := true
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+			initial = true
+			return r
+		}
+		if initial {
+			initial = false
+			return unicode.ToUpper(r)
+		}
+		return unicode.ToLower(r)
+	}, s)
+}
+
+func wordCount(values []string, ifs string, sep *string, keepEmpty bool) int {
+	n := 0
+	if sep != nil {
+		// With an explicit separator Zsh counts the final field even
+		// when empty, but (w) skips empty fields before separators.
+		for _, s := range values {
+			if *sep == "" {
+				n += max(1, utf8.RuneCountInString(s))
+				continue
+			}
+			n++
+			for {
+				head, tail, ok := strings.Cut(s, *sep)
+				if !ok {
+					break
+				}
+				if keepEmpty || head != "" {
+					n++
+				}
+				s = tail
+			}
+		}
+		return n
+	}
+	// A doubled IFS whitespace character becomes a hard separator.
+	soft := map[rune]bool{}
+	for _, r := range ifs {
+		soft[r] = false
+	}
+	if !keepEmpty {
+		for _, r := range " \t\n" {
+			if _, ok := soft[r]; ok {
+				soft[r] = !strings.Contains(ifs, string(r)+string(r))
+			}
+		}
+	}
+	for _, s := range values {
+		if s == "" {
+			continue
+		}
+		// Each hard separator starts another field, even at the edges.
+		// Whitespace only separates words inside one such field.
+		started, inWord, gap := false, false, false
+		for _, r := range s {
+			space, separator := soft[r]
+			if space {
+				gap = inWord
+				continue
+			}
+			if !started {
+				n++
+				started = true
+			}
+			if separator || gap {
+				n++
+			}
+			inWord, gap = !separator, false
+		}
+	}
+	return n
+}

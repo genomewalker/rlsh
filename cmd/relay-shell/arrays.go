@@ -421,6 +421,16 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		}
 		return []string{"0"}, used, true, nil
 	}
+	// Word counts operate on each selected value before joining,
+	// splitting, case conversion, or duplicate removal.
+	if mode := strings.LastIndexAny(flags.opts, "wW"); length && mode >= 0 {
+		ifs := " \t\n\x00"
+		if v := env.Get("IFS"); v.IsSet() {
+			ifs = v.String()
+		}
+		n := wordCount(list, ifs, flags.split, flags.opts[mode] == 'W')
+		return []string{strconv.Itoa(n)}, used, true, nil
+	}
 	if flagged {
 		if quoted && !flags.has("@") && idx != "@" && name != "@" && flags.join == nil && !flags.splits() && !length && !single && !scalar && !assoc {
 			list = []string{strings.Join(list, " ")}
