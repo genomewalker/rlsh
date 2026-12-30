@@ -387,14 +387,16 @@ func (m *machine) storeFormatted(name, value string) error {
 	return m.setArray(key, list)
 }
 
-func (m *machine) runFormat(cmd string, args []string, out *os.File, once bool) int {
+func (m *machine) runFormat(cmd string, args []string, out *os.File, once bool, target *string) int {
 	fail := func(err error) int {
 		m.reportCommandError(cmd, err)
 		return 1
 	}
 	var dest string
 	save := cmd == "printf" && len(args) > 0 && args[0] == "-v"
-	if save {
+	if target != nil {
+		dest, save = *target, true
+	} else if save {
 		if len(args) < 2 {
 			return fail(fmt.Errorf("argument expected: -v"))
 		}
@@ -513,5 +515,5 @@ func (m *machine) runAssignedFormat(a, prefix []string) int {
 		}
 		m.setShell(k, v)
 	}
-	return m.runPrint(a, nil)
+	return m.runPrint(a, m.printContext(a))
 }

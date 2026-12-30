@@ -22,7 +22,7 @@ type promptContext struct {
 
 func (m *machine) printContext(a []string) *promptContext {
 	if a[0] == "print" {
-		if opt, _, _ := parsePrint(a[1:]); opt.prompt {
+		if opt, _, _ := parsePrint(a[1:]); opt.prompt || opt.auto || opt.cols > 0 {
 			return m.promptContext()
 		}
 	}

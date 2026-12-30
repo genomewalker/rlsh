@@ -58,6 +58,11 @@ func decodePrintArgs(args []string) error {
 }
 
 type printOptions struct {
+	dest                                 *string
+	cols                                 int
+	across, auto, match, coprocess, fold bool
+	order                                string
+
 	format                                              *string
 	raw, noEnd, lines, nul, bindkey, prompt, explicitFD bool
 	context                                             *promptContext
@@ -93,15 +98,40 @@ func parsePrint(args []string) (printOptions, []string, error) {
 				opt.lines = true
 			case 'N':
 				opt.nul = true
-			case 'f':
+			case 'c':
+				opt.auto = true
+			case 'a':
+				opt.across = true
+			case 'm':
+				opt.match = true
+			case 'i':
+				opt.fold = true
+			case 'o', 'O':
+				opt.order += string(flag[i])
+			case 'v', 'C', 'f':
+				option := flag[i]
 				value := flag[i+1:]
 				if value == "" {
 					if len(args) == 0 {
-						return opt, nil, fmt.Errorf("argument expected: -f")
+						return opt, nil, fmt.Errorf("argument expected: -%c", option)
 					}
 					value, args = args[0], args[1:]
 				}
-				opt.format = &value
+				switch option {
+				case 'v':
+					opt.dest = &value
+				case 'C':
+					n, err := strconv.Atoi(value)
+					if err != nil {
+						return opt, nil, fmt.Errorf("number expected after -C: %s", value)
+					}
+					if n < 1 || n > 1<<31-1 {
+						return opt, nil, fmt.Errorf("invalid number of columns: %s", value)
+					}
+					opt.cols = n
+				case 'f':
+					opt.format = &value
+				}
 				i = len(flag)
 			case 'u':
 				opt.explicitFD = true
@@ -122,7 +152,7 @@ func parsePrint(args []string) (printOptions, []string, error) {
 				}
 				i = len(flag)
 			case 'p':
-				return opt, nil, fmt.Errorf("-p: no coprocess")
+				opt.coprocess = true
 			default:
 				return opt, nil, fmt.Errorf("bad option: -%c", flag[i])
 			}
@@ -164,12 +194,43 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 	var opt printOptions
 	var err error
 	if name == "printf" {
-		return m.runFormat(name, args, os.Stdout, false)
+		return m.runFormat(name, args, os.Stdout, false, nil)
 	}
 	if name == "echo" {
 		opt, args = parseEcho(args)
 	} else {
 		opt, args, err = parsePrint(args)
+	}
+	if err == nil && opt.dest != nil && (opt.explicitFD || opt.coprocess) {
+		err = fmt.Errorf("-p or -u not allowed with -s, -S, -v, or -z")
+	}
+	if err == nil && opt.coprocess {
+		err = fmt.Errorf("-p: no coprocess")
+	}
+	if err == nil && opt.match {
+		if len(args) == 0 {
+			err = fmt.Errorf("no pattern specified")
+		} else {
+			pattern, patternErr := compileZPattern(args[0], m.options().extendedGlob)
+			if patternErr != nil {
+				err = patternErr
+			} else {
+				var values []string
+				for _, arg := range args[1:] {
+					if pattern.matches(arg) {
+						values = append(values, arg)
+					}
+				}
+				args = values
+			}
+		}
+	}
+	if err == nil && opt.order != "" {
+		if opt.fold {
+			opt.order += "i"
+		}
+		args = append([]string(nil), args...)
+		paramFlags{opts: opt.order}.sortValues(args)
 	}
 	out := os.Stdout
 	if err == nil {
@@ -198,10 +259,46 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 	}
 	if err == nil {
 		if opt.format != nil {
-			return m.runFormat(name, append([]string{*opt.format}, args...), out, opt.raw)
+			return m.runFormat(name, append([]string{*opt.format}, args...), out, opt.raw, opt.dest)
 		}
 		opt.context = context
-		text := printText(args, opt, name == "echo")
+		var text string
+		if opt.auto || opt.cols > 0 {
+			columns, _ := m.lookupVar("COLUMNS")
+			size, _ := strconv.Atoi(columns)
+			if context != nil {
+				size = context.Columns
+			}
+			bytes := byteLocale(wordEnv{machine: m, shell: m.vars})
+			if context != nil {
+				bytes = context.ByteMode
+			}
+			text, err = printColumns(args, opt, size, bytes)
+			if err != nil {
+				m.reportCommandError(name, err)
+				return 1
+			}
+		} else {
+			// -v drops the ordinary record terminator but retains line-mode endings.
+			if opt.dest != nil && !opt.lines {
+				opt.noEnd = true
+			}
+			text = printText(args, opt, name == "echo")
+		}
+		if opt.dest != nil {
+			dest := *opt.dest
+			if e := m.storeFormatted(dest, text); e != nil {
+				m.reportCommandError("", e)
+				if strings.HasPrefix(e.Error(), "not an identifier:") {
+					if !m.tty {
+						m.done = true
+					}
+					return 0
+				}
+				return 1
+			}
+			return 0
+		}
 		if out == nil {
 			if opt.explicitFD {
 				m.reportCommandError(name, fmt.Errorf("bad file number: %d", opt.fd))
@@ -215,7 +312,7 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 		_, err = io.WriteString(out, text)
 	}
 	if err != nil {
-		if opt.explicitFD && (strings.HasPrefix(err.Error(), "bad file number:") || strings.HasPrefix(err.Error(), "number expected after -u:")) {
+		if opt.match || opt.dest != nil || opt.coprocess || printDiagnostic(err.Error(), opt.explicitFD) {
 			m.reportCommandError(name, err)
 		} else {
 			fmt.Fprintf(os.Stderr, "%s: %s\n", name, err)

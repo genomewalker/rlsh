@@ -1387,7 +1387,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			return
 		}
-		if canInline && i == len(cmds)-1 && a[0] == "printf" && (!single || len(c.env) > 0) {
+		if canInline && i == len(cmds)-1 && (a[0] == "printf" || assignsPrint(a)) && (!single || len(c.env) > 0) {
 			prefix := c.env
 			c.env = nil
 			c.inline = func() { m.status = m.runAssignedFormat(a, prefix) }
