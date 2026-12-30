@@ -27,8 +27,11 @@ func expandFieldWords(cfg *expand.Config, assignment bool, words ...*syntax.Word
 		resolve := !env.opts.noEquals && equalsWord(word)
 		for _, part := range parts {
 			variants := []*syntax.Word{part}
-			if syntax.SplitBraces(part) {
-				variants = expand.Braces(part)
+			if hasBrace(part) {
+				variants, err = braceWords(part)
+				if err != nil {
+					return nil, err
+				}
 			}
 			for _, v := range variants {
 				if assignment && !env.opts.noEquals && assignmentEquals(v) {
@@ -100,7 +103,7 @@ func nativeFieldWords(cfg *expand.Config, word *syntax.Word) ([]*syntax.Word, er
 				if lit[i] != '\\' {
 					continue
 				}
-				if !strings.ContainsRune("*?[]\\^#~()|", rune(lit[i+1])) {
+				if !strings.ContainsRune("*?[]\\^#~()|{},", rune(lit[i+1])) {
 					i++
 					continue
 				}
