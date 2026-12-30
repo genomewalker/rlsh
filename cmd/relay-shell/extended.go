@@ -11,27 +11,95 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// Accept only literal alternatives or case flags when the parser rejects
-// a Zsh pattern. Never reclassify a command, substitution or a subshell.
-var globGroup = regexp.MustCompile("^\\((?:#[iI]|[a-zA-Z0-9_.*?-]+(?:\\|[a-zA-Z0-9_.*?-]+)+)\\)")
-var groupArg = regexp.MustCompile("^[a-zA-Z0-9_.-]+[ \\t]+\\(")
+// Recover only literal pattern syntax after a parser error. The parser
+// may report the preceding command or comparison operator instead of '('.
+var groupArg = regexp.MustCompile("^([a-zA-Z0-9_.-]+|==?|!=)[ \\t]+\\(")
+
+// Scan balanced groups iteratively. Exclude shell quotes, escapes, command
+// substitutions and separators even inside a character class. The shell
+// parser alone is responsible for those. Leave bare trailing qualifiers
+// and empty function parameter lists to their own grammars.
+func globGroup(s string, comparison bool) string {
+	if !strings.HasPrefix(s, "(") {
+		return ""
+	}
+	depth := 0
+	alternative := false
+	for i, c := range s {
+		switch {
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+			if depth == 0 {
+				g := s[:i+1]
+				if i == 1 {
+					return ""
+				}
+				continued := i+1 < len(s) && strings.ContainsRune("#(.?*", rune(s[i+1]))
+				if alternative || comparison || continued || g == "(#i)" || g == "(#I)" {
+					return g
+				}
+				return ""
+			}
+		case c == '|':
+			alternative = true
+		case groupChar(c):
+		default:
+			return ""
+		}
+	}
+	return ""
+}
+
+// In "case x in (a|b).go)" the Bash grammar treats the first ')'
+// as the end of the arm and reports the second one. Recover only a
+// literal pattern immediately after an arm boundary, with no whitespace
+// or shell operators between the group and the reported terminator.
+func caseGroupAt(src string, end int) (int, string) {
+	start := strings.LastIndexAny(src[:end], " \t\n;") + 1
+	before := strings.TrimRight(src[:start], " \t\n")
+	if !strings.HasSuffix(before, " in") && !strings.HasSuffix(before, ";;") {
+		return end, ""
+	}
+	group := globGroup(src[start:end], false)
+	if group == "" {
+		return end, ""
+	}
+	for _, c := range src[start+len(group) : end] {
+		if !groupChar(c) {
+			return end, ""
+		}
+	}
+	return start, group
+}
+
+func groupChar(c rune) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' ||
+		c >= '0' && c <= '9' || strings.ContainsRune("_.*?-#[]:!", c)
+}
 
 func globGroupAt(src string, at int) (int, string) {
 	if at >= len(src) {
 		return at, ""
 	}
+	if src[at] == ')' {
+		return caseGroupAt(src, at)
+	}
+	comparison := false
 	if src[at] != '(' {
 		// Bash reports "foo( must be followed by )" at the command name.
 		prefix := groupArg.FindString(src[at:])
 		if prefix == "" {
 			return at, ""
 		}
+		comparison = strings.Contains(prefix, "=")
 		at += len(prefix) - 1
 	}
 	if at == 0 || strings.ContainsRune("$;|&<>(\n", rune(src[at-1])) {
 		return at, ""
 	}
-	return at, globGroup.FindString(src[at:])
+	return at, globGroup(src[at:], comparison)
 }
 
 // nativeFieldWords already converted expansion results to quoted data.
@@ -71,7 +139,7 @@ func zPattern(cfg *expand.Config, w *syntax.Word, extended, forced bool) (string
 			}
 		case *syntax.ExtGlob:
 			s := "(" + v.Pattern.Value + ")"
-			if globGroup.FindString(s) != s || v.Op != syntax.GlobZeroOrMore && v.Op != syntax.GlobZeroOrOne {
+			if globGroup(s, false) != s || v.Op != syntax.GlobZeroOrMore && v.Op != syntax.GlobZeroOrOne {
 				return "", true, fmt.Errorf("unsupported glob group %s", s)
 			}
 			b.WriteString(v.Op.String()[:1] + s)
@@ -138,6 +206,7 @@ func compileZPattern(s string, extended bool) (zMatcher, error) {
 		b.Reset()
 		return nil
 	}
+	depth := 0
 	for len(s) > 0 {
 		var atom string
 		switch {
@@ -157,33 +226,30 @@ func compileZPattern(s string, extended bool) (zMatcher, error) {
 			}
 			s = s[1:]
 			continue
+		case strings.HasPrefix(s, "(#i)") || strings.HasPrefix(s, "(#I)"):
+			if !extended {
+				return m, fmt.Errorf("case flag requires extendedglob")
+			}
+			if s[2] == 'i' {
+				b.WriteString("(?i)")
+			} else {
+				b.WriteString("(?-i)")
+			}
+			s = s[4:]
+			continue
 		case s[0] == '(':
-			g := globGroup.FindString(s)
-			if g == "" {
-				return m, fmt.Errorf("unsupported glob group")
-			}
-			if g == "(#i)" || g == "(#I)" {
-				if !extended {
-					return m, fmt.Errorf("case flag requires extendedglob")
-				}
-				if g == "(#i)" {
-					b.WriteString("(?i)")
-				} else {
-					b.WriteString("(?-i)")
-				}
-				s = s[len(g):]
-				continue
-			}
-			alts := strings.Split(g[1:len(g)-1], "|")
-			for i, v := range alts {
-				expr, err := pattern.Regexp(v, pattern.NoGlobStar)
-				if err != nil {
-					return m, err
-				}
-				alts[i] = expr
-			}
-			atom = "(?:" + strings.Join(alts, "|") + ")"
-			s = s[len(g):]
+			depth++
+			b.WriteString("(?:")
+			s = s[1:]
+			continue
+		case s[0] == '|' && depth > 0:
+			b.WriteByte('|')
+			s = s[1:]
+			continue
+		case s[0] == ')' && depth > 0:
+			depth--
+			atom = ")"
+			s = s[1:]
 		case s[0] == '[':
 			end := strings.IndexByte(s, ']')
 			if end < 1 {
@@ -221,7 +287,11 @@ func compileZPattern(s string, extended bool) (zMatcher, error) {
 				s = s[1:]
 				quant = "+"
 			}
-			atom = "(?:" + atom + ")" + quant
+			if atom == ")" {
+				atom += quant
+			} else {
+				atom = "(?:" + atom + ")" + quant
+			}
 		}
 		b.WriteString(atom)
 	}

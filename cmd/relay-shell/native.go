@@ -115,6 +115,10 @@ func native(root string, args []string) error {
 		}
 		m.status = status
 		args = args[4:]
+	} else {
+		// Children inherit the caller's actual aliases, including an
+		// empty set after unalias -a. Seed only a new shell.
+		m.aliasText = map[string]string{"run-help": "man", "which-command": "whence"}
 	}
 	args, e = m.invocation(args)
 	if e != nil {

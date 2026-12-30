@@ -98,7 +98,9 @@ whence -w ll
 ll
 unalias ll
 </code></pre>
-<p>Script and profile files expand these aliases as each command is read.
+<p>New shells define <code>run-help=man</code> and <code>which-command=whence</code>. Use
+<code>unalias</code> to remove either one or <code>unalias -a</code> to remove all aliases.
+Script and profile files expand these aliases as each command is read.
 A single <code>-c</code> program uses the aliases available at its start. Quote a
 command name to skip expansion. Global and suffix aliases and compound
 replacement commands are unsupported. Use <code>command -v</code>, <code>type</code>, <code>which</code>
@@ -112,7 +114,7 @@ fi
 <p>Use a simple name or a variable as the key. The native shell exposes
 <code>commands</code>, <code>aliases</code>, <code>builtins</code> and <code>functions</code> for lookup. Their contents
 reflect native definitions and executable search rules. Function text
-formatting and predefined aliases can differ from Zsh. Use <code>rlsh --zsh</code>
+formatting can differ from Zsh. Use <code>rlsh --zsh</code>
 for plugins that modify these tables or require Zsh modules.</p>
 <p>Set MAMBA_EXE and
 MAMBA_ROOT_PREFIX to absolute paths for native activation. Switching uses

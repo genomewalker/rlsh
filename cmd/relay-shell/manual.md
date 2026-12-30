@@ -262,7 +262,15 @@ Use `setopt extendedglob` for component patterns such as `^README`
 more copies of a) and `[0-9]##` (one or more digits). The same operators
 work in simple `case` and `[[ ... ]]` patterns. Quote literal operators.
 The `(#i)` flag enables case-insensitive matching within a component.
-For nested groups, exclusions spanning directories, locale-specific
+Group alternatives with parentheses. Groups can nest and can take a
+repetition suffix with `extendedglob` enabled.
+
+    print -rl -- ((src|test)|lib).go(N.)
+    [[ $name = (src|lib).go ]] && print "$name"
+    setopt extendedglob
+    [[ $value = (ab|cd)## ]] && print matched
+
+For substitutions inside groups, exclusions spanning directories, locale-specific
 sorting or the full set of glob flags and qualifiers use `rlsh --zsh`.
 
 Native mode supports simple literal
@@ -865,6 +873,8 @@ For Zsh syntax, use a simple command as the replacement.
     ll
     unalias ll
 
+New shells define `run-help=man` and `which-command=whence`. Use
+`unalias` to remove either one or `unalias -a` to remove all aliases.
 Script and profile files expand these aliases as each command is read.
 A single `-c` program uses the aliases available at its start. Quote a
 command name to skip expansion. Global and suffix aliases and compound
@@ -881,7 +891,7 @@ Plugins can check for names before defining a command.
 Use a simple name or a variable as the key. The native shell exposes
 `commands`, `aliases`, `builtins` and `functions` for lookup. Their contents
 reflect native definitions and executable search rules. Function text
-formatting and predefined aliases can differ from Zsh. Use `rlsh --zsh`
+formatting can differ from Zsh. Use `rlsh --zsh`
 for plugins that modify these tables or require Zsh modules.
 
 Set MAMBA_EXE and

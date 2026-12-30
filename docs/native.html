@@ -171,7 +171,14 @@ print -rl -- src/**/*.(go|rs)(N.)
 more copies of a) and <code>[0-9]##</code> (one or more digits). The same operators
 work in simple <code>case</code> and <code>[[ ... ]]</code> patterns. Quote literal operators.
 The <code>(#i)</code> flag enables case-insensitive matching within a component.
-For nested groups, exclusions spanning directories, locale-specific
+Group alternatives with parentheses. Groups can nest and can take a
+repetition suffix with <code>extendedglob</code> enabled.</p>
+<pre><code>print -rl -- ((src|test)|lib).go(N.)
+[[ $name = (src|lib).go ]] &amp;&amp; print "$name"
+setopt extendedglob
+[[ $value = (ab|cd)## ]] &amp;&amp; print matched
+</code></pre>
+<p>For substitutions inside groups, exclusions spanning directories, locale-specific
 sorting or the full set of glob flags and qualifiers use <code>rlsh --zsh</code>.</p>
 <p>Native mode supports simple literal
 lists in <code>for x (one two) { print "$x"; }</code>. Use <code>rlsh --zsh</code> for full
