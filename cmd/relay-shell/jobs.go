@@ -113,11 +113,51 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 		}
 	}
 	for i, c := range cmds {
-		var outputs []*os.File
+		// In a foreground script, repeated outputs include the implicit
+		// pipe. Materialize a multio before duplicating its descriptor so
+		// later redirects do not change the snapshot taken by 2>&1.
+		var outputs [3][]*os.File
 		if !bg && !m.tty && i+1 < len(cmds) {
-			// A pipe is an implicit first stdout destination in Zsh.
-			outputs = append(outputs, files[i][1])
+			outputs[1] = append(outputs[1], files[i][1])
 		}
+		output := func(fd int, f *os.File) {
+			files[i][fd] = f
+			if !bg && !m.tty && (fd == 1 || fd == 2) {
+				outputs[fd] = append(outputs[fd], f)
+			}
+		}
+		flush := func(fd int) error {
+			if fd > 2 || len(outputs[fd]) < 2 {
+				return nil
+			}
+			reader, writer, err := os.Pipe()
+			if err != nil {
+				return err
+			}
+			// Each copier owns independent handles, including when two
+			// destinations point to the same file or another copier.
+			var targets []*os.File
+			for _, out := range outputs[fd] {
+				n, err := unix.FcntlInt(out.Fd(), unix.F_DUPFD_CLOEXEC, 3)
+				if err != nil {
+					reader.Close()
+					writer.Close()
+					for _, f := range targets {
+						f.Close()
+					}
+					return err
+				}
+				targets = append(targets, os.NewFile(uintptr(n), out.Name()))
+			}
+			handles = append(handles, writer)
+			outputs[fd] = []*os.File{writer}
+			files[i][fd] = writer
+			done := make(chan error, 1)
+			copies = append(copies, done)
+			go func() { done <- copyOutputs(reader, targets) }()
+			return nil
+		}
+	redirects:
 		for _, r := range c.redirects {
 			if r.fd > 2 && c.inline != nil && c.readFiles == nil {
 				m.fail(errors.New("extra descriptors require an external command"))
@@ -128,14 +168,42 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 			case syntax.DplOut, syntax.DplIn:
 				if r.value == "-" {
 					files[i][r.fd] = nil
+					if r.fd <= 2 {
+						outputs[r.fd] = nil
+					}
 					continue
 				}
 				n, e := strconv.Atoi(r.value)
-				if e != nil || n < 0 || n >= len(files[i]) || files[i][n] == nil {
+				if e == nil && n >= 0 && (n >= len(files[i]) || files[i][n] == nil) {
+					// A failed duplication belongs to this stage. In scripts
+					// other stages can still run and observe EOF or SIGPIPE.
+					err := fmt.Errorf("%d: bad file descriptor", n)
+					if m.tty {
+						m.fail(err)
+						return 1
+					}
+					if files[i][2] == os.Stderr {
+						m.reportCommandError("", err)
+					}
+					j.codes[i] = 1
+					break redirects
+				}
+				if e != nil || n < 0 {
 					m.fail(errors.New("use 2>&1 or 1>&2"))
 					return 2
 				}
-				files[i][r.fd] = files[i][n]
+				if err := flush(n); err != nil {
+					m.fail(err)
+					return 1
+				}
+				if r.op == syntax.DplOut {
+					output(r.fd, files[i][n])
+				} else {
+					files[i][r.fd] = files[i][n]
+					if r.fd <= 2 {
+						outputs[r.fd] = nil
+					}
+				}
 				continue
 			case syntax.RdrInOut:
 				flags = os.O_RDWR | os.O_CREATE
@@ -155,41 +223,34 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 				m.fail(e)
 				return 1
 			}
-			if !bg && !m.tty && r.fd == 1 && (r.op == syntax.RdrOut || r.op == syntax.ClbOut || r.op == syntax.AppOut) {
-				outputs = append(outputs, f)
-			}
 			handles = append(handles, f)
-			files[i][r.fd] = f
-			if r.op == syntax.RdrAll || r.op == syntax.AppAll {
-				files[i][2] = f
+			switch r.op {
+			case syntax.RdrOut, syntax.ClbOut, syntax.AppOut:
+				output(r.fd, f)
+			case syntax.RdrAll, syntax.AppAll:
+				output(1, f)
+				output(2, f)
+			default:
+				files[i][r.fd] = f
+				if r.fd <= 2 {
+					outputs[r.fd] = nil
+				}
 			}
 		}
-		if len(outputs) > 1 && files[i][1] == outputs[len(outputs)-1] {
-			reader, writer, err := os.Pipe()
-			if err != nil {
+		for fd := 1; fd <= 2; fd++ {
+			if err := flush(fd); err != nil {
 				m.fail(err)
 				return 1
 			}
-			// Transfer ownership of the output files to the copier. It drains to
-			// EOF before spawn returns so the next command sees complete files.
-			for _, out := range outputs {
-				for k, h := range handles {
-					if h == out {
-						handles[k] = nil
-					}
-				}
-			}
-			handles = append(handles, writer)
-			files[i][1] = writer
-			done := make(chan error, 1)
-			copies = append(copies, done)
-			go func() { done <- copyOutputs(reader, outputs) }()
 		}
 	}
 	if !bg && m.tty && cmds[0].inline == nil {
 		defer m.reclaim()
 	}
 	for i, c := range cmds {
+		if j.codes[i] != 0 { // redirection failed before launch
+			continue
+		}
 		if c.inline != nil {
 			// Only a foreground tail runs here. Close our copies of every
 			// writer before reading, so the final reader can observe EOF.
@@ -255,11 +316,13 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 	return m.foreground(j)
 }
 
-// Keep draining after a failed write so other destinations still receive
-// all bytes. A closed pipeline consumer must not truncate an output file.
+// Keep draining after file errors so the other files receive all bytes.
+// A pipeline consumer exiting early is different: close the input to
+// propagate SIGPIPE upstream, even for an unbounded producer.
 func copyOutputs(src *os.File, outputs []*os.File) (first error) {
 	defer src.Close()
 	buf := make([]byte, 32*1024)
+drain:
 	for {
 		n, readErr := src.Read(buf)
 		for i, out := range outputs {
@@ -267,6 +330,9 @@ func copyOutputs(src *os.File, outputs []*os.File) (first error) {
 				continue
 			}
 			if _, err := out.Write(buf[:n]); err != nil {
+				if errors.Is(err, syscall.EPIPE) {
+					break drain
+				}
 				if first == nil {
 					first = err
 				}

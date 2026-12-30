@@ -735,7 +735,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	last := s
 	for {
 		b, ok := last.Cmd.(*syntax.BinaryCmd)
-		if !ok || b.Op != syntax.Pipe {
+		if !ok || (b.Op != syntax.Pipe && b.Op != syntax.PipeAll) {
 			break
 		}
 		last = b.Y
@@ -746,7 +746,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		if st.Negated || st.Coprocess {
 			return errors.New("unsupported stage")
 		}
-		if b, ok := st.Cmd.(*syntax.BinaryCmd); ok && b.Op == syntax.Pipe {
+		if b, ok := st.Cmd.(*syntax.BinaryCmd); ok && (b.Op == syntax.Pipe || b.Op == syntax.PipeAll) {
 			if e := add(b.X); e != nil {
 				// Expansion fails in the producer's process in Zsh. Keep its
 				// slot and status without retrying any evaluated substitutions.
@@ -756,6 +756,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 				m.reportCommandError("", e)
 				cmds = append(cmds, command{argv: []string{m.exe, "native", "-fc", "false"}})
+			}
+			if b.Op == syntax.PipeAll {
+				// Zsh applies |& as a trailing 2>&1 on this producer.
+				producer := &cmds[len(cmds)-1]
+				producer.redirects = append(producer.redirects, redir{2, syntax.DplOut, "1"})
 			}
 			return add(b.Y)
 		}

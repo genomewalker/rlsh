@@ -5,6 +5,57 @@ zsh=shutil.which('zsh')
 if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 cases = [
+# Pipeline tests include stage exit codes and diagnostics. In 29 and 30
+# two independent writers can race, so sort just their shared destination.
+('pipe stderr 0', 'print -u2 err |& cat; print -r -- status $? $pipestatus'),
+('pipe stderr 1', "sh -c 'echo out; echo err >&2; exit 7' |& cat; print -r -- status $? $pipestatus"),
+('pipe stderr 2', "sh -c 'echo out; echo err >&2; exit 7' | cat; print -r -- status $? $pipestatus"),
+('pipe stderr 3', "sh -c 'echo out; echo err >&2; exit 7' |& cat | cat; print -r -- status $? $pipestatus"),
+('pipe stderr 4', "sh -c 'echo out; echo err >&2; exit 7' | cat |& cat; print -r -- status $? $pipestatus"),
+('pipe stderr 5', "sh -c 'echo out; echo err >&2; exit 7' |& cat |& cat; print -r -- status $? $pipestatus"),
+('pipe stderr 6', '{ print o; print -u2 e; } |& cat; print -r -- status $? $pipestatus'),
+('pipe stderr 7', '(print -u2 e) |& cat; print -r -- status $? $pipestatus'),
+('pipe stderr 8', 'f(){ print -u2 err; return 3; }; f |& cat; print -r -- status $? $pipestatus'),
+('pipe stderr 9', 'print -u2 hi |& read -r v; print -r -- $v; print -r -- status $? $pipestatus'),
+('pipe stderr 10', "setopt pipefail; sh -c 'echo out; echo err >&2; exit 7' |& cat; print -r -- status $? $pipestatus"),
+('pipe stderr 11', 'false |& true || print bad; print -r -- status $? $pipestatus'),
+('pipe stderr 12', '! false |& true; print -r -- status $? $pipestatus'),
+('pipe stderr 13', "print -r -- '|&' | cat; print -r -- status $? $pipestatus"),
+('pipe stderr 14', 'print *.nomatch_here |& cat; print -r -- status $? $pipestatus'),
+('pipe stderr 15', 'print -u2 hello |&\n cat; print -r -- status $? $pipestatus'),
+('pipe stderr 16', "print start | sh -c 'cat >&2' |& cat; print -r -- status $? $pipestatus"),
+('pipe stderr 17', "print -u2 '$(touch BAD)' |& cat; print -r -- status $? $pipestatus"),
+('pipe stderr 18', 'print -r -- "$(print -u2 nested |& cat)"; print -r -- status $? $pipestatus'),
+('pipe stderr 19', 'print -u2 err |& cat >f; print -r -- status $? $pipestatus'),
+('pipe stderr 20', 'print -u2 err |& cat 2>g; print -r -- status $? $pipestatus'),
+('pipe stderr 21', 'print -u2 err |& { read -r v; print got-$v; }; print -r -- status $? $pipestatus'),
+('pipe stderr 22', "sh -c 'echo out; echo err >&2; exit 7' 2>f |& cat; print -r -- status $? $pipestatus"),
+('pipe stderr 23', "sh -c 'echo out; echo err >&2; exit 7' >f |& cat; print -r -- status $? $pipestatus"),
+('pipe stderr 24', "sh -c 'echo out; echo err >&2; exit 7' 2>&1 |& cat; print -r -- status $? $pipestatus"),
+('pipe stderr 25', "sh -c 'echo out; echo err >&2; exit 7' 2>>f |& cat; print -r -- status $? $pipestatus"),
+('pipe stderr 26', "sh -c 'echo out; echo err >&2; exit 7' 2>&- |& cat; print -r -- status $? $pipestatus"),
+('pipe stderr 27', "sh -c 'echo out; echo err >&2; exit 7' >f 2>g |& cat; print -r -- status $? $pipestatus"),
+('pipe stderr 28', "sh -c 'echo out; echo err >&2; exit 7' 2>f >g |& cat; print -r -- status $? $pipestatus"),
+('pipe stderr 29', "sh -c 'echo out; echo err >&2; exit 7' &>f |& cat; stats=($? $pipestatus); sort f >sorted; mv sorted f; print -r -- stages $stats; print -r -- status $? $pipestatus"),
+('pipe stderr 30', "sh -c 'echo out; echo err >&2; exit 7' 2>&1 >f |& sort; print -r -- status $? $pipestatus"),
+('pipe stderr 31', "sh -c 'echo out; echo err >&2; exit 7' >f 2>&1 |& cat; print -r -- status $? $pipestatus"),
+('pipe stderr 32', "sh -c 'echo out; echo err >&2; exit 7' 1>&2 |& cat; print -r -- status $? $pipestatus"),
+('pipe stderr 33', "sh -c 'echo out; echo err >&2; exit 7' 2>f 2>g |& cat; print -r -- status $? $pipestatus"),
+('pipe stderr 34', 'yes >/dev/null |& head -n 1; print -r -- status $? $pipestatus'),
+('pipe stderr 35', 'setopt pipefail; yes >/dev/null | head -n 1; print -r -- status $? $pipestatus'),
+('pipe stderr 36', "sh -c 'yes >&2' 2>/dev/null |& head -n 1; print -r -- status $? $pipestatus"),
+('pipe stderr 37', 'head -c 1048576 /dev/zero >f |& wc -c; print -r -- status $? $pipestatus'),
+('pipe stderr 38', "sh -c 'head -c 1048576 /dev/zero >&2' 2>f 2>g |& wc -c; print -r -- status $? $pipestatus"),
+('pipe stderr 39', 'print hi 2>&9; print -r -- status $? $pipestatus'),
+('pipe stderr 40', 'print hi 2>&9 | cat; print -r -- status $? $pipestatus'),
+('pipe stderr 41', 'print hi >&- |& cat; print -r -- status $? $pipestatus'),
+('pipe stderr 42', 'print hi 2>&- 1>&2 >f | cat; print -r -- status $? $pipestatus'),
+('pipe stderr 43', 'setopt pipefail; print hi 2>&9 >f |& cat; print -r -- status $? $pipestatus'),
+('pipe stderr 44', 'print hi 2>f 2>&9 | cat; print -r -- status $? $pipestatus'),
+('pipe stderr 45', 'print hello 2>&9 | { read v; print tail; }; print -r -- status $? $pipestatus'),
+('pipe stderr 46', 'print hi 2>&9 | print next |& cat; print -r -- status $? $pipestatus'),
+('pipe stderr 47', 'print -u2 err 2>f 2>g | cat; print -r -- status $? $pipestatus'),
+('pipe stderr 48', 'print -u2 err 2>&1 2>&1 | cat; print -r -- status $? $pipestatus'),
 ('dollar quote C 2', "print -rl -- $'\\u' $'\\u0' $'\\u41' $'\\u3bb' $'\\u2039' $'\\U' $'\\U1' $'\\U0001F3B9' $'\\uabcZ'"),
 ('dollar quote C 6', 'a=($\'\\0\' $\'\\x2\' $\'\\u3bb\'); print -rl -- "${a[@]}" '),
 ('dollar quote C 16', 'for x in $\'\\1\' $\'\\x2\' $\'\\u3bb\'; do print -r -- "$x"; done'),
@@ -2686,7 +2737,7 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith("dollar quote ") and " expansion " in k:
+                if k.startswith("pipe stderr ") or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:
