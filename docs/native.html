@@ -379,7 +379,12 @@ print -r -- "${file:h}" "${file:t}" "${file:r}" "${file:e}"
 </code></pre>
 <p>This prints <code>logs build.out logs/build out</code>. The modifiers select the
 directory, filename, path without the last extension and extension.
-Use <code>:u</code> for uppercase and <code>:l</code> for lowercase. These modifiers also work
+Use <code>:a</code> to make a nonempty path absolute and clean up <code>.</code> and <code>..</code>.
+Use <code>:A</code> to also follow symbolic links in the existing part of the path.
+For example, if <code>link</code> points to <code>src</code>, then with <code>p=link/new</code>,
+<code>${p:a}</code> ends in <code>/link/new</code> and <code>${p:A}</code> ends in <code>/src/new</code> even if
+<code>new</code> does not exist.</p>
+<p>Use <code>:u</code> for uppercase and <code>:l</code> for lowercase. These modifiers also work
 after array subscripts. For example, with <code>files=(logs/build.out src/main.go)</code>,
 <code>"$files[1]:t:r"</code> gives <code>build</code>. Use <code>"$files[@]:t"</code> to get each filename
 separately. With <code>"$files[*]:t"</code>, Zsh joins the paths before taking the

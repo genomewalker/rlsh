@@ -5,6 +5,17 @@ zsh=shutil.which('zsh')
 if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 cases = [
+('absolute path 00', 'mkdir -p sub/dir; ln -s sub/dir link; ln -s absent broken; b=$(/bin/pwd -P); p=\'link\'; [[ "${p:a}" == "$b/link" ]] && print absolute; [[ "$p:A" == "$b/sub/dir" ]] && print resolved'),
+('absolute path 01', 'mkdir -p sub/dir; ln -s sub/dir link; ln -s absent broken; b=$(/bin/pwd -P); p=\'link/no/file\'; [[ "${p:a}" == "$b/link/no/file" ]] && print absolute; [[ "$p:A" == "$b/sub/dir/no/file" ]] && print resolved'),
+('absolute path 02', 'mkdir -p sub/dir; ln -s sub/dir link; ln -s absent broken; b=$(/bin/pwd -P); p=\'link/../file\'; [[ "${p:a}" == "$b/file" ]] && print absolute; [[ "$p:A" == "$b/file" ]] && print resolved'),
+('absolute path 03', 'mkdir -p sub/dir; ln -s sub/dir link; ln -s absent broken; b=$(/bin/pwd -P); p=\'broken/file\'; [[ "${p:a}" == "$b/broken/file" ]] && print absolute; [[ "$p:A" == "$b/broken/file" ]] && print resolved'),
+('absolute path 04', 'mkdir -p sub/dir; ln -s sub/dir link; ln -s absent broken; b=$(/bin/pwd -P); p=\'./foo//bar/../\'; [[ "${p:a}" == "$b/foo" ]] && print absolute; [[ "$p:A" == "$b/foo" ]] && print resolved'),
+('absolute path 05', 'mkdir -p sub/dir; ln -s sub/dir link; ln -s absent broken; b=$(/bin/pwd -P); p=\'x y\'; [[ "${p:a}" == "$b/x y" ]] && print absolute; [[ "$p:A" == "$b/x y" ]] && print resolved'),
+('absolute path 06', 'mkdir -p sub/dir; ln -s sub/dir link; ln -s absent broken; b=$(/bin/pwd -P); p=\'.\'; [[ "${p:a}" == "$b" ]] && print absolute; [[ "$p:A" == "$b" ]] && print resolved'),
+('absolute path 07', 'p=""; print -r -- "<${p:A}><${p:a}>"'),
+('absolute path 08', 'p=/foo/../bar///; print -r -- ${p:a} ${p:A}'),
+('absolute path 09', 'mkdir -p sub/dir; ln -s sub/dir link; p=(link foo); print -r -- ${p[1]:A:t} $p[1]:a:t "${p[@]:A:t}"'),
+('absolute path 10', 'mkdir -p sub/dir; ln -s sub/dir link; p=link; print -r -- ${${p:A}:h:t} ${p:a:t}'),
 ('trim and replace 00', 's=foo; a=(foo far bar); p=\'f*\'; print -rl -- "<" "${s##$p}" ">"'),
 ('trim and replace 01', 's=foo; a=(foo far bar); p=\'f*\'; print -rl -- "<" "${s//$p/X}" ">"'),
 ('trim and replace 02', 's=foo; a=(foo far bar); p=\'f*\'; print -rl -- "<" "${s##${~p}}" ">"'),

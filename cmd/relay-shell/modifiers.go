@@ -1,6 +1,9 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -9,7 +12,7 @@ import (
 // The parser represents ${path:h} and ${path:h:t} as arithmetic slices.
 // Recognize only literal modifiers. Never interpret variable contents as code.
 func pathModifiers(p *syntax.ParamExp, suffix string) (string, int) {
-	const supported = "htreul"
+	const supported = "htreulaA"
 	if p.Short {
 		var mods strings.Builder
 		n := 0
@@ -39,6 +42,26 @@ func pathModifiers(p *syntax.ParamExp, suffix string) (string, int) {
 
 func modifyPath(s string, mod rune) string {
 	switch mod {
+	case 'a', 'A':
+		if s == "" {
+			return ""
+		}
+		path := filepath.Clean(s)
+		if !filepath.IsAbs(s) {
+			// Start at the physical directory even when PWD is a symlink.
+			base, err := os.Getwd()
+			if err != nil {
+				return s
+			}
+			if real, err := filepath.EvalSymlinks(base); err == nil {
+				base = real
+			}
+			path = filepath.Join(base, s)
+		}
+		if mod == 'A' {
+			return resolveExistingPrefix(path)
+		}
+		return path
 	case 'u':
 		return strings.ToUpper(s)
 	case 'l':
@@ -73,4 +96,24 @@ func modifyPath(s string, mod rune) string {
 		}
 	}
 	return s
+}
+
+// Zsh :A cleans dot segments before following symlinks. When the tail
+// does not exist, resolve the longest existing prefix and keep the rest.
+func resolveExistingPrefix(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	// Bound filesystem probes even for a long missing suffix.
+	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	resolved := "/"
+	firstMissing := sort.Search(len(parts), func(i int) bool {
+		prefix, err := filepath.EvalSymlinks("/" + strings.Join(parts[:i+1], "/"))
+		if err != nil {
+			return true
+		}
+		resolved = prefix
+		return false
+	})
+	return filepath.Join(resolved, strings.Join(parts[firstMissing:], "/"))
 }
