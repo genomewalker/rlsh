@@ -530,6 +530,24 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 		visit = func(in []syntax.WordPart, quoted bool) error {
 			for i := 0; i < len(in); i++ {
 				part := in[i]
+				if lit, ok := part.(*syntax.Lit); ok && !quoted && i == 0 && strings.HasPrefix(lit.Value, "~") {
+					if env, ok := cfg.Env.(wordEnv); ok && env.machine != nil {
+						dir, suffix, matched, err := env.machine.stackPrefix(lit.Value)
+						if err != nil {
+							return err
+						}
+						if matched {
+							changed = true
+							parts = append(parts, &syntax.SglQuoted{Value: dir})
+							if suffix != "" {
+								rest := *lit
+								rest.Value = suffix
+								parts = append(parts, &rest)
+							}
+							continue
+						}
+					}
+				}
 				if ar, ok := part.(*syntax.ArithmExp); ok {
 					n, err := expandArithmetic(cfg, ar.X)
 					if err != nil {

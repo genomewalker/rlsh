@@ -62,6 +62,8 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		if v.Kind == expand.Associative && e.assoc[name] == nil {
 			special, hidden, readonly = true, true, name == "builtins"
 		}
+	case "dirstack":
+		special, hidden = true, true
 	case "funcstack":
 		special, hidden, readonly = true, true, true
 	case "PATH", "path", "FPATH", "fpath", "CDPATH", "cdpath", "HOME", "TERM", "IFS", "0", "pipestatus":

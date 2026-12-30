@@ -64,7 +64,7 @@ article{padding-top:28px}
 <body id="top">
 <header><div><a href="index.html">rlsh manual</a><a href="guide.html">Examples</a><a href="work.html">Commands</a><a href="https://github.com/genomewalker/rlsh">GitHub</a><input type="search" aria-label="Search the manual" placeholder="Search the manual"></div></header>
 <div id="results" hidden></div>
-<main class="layout"><nav><strong>Manual</strong><a href="index.html">rlsh</a><a href="install.html">Installation</a><a href="guide.html">Comparing JSON snapshots</a><a href="modes.html">Choose a shell</a><strong>Shell reference</strong><a href="work.html">Goals and attempts</a><a href="flow.html">Flow queries</a><a href="native.html" aria-current="page">Native scripts</a><a class="sub" href="#directory-changes">Directory changes</a><a class="sub" href="#shell-hooks">Shell hooks</a><a class="sub" href="#option-processing">Option processing</a><a class="sub" href="#variables-arrays-and-paths">Variables, arrays and paths</a><a class="sub" href="#pipeline-status">Pipeline status</a><a href="daily.html">Interactive Zsh</a><a href="startup.html">Profiles and short runs</a><strong>Remote work</strong><a href="timeline.html">Goal history in Relay</a><a href="jobs.html">Recover a job</a><a href="remote.html">SSH and adapters</a><a href="handoff.html">Chitta handoffs</a><a href="agents.html">Supervise an agent</a><strong>Local state</strong><a href="plan.html">Bounded automation</a><a href="storage.html">Storage and recovery</a><a href="scratch.html">Scratch files</a></nav><article><h1 id="native-shell-on-macos-and-linux">Native shell on macOS and Linux</h1>
+<main class="layout"><nav><strong>Manual</strong><a href="index.html">rlsh</a><a href="install.html">Installation</a><a href="guide.html">Comparing JSON snapshots</a><a href="modes.html">Choose a shell</a><strong>Shell reference</strong><a href="work.html">Goals and attempts</a><a href="flow.html">Flow queries</a><a href="native.html" aria-current="page">Native scripts</a><a class="sub" href="#directory-changes">Directory changes</a><a class="sub" href="#directory-stacks">Directory stacks</a><a class="sub" href="#shell-hooks">Shell hooks</a><a class="sub" href="#option-processing">Option processing</a><a class="sub" href="#variables-arrays-and-paths">Variables, arrays and paths</a><a class="sub" href="#pipeline-status">Pipeline status</a><a href="daily.html">Interactive Zsh</a><a href="startup.html">Profiles and short runs</a><strong>Remote work</strong><a href="timeline.html">Goal history in Relay</a><a href="jobs.html">Recover a job</a><a href="remote.html">SSH and adapters</a><a href="handoff.html">Chitta handoffs</a><a href="agents.html">Supervise an agent</a><strong>Local state</strong><a href="plan.html">Bounded automation</a><a href="storage.html">Storage and recovery</a><a href="scratch.html">Scratch files</a></nav><article><h1 id="native-shell-on-macos-and-linux">Native shell on macOS and Linux</h1>
 <p>Start with <code>rlsh</code> or <code>rlsh native</code>. Use <code>rlsh -c 'print hello | wc -c'</code> or
 <code>rlsh run FILE</code> for scripts. These modes parse commands and run processes
 directly. Use <code>rlsh zsh</code> for Zsh-specific syntax and plugins.</p>
@@ -138,6 +138,18 @@ The <code>-s</code> flag checks new path components for symbolic links.</p>
 <code>~/src</code> for relative directory names. Its scalar form is <code>CDPATH</code>.
 Use <code>cd old new</code> to replace the first occurrence of <code>old</code> in the
 current path and enter the resulting directory.</p>
+<h2 id="directory-stacks">Directory stacks</h2>
+<p>Use <code>pushd /usr</code> to save the previous directory and <code>popd</code> to return.
+Bare <code>pushd</code> swaps the top two directories. Use <code>dirs -v</code> to list the
+positions, <code>dirs -p</code> for one path per line, or <code>dirs -l</code> for full names.
+<code>dirs -c</code> clears the saved entries. The array <code>dirstack</code> excludes the
+current directory, which occupies position zero in the listing.</p>
+<p><code>pushd +2</code> rotates the stack to position two. <code>cd +2</code> takes just
+that directory out of the stack. <code>popd +2</code> removes it without moving.
+Use <code>~1</code> for the first saved directory and <code>~-0</code> for the last.
+Set <code>autopushd</code> to save directories on ordinary changes, or
+<code>pushdignoredups</code> to remove a duplicate of the new directory.
+<code>DIRSTACKSIZE</code> counts the current directory toward the limit.</p>
 <h2 id="shell-hooks">Shell hooks</h2>
 <p>Register a function by name to run it after a successful directory change.</p>
 <pre><code>report_dir() { print -r -- "$PWD"; }

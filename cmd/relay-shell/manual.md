@@ -228,6 +228,21 @@ Set `cdpath=(. ~/src)` to search the current directory and then
 Use `cd old new` to replace the first occurrence of `old` in the
 current path and enter the resulting directory.
 
+### Directory stacks
+
+Use `pushd /usr` to save the previous directory and `popd` to return.
+Bare `pushd` swaps the top two directories. Use `dirs -v` to list the
+positions, `dirs -p` for one path per line, or `dirs -l` for full names.
+`dirs -c` clears the saved entries. The array `dirstack` excludes the
+current directory, which occupies position zero in the listing.
+
+`pushd +2` rotates the stack to position two. `cd +2` takes just
+that directory out of the stack. `popd +2` removes it without moving.
+Use `~1` for the first saved directory and `~-0` for the last.
+Set `autopushd` to save directories on ordinary changes, or
+`pushdignoredups` to remove a duplicate of the new directory.
+`DIRSTACKSIZE` counts the current directory toward the limit.
+
 ### Shell hooks
 
 Register a function by name to run it after a successful directory change.

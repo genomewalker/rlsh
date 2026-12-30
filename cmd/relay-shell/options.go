@@ -138,5 +138,12 @@ func (m *machine) childCommand(body *bytes.Buffer, start int, zero string, args 
 	if len(m.aliasText) > 0 {
 		prelude = "@aliases:" + m.childAliases() + "\n" + prelude
 	}
-	return append([]string{m.exe, "native", "--child", strconv.Itoa(m.shellPID), strconv.Itoa(m.status), prelude, "-c", text[start:], zero}, args...)
+	argv := append(m.nativeCommand(), "--child", strconv.Itoa(m.shellPID), strconv.Itoa(m.status), prelude, "-c", text[start:], zero)
+	return append(argv, args...)
+}
+
+// A subshell inherits HOME as a variable, independently of the location
+// used for the parent shell's private state.
+func (m *machine) nativeCommand() []string {
+	return []string{m.exe, "native", "--state-home", m.stateHome}
 }

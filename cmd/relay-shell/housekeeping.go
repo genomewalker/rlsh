@@ -8,7 +8,7 @@ import (
 	"github.com/genomewalker/rlsh/internal/housekeeping"
 )
 
-func newScratch(source, goal, ref string) (*housekeeping.Scratch, error) {
+func newScratch(home, source, goal, ref string) (*housekeeping.Scratch, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return nil, err
@@ -17,7 +17,11 @@ func newScratch(source, goal, ref string) (*housekeeping.Scratch, error) {
 	if !panePattern.MatchString(pane) {
 		pane = ""
 	}
-	return housekeeping.Start(housekeeping.Owner{Source: source, Goal: goal, Job: ref, Pane: pane, CWD: cwd})
+	owner := housekeeping.Owner{Source: source, Goal: goal, Job: ref, Pane: pane, CWD: cwd}
+	if home != "" {
+		return housekeeping.StartAt(home, owner)
+	}
+	return housekeeping.Start(owner)
 }
 
 func inventoryCommand(args []string) error {
@@ -29,7 +33,7 @@ func inventoryCommand(args []string) error {
 		return errors.New("use rlsh leftovers [--json]")
 	case "_scratch-start":
 		if len(args) == 3 {
-			s, e := newScratch("rlsh-zsh", args[1], args[2])
+			s, e := newScratch("", "rlsh-zsh", args[1], args[2])
 			if e != nil {
 				return e
 			}

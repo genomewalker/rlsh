@@ -35,11 +35,16 @@ func Start(owner Owner) (*Scratch, error) {
 	if err != nil {
 		return nil, err
 	}
+	return StartAt(home, owner)
+}
+
+// StartAt uses the launching shell's home even when a command reassigns HOME.
+func StartAt(home string, owner Owner) (*Scratch, error) {
 	if !filepath.IsAbs(home) {
 		return nil, errors.New("absolute home required for scratch")
 	}
 	base := root(home)
-	if err = os.MkdirAll(base, 0700); err != nil {
+	if err := os.MkdirAll(base, 0700); err != nil {
 		return nil, err
 	}
 	st, err := os.Lstat(base)

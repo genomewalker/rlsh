@@ -25,6 +25,7 @@ import (
 // The native evaluator owns process creation, terminal control and the journal.
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
+	stateHome                        string
 	optPosition, optOffset           int
 	lastSub                          [2]string
 	sourceName                       string
@@ -71,7 +72,7 @@ type exitStatus int
 
 func (e exitStatus) Error() string { return fmt.Sprintf("exit %d", e) }
 
-func native(root string, args []string) error {
+func native(home string, args []string) error {
 	if len(args) >= 2 && (args[0] == printStage || args[0] == promptStage) && (args[1] == "print" || args[1] == "echo") {
 		var context *promptContext
 		if args[0] == promptStage {
@@ -102,8 +103,14 @@ func native(root string, args []string) error {
 	if e != nil {
 		return e
 	}
-	m := &machine{exe: exe, zero: "rlsh", args: []string{}, jobs: make(map[int]*job)}
+	m := &machine{stateHome: home, exe: exe, zero: "rlsh", args: []string{}, jobs: make(map[int]*job)}
 	m.loadShellVars()
+	if _, ok := m.arrays["dirstack"]; !ok {
+		if m.arrays == nil {
+			m.arrays = make(map[string][]string)
+		}
+		m.arrays["dirstack"] = []string{}
+	}
 	m.shellPID = os.Getpid()
 	if len(args) >= 6 && args[0] == "--child" && args[4] == "-c" {
 		pid, err := strconv.Atoi(args[1])
@@ -184,7 +191,7 @@ func native(root string, args []string) error {
 			return err
 		}
 	case len(args) == 0 && readline.IsTerminal(int(os.Stdin.Fd())):
-		if err := m.interactive(root); err != nil {
+		if err := m.interactive(stateDir(home)); err != nil {
 			return err
 		}
 	case len(args) == 0 || args[0] == "-s":
@@ -315,11 +322,12 @@ func (m *machine) self(in string, args ...string) (string, error) {
 	b, e := c.Output()
 	return strings.TrimSuffix(string(b), "\n"), e
 }
-func (m *machine) fail(e error) {
+func (m *machine) fail(e error) { m.failCommand("", e) }
+func (m *machine) failCommand(cmd string, e error) {
 	var unset expand.UnsetParameterError
 	var missing missingCommand
 	var unmatched noMatch
-	if errors.As(e, &unset) || errors.As(e, &unmatched) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) {
+	if errors.As(e, &unset) || errors.As(e, &unmatched) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) {
 		m.interrupted = true
 	}
 	m.pipe = nil
@@ -328,10 +336,16 @@ func (m *machine) fail(e error) {
 		name = "rlsh"
 	}
 	prefix := clean(name) + ":"
+	message := e.Error()
+	switch cmd {
+	case "dirs", "cd", "pushd", "popd", "chdir":
+		prefix += cmd + ":"
+		message = strings.TrimPrefix(message, cmd+": ")
+	}
 	if m.sourceLine > 0 && !m.tty {
 		prefix += strconv.Itoa(m.sourceLine) + ":"
 	}
-	fmt.Fprintln(os.Stderr, prefix, clean(e.Error()))
+	fmt.Fprintln(os.Stderr, prefix, clean(message))
 	m.status = 1
 	m.checkFailure()
 }
@@ -657,7 +671,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		m.expression(s, cfg)
 		return
 	}
-	scratch, err := newScratch("rlsh", m.goal, m.runRef)
+	scratch, err := newScratch(m.stateHome, "rlsh", m.goal, m.runRef)
 	if err != nil {
 		m.fail(err)
 		return
@@ -1156,7 +1170,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			for i, k := range f.params {
 				c.env = append(c.env, k+"="+a[i+1])
 			}
-			c.argv = []string{m.exe, "-c", f.body}
+			c.argv = append(m.nativeCommand(), "-c", f.body)
 			continue
 		}
 		if a[0] == "micromamba" && len(a) > 1 && (a[1] == "activate" || a[1] == "deactivate" || a[1] == "reactivate") && os.Getenv("MAMBA_EXE") != "" {
@@ -1238,11 +1252,33 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			continue
 		}
 		switch a[0] {
-		case "cd":
+		case "dirs":
+			options, err := parseDirs(a[1:])
+			if err != nil {
+				m.failCommand(a[0], err)
+				return
+			}
+			if !options.clear && len(options.entries) == 0 {
+				result, err := m.formatDirs(options)
+				if err != nil {
+					m.fail(err)
+					return
+				}
+				if single {
+					fmt.Println(result)
+					m.status = 0
+					return
+				}
+				c.argv = []string{m.exe, "native", printStage, "print", "-r", "--", result}
+				c.env = nil
+				continue
+			}
+			fallthrough
+		case "cd", "chdir", "pushd", "popd":
 			if !single && canInline && i == len(cmds)-1 && len(c.env) == 0 {
 				c.inline = func() {
 					if err := m.builtin(a, env.pipeline); err != nil {
-						m.fail(err)
+						m.failCommand(a[0], err)
 					}
 				}
 				continue
@@ -1254,7 +1290,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return
 			}
 			if e := m.builtin(a, env.pipeline); e != nil {
-				m.fail(e)
+				m.failCommand(a[0], e)
 			}
 			return
 		case "agent":
@@ -1381,8 +1417,14 @@ func (m *machine) builtin(a, previousPipe []string) error {
 			m.interrupted = true
 			return err
 		}
-	case "cd":
-		return m.changeDirectory(a[1:], prev, previousPipe)
+	case "dirs":
+		opt, err := parseDirs(a[1:])
+		if err != nil {
+			return err
+		}
+		return m.setArray("dirstack", opt.entries)
+	case "cd", "chdir", "pushd", "popd":
+		return m.changeDirectory(a[0], a[1:], prev, previousPipe)
 	case "path-unique":
 		if len(a) != 1 {
 			return errors.New("use path-unique")

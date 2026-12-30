@@ -6,6 +6,7 @@ import (
 )
 
 type optionState struct {
+	autoPushd, pushdMinus, pushdIgnoreDups, pushdSilent, pushdToHome                    bool
 	chaseDots, chaseLinks                                                               bool
 	extendedGlob, noPromptPercent, promptBang                                           bool
 	allowUnmatched, nullGlob, noGlob, errexit, nounset, pipefail                        bool
@@ -24,7 +25,7 @@ func (m *machine) applyOptions(o optionState) {
 	m.extra = o
 }
 
-var optionNames = strings.Fields("aliases chasedots chaselinks equals errexit extendedglob glob globdots localoptions localpatterns localtraps nomatch nullglob pipefail promptbang promptpercent shwordsplit unset")
+var optionNames = strings.Fields("aliases autopushd chasedots chaselinks equals errexit extendedglob glob globdots localoptions localpatterns localtraps nomatch nullglob pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome shwordsplit unset")
 
 func (o *optionState) lookup(name string) (*bool, bool) {
 	name = strings.ReplaceAll(strings.ToLower(name), "_", "")
@@ -35,6 +36,16 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 	switch name {
 	case "aliases":
 		return &o.noAliases, !neg
+	case "autopushd":
+		return &o.autoPushd, neg
+	case "pushdminus":
+		return &o.pushdMinus, neg
+	case "pushdignoredups":
+		return &o.pushdIgnoreDups, neg
+	case "pushdsilent":
+		return &o.pushdSilent, neg
+	case "pushdtohome":
+		return &o.pushdToHome, neg
 	case "chasedots":
 		return &o.chaseDots, neg
 	case "chaselinks":

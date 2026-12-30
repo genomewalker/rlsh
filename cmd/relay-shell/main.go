@@ -194,7 +194,14 @@ const help = `Relay Shell   ·   rlsh
 Tab completes. Ctrl-R searches. In Zsh, Right accepts a suggestion. Exit returns to your shell.
 Only :label lines enter the journal. Ordinary history is separate. Omit secrets.`
 
+func stateDir(home string) string { return filepath.Join(home, ".local", "state", "relay-shell") }
+
 func run(args []string) error {
+	// A print pipeline stage has no persistent state. In particular, changing
+	// HOME in a script must not create a new state directory for each print.
+	if len(args) >= 3 && args[0] == "native" && (args[1] == printStage || args[1] == promptStage) && (args[2] == "print" || args[2] == "echo") {
+		return native("", args[1:])
+	}
 	if len(args) > 0 && (args[0] == "--zsh" || args[0] == "zsh" && len(args) > 1) {
 		return execZsh(args[1:])
 	}
@@ -210,18 +217,25 @@ func run(args []string) error {
 		return nil
 	}
 	home, err := os.UserHomeDir()
+	if len(args) >= 5 && args[0] == "native" && args[1] == "--state-home" && (args[3] == "--child" || args[3] == "-c") {
+		if !filepath.IsAbs(args[2]) {
+			return errors.New("absolute home required for shell state")
+		}
+		home, err = args[2], nil
+		args = append(args[:1], args[3:]...)
+	}
 	if err != nil {
 		return err
 	}
 	if len(args) > 0 && (args[0] == "leftovers" || args[0] == "_scratch-start" || args[0] == "_scratch-end") {
 		return inventoryCommand(args)
 	}
-	root := filepath.Join(home, ".local", "state", "relay-shell")
+	root := stateDir(home)
 	if err = private(root); err != nil {
 		return err
 	}
 	if len(args) == 0 {
-		return native(root, nil)
+		return native(home, nil)
 	}
 	var link runLink
 	if args[0] == "linked" {
@@ -245,9 +259,9 @@ func run(args []string) error {
 	case "agent":
 		return agent(root, args[1:], link)
 	case "-c", "-lc", "run", "--profile":
-		return native(root, args)
+		return native(home, args)
 	case "native":
-		return native(root, args[1:])
+		return native(home, args[1:])
 	case "zsh":
 		if len(args) != 1 {
 			return errors.New("use rlsh zsh")
@@ -257,7 +271,7 @@ func run(args []string) error {
 		return linkedBridge(root, args, link)
 	}
 	if shellInvocation(args[0]) {
-		return native(root, args)
+		return native(home, args)
 	}
 	if args[0] == "list" && len(args) == 1 {
 		files, err := os.ReadDir(root)

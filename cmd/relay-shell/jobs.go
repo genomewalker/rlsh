@@ -47,7 +47,7 @@ func (m *machine) reclaim() {
 func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeeping.Scratch) (status int) {
 	if scratch == nil {
 		var err error
-		scratch, err = newScratch("rlsh", m.goal, m.runRef)
+		scratch, err = newScratch(m.stateHome, "rlsh", m.goal, m.runRef)
 		if err != nil {
 			m.fail(err)
 			return 1

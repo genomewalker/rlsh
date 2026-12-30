@@ -138,39 +138,48 @@ func (m *machine) cdCandidates(name string) []string {
 	return candidates
 }
 
-func (m *machine) changeDirectory(args []string, prev int, previousPipe []string) error {
+func (m *machine) changeDirectory(cmd string, args []string, prev int, previousPipe []string) error {
 	opt, args := parseCD(args)
 	old, err := os.Getwd()
 	if err != nil {
 		return err
 	}
-	var dir string
-	display := false
-	switch len(args) {
-	case 0:
-		dir, _ = m.lookupVar("HOME")
-		if dir == "" {
-			return errors.New("cd: HOME is unset")
-		}
-	case 1:
-		dir = args[0]
-		if dir == "-" {
-			display = true
-			dir, _ = m.lookupVar("OLDPWD")
+	if cmd == "chdir" {
+		cmd = "cd"
+	}
+	plan, err := m.planStack(cmd, old, args)
+	if err != nil {
+		return err
+	}
+	dir := plan.destination
+	display := plan.selected
+	if !plan.selected {
+		switch len(args) {
+		case 0:
+			dir, _ = m.lookupVar("HOME")
 			if dir == "" {
-				return errors.New("OLDPWD is unset")
+				return errors.New("cd: HOME is unset")
 			}
-		} else if dir == "" {
-			dir = "."
+		case 1:
+			dir = args[0]
+			if dir == "-" {
+				display = true
+				dir, _ = m.lookupVar("OLDPWD")
+				if dir == "" {
+					return errors.New("OLDPWD is unset")
+				}
+			} else if dir == "" {
+				dir = "."
+			}
+		case 2:
+			if !strings.Contains(old, args[0]) {
+				return fmt.Errorf("cd: string not in pwd: %s", args[0])
+			}
+			dir = strings.Replace(old, args[0], args[1], 1)
+			display = true
+		default:
+			return fmt.Errorf("%s: too many arguments", cmd)
 		}
-	case 2:
-		if !strings.Contains(old, args[0]) {
-			return fmt.Errorf("cd: string not in pwd: %s", args[0])
-		}
-		dir = strings.Replace(old, args[0], args[1], 1)
-		display = true
-	default:
-		return errors.New("cd: too many arguments")
 	}
 	for _, name := range []string{"PWD", "OLDPWD"} {
 		if t := m.types[name]; t != "" && t != "str" {
@@ -213,6 +222,14 @@ func (m *machine) changeDirectory(args []string, prev int, previousPipe []string
 		break
 	}
 	if now == "" {
+		// Zsh consumes the top entry on pop or implicit swap even if it is stale.
+		if cmd == "popd" || (cmd == "pushd" && len(args) == 0 && plan.selected) {
+			m.arrays["dirstack"] = plan.entries
+		}
+		var pathErr *os.PathError
+		if errors.As(firstErr, &pathErr) {
+			return fmt.Errorf("%w: %s", pathErr.Err, dir)
+		}
 		return firstErr
 	}
 	if err = os.Setenv("OLDPWD", old); err != nil {
@@ -221,8 +238,15 @@ func (m *machine) changeDirectory(args []string, prev int, previousPipe []string
 	if err = os.Setenv("PWD", now); err != nil {
 		return err
 	}
-	if display && m.tty && !opt.quiet {
-		_, err = fmt.Println(now)
+	m.finishStack(plan, now)
+	if m.tty && !opt.quiet {
+		if cmd != "cd" {
+			if !m.extra.pushdSilent {
+				fmt.Println(m.stackString(now, dirsOptions{}))
+			}
+		} else if display {
+			_, err = fmt.Println(now)
+		}
 	}
 	if !opt.quiet {
 		m.status, m.pipe = prev, previousPipe
