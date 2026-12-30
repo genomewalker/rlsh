@@ -1,35 +1,28 @@
-# rlsh · Relay Shell
+# Relay Shell
 
-Relay Shell keeps a local journal for command-line work that takes more than
-one attempt. Group commands under a goal, compare their results and reopen
-the goal in a later session. You can use it inside your usual terminal
-without changing your login shell.
+Relay Shell (`rlsh`) is a shell for work that takes several attempts.
+Name the question, label the commands worth keeping and save the results
+you need to compare. When you return, you can see which check failed,
+what changed in the data and what you planned to try next.
 
 ## Why use Relay Shell?
 
-Imagine a log check that reports zero events. The log might be empty.
-Or the command that reads it might have failed. In both cases the last
-stage, `wc -l`, can print zero and exit successfully.
+A deployment dashboard says every endpoint passed. So did yesterday's.
+Did you test the same endpoints? You need three different records to answer.
 
-Here is what `compare` shows for two labelled attempts, with timing omitted.
+- **Commands.** Start a goal and prefix a command with `:label`. Use `compare`
+  to read its command line, exit codes and elapsed time beside other attempts.
+- **Results.** Use `flow` to check and snapshot JSON rows. Compare two snapshots
+  by a key such as a route or package name. The journal alone omits output.
+- **Decisions.** Save the next check with `work next`. Once you verify the fix,
+  tie the decision to a passing run with `work stop done`.
 
-    attempt   result    status   command
-    typo      partial   1,0      cat event.log | wc -l
-    fixed     passed    0,0      cat events.log | wc -l
+Run `rlsh` inside your current terminal. Local work needs no service, account
+or login shell change. Relay adds remote job recovery and supervised agents.
+Chitta lets a second session read a summary you explicitly save.
 
-The first command looked for `event.log` instead of `events.log`.
-The status pair `1,0` tells you that `cat` failed and `wc` succeeded.
-The second attempt ran both stages successfully. A passing status tells
-you the commands succeeded. You still need to check the count itself.
-
-Use `compare` to see the commands, stage results and elapsed times together.
-Use `brief` to show a teammate when and where each attempt ran. Both read
-the journal without running the commands again. The journal keeps these
-details locally, so you can close the terminal and return to the same goal.
-
-The native shell, Zsh frontend and Flow queries work offline. Relay adds
-remote job tracking and recovery. Chitta lets you share a checkpoint
-with another session. Both connections are optional.
+Start with [installation](#installation), then [check an API release](#ten-minute-walkthrough).
+If you have your own test command, go straight to [recording a test run](#record-a-test-run).
 
 ## Installation
 
@@ -65,24 +58,21 @@ SQLite package is libsqlite3-dev. The default interactive mode needs
 
 ### First session
 
-    rlsh -c 'print hello'
-    relay-sh --json 'files | count'
-    rlsh native
+From the terminal where you set PATH, check that both executables respond.
 
-The first command prints hello. The second counts directory entries.
-At the native prompt, enter each line separately.
+    rlsh --help
+    relay-sh help
 
-    goal demo 'Check a small pipeline'
-    :base print hello | wc -c
-    work status
-    exit
+Start the [release walkthrough](#ten-minute-walkthrough) from this terminal.
+Use `rlsh native` for the built-in prompt or plain `rlsh` for interactive Zsh.
+Exit either with `exit`. To keep this version on PATH, add the export with
+an absolute directory to your parent shell's startup file.
 
-Expect a count of 6, including the newline. Use a new goal name if demo
-is already taken. To keep this version on PATH, add the corresponding
-export with an absolute directory to your parent shell's startup file.
-To roll back, remove that line or put your previous bin directory first,
-then start a fresh terminal. Keep your journal and snapshot files.
-Before changing versions, back them up with all writers stopped.
+### Roll back
+
+Remove the PATH entry or put your previous bin directory first, then open
+a fresh terminal. Keep the journal and snapshots. Before changing versions,
+back up [both state directories](#storage-and-recovery) with writers stopped.
 
 ### Optional connections
 
@@ -113,7 +103,7 @@ run `relay-shell --manual | less`. Inside, use `work manual | less`.
 
 Start with `rlsh native`. Use `rlsh -c 'print hello | wc -c'` or
 `rlsh run FILE` for scripts. These modes parse commands and run processes
-directly. Plain `rlsh` and `rlsh zsh` keep the Zsh walkthrough below.
+directly. Plain `rlsh` and `rlsh zsh` start the Zsh prompt.
 
     bind n:int 3
     fn report word = print "$word-$n" | tr a-z A-Z
@@ -175,9 +165,13 @@ overall status and the space-separated stage codes. PIPESTATUS is a string.
 Journal entries retain individual stage statuses either way. In the native
 terminal, use Tab, Ctrl-R, Ctrl-Z, jobs, bg, fg, and Ctrl-C. Background
 jobs require the interactive prompt. Label a single foreground pipeline.
-A comma starts a Flow query. Inside either prompt you can run
+A comma starts a Flow query.
 
-    work on @TAB_UUID /exact/tab/directory 'files | count'
+## Recover a Relay job
+
+Suppose your connection dropped during a remote check. If you already submitted it, skip to `work jobs` below. To start a new check from either prompt, use
+
+    work on @TAB_UUID /absolute/build/dir 'json build.jsonl | check code == 200'
 
 Use a real Relay tab ID and its captured absolute directory. This uses
 the desktop MCP connection. Before submission rlsh saves a local job ID,
@@ -203,7 +197,7 @@ helper and are outside this index. Bare `jobs` still lists shell jobs.
 
 Only use run for an authorized read-only assignment. First inspect the
 checkpoint contents for private data. From the selected goal, use
-`work save 'Review the pipeline statuses and identify failed stages'`.
+`work save 'Review router registration for /refunds and cite its source file'`.
 From the same directory and host, substitute the returned key and the
 configured account and exact model in these external commands.
 
@@ -265,66 +259,116 @@ passing attempt when the full objective has been met.
 
 ## Ten-minute walkthrough
 
-### 1. Set up a small experiment
+### Check an API release
 
-Use a new name in place of "tour" throughout if you already have this goal
-or these snapshots. The examples create a temporary folder, a journal and
-two persistent snapshots. Nothing is sent to another machine.
+Your team is moving an API to a new router. The release rule is strict.
+The candidate must serve exactly the same paths and response codes.
+Both smoke reports say two endpoints passed. Can you approve the switch?
 
-    tourdir=$(mktemp -d)
-    cd "$tourdir"
-    print hello > small
-    print 'a longer line of text' > large
-    goal tour 'Compare two ways to process files'
-    :base sleep 0.2; wc -c small large
-    :fast wc -c small large
-    compare
-    budget 100ms
+Use these two small reports instead of a running service. They represent
+one probe per route, with no duplicate paths. Start in your usual shell.
+The example uses a new directory and persistent local snapshots. If you have
+already used `routes`, `prod`, `rc` or `fixed`, substitute fresh names throughout.
 
-The folder and variable persist between prompts. Both commands should give
-the same byte counts. The first deliberately waits and should show "over".
-The second usually passes. The delta is relative to the first recorded run.
-Change the limit with `budget 1s` and watch the results change immediately.
-No command ran again. Clear the limit with `budget 0`.
+    example=$(mktemp -d) && cd "$example"
 
-### 2. Explore a failure and recover a command
+After the directory change succeeds, create the reports and start rlsh.
 
-    :pipe false | cat
-    compare
-    again fast
+    printf '%s\n' '{"path":"/orders","code":200}' > live.jsonl
+    printf '%s\n' '{"path":"/refunds","code":200}' >> live.jsonl
+    printf '%s\n' '{"path":"/orders","code":200}' > build.jsonl
+    printf '%s\n' '{"path":"/invoices","code":200}' >> build.jsonl
+    rlsh native
 
-Look for pipeline status 1,0 and "partial" with default Zsh settings.
-The last line fills the editor. Change the label to "edited", add another
-filename or change a flag, and press Return. Ctrl-C cancels the edit.
-Recall checks the current directory. Always review the line, since files
-and environment variables can change.
+### Capture both reports
 
-### 3. Work with rows
+Enter each command on its own line at the native prompt. The leading
+colon labels an attempt. The name after `save` identifies its data.
 
-    , files | sort bytes desc
-    , files | sort bytes desc | save tour_all
-    , from tour_all | where bytes > 10 | check bytes > 10 | save tour_big
-    , diff tour_all tour_big name
-    , history | take 2
-    work json | flow 'json - | where exit == 0 | select label verdict'
-
-The first result puts "large" first. The comparison shows "small" dropped
-from the second snapshot. Both files are still on disk. A successful last
-pipeline stage can coexist with a partial verdict. Try filtering by
-`where verdict == passed` instead. Snapshot history and your command journal
-are separate, so leaving a goal has no effect on a snapshot.
-
-### 4. Resume
-
-    brief
-    goal -
-    cd ~
-    goal tour
+    goal routes 'Preserve every live API route'
+    :live flow 'json live.jsonl | check code == 200 | save prod'
+    :build flow 'json build.jsonl | check code == 200 | save rc'
     compare
 
-You can also quit, launch rlsh again, and run the last two lines. Use the
-directory printed by `brief` to return to the original files before recall.
-The shell does not delete the tutorial directory or your saved work.
+Both attempts pass. Each check requires at least one row and a 200 on
+every row. It says nothing about a route absent from the report.
+
+### Check the contract
+
+    flow 'diff prod rc path | select change key'
+    :contract flow 'diff prod rc path | count | check count == 0'
+    compare
+
+The diff shows two changes. Here are the relevant columns.
+
+    change    key
+    added     /invoices
+    removed   /refunds
+
+The diff command succeeds because it computed the differences. The
+`contract` attempt **fails with exit 1** because the release allows zero
+differences. Hold the release. A missing row could mean a missing route
+or a gap in probe coverage. Inspect the router and the probe list.
+
+    work next 'Verify /refunds in the router and check the probe list'
+    exit
+
+### Resume in a fresh shell
+
+Start `rlsh native` again. Select the same goal and read the saved reports.
+
+    goal routes
+    work status
+    compare
+    flow 'diff prod rc path | select change key'
+
+You can run these commands from another directory. The goal remembers
+your next step. Flow reads the snapshots, even if a build has since
+replaced the reports. Use `brief` to find the original directory.
+
+### Verify the fix
+
+For this exercise, assume you confirmed a route registration error.
+Simulate the **new** probe report in the original example directory.
+In a real rollout, collect fresh probes from the corrected build.
+
+    printf '%s\n' '{"path":"/refunds","code":200}' > verified.jsonl
+    printf '%s\n' '{"path":"/orders","code":200}' >> verified.jsonl
+    :retest flow 'json verified.jsonl | check code == 200 | save fixed'
+    :parity flow 'diff prod fixed path | count | check count == 0'
+    compare
+
+The order changed, but both keys and values match. Look for zero changes
+and a passing `parity` attempt. Only then record the decision.
+
+    work stop done 'Verified the same paths and codes' parity
+    work status
+    exit
+
+The failed attempt remains visible. This proves equality of the supplied
+rows. It cannot establish the completeness of your probe list or response
+body compatibility. The files, goal and snapshots remain on disk.
+
+### Record a test run
+
+In a Go checkout, use plain `rlsh` to investigate a failure that only
+appears when tests run together. Replace the test name with your own.
+
+    goal isolation 'Does TestCheckout depend on test order?'
+    :alone go test -count=1 -run '^TestCheckout$' .
+    :suite go test -count=1 -shuffle=on .
+    compare
+
+If the suite fails, copy the numeric seed printed by Go. Use `again suite`
+to edit the command, replace `on` with that seed and give the replay a fresh
+label. Keep the seed in the command because the journal omits stdout.
+A repeatable suite failure still needs isolation before you can attribute
+it to test order.
+
+    work json | flow 'json - | where verdict == failed | select label command'
+    work next 'Reduce the failing suite with the same shuffle seed'
+
+To share a summary, [preview a handoff](#relay-and-chitta-handoff).
 
 ## Daily use
 
@@ -450,7 +494,7 @@ run locally. It requires a working SSH configuration and noninteractive
 authentication. The option does not run arbitrary remote shell expressions.
 
 To involve a chosen adapter, review the rows first, then explicitly run
-`flow --ask /absolute/trusted-adapter 'Explain' 'from tour_big | select bytes'`.
+`flow --ask /absolute/trusted-adapter 'Explain' 'from rc | select path code'`.
 The adapter receives a JSON object with question and rows on stdin. Its
 stdout is displayed as data. It runs with your permissions and environment,
 may access files and the network and can leave child processes. Questions
@@ -472,21 +516,23 @@ check that relay-sh is executable beside relay-shell. On Linux without
 /bin/zsh the launcher looks for the sibling relay-shell-zsh. For a clean
 return to Bash, finish or disown jobs as appropriate and type `exit`.
 
-### Relay and Chitta handoff
+## Relay and Chitta handoff
 
-In a fresh rlsh, try this small failure and recovery.
+After a failed contract check, you can ask a colleague to verify the probe
+list. In the active goal, inspect the packet locally first.
 
-```zsh
-goal handoff 'Check every stage'
-:probe false | cat
-work packet 'Check the first stage'
-work save 'Check the first stage'
-work saved
-goal -
-work resume rlsh-…     # use Tab to complete the key
-:fixed true | cat
-compare
-```
+    work packet 'Verify /refunds against the deployed router and probe list'
+
+If the summary is safe to share and Chitta is configured, save it.
+
+    work save 'Verify /refunds against the deployed router and probe list'
+    work saved
+
+In the receiving shell, replace KEY with the returned identifier.
+
+    work inspect KEY
+    work resume KEY
+    work status
 
 The packet contains your objective, budget, source hostname, directory,
 Relay pane ID when available, attempt count, last eight labels and results,

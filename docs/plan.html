@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bounded automation · rlsh</title>
+<meta name="description" content="Relay Shell manual. Compare attempts, query snapshots and recover the evidence behind a decision.">
+<script>
+function followChapter(){
+ const redirect={}[location.hash.slice(1)];
+if(typeof redirect==='string' && !redirect.startsWith('index.')) location.replace(redirect);
+}
+addEventListener('hashchange',followChapter);
+followChapter();
+</script>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#172651;--accent:#4434c8;--dim:#516184;--pale:#edf1fc;--rule:#d8e0f3;--mono:'SFMono-Regular',Consolas,'Liberation Mono',monospace}
+body{margin:0;color:var(--ink);font:17px/1.62 system-ui,sans-serif;background:#fafbff}
+a{color:var(--accent);text-underline-offset:.2em}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:3px solid #986300;outline-offset:3px}
+header{background:white;border-bottom:1px solid var(--rule)}
+header div,main,.layout{width:min(90%,1190px);margin:auto}
+header div,.links,footer,#tabs{display:flex;align-items:center;gap:24px}
+header div{min-height:77px;font-size:15px;font-weight:550}
+header a,nav a,.primary,#results a{text-decoration:none}
+header a:hover,nav a:hover,#results a:hover{text-decoration:underline}
+header a:first-child{margin-right:auto;letter-spacing:-.05em;font:bold 22px var(--mono);color:var(--ink)}
+header span{color:var(--accent)}
+input,button{font:inherit;color:inherit;cursor:pointer;background:var(--pale);border:0;border-radius:6px;padding:.5em .9em}
+input{cursor:text;width:185px}
+#results{position:absolute;background:white;z-index:2;max-height:70vh;overflow:auto;box-shadow:0 12px 30px #17265126;padding:14px;right:5%;width:min(90%,480px)}
+#results a{display:block;padding:7px}
+section{display:grid;grid-template-columns:1.04fr 1fr;gap:6%;align-items:center;padding:clamp(48px,7vw,100px) 0}
+h1,h2,h3{line-height:1.13;letter-spacing:-.04em}
+h1{font-size:clamp(36px,4vw,50px);margin:0}
+.intro h1{font-size:clamp(43px,4.7vw,68px);letter-spacing:-.058em;line-height:1.03}
+.intro p{font-size:clamp(18px,1.55vw,21px);max-width:43ch;color:var(--dim)}
+.links{margin:30px 0 15px;font-weight:600}
+.primary{padding:12px 21px;background:var(--accent);color:white;border-radius:8px}
+.primary:hover{background:#302495}
+small{display:block;font-size:14px;color:var(--dim)}
+figure{margin:0;background:#192856;color:white;border-radius:16px;padding:clamp(20px,3vw,40px);min-width:0}
+figcaption{font-size:clamp(21px,2vw,27px);font-weight:650;line-height:1.2;letter-spacing:-.025em}
+figure p{margin:10px 0 22px;line-height:1.5;color:#d2dcfa}
+figure small{color:#c3cef0;font-size:13px}
+#tabs{gap:4px;border-bottom:1px solid #566993}
+button{color:#ccd7f7;font-size:14px;border-radius:0;background:none;border-bottom:3px solid transparent;padding:8px 10px}
+button[aria-pressed=true]{color:white;border-color:#94e9ef}
+pre,code{font: .9em/1.6 var(--mono)}
+code{background:var(--pale);padding:.13em .28em;border-radius:4px}
+pre{background:#192856;color:#fff;padding:20px;overflow:auto;border-radius:9px}
+pre code{font:inherit;background:none;padding:0}
+.why{max-width:68ch;margin-top:48px}.output pre{white-space:pre-wrap;padding:0;min-height:11.2em;font-size:clamp(14px,1.3vw,17px)}
+ins,del{text-decoration:none}
+ins{color:#8cebd9}del{color:#ffbfae}
+.start{border-block:1px solid var(--rule);display:grid;grid-template-columns:repeat(3,1fr);gap:24px 5%;padding:42px 0}
+.start h2{grid-column:1/-1;margin:0;font-size:31px}
+.start a:first-child{font-weight:650;font-size:20px}
+.start p{margin:8px 0;color:var(--dim)}
+details{padding:22px 0 60px}summary{cursor:pointer;font-weight:600}
+main nav{columns:3}
+.layout{display:grid;grid-template-columns:242px minmax(0,1fr);gap:6%}
+nav{font-size:15px;padding:20px 0 60px}
+.layout nav{position:sticky;top:0;max-height:100vh;overflow:auto}
+nav strong{display:block;margin:20px 0 6px}
+nav a{display:block;padding:4px 10px;color:var(--dim)}
+nav [aria-current]{background:#e5e6ff;color:var(--accent);font-weight:600;border-radius:5px}
+.sub{padding-left:22px;font-size:14px}
+article{min-width:0;max-width:780px;padding:44px 0 88px;overflow-wrap:anywhere}
+article h3{margin:2em 0 .55em;font-size:25px;scroll-margin-top:24px}
+article li{margin:.65em 0}
+footer{justify-content:space-between;border-top:1px solid var(--rule);margin-top:42px;padding-top:20px}
+@media(max-width:850px){
+section,.layout,.start{display:block}
+figure{margin-top:30px}
+.start div{margin-top:25px}
+header div{flex-wrap:wrap;gap:12px;padding:15px 0;font-size:14px}
+header div a:first-child{font-size:18px}
+input{order:5;width:100%}
+.layout nav{position:static;max-height:none;padding:16px 0 0}
+main nav{columns:1}
+article{padding-top:28px}
+button{font-size:13px;padding:8px 5px}
+.links{gap:18px;font-size:16px}
+}
+@media print{header,.layout nav,footer{display:none}.layout{display:block}pre{white-space:pre-wrap;color:black}}
+</style></head>
+<body id="top">
+<header><div><a href="index.html"><span>›_</span> Relay Shell</a><a href="guide.html">Guide</a><a href="work.html">Reference</a><a href="https://github.com/genomewalker/rlsh">GitHub</a><input type="search" aria-label="Search the manual" placeholder="Search the manual"></div></header>
+<div id="results" hidden></div>
+<div class="layout"><nav><strong>Start here</strong><a href="install.html">Installation</a><a href="guide.html">Check an API release</a><a href="modes.html">Choose a shell</a><strong>Shell reference</strong><a href="work.html">Goals and attempts</a><a href="flow.html">Flow queries</a><a href="native.html">Native scripts</a><a href="daily.html">Interactive Zsh</a><a href="startup.html">Profiles and short runs</a><strong>Remote work</strong><a href="timeline.html">Goal history in Relay</a><a href="jobs.html">Recover a job</a><a href="remote.html">SSH and adapters</a><a href="handoff.html">Chitta handoffs</a><a href="agents.html">Supervise an agent</a><strong>Local state</strong><a href="plan.html" aria-current="page">Bounded automation</a><a href="storage.html">Storage and recovery</a><a href="scratch.html">Scratch files</a></nav><article><h1 id="one-bounded-local-run">One bounded local run</h1>
+<p>Use a fresh goal and a disposable directory. This example starts with an
+incorrect file. The check exits 1, the correction replaces the file, the
+check runs again and a different program compares the full contents.</p>
+<pre><code>mkdir trial
+cd trial
+print wrong &gt; actual
+print ready &gt; expected
+goal repair 'Make actual match expected'
+</code></pre>
+<p>Save this as plan.json in trial. Replace the cwd with the absolute output of pwd.</p>
+<pre><code>{
+  "owner": "operator",
+  "cwd": "/absolute/path/to/trial",
+  "attempts": 2,
+  "seconds": 15,
+  "progress": "actual",
+  "check": ["/usr/bin/grep", "-qx", "ready", "actual"],
+  "correct": ["/bin/cp", "expected", "actual"],
+  "confirm": ["/usr/bin/cmp", "-s", "expected", "actual"]
+}
+</code></pre>
+<p>Run <code>work plan plan.json</code>. Read the normalized commands and limits. Copy
+the displayed digest into <code>work advance DIGEST</code> only if you trust every
+program, argument and input. <code>work limits</code> shows the saved plan, deadline,
+remaining corrections and exit codes. Selecting the goal runs nothing.
+One plan is allowed per goal. Editing the input file cannot update it.</p>
+<p>The time limit covers the entire run from advance. Each correction costs
+one attempt before launch. Only check exit 1 authorizes correction. Exit
+0 requires a separate successful confirmation. Other exits, a failed
+correction, an unchanged or repeated progress file, an unavailable file,
+a changed goal decision or a lost result stop the loop. Choose a regular
+file in the working directory up to 8 MiB whose contents track progress.
+A changed file does not establish success. A goal stop takes effect between
+commands. An interruption can leave an unknown outcome. Inspect local
+effects before starting a new goal. Advance cannot replay a started plan.</p>
+<p>Use only trusted, noninteractive, foreground commands. They receive an
+empty input stream, PATH=/usr/bin:/bin and LC_ALL=C. Output is discarded.
+The digest binds the local goal, decision, host, user ID, directory identity
+and argument lists. It cannot authenticate the named owner, guarantee that
+two checks are logically independent, freeze executable bytes or confine
+programs. Cancellation targets the active process group. Detached children
+can survive. The runner never launches a Relay agent on its own.</p>
+<p>A confirmed run leaves the goal open. For a separate journal entry, run
+<code>:proof /usr/bin/cmp -s expected actual</code>, inspect <code>work status</code>, then use
+<code>work stop done 'Full contents match' proof</code> if the verdict passed.</p><footer><a href="#top">Back to top</a><a href="storage.html">Storage and recovery</a></footer></article></div>
+<script src="search.js"></script>
+<script>
+const input=document.querySelector('input'), results=document.querySelector('#results');
+input.oninput=()=>{
+ const q=input.value.trim().toLowerCase();
+ results.hidden=!q;
+ results.replaceChildren();
+ for(const [url,name,content] of entries){
+  if(!content.includes(q)) continue;
+  const a=document.createElement('a');
+  a.href=url;
+  a.textContent=name;
+  results.append(a);
+ }
+ if(!results.children.length) results.textContent='No matching chapters. Try “goal” or “save”.';
+};
+input.onfocus=input.oninput;
+document.addEventListener('keydown',e=>{if(e.key==='Escape') results.hidden=true});
+document.addEventListener('click',e=>{if(e.target!==input) results.hidden=true});
+const buttons=[...document.querySelectorAll('#tabs button')];
+buttons.forEach((b,i)=>b.onclick=()=>{
+ buttons.forEach((item,j)=>item.setAttribute('aria-pressed',String(i===j)));
+ document.querySelectorAll('.output pre').forEach((pre,j)=>pre.hidden=i!==j);
+});
+const nav=document.querySelector('.layout nav');
+if(nav){
+ const menu=document.createElement('details');
+ const label=document.createElement('summary');
+ label.textContent='Manual contents';
+ menu.append(label,...nav.childNodes);
+ nav.append(menu);
+ const media=matchMedia('(max-width:850px)');
+ const resize=()=>{menu.open=!media.matches};
+ media.addEventListener('change',resize);
+ resize();
+ nav.onclick=e=>{if(media.matches && e.target.closest('a')) menu.open=false};
+}
+</script></body></html>

@@ -1,24 +1,52 @@
-# rlsh · Relay Shell
+# Relay Shell (rlsh)
 
-Relay Shell keeps a local record of the commands you try while solving a problem. Give the problem a name, label each attempt, and compare what ran, how long it took and which steps failed. Close the terminal and you can pick up the same investigation tomorrow.
+**Pick up a debugging session where you left it.** Group commands by goal,
+compare attempts and keep the data behind a decision. Start `rlsh` in your
+terminal. Your login shell stays as it is.
 
-[Read the manual](https://genomewalker.github.io/rlsh/) · [Download the Apple silicon preview](https://github.com/genomewalker/rlsh/releases/tag/v0.1.0-rc.2)
+[Get started](https://genomewalker.github.io/rlsh/install.html) · [Walkthrough](https://genomewalker.github.io/rlsh/guide.html) · [Command reference](https://genomewalker.github.io/rlsh/work.html) · [Apple silicon preview](https://github.com/genomewalker/rlsh/releases/tag/v0.1.0-rc.2)
 
-## Why use it?
+## Would you ship this API?
 
-Suppose a pipeline counts **zero events**. Was the log empty, or did the command that reads it fail? Both cases can give you a zero count and a successful exit code. Shell history can bring back the command. With `rlsh`, you can also see what happened when you ran it.
+Two smoke reports. Two endpoints in each. Every response is HTTP 200.
+The new router dropped refunds and added invoices. The pass count hid the change.
 
-Here are two attempts from the same investigation, with the timing columns omitted.
+In `rlsh native`, label each check and save the rows it tested.
 
-```text
-attempt   result    status   command
-typo      partial   1,0      cat event.log | wc -l
-fixed     passed    0,0      cat events.log | wc -l
+```sh
+goal routes 'Preserve every live API route'
+:live flow 'json live.jsonl | check code == 200 | save prod'
+:build flow 'json build.jsonl | check code == 200 | save rc'
+flow 'diff prod rc path | select change key'
 ```
 
-The first filename is missing an **s**. `cat` failed, but `wc` successfully counted the empty input. The second attempt read the intended file. You can show a teammate exactly what changed without rerunning either command.
+```text
+change    key
+added     /invoices
+removed   /refunds
+```
 
-Run `rlsh` inside your usual terminal when you need that record. It leaves your login shell alone. Local work needs no Relay app, account or network connection. If you use Relay, you can also check a remote job after a disconnect. With Chitta, you can pass a goal and its history to another session.
+Turn the release rule into a check. It fails with exit 1.
+
+```sh
+:contract flow 'diff prod rc path | count | check count == 0'
+work next 'Verify /refunds in the router and check the probe list'
+```
+
+Tomorrow, open a fresh shell and run `goal routes`, `work status` and `compare`.
+The journal shows both passes, the failed contract and your next step.
+The snapshots still hold the rows even if CI overwrote both files.
+
+[Run the example with sample reports and verify the fix](https://genomewalker.github.io/rlsh/guide.html).
+
+## When to use it
+
+- **Debug a failing test.** [Replay a shuffle seed](https://genomewalker.github.io/rlsh/guide.html#record-a-test-run) and keep the passing and failing commands together.
+- **Reconnect after a dropout.** With Relay, [recover the original job](https://genomewalker.github.io/rlsh/jobs.html) before deciding whether another submission is safe.
+- **Hand off an investigation.** With Chitta, [save a reviewed summary](https://genomewalker.github.io/rlsh/handoff.html). The source files and command output stay behind.
+
+Local use works offline. A labelled command records timing, directory and exit codes.
+Save important output separately. Journals and snapshots are plaintext.
 
 ## Build from source
 
@@ -29,39 +57,16 @@ git clone https://github.com/genomewalker/rlsh.git
 cd rlsh
 make build
 export PATH="$PWD/dist/bin:$PATH"
-rlsh -c 'print hello'
+rlsh --help
 relay-sh --json 'files | count'
 ```
 
-## Try the log example
+## Documentation
 
-After installation, run these commands in your usual shell. The temporary directory keeps the example separate from your files.
-
-```sh
-cd "$(mktemp -d)" && printf 'alpha\nbeta\n' > events.log && rlsh native
-```
-
-At the `rlsh native` prompt, enter one line at a time. Use a fresh goal name if `count` already exists.
-
-```sh
-goal count 'Count the events in the log'
-:typo cat event.log | wc -l
-:fixed cat events.log | wc -l
-compare
-exit
-```
-
-Expect a missing-file error and a count of zero, followed by a count of two. Start `rlsh native` again, enter `goal count`, then `compare`. Both attempts are still there. Use `brief` to see when and where they ran.
-
-## Find a topic
-
-- [Installation and rollback](https://genomewalker.github.io/rlsh/#installation)
-- [Native language and scripts](https://genomewalker.github.io/rlsh/#native-shell-on-macos-and-linux)
-- [Interactive walkthrough](https://genomewalker.github.io/rlsh/#ten-minute-walkthrough)
-- [Work commands](https://genomewalker.github.io/rlsh/#work-command-reference) and [Flow queries](https://genomewalker.github.io/rlsh/#query-language)
-- [Relay and Chitta handoffs](https://genomewalker.github.io/rlsh/#relay-and-chitta-handoff), [agent assignments](https://genomewalker.github.io/rlsh/#supervised-agent-assignments) and [recovery](https://genomewalker.github.io/rlsh/#storage-and-recovery)
-
-Read the [source manual](cmd/relay-shell/manual.md) offline with `rlsh --manual`. Local history and journals can contain sensitive commands. Review packets before sharing them. External tools, adapters and plans run with your permissions.
+Use [the online manual](https://genomewalker.github.io/rlsh/) or `rlsh --manual | less` offline.
+The default prompt uses Zsh. Use `rlsh native` for the built-in shell and
+`rlsh run FILE` for [native scripts](https://genomewalker.github.io/rlsh/native.html).
+[Flow](https://genomewalker.github.io/rlsh/flow.html) handles structured data.
 
 ## Development
 
