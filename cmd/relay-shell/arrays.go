@@ -193,7 +193,8 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 	used += consumed
 	assoc := v.Kind == expand.Associative
 	scalar := !assoc && v.Kind != expand.Indexed
-	if scalar && filter == "" && !inner && nested == nil && !(ordered && !p.Excl && p.Names == 0 && p.Slice == nil) && !flagged && !hasDefault && mods == "" && p.Index == nil && !strings.HasPrefix(suffix, "[") && !(length && used > 0) {
+	transform := p.Repl != nil || removesPattern(p.Exp)
+	if scalar && !transform && filter == "" && !inner && nested == nil && !(ordered && !p.Excl && p.Names == 0 && p.Slice == nil) && !flagged && !hasDefault && mods == "" && p.Index == nil && !strings.HasPrefix(suffix, "[") && !(length && used > 0) {
 		return nil, 0, false, nil
 	}
 	if !v.IsSet() && !flags.has("+") && cfg.NoUnset && p.Exp == nil {
@@ -376,6 +377,11 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		}
 	} else if p.Repl != nil || p.Exp != nil && !hasDefault {
 		var err error
+		// Quoted arrays are one subject unless fields are explicitly preserved.
+		if quoted && !scalar && !single && !length && idx != "@" && name != "@" && !flags.has("@") && !flags.splits() {
+			list = []string{strings.Join(list, " ")}
+			scalar = true
+		}
 		list, err = transformElements(cfg, p, list)
 		if err != nil {
 			return nil, 0, false, err

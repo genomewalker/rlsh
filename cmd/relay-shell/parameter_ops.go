@@ -82,6 +82,27 @@ func sliceBounds(cfg *expand.Config, s *syntax.Slice, count int) (int, int, erro
 	return start, start + length, nil
 }
 
+func removesPattern(e *syntax.Expansion) bool {
+	if e != nil {
+		switch e.Op {
+		case syntax.RemSmallPrefix, syntax.RemLargePrefix, syntax.RemSmallSuffix, syntax.RemLargeSuffix:
+			return true
+		}
+	}
+	return false
+}
+
+func transformPattern(cfg *expand.Config, w *syntax.Word) (string, error) {
+	if w == nil {
+		return "", nil
+	}
+	operand, err := patternOperand(cfg, w)
+	if err != nil {
+		return "", err
+	}
+	return expand.Pattern(cfg, operand)
+}
+
 // Expand the pattern and replacement once even for a long array. The
 // scalar matcher sees only a value and literal operands, never shell code.
 func transformElements(cfg *expand.Config, p *syntax.ParamExp, list []string) ([]string, error) {
@@ -90,7 +111,7 @@ func transformElements(cfg *expand.Config, p *syntax.ParamExp, list []string) ([
 	}
 	op := &syntax.ParamExp{Param: &syntax.Lit{Value: "element"}}
 	if p.Repl != nil {
-		pattern, err := expand.Pattern(cfg, p.Repl.Orig)
+		pattern, err := transformPattern(cfg, p.Repl.Orig)
 		if err != nil {
 			return nil, err
 		}
@@ -100,12 +121,10 @@ func transformElements(cfg *expand.Config, p *syntax.ParamExp, list []string) ([
 		}
 		op.Repl = &syntax.Replace{All: p.Repl.All, Orig: &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: pattern}}}, With: literal(replacement)}
 	} else {
-		switch p.Exp.Op {
-		case syntax.RemSmallPrefix, syntax.RemLargePrefix, syntax.RemSmallSuffix, syntax.RemLargeSuffix:
-		default:
+		if !removesPattern(p.Exp) {
 			return nil, errors.New("unsupported parameter operator")
 		}
-		pattern, err := arrayLiteral(cfg, p.Exp.Word)
+		pattern, err := transformPattern(cfg, p.Exp.Word)
 		if err != nil {
 			return nil, err
 		}

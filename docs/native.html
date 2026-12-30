@@ -220,7 +220,11 @@ values before pattern matching. Wildcards in those values are literal
 by default. Use <code>${~p}</code> to treat a parameter as a pattern. For example,
 after <code>p='*.go'</code>, <code>[[ main.go == ${~p} ]]</code> matches and <code>print -rl -- ${~p}</code>
 lists matching files. The forms <code>"${~p}"</code> and <code>${~~p}</code> keep the wildcard
-literal. The same switch works in array filters such as <code>${files:#${~p}}</code>.
+literal. The same switch works in array filters such as <code>${files:#${~p}}</code>,
+prefix and suffix removal, and replacement. With <code>s=foo</code> and <code>p='f*'</code>,
+<code>${s##$p}</code> keeps <code>foo</code>, <code>${s##${~p}}</code> removes it, and <code>${s/${~p}/X}</code> yields <code>X</code>.
+When you quote an array, these operations act on the joined text. Use
+<code>"${files[@]##${~p}}"</code> to trim each element separately.
 For example, <code>[[ $file == "$paths[1]"/* ]]</code> matches a child path even
 when the directory name contains brackets.
 <code>(( ... ))</code> evaluates integer arithmetic. A result of zero returns status 1.
