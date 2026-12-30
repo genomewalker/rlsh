@@ -148,6 +148,14 @@ assert program('v=one; while [[ $v == one ]]; do print yes; v=two; done >loop; c
 assert program("python3 -c 'print(42 * \"a\" * 10000)' >a >b; cmp a b") == ''
 assert Path('a').read_bytes() == b'a'*420000 + b'\n'
 assert program('print test >one >two | read x; print "$x"; cat one two') == 'test\ntest\ntest\n'
+# No reader remains. Keep stdin open to detect a stalled input copier.
+for cmd in ['true', 'command true']:
+    with subprocess.Popen([binary,'-fc',cmd+' <&0 </dev/null; print done'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as idle:
+        try:
+            assert idle.wait(timeout=5)==0 and idle.stdout.read()==b'done\n'
+        except subprocess.TimeoutExpired:
+            idle.kill()
+            raise
 assert program('print test >before >missing-dir/failed', 1) == ''
 assert program('bind n:int 3; for n in bad; do print no; done || print "$n"')=='3\n'
 assert program('print "two\nlines" |\ncat') == 'two\nlines\n'

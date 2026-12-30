@@ -478,11 +478,12 @@ func (m *machine) line(src string, next func() (string, error)) error {
 }
 
 type command struct {
-	inline      func()
-	readFiles   *[10]*os.File
-	argv, env   []string
-	declaration bool
-	redirects   []redir
+	printBuiltin bool
+	inline       func()
+	readFiles    *[10]*os.File
+	argv, env    []string
+	declaration  bool
+	redirects    []redir
 	// Native declaration builtins: export, local, typeset and declare.
 	variant string
 	declOptions
@@ -1369,6 +1370,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			c.argv = append([]string{m.exe, a[0], m.goal}, a[1:]...)
 		case "print", "echo":
+			c.printBuiltin = true
 			c.argv = []string{m.exe, "native", printStage, a[0]}
 			if context := m.printContext(a); context != nil {
 				data, err := json.Marshal(context)

@@ -67,7 +67,8 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 	j := &job{scratch: scratch, pipefail: m.pipefail, pending: map[int]int{}, desc: clean(src), codes: make([]int, len(cmds))}
 	var handles []*os.File
 	var files [][10]*os.File
-	// Join output copies after closeAll releases our pipe writers. A failed
+	pipeReaders := make([]*os.File, len(cmds))
+	// Join copies after closeAll releases our pipe ends. A failed
 	// destination must be visible even when the producer itself succeeded.
 	var copies []<-chan error
 	defer func() {
@@ -110,52 +111,67 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 			handles = append(handles, r, w)
 			files[i-1][1] = w
 			files[i][0] = r
+			pipeReaders[i] = r
 		}
 	}
 	for i, c := range cmds {
-		// In a foreground script, repeated outputs include the implicit
-		// pipe. Materialize a multio before duplicating its descriptor so
-		// later redirects do not change the snapshot taken by 2>&1.
-		var outputs [3][]*os.File
-		if !bg && !m.tty && i+1 < len(cmds) {
-			outputs[1] = append(outputs[1], files[i][1])
+		// In scripts the implicit pipeline is the first redirect. Freeze a
+		// combined stream before a duplication takes a snapshot of its fd.
+		script := !bg && !m.tty
+		multios := script && !m.extra.noMultios
+		var inputs, outputs [10][]*os.File
+		var closedMulti [10]bool
+		if multios && i > 0 {
+			inputs[0] = []*os.File{files[i][0]}
+		}
+		if multios && i+1 < len(cmds) {
+			outputs[1] = []*os.File{files[i][1]}
+		}
+		input := func(fd int, f *os.File) {
+			files[i][fd] = f
+			outputs[fd] = nil
+			if multios {
+				inputs[fd] = append(inputs[fd], f)
+			}
 		}
 		output := func(fd int, f *os.File) {
 			files[i][fd] = f
-			if !bg && !m.tty && (fd == 1 || fd == 2) {
+			inputs[fd] = nil
+			if multios {
 				outputs[fd] = append(outputs[fd], f)
 			}
 		}
 		flush := func(fd int) error {
-			if fd > 2 || len(outputs[fd]) < 2 {
+			group := &outputs[fd]
+			reading := len(inputs[fd]) > 1
+			if reading {
+				group = &inputs[fd]
+			}
+			if len(*group) < 2 {
 				return nil
 			}
-			reader, writer, err := os.Pipe()
+			end, done, err := joinRedirects(*group, reading)
 			if err != nil {
 				return err
 			}
-			// Each copier owns independent handles, including when two
-			// destinations point to the same file or another copier.
-			var targets []*os.File
-			for _, out := range outputs[fd] {
-				n, err := unix.FcntlInt(out.Fd(), unix.F_DUPFD_CLOEXEC, 3)
-				if err != nil {
-					reader.Close()
-					writer.Close()
-					for _, f := range targets {
-						f.Close()
-					}
-					return err
-				}
-				targets = append(targets, os.NewFile(uintptr(n), out.Name()))
-			}
-			handles = append(handles, writer)
-			outputs[fd] = []*os.File{writer}
-			files[i][fd] = writer
-			done := make(chan error, 1)
+			handles = append(handles, end)
+			*group = []*os.File{end}
+			files[i][fd] = end
 			copies = append(copies, done)
-			go func() { done <- copyOutputs(reader, targets) }()
 			return nil
+		}
+		failStage := func(err error) {
+			if files[i][2] == os.Stderr || i == len(cmds)-1 && (c.inline != nil || c.printBuiltin) {
+				m.reportCommandError("", err)
+			}
+			j.codes[i] = 1
+		}
+		mismatch := func(fd int, reading bool) bool {
+			if reading && len(outputs[fd]) != 0 || !reading && len(inputs[fd]) != 0 {
+				failStage(fmt.Errorf("file mode mismatch on fd %d", fd))
+				return true
+			}
+			return false
 		}
 	redirects:
 		for _, r := range c.redirects {
@@ -168,9 +184,8 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 			case syntax.DplOut, syntax.DplIn:
 				if r.value == "-" {
 					files[i][r.fd] = nil
-					if r.fd <= 2 {
-						outputs[r.fd] = nil
-					}
+					closedMulti[r.fd] = len(inputs[r.fd]) > 1
+					inputs[r.fd], outputs[r.fd] = nil, nil
 					continue
 				}
 				n, e := strconv.Atoi(r.value)
@@ -182,15 +197,18 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 						m.fail(err)
 						return 1
 					}
-					if files[i][2] == os.Stderr {
-						m.reportCommandError("", err)
-					}
-					j.codes[i] = 1
+					failStage(err)
 					break redirects
 				}
 				if e != nil || n < 0 {
 					m.fail(errors.New("use 2>&1 or 1>&2"))
 					return 2
+				}
+				if mismatch(r.fd, r.op == syntax.DplIn) {
+					break redirects
+				}
+				if r.op == syntax.DplIn && n == r.fd && len(inputs[n]) > 0 {
+					continue
 				}
 				if err := flush(n); err != nil {
 					m.fail(err)
@@ -199,10 +217,7 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 				if r.op == syntax.DplOut {
 					output(r.fd, files[i][n])
 				} else {
-					files[i][r.fd] = files[i][n]
-					if r.fd <= 2 {
-						outputs[r.fd] = nil
-					}
+					input(r.fd, files[i][n])
 				}
 				continue
 			case syntax.RdrInOut:
@@ -220,10 +235,18 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 				f, e = os.OpenFile(r.value, flags, 0666)
 			}
 			if e != nil {
+				var pathErr *os.PathError
+				if script && errors.As(e, &pathErr) && pathErr.Op == "open" {
+					failStage(fmt.Errorf("%v: %s", pathErr.Err, pathErr.Path))
+					break redirects
+				}
 				m.fail(e)
 				return 1
 			}
 			handles = append(handles, f)
+			if mismatch(r.fd, flags&os.O_WRONLY == 0) {
+				break redirects
+			}
 			switch r.op {
 			case syntax.RdrOut, syntax.ClbOut, syntax.AppOut:
 				output(r.fd, f)
@@ -231,13 +254,17 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 				output(1, f)
 				output(2, f)
 			default:
-				files[i][r.fd] = f
-				if r.fd <= 2 {
-					outputs[r.fd] = nil
+				if closedMulti[r.fd] {
+					failStage(fmt.Errorf("multio failed for fd %d: bad file descriptor", r.fd))
+					break redirects
 				}
+				input(r.fd, f)
 			}
 		}
-		for fd := 1; fd <= 2; fd++ {
+		if j.codes[i] != 0 {
+			continue
+		}
+		for fd := range files[i] {
 			if err := flush(fd); err != nil {
 				m.fail(err)
 				return 1
@@ -306,6 +333,22 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 		}
 		j.pending[p.Pid] = i
 		p.Release()
+		// Zsh starts a builtin before the next stage opens its redirects.
+		// When that stage failed, allow a finite print to put its first
+		// bytes into the pipe before dropping the reader. Never drain it:
+		// a large write must still get SIGPIPE. Close our writer first so
+		// an empty print also wakes the poll at EOF.
+		if c.printBuiltin && len(c.redirects) == 0 && i+1 < len(cmds) && j.codes[i+1] != 0 && len(cmds[i+1].redirects) > 0 {
+			if reader := pipeReaders[i+1]; reader != nil {
+				files[i][1].Close()
+				poll := []unix.PollFd{{Fd: int32(reader.Fd()), Events: unix.POLLIN}}
+				for {
+					if _, err := unix.Poll(poll, -1); err != syscall.EINTR {
+						break
+					}
+				}
+			}
+		}
 	}
 	closeAll()
 	handed = true
@@ -314,6 +357,75 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 		return 0
 	}
 	return m.foreground(j)
+}
+
+// Each copier owns independent handles. The parent's originals must close
+// before the foreground job waits for EOF, even for an inline reader.
+func joinRedirects(group []*os.File, reading bool) (*os.File, <-chan error, error) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	var files []*os.File
+	for _, f := range group {
+		n, err := unix.FcntlInt(f.Fd(), unix.F_DUPFD_CLOEXEC, 3)
+		if err != nil {
+			reader.Close()
+			writer.Close()
+			for _, owned := range files {
+				owned.Close()
+			}
+			return nil, nil, err
+		}
+		files = append(files, os.NewFile(uintptr(n), f.Name()))
+	}
+	done := make(chan error, 1)
+	if reading {
+		go func() { done <- copyInputs(files, writer) }()
+		return reader, done, nil
+	}
+	go func() { done <- copyOutputs(reader, files) }()
+	return writer, done, nil
+}
+
+func copyInputs(inputs []*os.File, dst *os.File) error {
+	defer dst.Close()
+	defer func() {
+		for _, f := range inputs {
+			f.Close()
+		}
+	}()
+	buf := make([]byte, 32*1024)
+	for _, src := range inputs {
+		// Watch both ends: a reader may exit without reading while the
+		// producer is idle. No need to wait for its next write to stop.
+		poll := []unix.PollFd{{Fd: int32(src.Fd()), Events: unix.POLLIN}, {Fd: int32(dst.Fd()), Events: unix.POLLERR | unix.POLLHUP}}
+		for {
+			if _, err := unix.Poll(poll, -1); err == syscall.EINTR {
+				continue
+			} else if err != nil {
+				return err
+			}
+			if poll[1].Revents&(unix.POLLERR|unix.POLLHUP) != 0 {
+				return nil
+			}
+			n, err := src.Read(buf)
+			if n > 0 {
+				if _, e := dst.Write(buf[:n]); errors.Is(e, syscall.EPIPE) {
+					return nil
+				} else if e != nil {
+					return e
+				}
+			}
+			if err == io.EOF || errors.Is(err, syscall.EISDIR) {
+				break
+			}
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Keep draining after file errors so the other files receive all bytes.
