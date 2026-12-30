@@ -350,8 +350,14 @@ the current directory. For a parameter, <code>print -r -- ${(%)message}</code>
 expands percent escapes. The double flag <code>${(%%)message}</code> and <code>print -P</code>
 respect <code>promptpercent</code> and <code>promptbang</code>. Prompt text stays data.
 These forms support common paths, status tests, colors and date formats.
+To shorten a path, use <code>print -P '%12&lt;..&lt;%~%&lt;&lt; ready'</code>. If the path
+exceeds twelve columns, the leading directories give way to <code>..</code>.
+The closing <code>%&lt;&lt;</code> leaves the suffix outside that limit. Use <code>%12&gt;..&gt;</code>
+to keep the beginning instead. Width tests such as <code>%(10l.long.short)</code>
+use display columns. Set <code>COLUMNS</code> explicitly for predictable wrapping
+in scripts without a terminal.
 Shell and host names reflect rlsh and the local host. Terminal attributes,
-history, width tests and truncation can differ from Zsh. The interactive
+history and widths of complex Unicode text can differ from Zsh. The interactive
 editor still uses its own prompt.</p>
 <p>Inspect a binding with <code>typeset -p name</code> or list matching bindings with
 <code>typeset -mp '*_functions'</code>. Quote the pattern to keep it intact.

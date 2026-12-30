@@ -14,9 +14,9 @@ import (
 const promptStage = "--prompt-print-stage"
 
 type promptContext struct {
-	Percent, Bang                              bool
-	Status, Line, FileLine, Depth, Jobs, Level int
-	Source, Dir, Home, Term                    string
+	Percent, Bang, ByteMode                             bool
+	Status, Line, FileLine, Depth, Jobs, Level, Columns int
+	Source, Dir, Home, Term                             string
 }
 
 func (m *machine) printContext(a []string) *promptContext {
@@ -39,11 +39,19 @@ func (m *machine) promptContext() *promptContext {
 	term, _ := m.lookupVar("TERM")
 	level, _ := m.lookupVar("SHLVL")
 	l, _ := strconv.Atoi(level)
+	cols, _ := m.lookupVar("COLUMNS")
+	columns, _ := strconv.Atoi(cols)
+	locale := ""
+	for _, key := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+		if locale, _ = m.lookupVar(key); locale != "" {
+			break
+		}
+	}
 	source := m.sourceName
 	if source == "" {
 		source = "rlsh"
 	}
-	return &promptContext{Percent: !m.extra.noPromptPercent, Bang: m.extra.promptBang, Status: m.status,
+	return &promptContext{Columns: columns, ByteMode: locale == "C" || locale == "POSIX", Percent: !m.extra.noPromptPercent, Bang: m.extra.promptBang, Status: m.status,
 		Line: m.sourceLine, FileLine: m.sourceLine - m.sourceBase, Depth: len(m.stack), Jobs: len(m.jobs), Level: l + 1,
 		Source: source, Dir: dir, Home: home, Term: term}
 }
@@ -86,6 +94,16 @@ func (p *promptContext) test(code byte, n, width int) (bool, bool) {
 	case 'L':
 		return p.Level >= n, true
 	case 'l':
+		if p.Columns > 0 {
+			width %= p.Columns
+		} else {
+			// Without a terminal, Zsh restarts the column on each character.
+			// Keep control sequences zero-width even with no columns.
+			width = min(width, 1)
+		}
+		if n < 0 {
+			return p.Columns-width >= -n, true
+		}
 		return width >= n, true
 	case 'e':
 		return p.Depth >= n, true
@@ -103,8 +121,12 @@ func (p *promptContext) test(code byte, n, width int) (bool, bool) {
 }
 
 func (p *promptContext) render(s string) string {
+	out := promptOutput{bytes: p.ByteMode}
+	p.segment(&out, s, 0, 0, true)
 	var b strings.Builder
-	p.segment(&b, s, 0, 0, true)
+	for _, r := range out.runs {
+		b.WriteString(r.text)
+	}
 	return b.String()
 }
 
@@ -128,7 +150,9 @@ func promptNumber(s string) (int, string) {
 
 // Parse both alternatives so nested separators are consumed exactly once.
 // Inactive branches generate no output. Limit nesting for arbitrary input.
-func (p *promptContext) segment(b *strings.Builder, s string, stop byte, depth int, active bool) string {
+func (p *promptContext) segment(b *promptOutput, s string, stop byte, depth int, active bool) string {
+	var limit promptLimit
+	defer func() { limit.finish(b) }()
 	for len(s) > 0 {
 		c := s[0]
 		s = s[1:]
@@ -144,7 +168,12 @@ func (p *promptContext) segment(b *strings.Builder, s string, stop byte, depth i
 		}
 		if c != '%' || !p.Percent {
 			if active {
-				b.WriteByte(c)
+				i := 0
+				for i < len(s) && s[i] != stop && !(s[i] == '%' && p.Percent) && !(s[i] == '!' && p.Bang) {
+					i++
+				}
+				b.write(string([]byte{c}) + s[:i])
+				s = s[i:]
 			}
 			continue
 		}
@@ -155,6 +184,25 @@ func (p *promptContext) segment(b *strings.Builder, s string, stop byte, depth i
 		}
 		code := s[0]
 		s = s[1:]
+		if code == '<' || code == '>' || code == '[' {
+			limit.finish(b)
+			if n < 0 {
+				n = max(1, p.Columns-b.column+n)
+			}
+			limit, s = parsePromptLimit(code, n, s)
+			if limit.unfinished {
+				if active && limit.width > 0 {
+					b.write(limit.marker)
+				}
+				limit.width = 0
+				return ""
+			}
+			if !active {
+				limit.width = 0
+			}
+			limit.start, limit.column = len(b.runs), b.column
+			continue
+		}
 		if code == '(' {
 			if depth >= 64 {
 				return ""
@@ -165,7 +213,7 @@ func (p *promptContext) segment(b *strings.Builder, s string, stop byte, depth i
 			if len(s) < 2 || s[1] == 0 {
 				return ""
 			}
-			yes, known := p.test(s[0], n, b.Len())
+			yes, known := p.test(s[0], n, b.column)
 			sep := s[1]
 			s = p.segment(b, s[2:], sep, depth+1, active && known && yes)
 			s = p.segment(b, s, ')', depth+1, active && known && !yes)
@@ -183,7 +231,7 @@ func (p *promptContext) segment(b *strings.Builder, s string, stop byte, depth i
 			}
 		}
 		if active {
-			b.WriteString(p.escape(code, n, arg))
+			b.format(code, n, p.escape(code, n, arg))
 		}
 	}
 	return ""
