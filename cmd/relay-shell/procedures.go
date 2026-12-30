@@ -72,8 +72,9 @@ func (m *machine) saveLocal(k string) {
 }
 
 func (m *machine) returnFrom(argv []string, status int) error {
-	if m.frame == nil || len(argv) > 2 {
-		return fmt.Errorf("use return [status] inside a function")
+	target := m.returnTarget()
+	if target == nil || len(argv) > 2 {
+		return fmt.Errorf("use return [status] inside a function or sourced file")
 	}
 	if len(argv) == 2 {
 		n, err := strconv.Atoi(argv[1])
@@ -83,7 +84,7 @@ func (m *machine) returnFrom(argv []string, status int) error {
 		status = n
 	}
 	m.status = status
-	m.frame.returning = true
+	*target = true
 	return nil
 }
 

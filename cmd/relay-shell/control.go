@@ -73,7 +73,7 @@ func parseCommand(first string, next func() (string, error)) ([]*syntax.Stmt, st
 // Syntax errors and foreground interrupts abort script input. An invalid or unfinished block must
 // never fall through to execution of individual body lines.
 func (m *machine) runLines(next func() (string, error), profile bool) error {
-	for !m.done && !m.interrupted {
+	for !m.done && !m.interrupted && !m.returning() && m.jump.target == 0 {
 		line, err := next()
 		if err == io.EOF {
 			return nil
@@ -151,7 +151,7 @@ func (m *machine) forWords(loop *syntax.ForClause, cfg *expand.Config, src strin
 // Foreground children receive terminal signals directly. A loop made
 // entirely of builtins has no child, so check the shell's signals here.
 func (m *machine) stopList() bool {
-	if m.frame != nil && m.frame.returning {
+	if m.returning() {
 		return true
 	}
 	if m.done || m.interrupted {

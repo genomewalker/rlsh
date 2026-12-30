@@ -24,6 +24,8 @@ import (
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
 	arrays                   map[string][]string
+	source                   *sourceFrame
+	textDepth                int
 	procedures               map[string]*syntax.Stmt
 	frame                    *callFrame
 	aliases                  map[string][]string
@@ -729,7 +731,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			continue
 		}
 		switch a[0] {
-		case "return", "break", "continue", "shift", "setopt", "unsetopt", "set", "path-unique", "alias", "bind", "cd", "exit", "unset", "goal", "resume", "again", "fg", "bg", "jobs":
+		case "source", ".", "eval", "return", "break", "continue", "shift", "setopt", "unsetopt", "set", "path-unique", "alias", "bind", "cd", "exit", "unset", "goal", "resume", "again", "fg", "bg", "jobs":
 			if !single || len(c.env) > 0 {
 				m.fail(errors.New("stateful command must run alone in foreground"))
 				return
@@ -761,6 +763,9 @@ func (m *machine) builtin(a []string) error {
 	prev := m.status
 	m.status = 0
 	switch a[0] {
+	case "source", ".", "eval":
+		m.status = prev
+		return m.runBuiltinText(a)
 	case "return":
 		return m.returnFrom(a, prev)
 	case "break", "continue":
