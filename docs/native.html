@@ -127,6 +127,24 @@ Use simple variable names for destinations. Test with <code>-t</code>, <code>-T<
 <code>-m</code>. Inspect definitions with <code>-g</code> or <code>-L</code> and remove them with <code>-d</code>.
 Only use <code>-e</code> with trusted shell code. It runs on lookup and sets
 <code>reply</code>. Contexts use native pattern syntax.</p>
+<p>Use <code>getopts</code> to read grouped short options. Each function starts with
+<code>OPTIND</code> at 1 and restores the caller's position when it returns.</p>
+<pre><code>report() {
+    local opt output
+    while getopts 'vo:' opt; do
+        case $opt in
+            v) print verbose ;;
+            o) output=$OPTARG ;;
+            *) return 1 ;;
+        esac
+    done
+    shift $(( OPTIND - 1 ))
+    print -r -- "$output" "$@"
+}
+report -vo result.txt input.txt
+</code></pre>
+<p><code>set -A name first second</code> replaces an indexed array. Use <code>set +A</code> to
+replace its first entries and keep any remaining entries.</p>
 <p>Use <code>zparseopts</code> inside a function to separate flags from file names.</p>
 <pre><code>report() {
     local -a verbose output

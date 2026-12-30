@@ -44,6 +44,13 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string) {
 		m.fail(fmt.Errorf("function nesting limit reached"))
 		return
 	}
+	index, pos, off := m.varState("OPTIND"), m.optPosition, m.optOffset
+	m.optPosition, m.optOffset = 0, 0
+	if err := m.setVar("OPTIND", "1"); err != nil {
+		m.fail(err)
+		return
+	}
+	defer func() { m.restoreVar("OPTIND", index); m.optPosition, m.optOffset = pos, off }()
 	savedOpts := m.options()
 	m.stack = append([]string{argv[0]}, m.stack...)
 	prev, args, zero := m.frame, m.args, m.zero

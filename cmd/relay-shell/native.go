@@ -25,6 +25,7 @@ import (
 // The native evaluator owns process creation, terminal control and the journal.
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
+	optPosition, optOffset           int
 	lastSub                          [2]string
 	sourceName                       string
 	sourceBase, sourceLine           int
@@ -429,6 +430,14 @@ type wordEnv struct {
 
 func (e wordEnv) Get(name string) expand.Variable {
 	var value string
+	if (name == "OPTIND" || name == "OPTARG") && e.machine != nil {
+		if _, set := e.machine.lookupVar(name); !set {
+			if name == "OPTIND" {
+				return shellString("1")
+			}
+			return shellString("")
+		}
+	}
 	if name == "LINENO" && e.machine != nil {
 		return expand.Variable{Set: true, Kind: expand.String, Str: strconv.Itoa(e.machine.sourceLine)}
 	}
@@ -707,6 +716,12 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					f, e := expand.Literal(cfg, a.Value)
 					if e != nil {
 						return e
+					}
+					// Expanded declaration operands can be names. Never
+					// interpret their contents as assignments or subscripts.
+					if namePattern.MatchString(f) {
+						assignments = append(assignments, &syntax.Assign{Naked: true, Name: &syntax.Lit{Value: f}})
+						continue
 					}
 					flags = append(flags, f)
 					continue
@@ -1146,7 +1161,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			continue
 		}
 		switch a[0] {
-		case "autoload", "unfunction", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "zparseopts", "zstyle", "setopt", "unsetopt", "set", "path-unique", "integer", "bind", "cd", "exit", "unset", "goal", "resume", "again", "fg", "bg", "jobs":
+		case "autoload", "unfunction", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "setopt", "unsetopt", "set", "path-unique", "integer", "bind", "cd", "exit", "unset", "goal", "resume", "again", "fg", "bg", "jobs":
 			if !single || len(c.env) > 0 {
 				m.fail(errors.New("stateful command must run alone in foreground"))
 				return
@@ -1204,6 +1219,8 @@ func (m *machine) builtin(a []string) error {
 		if err := m.zstyle(a[1:]); err != nil {
 			return fmt.Errorf("zstyle: %w", err)
 		}
+	case "getopts":
+		return m.getopts(a[1:])
 	case "zparseopts":
 		if err := m.parseOptions(a[1:]); err != nil {
 			return fmt.Errorf("zparseopts: %w", err)
@@ -1259,6 +1276,9 @@ func (m *machine) builtin(a []string) error {
 			return err
 		}
 	case "set":
+		if len(a) > 1 && (a[1] == "-A" || a[1] == "+A") {
+			return m.setArrayArgs(a[1:])
+		}
 		if err := m.setOptions(a[1:]); err != nil {
 			// Never continue a script with a requested safety option missing.
 			m.interrupted = true

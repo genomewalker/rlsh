@@ -87,7 +87,7 @@ func searchPattern(cfg *expand.Config, p *syntax.ParamExp, raw string) (string, 
 		for i < len(raw) && strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789", rune(raw[i])) {
 			i++
 		}
-		if !namePattern.MatchString(raw[start:i]) {
+		if !namePattern.MatchString(raw[start:i]) && (i == start || strings.Trim(raw[start:i], "0123456789") != "") {
 			return "", errIndex
 		}
 		v := cfg.Env.Get(raw[start:i])

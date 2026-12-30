@@ -214,6 +214,26 @@ Use simple variable names for destinations. Test with `-t`, `-T` or
 Only use `-e` with trusted shell code. It runs on lookup and sets
 `reply`. Contexts use native pattern syntax.
 
+Use `getopts` to read grouped short options. Each function starts with
+`OPTIND` at 1 and restores the caller's position when it returns.
+
+    report() {
+        local opt output
+        while getopts 'vo:' opt; do
+            case $opt in
+                v) print verbose ;;
+                o) output=$OPTARG ;;
+                *) return 1 ;;
+            esac
+        done
+        shift $(( OPTIND - 1 ))
+        print -r -- "$output" "$@"
+    }
+    report -vo result.txt input.txt
+
+`set -A name first second` replaces an indexed array. Use `set +A` to
+replace its first entries and keep any remaining entries.
+
 Use `zparseopts` inside a function to separate flags from file names.
 
     report() {

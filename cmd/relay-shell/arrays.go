@@ -123,7 +123,7 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 	flagged := name != p.Param.Value
 	name, filter := splitFilter(name)
 	inner := strings.HasPrefix(name, "$"+"{")
-	if strings.HasPrefix(name, "#$"+"{") || filter != "" && strings.HasPrefix(name, "#") {
+	if strings.HasPrefix(name, "#$"+"{") || (filter != "" || flagged) && len(name) > 1 && strings.HasPrefix(name, "#") {
 		inner = strings.HasPrefix(name, "#$"+"{")
 		name = name[1:]
 		copy := *p

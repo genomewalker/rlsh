@@ -278,8 +278,21 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 			}
 		}
 		if len(x.Parts) == 1 {
-			if p, ok := x.Parts[0].(*syntax.ParamExp); ok && strings.HasPrefix(p.Param.Value, "+") {
-				return presenceNumber(cfg, p)
+			if p, ok := x.Parts[0].(*syntax.ParamExp); ok {
+				if strings.HasPrefix(p.Param.Value, "+") {
+					return presenceNumber(cfg, p)
+				}
+				// Resolve Zsh-specific numeric reads in the selected branch only.
+				// Keep the result as data, never parse it as arithmetic source.
+				flags, name := parseFlags(p.Param.Value)
+				idx, _ := p.Index.(*syntax.Word)
+				if p.Length && cfg.Env.Get(name).Kind == expand.Indexed || flags.has("+") || (name != p.Param.Value && strings.HasPrefix(name, "#") && len(name) > 1) || (idx != nil && (strings.HasPrefix(idx.Lit(), "(i)") || strings.HasPrefix(idx.Lit(), "(I)"))) {
+					vals, _, _, err := arrayParam(cfg, p, nil, false, false, nil)
+					if err != nil || len(vals) == 0 {
+						return 0, err
+					}
+					return integerNumber(vals[0])
+				}
 			}
 		}
 	case *syntax.ParenArithm:

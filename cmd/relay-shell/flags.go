@@ -46,6 +46,10 @@ func parseFlags(s string) (paramFlags, string) {
 			f.opts += string(c)
 		}
 	}
+	if strings.HasPrefix(name, "+") && len(name) > 1 {
+		f.opts += "+"
+		name = name[1:]
+	}
 	return globFlag(f, name)
 }
 
