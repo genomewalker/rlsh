@@ -705,7 +705,12 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		m.fail(errors.New("unsupported statement"))
 		return
 	}
-	if b, ok := s.Cmd.(*syntax.BinaryCmd); ok && (b.Op == syntax.AndStmt || b.Op == syntax.OrStmt) {
+	var count *syntax.Word
+	var body *syntax.Stmt
+	if _, compound := s.Cmd.(*syntax.WhileClause); !compound || len(s.Redirs) == 0 && !s.Background {
+		count, body = repeatBody(s, src)
+	}
+	if b, ok := s.Cmd.(*syntax.BinaryCmd); count == nil && ok && (b.Op == syntax.AndStmt || b.Op == syntax.OrStmt) {
 		m.testList([]*syntax.Stmt{b.X}, src)
 		if !m.stopList() && (m.status == 0) == (b.Op == syntax.AndStmt) {
 			tail := *b.Y
@@ -714,7 +719,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		}
 		return
 	}
-	if len(s.Redirs) == 0 && !s.Background {
+	if count == nil && len(s.Redirs) == 0 && !s.Background {
 		switch x := s.Cmd.(type) {
 		case *syntax.IfClause, *syntax.ForClause, *syntax.WhileClause, *syntax.CaseClause, *syntax.Block, *syntax.Subshell:
 			switch block := x.(type) {
@@ -793,6 +798,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 		}
 		return err
+	}
+	if count != nil {
+		m.repeatLoop(count, body, cfg, src)
+		return
 	}
 	if loop, ok := s.Cmd.(*syntax.ForClause); ok {
 		m.forWords(loop, cfg, src)

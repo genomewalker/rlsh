@@ -30,6 +30,9 @@ func (in *commandInput) Read(p []byte) (int, error) {
 		if err != nil {
 			return 0, err
 		}
+		if strings.Contains(line, "repeat") {
+			line = prepareRepeat(in.source.String()+"\n", line, in.next)
+		}
 		if strings.ContainsAny(line, "{}") {
 			line = compactGroups(in.source.String()+"\n", line)
 		}
@@ -51,6 +54,7 @@ func parseCommand(first string, next func() (string, error)) ([]*syntax.Stmt, st
 }
 
 func parseInput(first string, next func() (string, error), short bool) ([]*syntax.Stmt, string, error) {
+	first = prepareRepeat("", first, next)
 	if h := shortFor.FindStringSubmatch(first); h != nil {
 		first = "for " + h[1] + " in " + h[2] + "; {" + first[len(h[0]):]
 	}
@@ -224,6 +228,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		err = replay(syntax.LangMirBSDKorn)
 	}
 	if probe {
+		if !probe && err == nil && strings.Contains(in.source.String(), "repeat") {
+			normalizeRepeats(result)
+		}
 		return result, in.source.String(), err
 	}
 	if err == nil && result == nil {
@@ -355,6 +362,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		if revised := bracePresence(in.source.String(), result); revised != in.source.String() {
 			return parseInput(revised, func() (string, error) { return "", io.EOF }, false)
 		}
+	}
+	if !probe && err == nil && strings.Contains(in.source.String(), "repeat") {
+		normalizeRepeats(result)
 	}
 	return result, in.source.String(), err
 }
