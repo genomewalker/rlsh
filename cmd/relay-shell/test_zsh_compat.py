@@ -87,6 +87,19 @@ cases = [
 ('script background 38', 'sleep 0.1 & p=$!; kill -TERM $p; wait $p; print $?'),
 ('script background 39', 'sleep 0.1 & p=$!; wait 999999 2>/dev/null; print $?; wait $p; print $?'),
 ('script background actual pid', "print hi | sh -c 'echo $$' >got & p=$!; wait $p; read q <got; : >got; [[ $q = $p ]]; print $?"),
+('job isolation 0', 'sleep .24 & jobs | cat; print $pipestatus; jobs %1; wait %1'),
+('job isolation 1', 'sleep .26 & wait %1 | cat; print $pipestatus; wait %1; print $?'),
+('job isolation 2', 'jobs %1 2>err | cat; print $pipestatus; cat err'),
+('job isolation 3', 'jobs -X |& cat; print $pipestatus'),
+('job isolation 4', 'jobs %1 & wait $!; print $?'),
+('job isolation 5', '(jobs %1; wait %1; print $?)'),
+('job isolation 6', '(jobs %9); print $?'),
+('job isolation 7', 'sleep .22 & v=$(jobs %1); print $? "$v"; wait'),
+('job isolation 8', '(sleep .14 & jobs; wait)'),
+('job isolation 10', '(sleep .14 & jobs; wait); :'),
+('job isolation 11', 'true && (sleep .18 & sleep .20 & jobs %+ %-; wait %+; wait)'),
+('job isolation 12', '(sleep .14 & jobs; wait)\n:'),
+('job isolation 9', 'sleep .23 & true | jobs %1; wait'),
 ('script background selectors 0', 'jobs %; print $?; jobs %1; print $?; jobs %-; print $?'),
 ('script background selectors 1', 'jobs -x; print $?; jobs -Z; print $?; jobs -prs; print $?'),
 ('script background selectors 2', 'sleep .18 & sleep .20 & jobs %2 %1; jobs % %%; jobs %- %+; wait'),
@@ -3121,7 +3134,17 @@ with tempfile.TemporaryDirectory() as d:
                         warnings=p.stderr.count(b"number truncated after")
                     else:
                         assert warnings==p.stderr.count(b"number truncated after"),(k,diag,p.stderr)
-        if k == "relative path guard":
+        if k in ("job isolation 2", "job isolation 3"):
+            # These commands deliberately route diagnostics to stdout.
+            # Check each shell's name and all redirected bytes verbatim.
+            for result, shell in zip(out, (b"rlsh", b"zsh")):
+                prefix = shell + b":jobs:1: "
+                if k == "job isolation 2":
+                    msg = prefix + b"%1: no such job\n"
+                    assert result == (0, b"127 0\n" + msg, {"err": msg}), (k, out, diag)
+                else:
+                    assert result == (0, prefix + b"bad option: -X\n1 0\n", {}), (k, out, diag)
+        elif k == "relative path guard":
             # Never implicitly execute from a relative PATH entry.
             assert out[0][:2] == (127, b"") and b"relative" in diag, (k,out,diag)
             assert out[1][:2] == (0,b"two\n") and out[0][2] == out[1][2], (k,out)

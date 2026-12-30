@@ -8,7 +8,15 @@ import (
 
 // Script children share the caller's process group. Never put them into
 // the terminal job table, whose fg/bg operations signal a whole group.
+// Parenthesized commands and command substitutions reserve a hidden
+// first slot, with the caller's current and previous indices only.
+type subshellJob struct {
+	Current, Previous int
+	Final             bool
+}
+
 type scriptJobs struct {
+	subshell  *subshellJob
 	serial    int
 	active    map[int]*scriptJob
 	completed []childStatus
@@ -31,6 +39,9 @@ func (b *scriptJobs) start(j *job, copies []<-chan error) {
 		b.active = make(map[int]*scriptJob)
 	}
 	id := 1
+	if b.subshell != nil {
+		id++
+	}
 	for b.active[id] != nil {
 		id++
 	}
@@ -134,6 +145,11 @@ func (m *machine) waitFor(args []string) int {
 				return 127
 			}
 			id = selected.id
+			if b.subshell != nil && id == 1 {
+				b.subshell = nil
+				code = 0
+				continue
+			}
 		} else if pid > 0 {
 			for n, a := range b.active {
 				if a.pid == pid {

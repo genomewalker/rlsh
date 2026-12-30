@@ -113,19 +113,29 @@ func (m *machine) subshell(sub *syntax.Subshell, src string) {
 		return
 	}
 	start := body.Len()
-	body.WriteString("{\n")
+	body.WriteString("{ ")
 	if err := syntax.NewPrinter().Print(&body, &syntax.File{Stmts: sub.Stmts}); err != nil {
 		m.fail(err)
 		return
 	}
 	body.WriteString("\n}")
-	argv := m.childCommand(&body, start, m.zero, m.args)
+	argv := m.subshellCommand(&body, start, sub == m.finalSub)
 	m.status = m.spawn([]command{{argv: argv, env: m.shellVarsEnv()}}, false, src, nil)
+}
+
+func (m *machine) subshellCommand(body *bytes.Buffer, start int, final bool) []string {
+	t := m.jobTable()
+	raw, _ := json.Marshal(subshellJob{Current: t.current, Previous: t.previous, Final: final})
+	return m.childWithHeader(body, start, m.zero, m.args, "@job:"+string(raw)+"\n")
+}
+
+func (m *machine) childCommand(body *bytes.Buffer, start int, zero string, args []string) []string {
+	return m.childWithHeader(body, start, zero, args, "")
 }
 
 // Separate the parsed prelude from the user command. Setup commands and
 // function declarations must not overwrite the incoming status.
-func (m *machine) childCommand(body *bytes.Buffer, start int, zero string, args []string) []string {
+func (m *machine) childWithHeader(body *bytes.Buffer, start int, zero string, args []string, header string) []string {
 	text := body.String()
 	prelude := text[:start]
 	if m.lastSub[0] != "" {
@@ -138,7 +148,7 @@ func (m *machine) childCommand(body *bytes.Buffer, start int, zero string, args 
 	if len(m.aliasText) > 0 {
 		prelude = "@aliases:" + m.childAliases() + "\n" + prelude
 	}
-	argv := append(m.nativeCommand(), "--child", strconv.Itoa(m.shellPID), strconv.Itoa(m.status), prelude, "-c", text[start:], zero)
+	argv := append(m.nativeCommand(), "--child", strconv.Itoa(m.shellPID), strconv.Itoa(m.status), header+prelude, "-c", text[start:], zero)
 	return append(argv, args...)
 }
 

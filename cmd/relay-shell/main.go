@@ -199,6 +199,8 @@ func stateDir(home string) string { return filepath.Join(home, ".local", "state"
 func run(args []string) error {
 	if len(args) >= 2 && args[0] == "native" {
 		switch args[1] {
+		case "--job-stage":
+			return runJobStage(args[2:])
 		case "--redirect-stage":
 			return runRedirectStage(args[2:])
 		case "--redirect-copy":

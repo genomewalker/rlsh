@@ -30,6 +30,8 @@ type machine struct {
 	lastSub                          [2]string
 	sourceName                       string
 	sourceBase, sourceLine           int
+	commandEnd                       int
+	finalSub                         *syntax.Subshell
 	styles                           []styleRule
 	aliasText                        map[string]string
 	preparsed                        bool
@@ -139,6 +141,13 @@ func native(home string, args []string) error {
 		}
 		m.shellPID = pid
 		m.preparsed = true
+		if header, ok := strings.CutPrefix(args[3], "@job:"); ok {
+			raw, prelude, found := strings.Cut(header, "\n")
+			if !found || json.Unmarshal([]byte(raw), &m.background.subshell) != nil || m.background.subshell == nil {
+				return errors.New("invalid subshell job")
+			}
+			args[3] = prelude
+		}
 		if len(args) >= 7 && args[4] == "-c" && strings.HasPrefix(args[3], "@aliases:") {
 			raw, prelude, ok := strings.Cut(args[3][9:], "\n")
 			if !ok || json.Unmarshal([]byte(raw), &m.aliasText) != nil {
@@ -198,6 +207,7 @@ func native(home string, args []string) error {
 				return err
 			}
 		}
+		m.commandEnd = 1 + strings.Count(strings.TrimRight(args[1], " \t\r\n"), "\n")
 		if err := m.program(args[1], false); err != nil {
 			return err
 		}
@@ -478,6 +488,22 @@ func (m *machine) line(src string, next func() (string, error)) error {
 				return nil
 			}
 		}
+		// Zsh can run a trailing subshell in the -c process itself.
+		// Mark that exact node so only its jobs update the current selector.
+		if m.commandEnd != 0 && m.textDepth == 0 && len(stmts) > 0 {
+			tail := stmts[len(stmts)-1]
+			for {
+				bin, ok := tail.Cmd.(*syntax.BinaryCmd)
+				if !ok || (bin.Op != syntax.AndStmt && bin.Op != syntax.OrStmt) {
+					break
+				}
+				tail = bin.Y
+			}
+			if m.sourceBase+int(tail.End().Line()) == m.commandEnd {
+				m.finalSub, _ = tail.Cmd.(*syntax.Subshell)
+				defer func() { m.finalSub = nil }()
+			}
+		}
 		m.statements(stmts, src)
 	}
 	if label != "" {
@@ -705,7 +731,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			buf.WriteByte('\n')
 		}
-		argv := m.childCommand(&buf, start, m.zero, m.args)
+		argv := m.subshellCommand(&buf, start, false)
 		c := exec.Command(m.exe, argv[1:]...)
 		c.ExtraFiles = m.descriptors[3:]
 		c.Env = append(os.Environ(), m.shellVarsEnv()...)
@@ -1378,6 +1404,15 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			fallthrough
 		case "wait", "jobs", "cd", "chdir", "pushd", "popd":
+			if (a[0] == "wait" || a[0] == "jobs") && (!canInline || i != len(cmds)-1) {
+				line := m.sourceLine
+				if m.tty {
+					line = 0
+				}
+				c.argv = append([]string{m.exe, "native", "--job-stage", m.sourceName, strconv.Itoa(line)}, a...)
+				c.env = nil
+				continue
+			}
 			if !single && canInline && i == len(cmds)-1 && len(c.env) == 0 {
 				c.inline = func() {
 					if err := m.builtin(a, env.pipeline); err != nil {

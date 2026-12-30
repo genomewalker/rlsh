@@ -47,6 +47,14 @@ func (m *machine) jobTable() jobTable {
 			second, t.previous = j.order, j.id
 		}
 	}
+	if sub := m.background.subshell; sub != nil {
+		t.entries = append(t.entries, jobEntry{id: 1})
+		if !sub.Final || t.current == 0 {
+			t.current, t.previous = sub.Current, sub.Previous
+		} else if t.previous == 0 && sub.Current != t.current {
+			t.previous = sub.Current
+		}
+	}
 	return t
 }
 
@@ -74,6 +82,9 @@ func (t jobTable) lookup(arg string) (jobEntry, error) {
 		needle, contains := strings.CutPrefix(name, "?")
 		for i := len(t.entries) - 1; i >= 0; i-- {
 			j := t.entries[i]
+			if len(j.stages) == 0 {
+				continue
+			}
 			if (contains && strings.Contains(j.desc, needle)) || (!contains && strings.HasPrefix(j.desc, name)) {
 				return j, nil
 			}
@@ -122,6 +133,26 @@ func jobWords(args []*syntax.Word) []*syntax.Word {
 		return result
 	}
 	return args
+}
+
+// A producer or background builtin has no access to the caller's
+// process handles. Pass already expanded operands through verbatim.
+func runJobStage(args []string) error {
+	if len(args) < 3 || (args[2] != "jobs" && args[2] != "wait") {
+		return fmt.Errorf("invalid job stage")
+	}
+	line, err := strconv.Atoi(args[1])
+	if err != nil || line < 0 {
+		return fmt.Errorf("invalid job stage line")
+	}
+	m := machine{sourceName: args[0], sourceLine: line}
+	if err := m.builtin(args[2:], nil); err != nil {
+		return err
+	}
+	if m.status != 0 {
+		return exitStatus(m.status)
+	}
+	return nil
 }
 
 type jobOptions struct{ long, pid, running, stopped, dir bool }
@@ -208,7 +239,7 @@ func (m *machine) printJob(t jobTable, j jobEntry, o jobOptions) {
 		fmt.Printf("%s%s%-11s%s\n", prefix, pid, state, s.text)
 		prefix = strings.Repeat(" ", len(prefix))
 	}
-	if o.dir {
+	if len(j.stages) > 0 && o.dir {
 		fmt.Printf("(pwd : %s)\n", clean(m.shortDirectory(j.dir)))
 	}
 }
