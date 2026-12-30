@@ -193,7 +193,18 @@ func (m *machine) waitFor(args []string) int {
 				}
 			}
 		}
-		if b.active[id] != nil {
+		// After a nonzero result Zsh still consumes available PID
+		// statuses, but skips a PID that would block. A subsequent
+		// operand can change the result again. Job specs always wait.
+		block := spec || code == 0
+		if a := b.active[id]; a != nil {
+			if !block {
+				select {
+				case <-a.done:
+				default:
+					continue
+				}
+			}
 			code = b.finish(id)
 			if !spec {
 				b.take(pid)
@@ -201,9 +212,12 @@ func (m *machine) waitFor(args []string) int {
 			continue
 		}
 		if j := m.jobs[id]; j != nil && !j.stopped {
-			if err := j.wait(true); err != nil {
+			if err := j.wait(block); err != nil {
 				m.reportCommandError("wait", err)
 				return 1
+			}
+			if !block && len(j.pending) > 0 {
+				continue
 			}
 			if !j.stopped {
 				delete(m.jobs, id)
@@ -220,6 +234,8 @@ func (m *machine) waitFor(args []string) int {
 				continue
 			}
 			m.reportCommandError("wait", fmt.Errorf("pid %d is not a child of this shell", pid))
+			code = 127
+			continue
 		} else if spec {
 			m.reportCommandError("wait", fmt.Errorf("%s: no such job", arg))
 		} else {
