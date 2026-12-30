@@ -1,0 +1,80 @@
+package main
+
+import (
+	"errors"
+	"io"
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
+	"strings"
+)
+
+// Mask only a nested parameter in the name position reported by the
+// parser. Keep offsets stable. Leave quoting and command syntax outside
+// this restricted grammar to avoid guessing where an operand ends.
+func nestedMask(src string, at int) string {
+	const open = "$" + "{"
+	prefix := flagPrefix.FindString(src[at:])
+	if prefix == "" && strings.HasPrefix(src[at:], "#") {
+		prefix = "#"
+	}
+	start := at + len(prefix)
+	if !strings.HasPrefix(src[start:], open) {
+		return ""
+	}
+	depth := 0
+	for i := start; i < len(src) && i-start < 4096; i++ {
+		switch src[i] {
+		case '{':
+			if src[i-1] != '$' {
+				return ""
+			}
+			depth++
+			if depth > 16 {
+				return ""
+			}
+		case '}':
+			depth--
+			if depth == 0 {
+				return src[at : i+1]
+			}
+		case '\n', '\r', '\'', '"', '\\', 96, ';', '|', '&', '<', '>':
+			return ""
+		case '$':
+			if strings.HasPrefix(src[i:], "$(") {
+				return ""
+			}
+		}
+	}
+	return ""
+}
+
+// Parse only the original source token. Never feed an expansion result
+// back to the parser. Keep the distinction between an array of one and
+// a single scalar so that an outer length or subscript is unambiguous.
+func nestedValue(cfg *expand.Config, src string, quoted bool) (expand.Variable, error) {
+	invalid := errors.New("invalid nested parameter")
+	stmts, _, err := parseCommand("print "+src, func() (string, error) { return "", io.EOF })
+	if err != nil || len(stmts) != 1 || len(stmts[0].Redirs) != 0 {
+		return expand.Variable{}, invalid
+	}
+	call, ok := stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) != 2 || len(call.Args[1].Parts) != 1 {
+		return expand.Variable{}, invalid
+	}
+	p, ok := call.Args[1].Parts[0].(*syntax.ParamExp)
+	if !ok {
+		return expand.Variable{}, invalid
+	}
+	var array bool
+	values, _, handled, err := arrayParam(cfg, p, nil, quoted, true, &array)
+	if err != nil {
+		return expand.Variable{}, err
+	}
+	if !handled {
+		return expand.Variable{}, invalid
+	}
+	if array || len(values) > 1 {
+		return expand.Variable{Set: true, Kind: expand.Indexed, List: values}, nil
+	}
+	return shellString(strings.Join(values, "")), nil
+}

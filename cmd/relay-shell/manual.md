@@ -293,8 +293,11 @@ exported when reassigned. Use `unset NAME` to remove it. In a function,
 
 Indexes start at one. Use negative indexes to count from the end. Use
 `$#files` for the element count. A scalar subscript selects a character.
-Use simple decimal or variable indexes. Native arrays hold up to 65,536
-elements. Use a standalone assignment to update an element. Use Zsh for ranges.
+Use decimal indexes, variables or integer expressions such as `$files[i+1]`.
+Index arithmetic supports parentheses, integer operations and bitwise
+operators. Each intermediate result must fit a signed 32-bit integer.
+A variable used as an index must hold a number. Native arrays hold up to
+65,536 elements. Use a standalone assignment to update an element.
 
     typeset -A builds=(mac ready linux pending)
     key=linux
@@ -320,8 +323,16 @@ An array range such as `${items[2,-1]}` includes both endpoints. A slice
 such as `${items:1:2}` uses a zero-based offset and a length. Use
 `${items##*/}` to strip directory prefixes from each element.
 
-Use Zsh for complex nested flags, arithmetic subscripts, assignment
-to an array element through a default, and full locale semantics.
+Nest braced parameters to combine transformations. For example,
+`${(j:,:)${(o)files}}` sorts the array and joins its elements with commas.
+`${${file:t}:r}` removes the directory and the final extension.
+Double quotes can join the inner array before the outer operation.
+Use `(@)` on the inner array to preserve separate fields inside quotes.
+
+Native nesting accepts simple parameter operands up to 16 levels deep
+and 4,096 bytes. Use Zsh for quoted source or command substitutions
+inside a nested operand, side effects in subscripts, assignment to
+an array element through a default, and full locale semantics.
 
     file=logs/build.out
     print -r -- "${file:h}" "${file:t}" "${file:r}" "${file:e}"

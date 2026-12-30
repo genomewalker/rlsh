@@ -2,8 +2,6 @@ package main
 
 import (
 	"errors"
-	"strconv"
-	"strings"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
@@ -11,16 +9,19 @@ import (
 
 // Recognize the comma only on reads. A range is never an arithmetic
 // expression to evaluate or a valid index for a sparse write.
-func readIndex(expr syntax.ArithmExpr) (string, error) {
+func readIndex(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
+	if w, ok := expr.(*syntax.Word); ok && (w.Lit() == "@" || w.Lit() == "*") {
+		return w.Lit(), nil
+	}
 	pair, ok := expr.(*syntax.BinaryArithm)
 	if !ok || pair.Op.String() != "," {
-		return arrayIndexText(expr)
+		return arrayIndexText(cfg, expr)
 	}
-	left, err := arrayIndexText(pair.X)
+	left, err := arrayIndexText(cfg, pair.X)
 	if err != nil {
 		return "", err
 	}
-	right, err := arrayIndexText(pair.Y)
+	right, err := arrayIndexText(cfg, pair.Y)
 	return left + "," + right, err
 }
 
@@ -34,25 +35,14 @@ func subsequence(values []string, scalar bool, count, start, end int) ([]string,
 }
 
 // Colon slices have a zero-based offset and a length. Negative lengths
-// count back from the end. Only accept simple, bounded references.
-func sliceBounds(env expand.Environ, s *syntax.Slice, count int) (int, int, error) {
+// count back from the end. Bounds use the same arithmetic as subscripts.
+func sliceBounds(cfg *expand.Config, s *syntax.Slice, count int) (int, int, error) {
 	number := func(expr syntax.ArithmExpr) (int, error) {
 		if expr == nil {
 			return 0, nil
 		}
-		raw, err := arrayIndexText(expr)
-		if err != nil {
-			return 0, err
-		}
-		key := strings.TrimLeft(raw, "+-")
-		if namePattern.MatchString(key) {
-			raw = strings.TrimSuffix(raw, key) + env.Get(key).Str
-		}
-		v, err := strconv.ParseInt(raw, 10, 32)
-		if err != nil {
-			return 0, errors.New("invalid slice bound")
-		}
-		return int(v), nil
+		v, err := indexNumber(cfg, expr, 0)
+		return int(v), err
 	}
 	start, err := number(s.Offset)
 	if err != nil {

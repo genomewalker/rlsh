@@ -46,3 +46,21 @@ func TestNativeArrayFields(t *testing.T) {
 		}
 	}
 }
+
+func TestInvalidIndexArithmeticPreservesArray(t *testing.T) {
+	for _, idx := range []string{"1/0", "1%0", "1<<33", "65536+1", "2**999", "i++", "1,2", "(65536*65536)+1", "i=2", "v"} {
+		src := "i=1; v='1+1'; a=(a b); a[" + idx + "]=x || print rejected; print $a $i"
+		out, status, err := runCaseProgram(t, src)
+		if err != nil || status != 0 || out != "rejected\na b 1\n" {
+			t.Errorf("%s: got %q status %d err %v", src, out, status, err)
+		}
+	}
+}
+func TestInvalidShortIndex(t *testing.T) {
+	cfg := &expand.Config{Env: wordEnv{}}
+	for _, idx := range []string{"1)", "1;2", "1$(false)", "1/0", "1+", "2**999", "1<<-1", strings.Repeat("1+", 65) + "1"} {
+		if _, err := shortIndexText(cfg, idx); err == nil {
+			t.Errorf("accepted %q", idx)
+		}
+	}
+}

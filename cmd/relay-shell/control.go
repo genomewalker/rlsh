@@ -88,12 +88,17 @@ func parseCommand(first string, next func() (string, error)) ([]*syntax.Stmt, st
 		}
 		var mask string
 		if at >= 2 && src[at-2:at] == "$"+"{" {
-			mask = flagPrefix.FindString(src[at:])
+			mask = nestedMask(src, at)
+			if mask == "" {
+				mask = flagPrefix.FindString(src[at:])
+			}
 			// A special parameter next to a masked flag would otherwise
 			// parse as an operator on the placeholder variable.
-			if pos := at + len(mask); mask != "" && pos < len(src) && strings.ContainsRune("@*?$#", rune(src[pos])) {
+			if pos := at + len(mask); mask != "" && !strings.HasSuffix(mask, "}") && pos < len(src) && strings.ContainsRune("@*?$#", rune(src[pos])) {
 				mask += src[pos : pos+1]
 			}
+		} else if at >= 3 && src[at-3:at] == "$"+"{#" && strings.HasPrefix(src[at:], "$"+"{") {
+			mask = nestedMask(src, at)
 		} else if src[at] == '(' {
 			mask = qualifierAt(src, at)
 			if mask != "" {

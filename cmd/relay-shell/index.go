@@ -1,0 +1,190 @@
+package main
+
+import (
+	"errors"
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+var errIndex = errors.New("invalid or oversized array index")
+
+// Restrict every intermediate to signed 32 bits. Products and left shifts
+// then fit in int64. Reads never execute code or interpret a variable as an
+// expression, and writes still enforce maxArraySize before allocating.
+func indexNumber(cfg *expand.Config, expr syntax.ArithmExpr, depth int) (int64, error) {
+	if depth > 64 {
+		return 0, errIndex
+	}
+	eval := func(child syntax.ArithmExpr) (int64, error) { return indexNumber(cfg, child, depth+1) }
+	var n int64
+	switch x := expr.(type) {
+	case *syntax.Word:
+		if len(x.Parts) != 1 {
+			return 0, errIndex
+		}
+		var raw string
+		var length bool
+		switch p := x.Parts[0].(type) {
+		case *syntax.Lit:
+			raw = p.Value
+		case *syntax.ParamExp:
+			if p.Index != nil || p.Exp != nil || p.Repl != nil || p.Slice != nil || p.Excl || !namePattern.MatchString(p.Param.Value) {
+				return 0, errIndex
+			}
+			raw, length = p.Param.Value, p.Length
+		default:
+			return 0, errIndex
+		}
+		if namePattern.MatchString(raw) {
+			v := cfg.Env.Get(raw)
+			if !v.IsSet() && cfg.NoUnset {
+				return 0, errors.New("unset array index variable")
+			}
+			if length {
+				switch v.Kind {
+				case expand.Indexed:
+					return int64(len(v.List)), nil
+				case expand.Associative:
+					return int64(len(v.Map)), nil
+				default:
+					return int64(utf8.RuneCountInString(v.Str)), nil
+				}
+			}
+			if v.Kind == expand.Indexed || v.Kind == expand.Associative {
+				return 0, errIndex
+			}
+			raw = v.Str
+			if raw == "" {
+				return 0, nil
+			}
+		}
+		v, err := strconv.ParseInt(raw, 10, 32)
+		if err != nil {
+			return 0, errIndex
+		}
+		return v, nil
+	case *syntax.ParenArithm:
+		return eval(x.X)
+	case *syntax.UnaryArithm:
+		a, err := eval(x.X)
+		if err != nil {
+			return 0, err
+		}
+		switch x.Op.String() {
+		case "+":
+			n = a
+		case "-":
+			n = -a
+		case "~":
+			n = ^a
+		default:
+			return 0, errIndex
+		}
+	case *syntax.BinaryArithm:
+		a, err := eval(x.X)
+		if err != nil {
+			return 0, err
+		}
+		b, err := eval(x.Y)
+		if err != nil {
+			return 0, err
+		}
+		switch x.Op.String() {
+		case "+":
+			n = a + b
+		case "-":
+			n = a - b
+		case "*":
+			n = a * b
+		case "/", "%":
+			if b == 0 {
+				return 0, errIndex
+			}
+			if x.Op.String() == "/" {
+				n = a / b
+			} else {
+				n = a % b
+			}
+		case "**":
+			if b < 0 || b > 31 {
+				return 0, errIndex
+			}
+			n = 1
+			for ; b > 0; b-- {
+				n *= a
+				if n < -1<<31 || n >= 1<<31 {
+					return 0, errIndex
+				}
+			}
+		case "<<", ">>":
+			if b < 0 || b > 31 {
+				return 0, errIndex
+			}
+			if x.Op.String() == "<<" {
+				n = a << b
+			} else {
+				n = a >> b
+			}
+		case "&":
+			n = a & b
+		case "|":
+			n = a | b
+		case "^":
+			n = a ^ b
+		default:
+			return 0, errIndex
+		}
+	default:
+		return 0, errIndex
+	}
+	if n < -1<<31 || n >= 1<<31 {
+		return 0, errIndex
+	}
+	return n, nil
+}
+
+func arrayIndexText(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
+	n, err := indexNumber(cfg, expr, 0)
+	return strconv.FormatInt(n, 10), err
+}
+
+// Only assemble literal source and simple variable tokens inside a short
+// subscript. A value obtained by expanding a token cannot close the bracket.
+func shortIndex(parts []syntax.WordPart) (*syntax.Lit, int, error) {
+	var s strings.Builder
+	for i, part := range parts {
+		if i > 128 || s.Len() > 4096 {
+			break
+		}
+		switch x := part.(type) {
+		case *syntax.Lit:
+			s.WriteString(x.Value)
+			if strings.Contains(x.Value, "]") {
+				return &syntax.Lit{Value: s.String()}, i, nil
+			}
+		case *syntax.ParamExp:
+			if !x.Short || !namePattern.MatchString(x.Param.Value) {
+				return nil, 0, errIndex
+			}
+			s.WriteByte('$')
+			s.WriteString(x.Param.Value)
+		default:
+			return nil, 0, errIndex
+		}
+	}
+	return nil, 0, errIndex
+}
+
+func shortIndexText(cfg *expand.Config, s string) (string, error) {
+	if len(s) > 4096 || strings.Trim(s, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$+-*/%&|^~<>,() \t") != "" {
+		return "", errIndex
+	}
+	expr, err := syntax.NewParser().Arithmetic(strings.NewReader(s))
+	if err != nil || expr == nil || int(expr.End().Offset()) != len(strings.TrimRight(s, " \t")) {
+		return "", errIndex
+	}
+	return readIndex(cfg, expr)
+}

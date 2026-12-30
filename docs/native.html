@@ -197,8 +197,11 @@ print -rl -- "${files[@]}"
 </code></pre>
 <p>Indexes start at one. Use negative indexes to count from the end. Use
 <code>$#files</code> for the element count. A scalar subscript selects a character.
-Use simple decimal or variable indexes. Native arrays hold up to 65,536
-elements. Use a standalone assignment to update an element. Use Zsh for ranges.</p>
+Use decimal indexes, variables or integer expressions such as <code>$files[i+1]</code>.
+Index arithmetic supports parentheses, integer operations and bitwise
+operators. Each intermediate result must fit a signed 32-bit integer.
+A variable used as an index must hold a number. Native arrays hold up to
+65,536 elements. Use a standalone assignment to update an element.</p>
 <pre><code>typeset -A builds=(mac ready linux pending)
 key=linux
 builds[$key]=running
@@ -221,8 +224,15 @@ assign a scalar default, or <code>${name:?missing name}</code> to stop with an e
 An array range such as <code>${items[2,-1]}</code> includes both endpoints. A slice
 such as <code>${items:1:2}</code> uses a zero-based offset and a length. Use
 <code>${items##*/}</code> to strip directory prefixes from each element.</p>
-<p>Use Zsh for complex nested flags, arithmetic subscripts, assignment
-to an array element through a default, and full locale semantics.</p>
+<p>Nest braced parameters to combine transformations. For example,
+<code>${(j:,:)${(o)files}}</code> sorts the array and joins its elements with commas.
+<code>${${file:t}:r}</code> removes the directory and the final extension.
+Double quotes can join the inner array before the outer operation.
+Use <code>(@)</code> on the inner array to preserve separate fields inside quotes.</p>
+<p>Native nesting accepts simple parameter operands up to 16 levels deep
+and 4,096 bytes. Use Zsh for quoted source or command substitutions
+inside a nested operand, side effects in subscripts, assignment to
+an array element through a default, and full locale semantics.</p>
 <pre><code>file=logs/build.out
 print -r -- "${file:h}" "${file:t}" "${file:r}" "${file:e}"
 </code></pre>

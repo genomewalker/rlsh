@@ -146,7 +146,7 @@ func parameterDefault(cfg *expand.Config, p *syntax.ParamExp, name string, value
 	}
 	if !assigning && e.Op != syntax.ErrorUnset && e.Op != syntax.ErrorUnsetOrNull && e.Word != nil {
 		// Do not collapse a fallback array into a space-separated scalar.
-		words, err := arrayWords(cfg, e.Word)
+		words, err := arrayWords(cfg, false, e.Word)
 		if err != nil {
 			return nil, false, err
 		}

@@ -113,18 +113,12 @@ func nativeFieldWords(cfg *expand.Config, word *syntax.Word) ([]*syntax.Word, er
 			if value == "" {
 				continue
 			}
-			ifs := " \t\n"
-			if v := cfg.Env.Get("IFS"); v.IsSet() {
-				ifs = v.String()
-			}
-			isSeparator := func(r rune) bool { return strings.ContainsRune(ifs, r) }
-			start, _ := utf8.DecodeRuneInString(value)
-			end, _ := utf8.DecodeLastRuneInString(value)
-			if isSeparator(start) {
+			fields, leading, trailing := splitCommand(cfg, value)
+			if leading {
 				flush()
 			}
-			add(strings.FieldsFunc(value, isSeparator), false)
-			if isSeparator(end) {
+			add(fields, false)
+			if trailing {
 				flush()
 			}
 		case *syntax.DblQuoted:
@@ -166,4 +160,18 @@ func plainPositional(p *syntax.ParamExp, allowStar bool) bool {
 	name := p.Param.Value
 	return (name == "@" || allowStar && name == "*") && !p.Excl && !p.Length &&
 		!p.Width && p.Index == nil && p.Slice == nil && p.Repl == nil && p.Exp == nil
+}
+
+func splitCommand(cfg *expand.Config, value string) ([]string, bool, bool) {
+	if value == "" {
+		return nil, false, false
+	}
+	ifs := " \t\n"
+	if v := cfg.Env.Get("IFS"); v.IsSet() {
+		ifs = v.String()
+	}
+	isSeparator := func(r rune) bool { return strings.ContainsRune(ifs, r) }
+	start, _ := utf8.DecodeRuneInString(value)
+	end, _ := utf8.DecodeLastRuneInString(value)
+	return strings.FieldsFunc(value, isSeparator), isSeparator(start), isSeparator(end)
 }
