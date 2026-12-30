@@ -113,7 +113,7 @@ func positionalName(name string) bool {
 
 // Resolve a short subscript from the adjacent literal only. Never reparse
 // expanded data as shell source, or modify ASTs reused by functions and loops.
-func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted, ordered bool, nested *bool) ([]string, int, bool, error) {
+func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted, ordered bool, nested *nestedResult) ([]string, int, bool, error) {
 	env := cfg.Env
 	flags, name := parseFlags(p.Param.Value)
 	flagged := name != p.Param.Value
@@ -154,6 +154,35 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		v, err = nestedValue(cfg, name, quoted)
 		if err != nil {
 			return nil, 0, false, err
+		}
+	}
+	indirectIndex := inner && flags.has("P") && p.Index != nil
+	if flags.has("P") && name != "" {
+		var err error
+		name, p, err = indirectName(cfg, p, name, v, inner)
+		if err != nil {
+			return nil, 0, false, err
+		}
+		v = expand.Variable{}
+		if name != "" {
+			v = env.Get(name)
+		}
+		inner = false
+	}
+	if flags.has("t") && !inner && name != "" {
+		if e, ok := env.(interface {
+			parameterType(string, expand.Variable) string
+		}); ok {
+			if t := e.parameterType(name, v); t != "" {
+				v = shellString(t)
+			}
+		}
+	}
+	// In ${(P)${name}[i]}, the subscript selects from the expanded
+	// values. In ${${(P)name}[key]}, the outer lookup still has a map.
+	if indirectIndex && v.Kind == expand.Associative {
+		if w, ok := p.Index.(*syntax.Word); !ok || (w.Lit() != "@" && w.Lit() != "*") {
+			v = expand.Variable{Kind: expand.Indexed, Set: true, List: paramFlags{}.entries(v.Map)}
 		}
 	}
 	mods, consumed := pathModifiers(p, suffix)
@@ -233,6 +262,10 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 			}
 		}
 	}
+	if assoc && nested != nil && !single && p.Index == nil && flags.opts == "P" && flags.join == nil && flags.split == nil && filter == "" && p.Exp == nil && p.Repl == nil && p.Slice == nil && !length {
+		nested.assoc = &v
+		return nil, used, true, nil
+	}
 	if assoc && !single {
 		list = flags.entries(v.Map)
 		count = len(v.Map)
@@ -294,6 +327,9 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 					value = list[i]
 				}
 			}
+		}
+		if indirectIndex && flags.has("k") && !scalar && search == "" {
+			value, set = idx, true
 		}
 		if !hasDefault && !set && cfg.NoUnset && !flags.has("+") && (!scalar || idx == "0") {
 			return nil, 0, false, expand.UnsetParameterError{Node: p, Message: "subscript [" + idx + "] not set"}
@@ -390,9 +426,9 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		return []string{strconv.Itoa(count)}, used, true, nil
 	}
 	if nested != nil {
-		*nested = flags.splits() || (!scalar && !single && flags.join == nil)
+		nested.array = flags.splits() || (!scalar && !single && flags.join == nil)
 		if quoted && !flags.has("@") && idx != "@" && name != "@" && !flags.splits() {
-			*nested = false
+			nested.array = false
 		}
 	}
 	if quoted && flags.has("z") && len(list) == 0 {

@@ -51,6 +51,11 @@ func nestedMask(src string, at int) string {
 // Parse only the original source token. Never feed an expansion result
 // back to the parser. Keep the distinction between an array of one and
 // a single scalar so that an outer length or subscript is unambiguous.
+type nestedResult struct {
+	array bool
+	assoc *expand.Variable
+}
+
 func nestedValue(cfg *expand.Config, src string, quoted bool) (expand.Variable, error) {
 	invalid := errors.New("invalid nested parameter")
 	stmts, _, err := parseCommand("print "+src, func() (string, error) { return "", io.EOF })
@@ -65,15 +70,18 @@ func nestedValue(cfg *expand.Config, src string, quoted bool) (expand.Variable, 
 	if !ok {
 		return expand.Variable{}, invalid
 	}
-	var array bool
-	values, _, handled, err := arrayParam(cfg, p, nil, quoted, true, &array)
+	var result nestedResult
+	values, _, handled, err := arrayParam(cfg, p, nil, quoted, true, &result)
 	if err != nil {
 		return expand.Variable{}, err
 	}
 	if !handled {
 		return expand.Variable{}, invalid
 	}
-	if array || len(values) > 1 {
+	if result.assoc != nil {
+		return *result.assoc, nil
+	}
+	if result.array || len(values) > 1 {
 		return expand.Variable{Set: true, Kind: expand.Indexed, List: values}, nil
 	}
 	return shellString(strings.Join(values, "")), nil

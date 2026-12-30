@@ -11,7 +11,7 @@ import (
 
 // Keep the grammar deliberately small. The text is restored to the AST
 // before printing child programs. No expansion value becomes source.
-var flagPrefix = regexp.MustCompile("^([+]|[(]([kvULoOu@fFMzQ]|[js](:[^:\\n()$\\x60\\\\]*:|/[^/\\n()$\\x60\\\\]*/|[.][^.\\n()$\\x60\\\\]*[.]))+[)])")
+var flagPrefix = regexp.MustCompile("^([+]|[(]([kvULoOu@fFMzQtP]|[js](:[^:\\n()$\\x60\\\\]*:|/[^/\\n()$\\x60\\\\]*/|[.][^.\\n()$\\x60\\\\]*[.]))+[)])")
 
 type paramFlags struct {
 	opts        string

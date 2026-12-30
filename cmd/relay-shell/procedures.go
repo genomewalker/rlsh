@@ -14,6 +14,7 @@ type savedLocal struct {
 }
 
 type callFrame struct {
+	parent    *callFrame
 	locals    map[string]savedLocal
 	returning bool
 	depth     int
@@ -46,7 +47,7 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string) {
 	savedOpts := m.options()
 	m.stack = append([]string{argv[0]}, m.stack...)
 	prev, args, zero := m.frame, m.args, m.zero
-	m.frame = &callFrame{locals: make(map[string]savedLocal), depth: depth}
+	m.frame = &callFrame{parent: prev, locals: make(map[string]savedLocal), depth: depth}
 	m.args, m.zero = argv[1:], argv[0]
 	savedAliases := m.suppressAliases
 	m.suppressAliases = m.lazy[argv[0]]

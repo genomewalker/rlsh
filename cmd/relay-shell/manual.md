@@ -387,6 +387,17 @@ newlines. Defaults run only when selected. For example, `${(U)name:-guest}`
 returns `GUEST` if `name` is unset or empty. Use `${name:=guest}` to
 assign a scalar default, or `${name:?missing name}` to stop with an error.
 
+Use `${(t)name}` to inspect a parameter. For example, a local indexed
+array reports `array-local` and an exported scalar reports `scalar-export`.
+An unset name returns an empty string unless `nounset` is active.
+
+Use `${(P)ref}` for indirect lookup. With `ref=files` and `files=(one two)`,
+`${(Pt)ref}` reports `array` and `${(P)${ref}[2]}` returns `two`.
+For an array of names, `${(P)refs[2]}` looks up the second name.
+Native lookup accepts simple names and positional parameters. It rejects
+subscript expressions embedded in the name. Put the subscript in the
+expansion itself. Use Zsh for complete special parameter attributes.
+
 Use `${(z)line}` to split command text into words and operators, keeping
 the original quotes. Use `${(Q)${(z)line}}` to remove one layer of quoting
 from each word. With `line='echo "two words"'`, this returns two fields,
