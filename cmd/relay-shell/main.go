@@ -151,6 +151,7 @@ const help = `Relay Shell   ·   rlsh
   rlsh --zsh [ARG ...]   run Zsh with its own startup files and options
   rlsh -lc PROGRAM    shorthand for --profile -c PROGRAM
   rlsh -c 'program' [NAME ARG ...]   or   rlsh run FILE [ARG ...]
+  rlsh [-feu] [-o OPTION] ./FILE [ARG ...]   or   rlsh -s [ARG ...]
   agent doctor | list | show ID | status ID | watch ID
   agent run KEY claude|codex|agy ACCOUNT MODEL   visible, read-only
   work on @TAB_UUID ABS_DIR 'query'   exact Relay tab and directory
@@ -254,6 +255,9 @@ func run(args []string) error {
 		return launch(root)
 	case "import", "saved", "inspect", "resume", "export", "here", "on":
 		return linkedBridge(root, args, link)
+	}
+	if shellInvocation(args[0]) {
+		return native(root, args)
 	}
 	if args[0] == "list" && len(args) == 1 {
 		files, err := os.ReadDir(root)

@@ -65,6 +65,10 @@ func native(root string, args []string) error {
 		return e
 	}
 	m := &machine{exe: exe, zero: "rlsh", args: []string{}, jobs: make(map[int]*job)}
+	args, e = m.invocation(args)
+	if e != nil {
+		return e
+	}
 	if len(args) > 0 && args[0] == "-lc" {
 		args = append([]string{"--profile", "-c"}, args[1:]...)
 	}
@@ -98,7 +102,7 @@ func native(root string, args []string) error {
 		if err := m.interactive(root); err != nil {
 			return err
 		}
-	case len(args) == 0:
+	case len(args) == 0 || args[0] == "-s":
 		s := bufio.NewScanner(os.Stdin)
 		s.Buffer(nil, 1<<20)
 		if err := m.runLines(func() (string, error) {

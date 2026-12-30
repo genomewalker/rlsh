@@ -11,6 +11,7 @@ test: build
 	cargo test --locked --manifest-path flow/Cargo.toml
 	python3 cmd/relay-shell/test_native.py dist/bin/relay-shell
 	python3 cmd/relay-shell/test_zsh_compat.py dist/bin/relay-shell
+	python3 cmd/relay-shell/test_invocation.py dist/bin/relay-shell
 	python3 cmd/relay-shell/test_profile.py dist/bin/relay-shell
 	python3 cmd/relay-shell/test_pty.py dist/bin/relay-shell
 
