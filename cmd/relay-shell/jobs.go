@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -72,7 +73,7 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 	}
 	defer closeAll()
 	for i, c := range cmds {
-		path, e := exec.LookPath(c.argv[0])
+		path, e := commandPath(c)
 		if e != nil {
 			m.fail(e)
 			return 127
@@ -301,4 +302,33 @@ func (m *machine) jobControl(a []string) error {
 		m.status = m.foreground(j)
 	}
 	return nil
+}
+
+// Prefix assignments apply to lookup as well as the child's environment.
+// Do not change the process PATH or implicitly trust a relative PATH entry.
+func commandPath(c command) (string, error) {
+	name := c.argv[0]
+	if !strings.ContainsRune(name, '/') {
+		for i := len(c.env) - 1; i >= 0; i-- {
+			path, ok := strings.CutPrefix(c.env[i], "PATH=")
+			if !ok {
+				continue
+			}
+			for _, dir := range filepath.SplitList(path) {
+				if dir == "" {
+					dir = "."
+				}
+				candidate := dir + "/" + name
+				if _, err := exec.LookPath(candidate); err != nil {
+					continue
+				}
+				if !filepath.IsAbs(candidate) {
+					return "", &exec.Error{Name: name, Err: exec.ErrDot}
+				}
+				return candidate, nil
+			}
+			return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
+		}
+	}
+	return exec.LookPath(name)
 }

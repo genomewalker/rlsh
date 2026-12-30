@@ -30,7 +30,8 @@ type machine struct {
 	status                   int
 	interrupted              bool
 	signals                  <-chan os.Signal
-	loopDepth                int
+	loopDepth, testDepth     int
+	errexit                  bool
 	jump                     loopJump
 	zero                     string
 	args                     []string
@@ -44,6 +45,15 @@ type exitStatus int
 func (e exitStatus) Error() string { return fmt.Sprintf("exit %d", e) }
 
 func native(root string, args []string) error {
+	// Launchers can change directory without updating the inherited PWD.
+	// The expander uses PWD as its base for relative glob patterns.
+	dir, e := os.Getwd()
+	if e != nil {
+		return e
+	}
+	if e := os.Setenv("PWD", dir); e != nil {
+		return e
+	}
 	exe, e := os.Executable()
 	if e != nil {
 		return e
@@ -207,6 +217,7 @@ func (m *machine) fail(e error) {
 	m.pipe = nil
 	fmt.Fprintln(os.Stderr, "rlsh:", clean(e.Error()))
 	m.status = 1
+	m.checkFailure()
 }
 func (m *machine) line(src string, next func() (string, error)) error {
 	m.interrupted = false
@@ -350,7 +361,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	if s.Negated {
 		positive := *s
 		positive.Negated = false
-		m.eval(&positive, src)
+		m.testList([]*syntax.Stmt{&positive}, src)
 		if !m.stopList() {
 			if m.status == 0 {
 				m.status = 1
@@ -369,19 +380,26 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			m.fail(errors.New("background a single pipeline"))
 			return
 		}
-		m.eval(b.X, src)
+		m.testList([]*syntax.Stmt{b.X}, src)
 		if !m.stopList() && (m.status == 0) == (b.Op == syntax.AndStmt) {
 			m.eval(b.Y, src)
 		}
 		return
 	}
 	switch x := s.Cmd.(type) {
-	case *syntax.IfClause, *syntax.ForClause, *syntax.WhileClause, *syntax.CaseClause:
+	case *syntax.IfClause, *syntax.ForClause, *syntax.WhileClause, *syntax.CaseClause, *syntax.Block, *syntax.Subshell:
 		if s.Background || len(s.Redirs) != 0 {
 			m.fail(errors.New("run a foreground block and redirect individual commands"))
 			return
 		}
 		switch block := x.(type) {
+		case *syntax.Block:
+			m.statements(block.Stmts, src)
+			return
+		case *syntax.Subshell:
+			m.subshell(block, src)
+			m.checkFailure()
+			return
 		case *syntax.IfClause:
 			m.conditional(block, src)
 			return
@@ -414,6 +432,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		m.caseClause(c, cfg, src)
 		return
 	}
+	defer m.checkFailure()
 	scratch, err := newScratch("rlsh", m.goal, m.runRef)
 	if err != nil {
 		m.fail(err)
@@ -676,10 +695,11 @@ func (m *machine) builtin(a []string) error {
 		m.done = true
 		m.status = prev
 	case "set":
-		if len(a) != 3 || (a[1] != "-o" && a[1] != "+o") || a[2] != "pipefail" {
-			return errors.New("use set -o pipefail or set +o pipefail")
+		if err := m.setOptions(a[1:]); err != nil {
+			// Never continue a script with a requested safety option missing.
+			m.interrupted = true
+			return err
 		}
-		m.pipefail = a[1] == "-o"
 	case "cd":
 		if len(a) > 2 {
 			return errors.New("cd [directory|-]")

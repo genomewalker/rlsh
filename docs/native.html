@@ -65,9 +65,9 @@ article{padding-top:28px}
 <header><div><a href="index.html">rlsh manual</a><a href="guide.html">Examples</a><a href="work.html">Commands</a><a href="https://github.com/genomewalker/rlsh">GitHub</a><input type="search" aria-label="Search the manual" placeholder="Search the manual"></div></header>
 <div id="results" hidden></div>
 <main class="layout"><nav><strong>Manual</strong><a href="index.html">rlsh</a><a href="install.html">Installation</a><a href="guide.html">Comparing JSON snapshots</a><a href="modes.html">Choose a shell</a><strong>Shell reference</strong><a href="work.html">Goals and attempts</a><a href="flow.html">Flow queries</a><a href="native.html" aria-current="page">Native scripts</a><a href="daily.html">Interactive Zsh</a><a href="startup.html">Profiles and short runs</a><strong>Remote work</strong><a href="timeline.html">Goal history in Relay</a><a href="jobs.html">Recover a job</a><a href="remote.html">SSH and adapters</a><a href="handoff.html">Chitta handoffs</a><a href="agents.html">Supervise an agent</a><strong>Local state</strong><a href="plan.html">Bounded automation</a><a href="storage.html">Storage and recovery</a><a href="scratch.html">Scratch files</a></nav><article><h1 id="native-shell-on-macos-and-linux">Native shell on macOS and Linux</h1>
-<p>Start with <code>rlsh native</code>. Use <code>rlsh -c 'print hello | wc -c'</code> or
+<p>Start with <code>rlsh</code> or <code>rlsh native</code>. Use <code>rlsh -c 'print hello | wc -c'</code> or
 <code>rlsh run FILE</code> for scripts. These modes parse commands and run processes
-directly. Plain <code>rlsh</code> and <code>rlsh zsh</code> start the Zsh prompt.</p>
+directly. Use <code>rlsh zsh</code> for Zsh-specific syntax and plugins.</p>
 <pre><code>bind n:int 3
 fn report word = print "$word-$n" | tr a-z A-Z
 goal native-tour 'Check the report'
@@ -79,8 +79,31 @@ work packet 'Review the recorded pipeline statuses'
 for, while and until loops, and continued pipelines. At the continuation
 prompt, Ctrl-C discards the unfinished command. Only single-line commands enter prompt history.
 Keep fn definitions, Flow queries and :labels on their own single lines.
-Redirect individual commands inside a block. Use Zsh for case and
-shell-specific syntax.</p>
+Redirect individual commands inside a block. Use <code>case</code> with patterns
+separated by | and end each arm with ;;. The first matching arm runs.
+Fallthrough is unsupported.</p>
+<pre><code>case "$1" in
+    *.go|go.mod) go test ./... ;;
+    *) print "skipped $1" ;;
+esac
+</code></pre>
+<p>Group commands in braces to share the current directory and variables.
+Parentheses start a fresh native process with the exported environment,
+arguments and pipeline options. Aliases, functions and the selected goal
+stay in the parent.</p>
+<pre><code>(cd tools &amp;&amp; git status) || { print "check failed"; exit 1; }
+</code></pre>
+<p>Use a quoted here-document delimiter to pass literal code through stdin.
+An unquoted delimiter enables expansion. Use &lt;&lt;- to strip leading tabs.</p>
+<pre><code>python3 - &lt;&lt;'PY'
+print("literal $HOME")
+PY
+</code></pre>
+<p>Use <code>set -e</code> to stop a script on an unhandled failure. Conditions, negated
+commands and the left side of &amp;&amp; or || test status without stopping.
+Combine it with <code>set -o pipefail</code> to catch failures in earlier pipeline
+stages. Use <code>set +e</code> to disable it. Unsupported set options stop the script.
+A temporary PATH assignment controls lookup for that command only.</p>
 <p>Use <code>break</code> to leave a loop or <code>continue</code> to start its next iteration.
 An optional count selects an enclosing loop. For example, <code>continue 2</code>
 skips to the next iteration of the outer loop in a pair of nested loops.
@@ -123,6 +146,8 @@ overall status and the space-separated stage codes. PIPESTATUS is a string.
 Journal entries retain individual stage statuses either way. In the native
 terminal, use Tab, Ctrl-R, Ctrl-Z, jobs, bg, fg, and Ctrl-C. Background
 jobs require the interactive prompt. Label a single foreground pipeline.
+Tab completes commands from PATH, including after a pipe, and quotes
+spaces in file names. Type a leading dot to include hidden files.
 A comma starts a Flow query.</p><footer><a href="#top">Back to top</a><a href="daily.html">Interactive Zsh</a></footer></article></main>
 <script src="search.js"></script>
 <script>

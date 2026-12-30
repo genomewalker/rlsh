@@ -102,7 +102,7 @@ func (m *machine) statements(list []*syntax.Stmt, src string) {
 
 func (m *machine) conditional(branch *syntax.IfClause, src string) {
 	for ; branch != nil; branch = branch.Else {
-		m.statements(branch.Cond, src)
+		m.testList(branch.Cond, src)
 		if m.stopList() {
 			return
 		}
@@ -211,7 +211,7 @@ func (m *machine) whileLoop(loop *syntax.WhileClause, src string) {
 	last := 0
 	var pipe []string
 	for {
-		m.statements(loop.Cond, src)
+		m.testList(loop.Cond, src)
 		if m.stopList() {
 			if m.nextIteration() {
 				continue

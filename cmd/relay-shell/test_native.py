@@ -22,6 +22,26 @@ program("bind x:json '{'", 1)
 assert program('X=before; export X; print "<$X>"; export A=ok B=$A; print "$B"; X=next Y=$X; print "$Y"; export X=; print "<$X>"') == '<before>\nok\nnext\n<>\n'
 assert program('cd /; cd ./missing-rlsh-dir || cd -; print "$PWD $OLDPWD"') == os.getcwd()+'\n'+os.getcwd()+' /\n'
 program('unset OLDPWD; cd -',1)
+# Failure handling is part of the contract for noninteractive agent commands.
+for command in ['false', 'true && false', 'false || false', '{ false; print bad; }',
+                'if true; then false; fi', 'for x in a b; do false; done', '(false; print bad)']:
+    assert program(f'set -e; {command}; print unsafe\nprint unsafe', 1) == ''
+assert program('set -eo pipefail; false | true; print unsafe', 1) == ''
+assert program('set -eu; print unsafe', 1) == ''
+assert program('set -e; ! true; false && print no; false || print ok; if false; then print no; fi; while false; do print no; done; print end') == 'ok\nend\n'
+assert program('set -o errexit; { false; print yes; } && print ok; set +e; false; print end') == 'yes\nok\nend\n'
+assert program('set -e; (exit 13); print unsafe', 13) == ''
+assert program('X=outer; (X=inner; cd /; print "$X $PWD"); print "$X"; { X=shared; }; print "$X"') == 'inner /\nouter\nshared\n'
+assert program('PATH=/rlsh/no/such/bin cat /dev/null || print "$?"; cat /dev/null') == '127\n'
+with tempfile.TemporaryDirectory(dir=os.getcwd()) as local:
+    local = Path(local)
+    (local/'check-path').symlink_to('/bin/echo')
+    assert program(f'PATH="{local}" check-path hello') == 'hello\n'
+    assert program(f'cd "{local}"; PATH=.:/bin check-path unsafe', 127) == ''
+    # A launcher can supply a stale but valid PWD when it specifies cwd.
+    result = subprocess.run([binary, '-c', 'print check-*'], cwd=local,
+                            capture_output=True, check=True, timeout=10)
+    assert result.stdout == b'check-path\n', result
 program('set -o pipefail; false | true',1)
 program("set -o pipefail; false | sh -c 'exit 9' | true",9)
 assert program('set -o pipefail; false | true || print failed; set +o pipefail; false | true && print default')=='failed\ndefault\n'
@@ -169,8 +189,19 @@ send('\x03')
 read(rb'rlsh [^\n]+ !130 > ')
 assert not Path("wrong").exists()
 line('print "$? RECOVERED"',rb'\n130 RECOVERED')
+# Real PATH entries such as prism can make pri ambiguous. Control exactly
+# which commands compete, and exercise an executable after a pipe as well.
+Path('tab-bin').mkdir()
+Path('tab-bin/rlsh-tab-cat').symlink_to('/bin/cat')
+line('saved_path="$PATH"; PATH="$PWD/tab-bin"; print TABREADY',rb'\nTABREADY')
 send('pri\t')
 line(' HELLO',rb'\nHELLO')
+send('/bin/echo PIPED | rlsh-tab-\t')
+line('',rb'\nPIPED')
+Path('space file').write_text('FILEOK\n')
+send('rlsh-tab-cat spa\t')
+line('',rb'\nFILEOK')
+line('PATH="$saved_path"; print RESTORED',rb'\nRESTORED')
 send('sleep 30 | cat\r')
 time.sleep(.35)
 send('\x1a')

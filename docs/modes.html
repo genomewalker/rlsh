@@ -66,9 +66,10 @@ article{padding-top:28px}
 <div id="results" hidden></div>
 <main class="layout"><nav><strong>Manual</strong><a href="index.html">rlsh</a><a href="install.html">Installation</a><a href="guide.html">Comparing JSON snapshots</a><a href="modes.html" aria-current="page">Choose a shell</a><strong>Shell reference</strong><a href="work.html">Goals and attempts</a><a href="flow.html">Flow queries</a><a href="native.html">Native scripts</a><a href="daily.html">Interactive Zsh</a><a href="startup.html">Profiles and short runs</a><strong>Remote work</strong><a href="timeline.html">Goal history in Relay</a><a href="jobs.html">Recover a job</a><a href="remote.html">SSH and adapters</a><a href="handoff.html">Chitta handoffs</a><a href="agents.html">Supervise an agent</a><strong>Local state</strong><a href="plan.html">Bounded automation</a><a href="storage.html">Storage and recovery</a><a href="scratch.html">Scratch files</a></nav><article><h1 id="choosing-a-mode">Choosing a mode</h1>
 <ul>
-<li><code>rlsh</code> starts the Zsh frontend with the work commands.</li>
-<li><code>rlsh native</code> starts the native prompt. Use <code>rlsh run FILE [ARG ...]</code>
-  for a script or <code>rlsh -c 'COMMAND'</code> for one command.</li>
+<li><code>rlsh</code> and <code>rlsh native</code> open the built-in prompt in a terminal.
+  With redirected input, both read native commands from standard input.</li>
+<li><code>rlsh zsh</code> opens interactive Zsh with the work commands.</li>
+<li>Use <code>rlsh run FILE [ARG ...]</code> for scripts or <code>rlsh -c 'COMMAND'</code> for one command.</li>
 <li><code>relay-sh</code> starts the Flow query prompt. Use <code>relay-sh help</code> for syntax.</li>
 <li><code>rlsh --help</code> shows launcher commands. The complete guide ships inside
   the executable. Use <code>rlsh --manual | less</code> to read it offline.</li>

@@ -70,7 +70,16 @@ The Zsh prompt reads ~/.config/relay/rlsh.zsh then ~/.config/rlsh/init.zsh.
 Use regular files owned by you and not writable by group or others. Set
 RLSH_NO_PROFILE=1 to bypass both modes’ profiles. Neither sources Bash startup
 files. For a native script, use rlsh --profile -c 'll' or rlsh --profile run FILE.
-Plain -c and run inherit the parent environment and skip both files.</p>
+Plain <code>-c</code>, <code>run</code> and piped input inherit the parent environment and skip both files.
+<code>rlsh -lc PROGRAM</code> is shorthand for <code>rlsh --profile -c PROGRAM</code>. It loads
+the native profile only. It does not start a system login shell.</p>
+<p>For agent tasks, pass the executable and arguments separately. Keep variable
+data out of the program text. The first argument after the program sets
+<code>$0</code>, and the next sets <code>$1</code>. For example, this prints one path with spaces.</p>
+<pre><code>rlsh -c 'print "$1"' job 'build logs/result.txt'
+</code></pre>
+<p>For pipelines where every stage matters, start the program with
+<code>set -o pipefail</code> and check its exit status. Use <code>&amp;&amp;</code> to chain dependent steps.</p>
 <pre><code>alias ll ls -lh
 alias conda micromamba
 alias mamba micromamba

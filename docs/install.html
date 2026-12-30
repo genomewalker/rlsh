@@ -83,9 +83,9 @@ SQLite library. If your device requires a signed distribution, build locally.</p
 <h2 id="build-on-macos-or-linux">Build on macOS or Linux</h2>
 <p>Install Git, Make, Go 1.24 or newer, stable Rust with Cargo, a C compiler,
 pkg-config and SQLite development headers. For example, on Debian the
-SQLite package is libsqlite3-dev. The default interactive mode needs
-/bin/zsh. Native mode works without Zsh. Python 3 is used for testing.</p>
-<pre><code>git clone --branch v0.1.0-rc.3 https://github.com/genomewalker/rlsh.git
+SQLite package is libsqlite3-dev. Only the compatibility prompt needs
+/bin/zsh. Python 3 is used for testing.</p>
+<pre><code>git clone https://github.com/genomewalker/rlsh.git
 cd rlsh
 make build
 export PATH="$PWD/dist/bin:$PATH"
@@ -96,7 +96,7 @@ export PATH="$PWD/dist/bin:$PATH"
 relay-sh help
 </code></pre>
 <p>The <a href="guide.html#ten-minute-walkthrough">snapshot example</a> uses the native prompt.
-Use <code>rlsh native</code> for the built-in prompt or plain <code>rlsh</code> for interactive Zsh.
+Use <code>rlsh native</code> for the built-in prompt on any version or <code>rlsh zsh</code> for Zsh.
 Exit either with <code>exit</code>. To keep this version on PATH, add the export with
 an absolute directory to your parent shell's startup file.</p>
 <h2 id="roll-back">Roll back</h2>

@@ -13,7 +13,7 @@ import (
 	"github.com/chzyer/readline/runes"
 )
 
-const promptCommands = "fn bind agent work goal compare budget brief again flow jobs fg bg cd exit export unset print alias pwd set true false if then elif else fi for in while until do done break continue cap path-unique"
+const promptCommands = "fn bind agent work goal compare budget brief again flow jobs fg bg cd exit export unset print alias pwd set true false if then elif else fi case esac for in while until do done break continue cap path-unique"
 
 type completionWord struct {
 	start   int

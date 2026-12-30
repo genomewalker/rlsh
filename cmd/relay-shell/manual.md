@@ -120,7 +120,7 @@ run `relay-shell --manual | less`. Inside, use `work manual | less`.
 
 ## Native shell on macOS and Linux
 
-Start with `rlsh native`. Use `rlsh -c 'print hello | wc -c'` or
+Start with `rlsh` or `rlsh native`. Use `rlsh -c 'print hello | wc -c'` or
 `rlsh run FILE` for scripts. These modes parse commands and run processes
 directly. Use `rlsh zsh` for Zsh-specific syntax and plugins.
 
@@ -135,8 +135,34 @@ Native scripts and the prompt support multiline if/elif/else,
 for, while and until loops, and continued pipelines. At the continuation
 prompt, Ctrl-C discards the unfinished command. Only single-line commands enter prompt history.
 Keep fn definitions, Flow queries and :labels on their own single lines.
-Redirect individual commands inside a block. Use Zsh for case and
-shell-specific syntax.
+Redirect individual commands inside a block. Use `case` with patterns
+separated by | and end each arm with ;;. The first matching arm runs.
+Fallthrough is unsupported.
+
+    case "$1" in
+        *.go|go.mod) go test ./... ;;
+        *) print "skipped $1" ;;
+    esac
+
+Group commands in braces to share the current directory and variables.
+Parentheses start a fresh native process with the exported environment,
+arguments and pipeline options. Aliases, functions and the selected goal
+stay in the parent.
+
+    (cd tools && git status) || { print "check failed"; exit 1; }
+
+Use a quoted here-document delimiter to pass literal code through stdin.
+An unquoted delimiter enables expansion. Use <<- to strip leading tabs.
+
+    python3 - <<'PY'
+    print("literal $HOME")
+    PY
+
+Use `set -e` to stop a script on an unhandled failure. Conditions, negated
+commands and the left side of && or || test status without stopping.
+Combine it with `set -o pipefail` to catch failures in earlier pipeline
+stages. Use `set +e` to disable it. Unsupported set options stop the script.
+A temporary PATH assignment controls lookup for that command only.
 
 Use `break` to leave a loop or `continue` to start its next iteration.
 An optional count selects an enclosing loop. For example, `continue 2`
@@ -184,6 +210,8 @@ overall status and the space-separated stage codes. PIPESTATUS is a string.
 Journal entries retain individual stage statuses either way. In the native
 terminal, use Tab, Ctrl-R, Ctrl-Z, jobs, bg, fg, and Ctrl-C. Background
 jobs require the interactive prompt. Label a single foreground pipeline.
+Tab completes commands from PATH, including after a pipe, and quotes
+spaces in file names. Type a leading dot to include hidden files.
 A comma starts a Flow query.
 
 ## Recover a Relay job
