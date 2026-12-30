@@ -168,6 +168,8 @@ Use `;&` to run the next body unconditionally or `;|` to resume matching.
     esac
 
 Group commands in braces to share the current directory and variables.
+Compact groups also work in functions and pipelines. For example,
+`print hello | {read word; print "$word"}` prints `hello`.
 Parentheses run a copy of the native shell. Shell variables, indexed
 arrays and ordinary shell function definitions are available inside.
 Changes stay in the child. Aliases and the selected goal stay in the parent.

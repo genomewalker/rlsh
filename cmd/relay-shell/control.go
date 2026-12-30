@@ -27,6 +27,9 @@ func (in *commandInput) Read(p []byte) (int, error) {
 		if err != nil {
 			return 0, err
 		}
+		if strings.ContainsAny(line, "{}") {
+			line = compactGroups(in.source.String()+"\n", line)
+		}
 		in.source.WriteByte('\n')
 		in.source.WriteString(line)
 		in.rest = line + "\n"
@@ -48,9 +51,16 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 	if h := shortFor.FindStringSubmatch(first); h != nil {
 		first = "for " + h[1] + " in " + h[2] + "; {" + first[len(h[0]):]
 	}
+	if strings.ContainsAny(first, "{}") {
+		first = compactGroups("", first)
+	}
 	in := &commandInput{rest: first + "\n", next: next}
 	in.source.WriteString(first)
-	parser := syntax.NewParser()
+	return parseShell(in, short, false)
+}
+
+func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, error) {
+	var parser *syntax.Parser
 	var result []*syntax.Stmt
 	consume := func(stmts []*syntax.Stmt) bool {
 		if parser.Incomplete() {
@@ -59,7 +69,16 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 		result = stmts
 		return false
 	}
-	err := parser.Interactive(in, consume)
+	parse := func(lang syntax.LangVariant) error {
+		if probe {
+			f, err := syntax.NewParser(syntax.Variant(lang), syntax.RecoverErrors(64)).Parse(strings.NewReader(in.rest), "")
+			result = f.Stmts
+			return err
+		}
+		parser = syntax.NewParser(syntax.Variant(lang))
+		return parser.Interactive(in, consume)
+	}
+	err := parse(syntax.LangBash)
 	// Only mask syntax at a parser-reported error, never a lookalike in
 	// literal data. Keep byte positions stable for jobs, functions and
 	// diagnostics. Cap the number of reparses of a single statement.
@@ -82,9 +101,8 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 			copy(buf[at:], strings.Repeat(fill, len(word)))
 		}
 		in.rest = string(buf) + "\n"
-		parser = syntax.NewParser(syntax.Variant(lang))
 		result = nil
-		return parser.Interactive(in, consume)
+		return parse(lang)
 	}
 
 	for len(masks) < 128 {
@@ -98,7 +116,9 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 			break
 		}
 		var mask string
-		if src[at] == '=' && e.Text == "array element values must be words" {
+		if probe && src[at] == '}' && strings.Contains(e.Text, "can only be used to close a block") {
+			mask = "}"
+		} else if src[at] == '=' && e.Text == "array element values must be words" {
 			// Accept only a leading equals sign in a verified array word.
 			mask = "="
 			arrayEquals[at] = true
@@ -164,6 +184,9 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 	// buffered input only on a parse error, without editing quoted text.
 	if err != nil && strings.Contains(in.source.String(), ";|") {
 		err = replay(syntax.LangMirBSDKorn)
+	}
+	if probe {
+		return result, in.source.String(), err
 	}
 	if err == nil && result == nil {
 		err = errors.New("incomplete command")
