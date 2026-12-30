@@ -58,6 +58,9 @@ func (m *machine) redirectStage(c command, files [10]*os.File, in, out bool, dir
 	if out {
 		mask |= 1 << 11
 	}
+	if m.extra.noClobber {
+		mask |= 1 << 14
+	}
 	if m.extra.noMultios {
 		mask |= 1 << 12
 	}
@@ -111,10 +114,11 @@ func runRedirectStage(args []string) error {
 	line, e2 := strconv.Atoi(args[2])
 	count, e3 := strconv.Atoi(args[3])
 	docBase, e4 := strconv.Atoi(args[4])
-	if e4 != nil || docBase <= completionFD || docBase > 1<<30 || e1 != nil || e2 != nil || e3 != nil || mask < 0 || mask >= 1<<14 || count < 1 || count > (len(args)-6)/3 {
+	if e4 != nil || docBase <= completionFD || docBase > 1<<30 || e1 != nil || e2 != nil || e3 != nil || mask < 0 || mask >= 1<<15 || count < 1 || count > (len(args)-6)/3 {
 		return badStage
 	}
 	m := machine{sourceName: args[1], sourceLine: line}
+	m.extra.noClobber = mask&(1<<14) != 0
 	m.extra.noMultios = mask&(1<<12) != 0
 	args = args[5:]
 	child := &redirectChild{completion: os.NewFile(completionFD, "completion"), docs: make(map[string]*os.File)}

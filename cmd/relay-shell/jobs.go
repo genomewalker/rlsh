@@ -273,6 +273,28 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 	return m.foreground(j)
 }
 
+// With noclobber, never truncate a path, even if a concurrent rename
+// replaces a device or FIFO with a regular file between Stat and Open.
+func createOutput(path string) (*os.File, error) {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666)
+	if !errors.Is(err, os.ErrExist) {
+		return file, err
+	}
+	info, statErr := os.Stat(path)
+	if statErr != nil || info.Mode().IsRegular() || info.IsDir() {
+		return nil, err
+	}
+	file, openErr := os.OpenFile(path, os.O_WRONLY, 0)
+	if openErr != nil {
+		return nil, openErr
+	}
+	if info, statErr = file.Stat(); statErr != nil || info.Mode().IsRegular() {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
 // A script can still run the other pipeline stages after a failed open.
 const redirectStageFailed = -1
 
@@ -397,7 +419,14 @@ redirects:
 				f, e = heredocInput(dir, r.value)
 			}
 		} else {
-			f, e = os.OpenFile(r.value, flags, 0666)
+			if m.extra.noClobber && r.op != syntax.ClbOut && flags&os.O_TRUNC != 0 {
+				f, e = createOutput(r.value)
+			} else {
+				if m.extra.noClobber && flags&os.O_APPEND != 0 {
+					flags &^= os.O_CREATE
+				}
+				f, e = os.OpenFile(r.value, flags, 0666)
+			}
 		}
 		if e != nil {
 			var pathErr *os.PathError

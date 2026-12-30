@@ -448,7 +448,7 @@ func (m *machine) reportCommandError(cmd string, e error) {
 	prefix := clean(name) + ":"
 	message := e.Error()
 	switch cmd {
-	case "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown":
+	case "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
 		prefix += cmd + ":"
 		message = strings.TrimPrefix(message, cmd+": ")
 	}
@@ -1188,7 +1188,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			if r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc {
 				value, e = heredocBody(cfg, r, src)
 			} else {
-				value, e = arrayLiteral(cfg, r.Word)
+				value, e = arrayLiteral(cfg, literalEscapes(r.Word))
 				if r.Op == syntax.WordHdoc {
 					value += "\n"
 				}
@@ -1322,10 +1322,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			continue
 		}
 		switch a[0] {
-		case "whence", "which", "type", "command", "alias", "unalias", "read":
+		case "whence", "which", "type", "command", "alias", "unalias", "read", "setopt", "unsetopt":
 			if canInline && i == len(cmds)-1 {
 				c.inline = func() {
-					if a[0] == "alias" || a[0] == "unalias" {
+					if a[0] == "setopt" || a[0] == "unsetopt" {
+						if err := m.builtin(a, env.pipeline); err != nil {
+							m.failCommand(a[0], err)
+						}
+					} else if a[0] == "alias" || a[0] == "unalias" {
 						m.status = 0
 						if err := m.aliasCommand(a); err != nil {
 							m.fail(err)
@@ -1528,7 +1532,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "autoload", "unfunction", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "setopt", "unsetopt", "set", "path-unique", "integer", "let", "bind", "exit", "unset", "goal", "resume", "again", "fg", "bg":
+		case "autoload", "unfunction", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "path-unique", "integer", "let", "bind", "exit", "unset", "goal", "resume", "again", "fg", "bg":
 			if !single || len(c.env) > 0 {
 				m.fail(errors.New("stateful command must run alone in foreground"))
 				return
@@ -1665,27 +1669,7 @@ func (m *machine) builtin(a, previousPipe []string) error {
 			return err
 		}
 	case "setopt", "unsetopt":
-		if len(a) < 2 {
-			if a[0] == "unsetopt" {
-				return errors.New("expected an option name")
-			}
-			for _, opt := range m.options().changed() {
-				fmt.Println(opt)
-			}
-			return nil
-		}
-		flag := "-o"
-		if a[0] == "unsetopt" {
-			flag = "+o"
-		}
-		var flags []string
-		for _, name := range a[1:] {
-			flags = append(flags, flag, name)
-		}
-		if err := m.setOptions(flags); err != nil {
-			m.interrupted = true
-			return err
-		}
+		return m.optionCommand(a[0], a[1:])
 	case "set":
 		if len(a) > 1 && (a[1] == "-A" || a[1] == "+A") {
 			return m.setArrayArgs(a[1:])

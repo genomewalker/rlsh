@@ -91,6 +91,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	// literal data. Keep byte positions stable for jobs, functions and
 	// diagnostics. Cap the number of reparses of a single statement.
 	suffix := map[int]bool{}
+	clobber := map[int]bool{}
 	separators := map[int]int{}
 	masks := map[int]string{}
 	qualifiers := map[int]string{}
@@ -108,6 +109,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		}
 		for _, pos := range separators {
 			buf[pos] = ' '
+		}
+		for pos := range clobber {
+			buf[pos] = '|'
 		}
 		for pos := range suffix {
 			buf[pos] = ' '
@@ -130,6 +134,27 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		if strings.Contains(in.source.String(), "let") && maskLet(in.source.String(), result, err, masks, groups) {
 			err = replay(syntax.LangBash)
 			continue
+		}
+		// Bash treats >!file as a redirect to !file. Only rewrite an
+		// adjacent ! after the parser identifies the output operator.
+		if err == nil && strings.Contains(in.source.String(), ">!") {
+			src := in.source.String()
+			count := len(clobber)
+			for _, st := range result {
+				syntax.Walk(st, func(n syntax.Node) bool {
+					if r, ok := n.(*syntax.Redirect); ok && r.Op == syntax.RdrOut {
+						at := int(r.OpPos.Offset()) + 1
+						if at < len(src) && src[at] == '!' {
+							clobber[at] = true
+						}
+					}
+					return true
+				})
+			}
+			if len(clobber) != count {
+				err = replay(syntax.LangBash)
+				continue
+			}
 		}
 		if maskDisown(in.source.String(), result, err, suffix) {
 			err = replay(syntax.LangBash)
@@ -244,6 +269,10 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	for _, st := range result {
 		syntax.Walk(st, func(n syntax.Node) bool {
 			switch b := n.(type) {
+			case *syntax.Redirect:
+				if b.Op == syntax.ClbOut {
+					delete(clobber, int(b.OpPos.Offset())+1)
+				}
 			case *syntax.Stmt:
 				if b.Background {
 					if b.Cmd == nil && err == nil {
@@ -342,6 +371,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 			return err == nil
 		})
+	}
+	if len(clobber) != 0 && err == nil {
+		err = errors.New("invalid clobber operator")
 	}
 	if (len(suffix) > 0 || len(separators) > 0) && err == nil {
 		err = errors.New("invalid background operator")

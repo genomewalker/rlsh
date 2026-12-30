@@ -79,7 +79,7 @@ func (m *machine) childOptions(body *bytes.Buffer) error {
 	if m.testDepth > 0 {
 		opts.errexit = false
 	}
-	for _, name := range opts.changed() {
+	for _, name := range opts.listOptions(true, true) {
 		body.WriteString("setopt " + name + "\n")
 	}
 	for name, suppress := range m.lazy {

@@ -7,7 +7,7 @@ import (
 
 type optionState struct {
 	autoPushd, pushdMinus, pushdIgnoreDups, pushdSilent, pushdToHome                    bool
-	chaseDots, chaseLinks                                                               bool
+	noClobber, chaseDots, chaseLinks                                                    bool
 	extendedGlob, noPromptPercent, promptBang, noMultios                                bool
 	allowUnmatched, nullGlob, noGlob, errexit, nounset, pipefail                        bool
 	localOptions, localTraps, localPatterns, globDots, noEquals, shWordSplit, noAliases bool
@@ -25,10 +25,14 @@ func (m *machine) applyOptions(o optionState) {
 	m.extra = o
 }
 
-var optionNames = strings.Fields("aliases autopushd chasedots chaselinks equals errexit extendedglob glob globdots localoptions localpatterns localtraps multios nomatch nullglob pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome shwordsplit unset")
+var optionNames = strings.Fields("aliases autopushd chasedots chaselinks clobber equals errexit extendedglob glob globdots hashdirs localoptions localpatterns localtraps multios nomatch nullglob pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcs shwordsplit unset")
+
+func optionKey(name string) string {
+	return strings.ReplaceAll(strings.ToLower(name), "_", "")
+}
 
 func (o *optionState) lookup(name string) (*bool, bool) {
-	name = strings.ReplaceAll(strings.ToLower(name), "_", "")
+	name = optionKey(name)
 	neg := strings.HasPrefix(name, "no") && name != "nomatch"
 	if neg {
 		name = name[2:]
@@ -50,6 +54,8 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 		return &o.chaseDots, neg
 	case "chaselinks":
 		return &o.chaseLinks, neg
+	case "clobber":
+		return &o.noClobber, !neg
 	case "equals":
 		return &o.noEquals, !neg
 	case "errexit":
@@ -86,6 +92,10 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 	return nil, false
 }
 func (o optionState) enabled(name string) bool {
+	switch optionKey(name) {
+	case "nohashdirs", "norcs":
+		return true
+	}
 	p, invert := o.lookup(name)
 	return p != nil && *p != invert
 }
@@ -101,20 +111,29 @@ func (o optionState) parameters() map[string]string {
 	}
 	return result
 }
-func (o optionState) changed() []string {
+
+// A clean native shell does not source Zsh startup files or cache directory
+// names. These deviations from Zsh defaults need no child setup commands.
+func (o optionState) listOptions(set, child bool) []string {
 	var names []string
 	for _, name := range optionNames {
 		p, negative := o.lookup(name)
-		if *p {
+		if p == nil {
+			if set && !child {
+				names = append(names, "no"+name)
+			}
+			continue
+		}
+		if *p == set {
 			if negative {
 				name = "no" + name
 			}
 			names = append(names, name)
 		}
 	}
-
 	return names
 }
+
 func (m *machine) emulate(args []string) error {
 	if len(args) == 0 {
 		fmt.Println("zsh")

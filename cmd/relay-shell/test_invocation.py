@@ -9,6 +9,13 @@ import tempfile
 exe = str(Path(sys.argv[1]).absolute())
 with tempfile.TemporaryDirectory() as d:
     env = dict(os.environ, HOME=d, PWD=d, RLSH_NO_PROFILE="1")
+    # Unsupported restrictions must not fall through to later writes.
+    for command in ("setopt -n", "setopt -en", "setopt no_exec", "unsetopt exec",
+                    "setopt -r", "setopt privileged", "setopt -m restricted",
+                    "unsetopt -m 'ex*c'", "true | setopt -n", "setopt -n >out"):
+        got = sp.run([exe, "-fc", command + "; print unsafe >marker"], cwd=d,
+                     env=env, capture_output=True, timeout=10)
+        assert got.returncode != 0 and not Path(d, "marker").exists(), (command, got)
     # Give the native shell an inherited descriptor. A builtin borrows it,
     # and closing it in the shell must also remove it from later children.
     code = "print -u4 first; print -u4 second; sh -c 'echo third >&4'; exec 4>&-; print -u4 closed; print $?"
