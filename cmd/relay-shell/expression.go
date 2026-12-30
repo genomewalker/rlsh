@@ -46,6 +46,11 @@ func (e arithmeticEnv) Set(name string, v expand.Variable) error {
 		}
 	}
 	kind := e.shell.types[name]
+	// Zsh creates an integer on first arithmetic assignment, but does
+	// not change the type of an existing scalar.
+	if kind == "" && !e.Get(name).IsSet() {
+		kind = arithmeticKind
+	}
 	if kind == arithmeticKind && e.literalBase != nil {
 		return e.shell.assignBase(name, v.Str, kind, *e.literalBase)
 	}

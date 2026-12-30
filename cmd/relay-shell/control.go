@@ -121,6 +121,12 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	}
 
 	for attempts := 0; attempts < 128; attempts++ {
+		// Zsh let is a regular builtin. Have the parser locate command
+		// tokens first, then parse their arguments as ordinary shell words.
+		if strings.Contains(in.source.String(), "let") && maskLet(in.source.String(), result, err, masks, groups) {
+			err = replay(syntax.LangBash)
+			continue
+		}
 		if maskDisown(in.source.String(), result, err, suffix) {
 			err = replay(syntax.LangBash)
 			continue

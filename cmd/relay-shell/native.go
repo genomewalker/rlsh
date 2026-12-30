@@ -440,7 +440,7 @@ func (m *machine) reportCommandError(cmd string, e error) {
 	prefix := clean(name) + ":"
 	message := e.Error()
 	switch cmd {
-	case "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "wait", "jobs", "disown":
+	case "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown":
 		prefix += cmd + ":"
 		message = strings.TrimPrefix(message, cmd+": ")
 	}
@@ -1387,10 +1387,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			return
 		}
-		if canInline && i == len(cmds)-1 && (a[0] == "printf" || assignsPrint(a)) && (!single || len(c.env) > 0) {
+		if canInline && i == len(cmds)-1 && (a[0] == "printf" || a[0] == "let" || assignsPrint(a)) && (!single || len(c.env) > 0) {
 			prefix := c.env
 			c.env = nil
-			c.inline = func() { m.status = m.runAssignedFormat(a, prefix) }
+			c.inline = func() { m.status = m.runInlineBuiltin(a, prefix) }
 			continue
 		}
 		if single && len(c.env) == 0 {
@@ -1511,7 +1511,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "autoload", "unfunction", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "setopt", "unsetopt", "set", "path-unique", "integer", "bind", "exit", "unset", "goal", "resume", "again", "fg", "bg":
+		case "autoload", "unfunction", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "setopt", "unsetopt", "set", "path-unique", "integer", "let", "bind", "exit", "unset", "goal", "resume", "again", "fg", "bg":
 			if !single || len(c.env) > 0 {
 				m.fail(errors.New("stateful command must run alone in foreground"))
 				return
@@ -1702,6 +1702,8 @@ func (m *machine) builtin(a, previousPipe []string) error {
 			}
 			return m.assign("PATH", strings.Join(out, ":"), m.types["PATH"])
 		}
+	case "let":
+		return m.let(a[1:])
 	case "integer":
 		return m.declareInteger(a[1:])
 	case "bind":

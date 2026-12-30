@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const nativeBuiltins = ": . alias unalias autoload unfunction emulate source eval return break continue shift getopts zparseopts zstyle setopt unsetopt set cd chdir dirs pushd popd exit unset fg bg jobs wait disown echo print printf read test true false pwd export local typeset declare integer command builtin whence type which"
+const nativeBuiltins = ": . alias unalias autoload unfunction emulate source eval return break continue shift getopts zparseopts zstyle setopt unsetopt set cd chdir dirs pushd popd exit unset fg bg jobs wait disown echo print printf read test true false pwd export local typeset declare integer let command builtin whence type which"
 const reservedWords = "integer if then elif else fi for in while until case esac do done function time { } [[ ]] !"
 
 func listed(words, name string) bool {

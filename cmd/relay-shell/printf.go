@@ -501,7 +501,7 @@ func (m *machine) formatOperands(args []string, prefix ...string) []string {
 
 // Run foreground formatting in the parent so -v and %n survive redirects.
 // Only temporary assignment names are restored when the command finishes.
-func (m *machine) runAssignedFormat(a, prefix []string) int {
+func (m *machine) runInlineBuiltin(a, prefix []string) int {
 	saved := map[string]varState{}
 	defer func() {
 		for k, v := range saved {
@@ -514,6 +514,12 @@ func (m *machine) runAssignedFormat(a, prefix []string) int {
 			saved[k] = m.varState(k)
 		}
 		m.setShell(k, v)
+	}
+	if a[0] == "let" {
+		if err := m.let(a[1:]); err != nil {
+			m.failCommand("let", err)
+		}
+		return m.status
 	}
 	return m.runPrint(a, m.printContext(a))
 }
