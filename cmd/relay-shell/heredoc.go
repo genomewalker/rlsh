@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"io"
 	"os"
 	"strings"
 
@@ -83,14 +82,21 @@ func heredocInput(dir, body string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = os.Remove(f.Name()); err == nil {
-		if _, err = f.WriteString(body); err == nil {
-			_, err = f.Seek(0, io.SeekStart)
-		}
-	}
+	// The command must receive a read-only fd even when the target is
+	// stdout or stderr. Open the reader before unlinking, still empty.
+	defer f.Close()
+	reader, err := os.Open(f.Name())
+	removeErr := os.Remove(f.Name())
 	if err != nil {
-		f.Close()
 		return nil, err
 	}
-	return f, nil
+	if removeErr != nil {
+		reader.Close()
+		return nil, removeErr
+	}
+	if _, err := f.WriteString(body); err != nil {
+		reader.Close()
+		return nil, err
+	}
+	return reader, nil
 }

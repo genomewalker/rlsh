@@ -105,7 +105,7 @@ func parseEcho(args []string) (printOptions, []string) {
 	return opt, args
 }
 
-func runPrint(argv []string, context *promptContext) int {
+func (m *machine) runPrint(argv []string, context *promptContext) int {
 	name, args := argv[0], argv[1:]
 	var opt printOptions
 	var err error
@@ -129,7 +129,14 @@ func runPrint(argv []string, context *promptContext) int {
 		case 2:
 			out = os.Stderr
 		default:
-			err = fmt.Errorf("bad file number: %d", opt.fd)
+			if opt.fd < 3 || opt.fd >= len(m.descriptors) || m.descriptors[opt.fd] == nil {
+				err = fmt.Errorf("bad file number: %d", opt.fd)
+			} else {
+				out = m.descriptors[opt.fd]
+				if mode, e := unix.FcntlInt(out.Fd(), unix.F_GETFL, 0); e != nil || mode&unix.O_ACCMODE == unix.O_RDONLY {
+					err = fmt.Errorf("bad mode on fd %d", opt.fd)
+				}
+			}
 		}
 	}
 	if err == nil {

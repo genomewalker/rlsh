@@ -9,6 +9,13 @@ import tempfile
 exe = str(Path(sys.argv[1]).absolute())
 with tempfile.TemporaryDirectory() as d:
     env = dict(os.environ, HOME=d, PWD=d, RLSH_NO_PROFILE="1")
+    # Give the native shell an inherited descriptor. A builtin borrows it,
+    # and closing it in the shell must also remove it from later children.
+    code = "print -u4 first; print -u4 second; sh -c 'echo third >&4'; exec 4>&-; print -u4 closed; print $?"
+    got = sp.run(["/bin/sh", "-c", 'exec "$1" -fc "$2" 4>&1', "test", exe, code],
+                 cwd=d, env=env, capture_output=True, timeout=10)
+    assert got.returncode == 0 and got.stdout == b"first\nsecond\nthird\n1\n", got
+    assert b"bad file number: 4" in got.stderr, got
     script = Path(d, "with space")
     body = 'printf "<%s>\\n" "$#" "$@"\n'
     script.write_text("#!" + exe + "\n" + body)

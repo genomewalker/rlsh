@@ -175,10 +175,6 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 		}
 	redirects:
 		for _, r := range c.redirects {
-			if r.fd > 2 && c.inline != nil && c.readFiles == nil {
-				m.fail(errors.New("extra descriptors require an external command"))
-				return 2
-			}
 			flags := os.O_RDONLY
 			switch r.op {
 			case syntax.DplOut, syntax.DplIn:
@@ -282,17 +278,14 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 			// Only a foreground tail runs here. Close our copies of every
 			// writer before reading, so the final reader can observe EOF.
 			fds := files[i]
-			retained := fds[:3]
-			if c.readFiles != nil {
-				*c.readFiles = fds
-				retained = fds[:]
-			}
 			for _, h := range handles {
-				if h != nil && !slices.Contains(retained, h) {
+				if h != nil && !slices.Contains(fds[:], h) {
 					h.Close()
 				}
 			}
-			withStreams([3]*os.File(fds[:3]), c.inline)
+			if err := m.runRedirected(c, fds); err != nil {
+				m.fail(err)
+			}
 			if i == 0 {
 				return m.status
 			}
@@ -368,7 +361,7 @@ func joinRedirects(group []*os.File, reading bool) (*os.File, <-chan error, erro
 	}
 	var files []*os.File
 	for _, f := range group {
-		n, err := unix.FcntlInt(f.Fd(), unix.F_DUPFD_CLOEXEC, 3)
+		local, err := copyDescriptor(f)
 		if err != nil {
 			reader.Close()
 			writer.Close()
@@ -377,7 +370,7 @@ func joinRedirects(group []*os.File, reading bool) (*os.File, <-chan error, erro
 			}
 			return nil, nil, err
 		}
-		files = append(files, os.NewFile(uintptr(n), f.Name()))
+		files = append(files, local)
 	}
 	done := make(chan error, 1)
 	if reading {
@@ -634,4 +627,39 @@ func commandPath(c command) (string, error) {
 		}
 	}
 	return exec.LookPath(name)
+}
+
+func (m *machine) runRedirected(c command, fds [10]*os.File) error {
+	if c.readFiles != nil {
+		*c.readFiles = fds
+	} else {
+		// A nested exec may close or replace a temporary descriptor.
+		// Keep the caller's handles and sibling duplicates independent.
+		var scoped [10]bool
+		for _, r := range c.redirects {
+			fd := r.fd
+			if fd < 3 || scoped[fd] {
+				continue
+			}
+			scoped[fd] = true
+			var local *os.File
+			if f := fds[fd]; f != nil {
+				var err error
+				local, err = copyDescriptor(f)
+				if err != nil {
+					return err
+				}
+			}
+			previous := m.descriptors[fd]
+			m.descriptors[fd] = local
+			defer func() {
+				if f := m.descriptors[fd]; f != nil {
+					f.Close()
+				}
+				m.descriptors[fd] = previous
+			}()
+		}
+	}
+	withStreams([3]*os.File(fds[:3]), c.inline)
+	return nil
 }

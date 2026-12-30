@@ -43,7 +43,9 @@ func TestHeredoc(t *testing.T) {
 		{"missing", "cat <<\nprint bad\n", "", true},
 		{"EOF", "cat <<END\nprint bad\n", "", true},
 		{"quoted EOF", "cat <<'END'\nprint bad\n", "", true},
-		{"wrong fd", "cat 2<<END\nbody\nEND\n", "", true},
+		{"stderr input", "cat 2<<END\nbody\nEND\n", "", false},
+		{"numbered input", "cat 9<<END <&9\nbody\nEND\n", "body\n", false},
+		{"unopened input", "cat 9<<END <&8\nbody\nEND\n", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.name == "python" {

@@ -73,6 +73,9 @@ type exitStatus int
 func (e exitStatus) Error() string { return fmt.Sprintf("exit %d", e) }
 
 func native(home string, args []string) error {
+	m := &machine{stateHome: home, zero: "rlsh", args: []string{}, jobs: make(map[int]*job)}
+	m.inheritDescriptors()
+	defer m.closeDescriptors()
 	if len(args) >= 2 && (args[0] == printStage || args[0] == promptStage) && (args[1] == "print" || args[1] == "echo") {
 		var context *promptContext
 		if args[0] == promptStage {
@@ -81,7 +84,7 @@ func native(home string, args []string) error {
 			}
 			args = append(args[:2], args[3:]...)
 		}
-		if status := runPrint(args[1:], context); status != 0 {
+		if status := m.runPrint(args[1:], context); status != 0 {
 			return exitStatus(status)
 		}
 		return nil
@@ -103,7 +106,7 @@ func native(home string, args []string) error {
 	if e != nil {
 		return e
 	}
-	m := &machine{stateHome: home, exe: exe, zero: "rlsh", args: []string{}, jobs: make(map[int]*job)}
+	m.exe = exe
 	m.loadShellVars()
 	if _, ok := m.arrays["dirstack"]; !ok {
 		if m.arrays == nil {
@@ -690,6 +693,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		}
 		argv := m.childCommand(&buf, start, m.zero, m.args)
 		c := exec.Command(m.exe, argv[1:]...)
+		c.ExtraFiles = m.descriptors[3:]
 		c.Env = append(os.Environ(), m.shellVarsEnv()...)
 		c.Env = append(c.Env, preceding...)
 		c.Stdin = os.Stdin
@@ -1035,16 +1039,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			var value string
 			if r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc {
-				if fd != 0 && !(fd >= 3 && len(c.argv) > 0 && c.argv[0] == "read") {
-					return errors.New("here-documents require stdin")
-				}
 				value, e = heredocBody(cfg, r, src)
 			} else {
 				value, e = arrayLiteral(cfg, r.Word)
 				if r.Op == syntax.WordHdoc {
-					if fd != 0 && !(fd >= 3 && len(c.argv) > 0 && c.argv[0] == "read") {
-						return errors.New("here-strings require stdin")
-					}
 					value += "\n"
 				}
 			}
@@ -1119,7 +1117,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		if len(a) == 1 && a[0] == "exec" && len(c.redirects) > 0 && len(cmds) == 1 && !s.Background && len(c.env) == 0 {
 			m.status = 0
 			for _, r := range c.redirects {
-				if err := m.persistFD(r); err != nil {
+				if err := m.persistFD(r, scratch.Path); err != nil {
 					m.fail(err)
 					return
 				}
@@ -1251,7 +1249,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		if single && len(c.env) == 0 {
 			switch a[0] {
 			case "print", "echo":
-				m.status = runPrint(a, m.printContext(a))
+				m.status = m.runPrint(a, m.printContext(a))
 				return
 			case "test":
 				if len(a) == 3 && (a[1] == "-n" || a[1] == "-z") {
