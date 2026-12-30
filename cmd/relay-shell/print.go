@@ -1,0 +1,289 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+
+	"golang.org/x/sys/unix"
+)
+
+// Run a pipeline stage with argv preserved as data and with the descriptors
+// installed by the ordinary job launcher.
+const printStage = "--print-stage"
+
+type printOptions struct {
+	raw, noEnd, lines, nul, bindkey bool
+	fd                              int
+}
+
+func parsePrint(args []string) (printOptions, []string, error) {
+	opt := printOptions{fd: 1}
+	bsdEcho := false
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		flag := args[0]
+		if len(flag) > 1 && flag[1] >= '0' && flag[1] <= '9' {
+			break
+		}
+		args = args[1:]
+		switch flag {
+		case "-", "--":
+			return opt, args, nil
+		}
+		for i := 1; i < len(flag); i++ {
+			switch flag[i] {
+			case 'r':
+				opt.raw = true
+			case 'R':
+				opt.raw, bsdEcho = true, true
+			case 'b':
+				opt.bindkey = true
+			case 'n':
+				opt.noEnd = true
+			case 'l':
+				opt.lines = true
+			case 'N':
+				opt.nul = true
+			case 'u':
+				value := flag[i+1:]
+				if value == "" {
+					if len(args) == 0 {
+						return opt, nil, fmt.Errorf("argument expected: -u")
+					}
+					value, args = args[0], args[1:]
+				}
+				var err error
+				if value == "-" || value == "+" {
+					value = "0"
+				}
+				opt.fd, err = strconv.Atoi(value)
+				if err != nil {
+					return opt, nil, fmt.Errorf("number expected after -u: %s", value)
+				}
+				i = len(flag)
+			case 'p':
+				return opt, nil, fmt.Errorf("-p: no coprocess")
+			default:
+				return opt, nil, fmt.Errorf("bad option: -%c", flag[i])
+			}
+		}
+		if bsdEcho {
+			for len(args) > 0 && strings.HasPrefix(args[0], "-") && strings.Trim(args[0][1:], "n") == "" {
+				opt.noEnd = opt.noEnd || args[0] != "-"
+				stop := args[0] == "-"
+				args = args[1:]
+				if stop {
+					break
+				}
+			}
+			break
+		}
+	}
+	return opt, args, nil
+}
+
+func parseEcho(args []string) (printOptions, []string) {
+	opt := printOptions{fd: 1}
+	enableEscapes := false
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") && strings.Trim(args[0][1:], "neE") == "" {
+		flag := args[0]
+		args = args[1:]
+		if flag == "-" {
+			break
+		}
+		opt.noEnd = opt.noEnd || strings.Contains(flag, "n")
+		opt.raw = opt.raw || strings.Contains(flag, "E")
+		enableEscapes = enableEscapes || strings.Contains(flag, "e")
+	}
+	opt.raw = opt.raw && !enableEscapes
+	return opt, args
+}
+
+func runPrint(argv []string) int {
+	name, args := argv[0], argv[1:]
+	var opt printOptions
+	var err error
+	if name == "echo" {
+		opt, args = parseEcho(args)
+	} else {
+		opt, args, err = parsePrint(args)
+	}
+	out := os.Stdout
+	if err == nil {
+		switch opt.fd {
+		case 0:
+			out = os.Stdin
+			flags, fdErr := unix.FcntlInt(out.Fd(), unix.F_GETFL, 0)
+			if fdErr != nil {
+				err = fmt.Errorf("bad file number: 0")
+			} else if flags&unix.O_ACCMODE == unix.O_RDONLY {
+				err = fmt.Errorf("bad mode on fd 0")
+			}
+		case 1:
+		case 2:
+			out = os.Stderr
+		default:
+			err = fmt.Errorf("bad file number: %d", opt.fd)
+		}
+	}
+	if err == nil {
+		text := printText(args, opt, name == "echo")
+		_, err = io.WriteString(out, text)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %s\n", name, err)
+		return 1
+	}
+	return 0
+}
+
+func printText(args []string, opt printOptions, echo bool) string {
+	sep, end := byte(' '), byte('\n')
+	if opt.nul {
+		sep, end = 0, 0
+	}
+	if opt.lines {
+		sep = '\n'
+	}
+	var text strings.Builder
+	for i, arg := range args {
+		if i > 0 {
+			text.WriteByte(sep)
+		}
+		if opt.raw {
+			text.WriteString(arg)
+		} else if !printEscapes(&text, arg, echo, opt.bindkey) {
+			return text.String()
+		}
+	}
+	if !opt.noEnd {
+		text.WriteByte(end)
+	}
+	return text.String()
+}
+
+// Return false for \c, which ends the entire output, including separators
+// and the final newline.
+func printEscapes(out *strings.Builder, value string, echo, bindkey bool) bool {
+	var meta, control bool
+	for len(value) != 0 {
+		c := value[0]
+		value = value[1:]
+		if c == '\\' && len(value) != 0 {
+			escape := value
+			c, value = value[0], value[1:]
+			switch c {
+			case 'a':
+				c = '\a'
+			case 'b':
+				c = '\b'
+			case 'c':
+				if !bindkey {
+					return false
+				}
+			case 'e':
+				c = 27
+			case 'E':
+				if echo {
+					out.WriteByte('\\')
+				} else {
+					c = 27
+				}
+			case 'f':
+				c = '\f'
+			case 'n':
+				c = '\n'
+			case 'r':
+				c = '\r'
+			case 't':
+				c = '\t'
+			case 'v':
+				c = '\v'
+			case '\\':
+			case 'x', 'u', 'U':
+				width := 2
+				if c == 'u' {
+					width = 4
+				} else if c == 'U' {
+					width = 8
+				}
+				var n rune
+				n, value = printDigits(value, 16, width)
+				if c != 'x' {
+					out.WriteRune(n)
+					continue
+				}
+				c = byte(n)
+			case '0', '1', '2', '3', '4', '5', '6', '7':
+				var n rune
+				switch {
+				case echo && c != '0':
+					out.WriteByte('\\')
+				case echo:
+					n, value = printDigits(value, 8, 3)
+					c = byte(n)
+				default:
+					n, value = printDigits(escape, 8, 3)
+					c = byte(n)
+				}
+			case 'C', 'M':
+				if !echo {
+					meta = meta || c == 'M'
+					control = control || c == 'C'
+					value = strings.TrimPrefix(value, "-")
+					continue
+				}
+				out.WriteByte('\\')
+			default:
+				if echo {
+					out.WriteByte('\\')
+				}
+			}
+		} else if bindkey && c == '^' && len(value) != 0 {
+			c, value = printControl(value[0]), value[1:]
+		}
+		if control {
+			c = printControl(c)
+		}
+		if meta {
+			c |= 128
+		}
+		control, meta = false, false
+		out.WriteByte(c)
+	}
+	return true
+}
+
+func printControl(c byte) byte {
+	if c == '?' {
+		return 127
+	}
+	return c & 31
+}
+
+func printDigits(value string, base, width int) (rune, string) {
+	var n rune
+	i := 0
+	for i < len(value) && i < width {
+		c := value[i]
+		var digit byte
+		switch {
+		case c >= '0' && c <= '9':
+			digit = c - '0'
+		case c >= 'a' && c <= 'f':
+			digit = c - 'a' + 10
+		case c >= 'A' && c <= 'F':
+			digit = c - 'A' + 10
+		default:
+			return n, value[i:]
+		}
+		if int(digit) >= base {
+			break
+		}
+		n = n*rune(base) + rune(digit)
+		i++
+	}
+	return n, value[i:]
+}

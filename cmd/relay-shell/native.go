@@ -52,6 +52,12 @@ type exitStatus int
 func (e exitStatus) Error() string { return fmt.Sprintf("exit %d", e) }
 
 func native(root string, args []string) error {
+	if len(args) >= 2 && args[0] == printStage && (args[1] == "print" || args[1] == "echo") {
+		if status := runPrint(args[1:]); status != 0 {
+			return exitStatus(status)
+		}
+		return nil
+	}
 	// Launchers can change directory without updating the inherited PWD.
 	// The expander uses PWD as its base for relative glob patterns.
 	dir, e := os.Getwd()
@@ -720,11 +726,8 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		}
 		if single && len(c.env) == 0 {
 			switch a[0] {
-			case "print":
-				m.status = 0
-				if _, err := fmt.Print(printText(a[1:])); err != nil {
-					m.fail(err)
-				}
+			case "print", "echo":
+				m.status = runPrint(a)
 				return
 			case "test":
 				if len(a) == 3 && (a[1] == "-n" || a[1] == "-z") {
@@ -804,8 +807,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return
 			}
 			c.argv = append([]string{m.exe, a[0], m.goal}, a[1:]...)
-		case "print":
-			c.argv = []string{"printf", "%s", printText(a[1:])}
+		case "print", "echo":
+			c.argv = append([]string{m.exe, "native", printStage}, a...)
+			// Prefix assignments do not affect these builtins.
+			c.env = nil
 		}
 	}
 	m.status = m.spawn(cmds, s.Background, src, scratch)

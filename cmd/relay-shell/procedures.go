@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"mvdan.cc/sh/v3/syntax"
 	"strconv"
-	"strings"
 )
 
 type savedLocal struct {
@@ -81,30 +80,4 @@ func (m *machine) returnFrom(argv []string, status int) error {
 	m.status = status
 	*target = true
 	return nil
-}
-
-// Keep print arguments as data even in a pipeline. Use the same formatting
-// for the in-process builtin and printf with redirections.
-func printText(args []string) string {
-	sep, end := " ", "\n"
-	for len(args) > 0 && strings.HasPrefix(args[0], "-") && args[0] != "-" {
-		flag := args[0]
-		if flag == "--" {
-			args = args[1:]
-			break
-		}
-		if strings.Trim(flag[1:], "rln") != "" {
-			break
-		}
-		for _, c := range flag[1:] {
-			switch c {
-			case 'n':
-				end = ""
-			case 'l':
-				sep = "\n"
-			}
-		}
-		args = args[1:]
-	}
-	return strings.Join(args, sep) + end
 }
