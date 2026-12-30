@@ -214,6 +214,20 @@ Use simple variable names for destinations. Test with `-t`, `-T` or
 Only use `-e` with trusted shell code. It runs on lookup and sets
 `reply`. Contexts use native pattern syntax.
 
+### Directory changes
+
+After `cd link`, `pwd` keeps the link name and `cd ..` returns to the
+link's parent. Use `pwd -P` or `pwd -r` to print the physical path.
+Use `cd -P link` to follow the physical path for subsequent changes.
+With `setopt chaselinks`, use `cd -L` for one logical change. The
+`chasedots` option follows physical parents when the path contains `..`.
+The `-s` flag checks new path components for symbolic links.
+
+Set `cdpath=(. ~/src)` to search the current directory and then
+`~/src` for relative directory names. Its scalar form is `CDPATH`.
+Use `cd old new` to replace the first occurrence of `old` in the
+current path and enter the resulting directory.
+
 ### Shell hooks
 
 Register a function by name to run it after a successful directory change.

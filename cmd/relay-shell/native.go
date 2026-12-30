@@ -1189,18 +1189,22 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			case "false":
 				m.status = 1
 				return
-			case "pwd":
-				if len(a) == 1 {
-					dir, err := os.Getwd()
-					if err != nil {
-						m.fail(err)
-						return
-					}
-					fmt.Println(dir)
-					m.status = 0
-					return
-				}
 			}
+		}
+		if a[0] == "pwd" {
+			dir, err := m.workingDirectory(a[1:])
+			if err != nil {
+				m.fail(err)
+				return
+			}
+			if single {
+				fmt.Println(dir)
+				m.status = 0
+				return
+			}
+			c.argv = []string{m.exe, "native", printStage, "print", "-r", "--", dir}
+			c.env = nil
+			continue
 		}
 		if a[0] == ":" {
 			// Run through the normal child redirection path.
@@ -1234,7 +1238,17 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			continue
 		}
 		switch a[0] {
-		case "autoload", "unfunction", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "setopt", "unsetopt", "set", "path-unique", "integer", "bind", "cd", "exit", "unset", "goal", "resume", "again", "fg", "bg", "jobs":
+		case "cd":
+			if !single && canInline && i == len(cmds)-1 && len(c.env) == 0 {
+				c.inline = func() {
+					if err := m.builtin(a, env.pipeline); err != nil {
+						m.fail(err)
+					}
+				}
+				continue
+			}
+			fallthrough
+		case "autoload", "unfunction", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "setopt", "unsetopt", "set", "path-unique", "integer", "bind", "exit", "unset", "goal", "resume", "again", "fg", "bg", "jobs":
 			if !single || len(c.env) > 0 {
 				m.fail(errors.New("stateful command must run alone in foreground"))
 				return
@@ -1368,72 +1382,7 @@ func (m *machine) builtin(a, previousPipe []string) error {
 			return err
 		}
 	case "cd":
-		quiet := len(a) > 1 && a[1] == "-q"
-		if quiet || len(a) > 1 && a[1] == "--" {
-			a = a[1:]
-		}
-		if quiet && len(a) > 1 && a[1] == "--" {
-			a = a[1:]
-		}
-		if len(a) > 2 {
-			return errors.New("cd [directory|-]")
-		}
-		dir := os.Getenv("HOME")
-		back := len(a) == 2 && a[1] == "-"
-		if back {
-			dir = os.Getenv("OLDPWD")
-			if dir == "" {
-				return errors.New("OLDPWD is unset")
-			}
-		} else if len(a) == 2 {
-			dir = a[1]
-		}
-		for _, name := range []string{"PWD", "OLDPWD"} {
-			if t := m.types[name]; t != "" && t != "str" {
-				return fmt.Errorf("cannot overwrite typed variable %s", name)
-			}
-		}
-		old, err := os.Getwd()
-		if err != nil {
-			return err
-		}
-		if err = os.Chdir(dir); err != nil {
-			return err
-		}
-		now, err := os.Getwd()
-		if err != nil {
-			return errors.Join(err, os.Chdir(old))
-		}
-		// Keep the logical spelling after cd through a symlink, but only
-		// if the normalized path actually names the directory we entered.
-		logical := filepath.Clean(dir)
-		if !filepath.IsAbs(dir) {
-			logical = filepath.Join(old, dir)
-		}
-		if logical != now {
-			if here, e := os.Stat("."); e == nil {
-				if dst, e := os.Stat(logical); e == nil && os.SameFile(here, dst) {
-					now = logical
-				}
-			}
-		}
-		if err = os.Setenv("OLDPWD", old); err != nil {
-			return err
-		}
-		if err = os.Setenv("PWD", now); err != nil {
-			return err
-		}
-		if back && m.tty && !quiet {
-			_, err = fmt.Println(now)
-		}
-		if !quiet {
-			m.status, m.pipe = prev, previousPipe
-			m.runHooks("chpwd")
-			if !m.done && !m.interrupted {
-				m.status, m.pipe = 0, nil
-			}
-		}
-		return err
+		return m.changeDirectory(a[1:], prev, previousPipe)
 	case "path-unique":
 		if len(a) != 1 {
 			return errors.New("use path-unique")

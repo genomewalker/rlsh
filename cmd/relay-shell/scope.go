@@ -90,7 +90,7 @@ func (m *machine) setVar(k, v string) error {
 	if pathScalar(k) != "" {
 		return m.setArray(k, []string{v})
 	}
-	if k == "PATH" || k == "FPATH" {
+	if k == "PATH" || k == "FPATH" || k == "CDPATH" {
 		delete(m.arrays, pathPeer(k))
 		if m.unique[k] {
 			v = strings.Join(uniqueValues(strings.Split(v, ":")), ":")
@@ -297,14 +297,14 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 }
 
 func pathScalar(name string) string {
-	if name == "path" || name == "fpath" {
+	if name == "path" || name == "fpath" || name == "cdpath" {
 		return strings.ToUpper(name)
 	}
 	return ""
 }
 
 func pathPeer(name string) string {
-	if name == "PATH" || name == "FPATH" {
+	if name == "PATH" || name == "FPATH" || name == "CDPATH" {
 		return strings.ToLower(name)
 	}
 	return pathScalar(name)

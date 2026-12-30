@@ -64,7 +64,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		}
 	case "funcstack":
 		special, hidden, readonly = true, true, true
-	case "PATH", "path", "FPATH", "fpath", "HOME", "TERM", "IFS", "0", "pipestatus":
+	case "PATH", "path", "FPATH", "fpath", "CDPATH", "cdpath", "HOME", "TERM", "IFS", "0", "pipestatus":
 		special = true
 	case "SHLVL":
 		kind, special = "integer", true
@@ -84,8 +84,8 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	}
 	if !v.IsSet() && !(m != nil && m.pending[name]) {
 		switch name {
-		case "argv", "status", "IFS", "FPATH", "fpath":
-			if name == "fpath" {
+		case "argv", "status", "IFS", "FPATH", "fpath", "CDPATH", "cdpath":
+			if name == "fpath" || name == "cdpath" {
 				kind = "array"
 			}
 		default:
