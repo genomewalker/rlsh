@@ -4,12 +4,12 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
-	"strings"
 )
 
 // Script children share the caller's process group. Never put them into
 // the terminal job table, whose fg/bg operations signal a whole group.
 type scriptJobs struct {
+	serial    int
 	active    map[int]*scriptJob
 	completed []childStatus
 }
@@ -17,10 +17,12 @@ type scriptJobs struct {
 type childStatus struct{ pid, code int }
 
 type scriptJob struct {
-	pid    int
-	desc   string
-	done   chan struct{}
-	result childStatus // published by closing done
+	pid, order int
+	stages     []jobStage
+	dir        string
+	desc       string
+	done       chan struct{}
+	result     childStatus // published by closing done
 }
 
 func (b *scriptJobs) start(j *job, copies []<-chan error) {
@@ -33,7 +35,8 @@ func (b *scriptJobs) start(j *job, copies []<-chan error) {
 		id++
 	}
 	b.take(j.lastPID) // a PID may have been reused
-	a := &scriptJob{pid: j.lastPID, desc: j.desc, done: make(chan struct{})}
+	b.serial++
+	a := &scriptJob{order: b.serial, stages: j.stages, dir: j.dir, pid: j.lastPID, desc: j.desc, done: make(chan struct{})}
 	b.active[id] = a
 	// Only the waiter owns the process handles and scratch after launch.
 	// Reap while the script runs, even if it never explicitly calls wait.
@@ -98,46 +101,6 @@ func (b *scriptJobs) take(pid int) (int, bool) {
 	return 0, false
 }
 
-func (b *scriptJobs) ids() []int {
-	var ids []int
-	for id := range b.active {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	return ids
-}
-
-func (b *scriptJobs) list(args []string) error {
-	showPID := false
-	for _, arg := range args {
-		switch arg {
-		case "-l", "-p":
-			showPID = true
-		case "-r", "--":
-		default:
-			return fmt.Errorf("unsupported jobs argument: %s", arg)
-		}
-	}
-	b.collect(false)
-	ids := b.ids()
-	for i, id := range ids {
-		a := b.active[id]
-		marker := " "
-		switch len(ids) - i {
-		case 1:
-			marker = "+"
-		case 2:
-			marker = "-"
-		}
-		pid := ""
-		if showPID {
-			pid = strconv.Itoa(a.pid) + " "
-		}
-		fmt.Printf("[%d]  %s %srunning    %s\n", id, marker, pid, a.desc)
-	}
-	return nil
-}
-
 func (m *machine) waitFor(args []string) int {
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
@@ -162,24 +125,16 @@ func (m *machine) waitFor(args []string) int {
 	code := 0
 	for _, arg := range args {
 		pid, err := strconv.Atoi(arg)
-		spec := strings.HasPrefix(arg, "%")
+		spec := err != nil || pid < 0
 		id := 0
 		if spec {
-			id, _ = strconv.Atoi(arg[1:])
-			ids := b.ids()
-			if m.tty {
-				for n := range m.jobs {
-					ids = append(ids, n)
-				}
-				slices.Sort(ids)
+			selected, e := m.jobTable().lookup(arg)
+			if e != nil {
+				m.reportCommandError("wait", e)
+				return 127
 			}
-			if len(ids) > 0 && (arg == "%" || arg == "%%" || arg == "%+") {
-				id = ids[len(ids)-1]
-			}
-			if len(ids) > 1 && arg == "%-" {
-				id = ids[len(ids)-2]
-			}
-		} else if err == nil && pid > 0 {
+			id = selected.id
+		} else if pid > 0 {
 			for n, a := range b.active {
 				if a.pid == pid {
 					id = n
@@ -228,7 +183,7 @@ func (m *machine) waitFor(args []string) int {
 				continue
 			}
 		}
-		if err == nil && pid >= 0 {
+		if !spec {
 			if status, ok := b.take(pid); ok {
 				code = status
 				continue
@@ -236,11 +191,8 @@ func (m *machine) waitFor(args []string) int {
 			m.reportCommandError("wait", fmt.Errorf("pid %d is not a child of this shell", pid))
 			code = 127
 			continue
-		} else if spec {
-			m.reportCommandError("wait", fmt.Errorf("%s: no such job", arg))
-		} else {
-			m.reportCommandError("wait", fmt.Errorf("job not found: %s", arg))
 		}
+		m.reportCommandError("wait", fmt.Errorf("%s: no such job", arg))
 		return 127
 	}
 	return code

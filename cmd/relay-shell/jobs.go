@@ -19,6 +19,8 @@ import (
 )
 
 type job struct {
+	dir                string
+	stages             []jobStage
 	scratch            *housekeeping.Scratch
 	id, group, lastPID int
 	desc               string
@@ -61,6 +63,9 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 		}
 	}()
 	j := &job{scratch: scratch, pipefail: m.pipefail, pending: map[int]int{}, desc: clean(src), codes: make([]int, len(cmds))}
+	if bg || m.tty {
+		j.dir, _ = os.Getwd()
+	}
 	var handles []*os.File
 	var files [][10]*os.File
 	var stages map[int]*redirectLaunch
@@ -220,6 +225,9 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 		}
 		j.pending[p.Pid] = i
 		j.lastPID = p.Pid
+		if bg || m.tty {
+			j.stages = append(j.stages, jobStage{p.Pid, cmds[i].jobText})
+		}
 		p.Release()
 		// Zsh starts a builtin before the next stage opens its redirects.
 		// When that stage failed, allow a finite print to put its first
@@ -641,23 +649,25 @@ func (m *machine) reap() {
 }
 func (m *machine) jobControl(a []string) error {
 	m.reap()
-	id := 0
-	for n, j := range m.jobs {
-		if a[0] == "jobs" {
-			j.print()
-		}
-		if n > id {
-			id = n
-		}
+	if len(a) > 2 {
+		return errors.New("no such job")
 	}
-	if a[0] == "jobs" {
-		return nil
-	}
+	arg := "%"
 	if len(a) == 2 {
-		id, _ = strconv.Atoi(strings.TrimPrefix(a[1], "%"))
+		arg = a[1]
+		if n, e := strconv.Atoi(arg); e == nil {
+			if n <= 0 || arg[0] == '+' {
+				return errors.New("no such job")
+			}
+			arg = "%" + arg
+		}
 	}
-	j := m.jobs[id]
-	if j == nil || len(a) > 2 {
+	entry, err := m.jobTable().lookup(arg)
+	if err != nil {
+		return err
+	}
+	j := m.jobs[entry.id]
+	if j == nil || j.group <= 0 {
 		return errors.New("no such job")
 	}
 	if a[0] == "fg" {

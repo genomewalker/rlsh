@@ -403,7 +403,7 @@ func (m *machine) reportCommandError(cmd string, e error) {
 	prefix := clean(name) + ":"
 	message := e.Error()
 	switch cmd {
-	case "dirs", "cd", "pushd", "popd", "chdir", "print", "wait":
+	case "dirs", "cd", "pushd", "popd", "chdir", "print", "wait", "jobs":
 		prefix += cmd + ":"
 		message = strings.TrimPrefix(message, cmd+": ")
 	}
@@ -494,6 +494,7 @@ func (m *machine) line(src string, next func() (string, error)) error {
 }
 
 type command struct {
+	jobText      string
 	printBuiltin bool
 	persist      bool
 	inline       func()
@@ -775,6 +776,13 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				m.reportCommandError("", e)
 				cmds = append(cmds, command{argv: []string{m.exe, "native", "-fc", "false"}})
 			}
+			if s.Background || m.tty {
+				suffix := " | "
+				if b.Op == syntax.PipeAll {
+					suffix = " 2>&1 | "
+				}
+				cmds[len(cmds)-1].jobText += suffix
+			}
 			if b.Op == syntax.PipeAll {
 				// Zsh applies |& as a trailing 2>&1 on this producer.
 				producer := &cmds[len(cmds)-1]
@@ -1020,7 +1028,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				c.argv = append(c.argv, value)
 			}
 		} else if args != nil {
-			c.argv, e = arrayFields(cfg, args...)
+			c.argv, e = arrayFields(cfg, jobWords(args)...)
 		}
 		if e != nil {
 			return e
@@ -1067,6 +1075,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		for name := range env.stageWrites {
 			if v, ok := os.LookupEnv(name); ok {
 				c.env = append(c.env, name+"="+v)
+			}
+		}
+		if s.Background || m.tty {
+			var desc bytes.Buffer
+			bare := *st
+			bare.Background = false
+			if syntax.NewPrinter().Print(&desc, &bare) == nil {
+				c.jobText = clean(desc.String())
 			}
 		}
 		cmds = append(cmds, c)
@@ -1599,12 +1615,11 @@ func (m *machine) builtin(a, previousPipe []string) error {
 		m.draft = ":" + a[1] + " " + clean(s)
 	case "wait":
 		m.status = m.waitFor(a[1:])
-	case "jobs", "fg", "bg":
+	case "jobs":
+		m.status = m.listJobs(a[1:])
+	case "fg", "bg":
 		if !m.tty {
-			if a[0] != "jobs" {
-				return errors.New("no job control in this shell")
-			}
-			return m.background.list(a[1:])
+			return errors.New("no job control in this shell")
 		}
 		return m.jobControl(a)
 	}

@@ -55,7 +55,6 @@ func (m *machine) formatDirs(o dirsOptions) (string, error) {
 }
 
 func (m *machine) stackString(dir string, o dirsOptions) string {
-	home, _ := m.lookupVar("HOME")
 	var out strings.Builder
 	for i, s := range append([]string{dir}, m.arrays["dirstack"]...) {
 		if i != 0 {
@@ -68,8 +67,8 @@ func (m *machine) stackString(dir string, o dirsOptions) string {
 		if o.verbose {
 			fmt.Fprintf(&out, "%d\t", i)
 		}
-		if !o.long && home != "" && home != "/" && (s == home || strings.HasPrefix(s, home+"/")) {
-			s = "~" + s[len(home):]
+		if !o.long {
+			s = m.shortDirectory(s)
 		}
 		out.WriteString(s)
 	}
@@ -207,4 +206,12 @@ func (m *machine) finishStack(plan stackPlan, now string) {
 		m.arrays = make(map[string][]string)
 	}
 	m.arrays["dirstack"] = entries
+}
+
+func (m *machine) shortDirectory(dir string) string {
+	home, _ := m.lookupVar("HOME")
+	if home != "" && home != "/" && (dir == home || strings.HasPrefix(dir, home+"/")) {
+		return "~" + dir[len(home):]
+	}
+	return dir
 }
