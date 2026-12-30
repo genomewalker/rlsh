@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -35,18 +36,34 @@ func (in *commandInput) Read(p []byte) (int, error) {
 	return n, nil
 }
 
+// Restrict this alternate header to simple literal words. Leave quoting,
+// substitutions and the loop body to the shell parser.
+var shortFor = regexp.MustCompile("^for[ \\t]+([a-zA-Z_][a-zA-Z_0-9]*)[ \\t]+\\(([a-zA-Z_0-9. /-]+)\\)[ \\t]*\\{")
+
 func parseCommand(first string, next func() (string, error)) ([]*syntax.Stmt, string, error) {
+	if h := shortFor.FindStringSubmatch(first); h != nil {
+		first = "for " + h[1] + " in " + h[2] + "; {" + first[len(h[0]):]
+	}
 	in := &commandInput{rest: first + "\n", next: next}
 	in.source.WriteString(first)
 	parser := syntax.NewParser()
 	var result []*syntax.Stmt
-	err := parser.Interactive(in, func(stmts []*syntax.Stmt) bool {
+	consume := func(stmts []*syntax.Stmt) bool {
 		if parser.Incomplete() {
 			return true
 		}
 		result = stmts
 		return false
-	})
+	}
+	err := parser.Interactive(in, consume)
+	// The Korn grammar recognizes ;| as a case terminator. Replay the
+	// buffered input only on a parse error, without editing quoted text.
+	if err != nil && strings.Contains(in.source.String(), ";|") {
+		in.rest = in.source.String() + "\n"
+		parser = syntax.NewParser(syntax.Variant(syntax.LangMirBSDKorn))
+		result = nil
+		err = parser.Interactive(in, consume)
+	}
 	if err == nil && result == nil {
 		err = errors.New("incomplete command")
 	}
@@ -115,8 +132,12 @@ func (m *machine) conditional(branch *syntax.IfClause, src string) {
 }
 
 func (m *machine) forWords(loop *syntax.ForClause, cfg *expand.Config, src string) {
+	if c, ok := loop.Loop.(*syntax.CStyleLoop); ok && !loop.Select {
+		m.arithmeticLoop(c, loop.Do, cfg, src)
+		return
+	}
 	words, ok := loop.Loop.(*syntax.WordIter)
-	if !ok || loop.Select || loop.Braces {
+	if !ok || loop.Select {
 		m.fail(errors.New("use for NAME in WORDS; do ...; done"))
 		return
 	}
@@ -230,5 +251,40 @@ func (m *machine) whileLoop(loop *syntax.WhileClause, src string) {
 			return
 		}
 		last, pipe = m.status, m.pipe
+	}
+}
+
+func (m *machine) arithmeticLoop(c *syntax.CStyleLoop, body []*syntax.Stmt, cfg *expand.Config, src string) {
+	cfg.Env = arithmeticEnv{cfg.Env.(wordEnv), m}
+	eval := func(x syntax.ArithmExpr) (int, error) {
+		if x == nil {
+			return 1, nil
+		}
+		return arithmetic(cfg, x)
+	}
+	if _, err := eval(c.Init); err != nil {
+		m.fail(err)
+		return
+	}
+	m.loopDepth++
+	defer func() { m.loopDepth-- }()
+	m.status = 0
+	for !m.stopList() {
+		n, err := eval(c.Cond)
+		if err != nil {
+			m.fail(err)
+			return
+		}
+		if n == 0 {
+			return
+		}
+		m.statements(body, src)
+		if !m.nextIteration() {
+			return
+		}
+		if _, err := eval(c.Post); err != nil {
+			m.fail(err)
+			return
+		}
 	}
 }

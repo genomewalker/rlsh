@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -43,7 +44,7 @@ func (m *machine) reclaim() {
 		m.done = true
 	}
 }
-func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeeping.Scratch) int {
+func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeeping.Scratch) (status int) {
 	if scratch == nil {
 		var err error
 		scratch, err = newScratch("rlsh", m.goal, m.runRef)
@@ -64,22 +65,41 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 	}
 	j := &job{scratch: scratch, pipefail: m.pipefail, pending: map[int]int{}, desc: clean(src), codes: make([]int, len(cmds))}
 	var handles []*os.File
-	var files [][3]*os.File
+	var files [][10]*os.File
+	// Join output copies after closeAll releases our pipe writers. A failed
+	// destination must be visible even when the producer itself succeeded.
+	var copies []<-chan error
+	defer func() {
+		for _, done := range copies {
+			if err := <-done; err != nil {
+				fmt.Fprintln(os.Stderr, "rlsh:", clean(err.Error()))
+				if status == 0 {
+					status = 1
+				}
+			}
+		}
+	}()
 	closeAll := func() {
 		for _, f := range handles {
-			f.Close()
+			if f != nil {
+				f.Close()
+			}
 		}
 		handles = nil
 	}
 	defer closeAll()
 	for i, c := range cmds {
-		path, e := commandPath(c)
-		if e != nil {
-			m.fail(e)
-			return 127
+		if c.inline == nil {
+			path, e := commandPath(c)
+			if e != nil {
+				m.fail(e)
+				return 127
+			}
+			cmds[i].argv[0] = path
 		}
-		cmds[i].argv[0] = path
-		files = append(files, [3]*os.File{os.Stdin, os.Stdout, os.Stderr})
+		fds := m.descriptors
+		fds[0], fds[1], fds[2] = os.Stdin, os.Stdout, os.Stderr
+		files = append(files, fds)
 		if i > 0 {
 			r, w, err := os.Pipe()
 			if err != nil {
@@ -92,20 +112,35 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 		}
 	}
 	for i, c := range cmds {
+		var outputs []*os.File
+		if !bg && !m.tty && i+1 < len(cmds) {
+			// A pipe is an implicit first stdout destination in Zsh.
+			outputs = append(outputs, files[i][1])
+		}
 		for _, r := range c.redirects {
+			if r.fd > 2 && c.inline != nil {
+				m.fail(errors.New("extra descriptors require an external command"))
+				return 2
+			}
 			flags := os.O_RDONLY
 			switch r.op {
-			case syntax.DplOut:
+			case syntax.DplOut, syntax.DplIn:
+				if r.value == "-" {
+					files[i][r.fd] = nil
+					continue
+				}
 				n, e := strconv.Atoi(r.value)
-				if e != nil || n < 0 || n > 2 {
+				if e != nil || n < 0 || n >= len(files[i]) || files[i][n] == nil {
 					m.fail(errors.New("use 2>&1 or 1>&2"))
 					return 2
 				}
 				files[i][r.fd] = files[i][n]
 				continue
-			case syntax.RdrOut:
+			case syntax.RdrInOut:
+				flags = os.O_RDWR | os.O_CREATE
+			case syntax.RdrOut, syntax.ClbOut, syntax.RdrAll:
 				flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
-			case syntax.AppOut:
+			case syntax.AppOut, syntax.AppAll:
 				flags = os.O_WRONLY | os.O_CREATE | os.O_APPEND
 			}
 			var f *os.File
@@ -119,14 +154,57 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 				m.fail(e)
 				return 1
 			}
+			if !bg && !m.tty && r.fd == 1 && (r.op == syntax.RdrOut || r.op == syntax.ClbOut || r.op == syntax.AppOut) {
+				outputs = append(outputs, f)
+			}
 			handles = append(handles, f)
 			files[i][r.fd] = f
+			if r.op == syntax.RdrAll || r.op == syntax.AppAll {
+				files[i][2] = f
+			}
+		}
+		if len(outputs) > 1 && files[i][1] == outputs[len(outputs)-1] {
+			reader, writer, err := os.Pipe()
+			if err != nil {
+				m.fail(err)
+				return 1
+			}
+			// Transfer ownership of the output files to the copier. It drains to
+			// EOF before spawn returns so the next command sees complete files.
+			for _, out := range outputs {
+				for k, h := range handles {
+					if h == out {
+						handles[k] = nil
+					}
+				}
+			}
+			handles = append(handles, writer)
+			files[i][1] = writer
+			done := make(chan error, 1)
+			copies = append(copies, done)
+			go func() { done <- copyOutputs(reader, outputs) }()
 		}
 	}
-	if !bg && m.tty {
+	if !bg && m.tty && cmds[0].inline == nil {
 		defer m.reclaim()
 	}
 	for i, c := range cmds {
+		if c.inline != nil {
+			// Only a foreground tail runs here. Close our copies of every
+			// writer before reading, so the final reader can observe EOF.
+			fds := files[i]
+			for _, h := range handles {
+				if h != nil && h != fds[0] && h != fds[1] && h != fds[2] {
+					h.Close()
+				}
+			}
+			withStreams([3]*os.File(fds[:3]), c.inline)
+			if i == 0 {
+				return m.status
+			}
+			j.codes[i] = m.status
+			break
+		}
 		env := scratch.Env(os.Environ())
 		for _, v := range c.env {
 			k, _, _ := strings.Cut(v, "=")
@@ -138,7 +216,11 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 			}
 			env = append(env, v)
 		}
-		attr := &os.ProcAttr{Files: files[i][:], Env: env}
+		fds := files[i][:]
+		for len(fds) > 3 && fds[len(fds)-1] == nil {
+			fds = fds[:len(fds)-1]
+		}
+		attr := &os.ProcAttr{Files: fds, Env: env}
 		if m.tty {
 			attr.Sys = &syscall.SysProcAttr{Setpgid: true, Pgid: j.group, Foreground: !bg && i == 0, Ctty: 0}
 		}
@@ -166,6 +248,43 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 	}
 	return m.foreground(j)
 }
+
+// Keep draining after a failed write so other destinations still receive
+// all bytes. A closed pipeline consumer must not truncate an output file.
+func copyOutputs(src *os.File, outputs []*os.File) (first error) {
+	defer src.Close()
+	buf := make([]byte, 32*1024)
+	for {
+		n, readErr := src.Read(buf)
+		for i, out := range outputs {
+			if out == nil || n == 0 {
+				continue
+			}
+			if _, err := out.Write(buf[:n]); err != nil {
+				if first == nil {
+					first = err
+				}
+				out.Close()
+				outputs[i] = nil
+			}
+		}
+		if readErr != nil {
+			if first == nil && readErr != io.EOF {
+				first = readErr
+			}
+			break
+		}
+	}
+	for _, out := range outputs {
+		if out != nil {
+			if err := out.Close(); first == nil {
+				first = err
+			}
+		}
+	}
+	return first
+}
+
 func (m *machine) keep(j *job) {
 	if j.id == 0 {
 		m.next++
@@ -231,7 +350,7 @@ func (m *machine) foreground(j *job) int {
 		m.fail(err)
 		return 1
 	}
-	m.interrupted = j.stopped || j.interruptCode != 0
+	m.interrupted = m.interrupted || j.stopped || j.interruptCode != 0
 	if j.stopped {
 		m.keep(j)
 		return 128 + int(syscall.SIGTSTP)

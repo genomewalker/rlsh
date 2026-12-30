@@ -158,9 +158,9 @@ Native scripts and the prompt support multiline if/elif/else,
 for, while and until loops, and continued pipelines. At the continuation
 prompt, Ctrl-C discards the unfinished command. Only single-line commands enter prompt history.
 Keep fn definitions, Flow queries and :labels on their own single lines.
-Redirect individual commands inside a block. Use `case` with patterns
+Redirect a whole foreground block or individual commands inside it. Use `case` with patterns
 separated by | and end each arm with ;;. The first matching arm runs.
-Fallthrough is unsupported.
+Use `;&` to run the next body unconditionally or `;|` to resume matching.
 
     case "$1" in
         *.go|go.mod) go test ./... ;;
@@ -205,9 +205,22 @@ nounset and pipefail also accept `setopt` and `unsetopt`.
 
 A standalone foreground function runs in the current shell. It can change
 directories and global variables. Use `local` for names that should revert
-when the function returns. Functions in a foreground pipeline run in separate
-processes, including the last stage. A final function cannot update the
-parent as it can in Zsh. Put redirects inside a standalone function.
+when the function returns. In noninteractive foreground pipelines the final function, block or
+`read` can update the parent shell. Earlier stages and interactive pipeline
+functions run separately. In noninteractive foreground commands, repeated
+stdout redirects send the output to each file and to any following pipe.
+Use `exec 3>log` and `exec 3>&-` to open and close a file for later commands.
+Persistent descriptors are limited to numbers 3 through 9.
+
+    print "alpha beta" | read -r first second
+    print "$second"
+    for ((i=0; i<3; i++)); do print "$i"; done
+
+Unmatched patterns stop a script by default. Use `setopt nullglob` to
+omit them, `unsetopt nomatch` to keep them literal or `unsetopt glob`
+to disable filename generation. Native mode supports simple literal
+lists in `for x (one two) { print "$x"; }`. Use `rlsh --zsh` for full
+Zsh grammar, plugins and advanced redirections.
 `set --` and `shift` change the
 current positional arguments. Use `<<< "$text"` to send a string with a
 trailing newline to a command.

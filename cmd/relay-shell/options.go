@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"strconv"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -29,13 +30,20 @@ func (m *machine) setOptions(args []string) error {
 		return fail
 	}
 	e, u, p := m.errexit, m.nounset, m.pipefail
+	allow, null, disabled := m.allowUnmatched, m.nullGlob, m.noGlob
 	option := func(name string, on bool) error {
 		name = strings.ReplaceAll(strings.ToLower(name), "_", "")
-		if strings.HasPrefix(name, "no") && name != "nounset" {
+		if strings.HasPrefix(name, "no") && name != "nounset" && name != "nomatch" {
 			name = strings.TrimPrefix(name, "no")
 			on = !on
 		}
 		switch name {
+		case "nomatch":
+			allow = !on
+		case "nullglob":
+			null = on
+		case "glob":
+			disabled = !on
 		case "errexit":
 			e = on
 		case "nounset":
@@ -62,6 +70,8 @@ func (m *machine) setOptions(args []string) error {
 		on := flag[0] == '-'
 		for i, c := range flag[1:] {
 			switch c {
+			case 'f':
+				// Zsh -f disables startup files. Native mode never reads .zshrc.
 			case 'e':
 				e = on
 			case 'u':
@@ -79,11 +89,21 @@ func (m *machine) setOptions(args []string) error {
 			}
 		}
 	}
+	m.allowUnmatched, m.nullGlob, m.noGlob = allow, null, disabled
 	m.errexit, m.nounset, m.pipefail = e, u, p
 	return nil
 }
 
 func (m *machine) childOptions(body *bytes.Buffer) error {
+	if m.allowUnmatched {
+		body.WriteString("unsetopt nomatch\n")
+	}
+	if m.nullGlob {
+		body.WriteString("setopt nullglob\n")
+	}
+	if m.noGlob {
+		body.WriteString("unsetopt glob\n")
+	}
 	if m.errexit && m.testDepth == 0 {
 		body.WriteString("set -e\n")
 	}
@@ -114,12 +134,20 @@ func (m *machine) subshell(sub *syntax.Subshell, src string) {
 		m.fail(err)
 		return
 	}
+	start := body.Len()
 	body.WriteString("{\n")
 	if err := syntax.NewPrinter().Print(&body, &syntax.File{Stmts: sub.Stmts}); err != nil {
 		m.fail(err)
 		return
 	}
 	body.WriteString("\n}")
-	argv := append([]string{m.exe, "-c", body.String(), m.zero}, m.args...)
+	argv := m.childCommand(&body, start, m.zero, m.args)
 	m.status = m.spawn([]command{{argv: argv, env: m.shellVarsEnv()}}, false, src, nil)
+}
+
+// Separate the parsed prelude from the user command. Setup commands and
+// function declarations must not overwrite the incoming status.
+func (m *machine) childCommand(body *bytes.Buffer, start int, zero string, args []string) []string {
+	text := body.String()
+	return append([]string{m.exe, "native", "--child", strconv.Itoa(m.shellPID), strconv.Itoa(m.status), text[:start], "-c", text[start:], zero}, args...)
 }

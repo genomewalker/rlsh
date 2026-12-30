@@ -23,29 +23,32 @@ import (
 // The native evaluator owns process creation, terminal control and the journal.
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
-	arrays                   map[string][]string
-	source                   *sourceFrame
-	textDepth                int
-	procedures               map[string]*syntax.Stmt
-	frame                    *callFrame
-	aliases                  map[string][]string
-	functions                map[string]function
-	types                    map[string]string
-	vars                     map[string]string
-	pending                  map[string]bool
-	exe, goal, draft, runRef string
-	status                   int
-	interrupted              bool
-	signals                  <-chan os.Signal
-	loopDepth, testDepth     int
-	errexit, nounset         bool
-	jump                     loopJump
-	zero                     string
-	args                     []string
-	done, tty, pipefail      bool
-	jobs                     map[int]*job
-	next                     int
-	pipe                     []string
+	descriptors                      [10]*os.File
+	shellPID                         int
+	allowUnmatched, nullGlob, noGlob bool
+	arrays                           map[string][]string
+	source                           *sourceFrame
+	textDepth                        int
+	procedures                       map[string]*syntax.Stmt
+	frame                            *callFrame
+	aliases                          map[string][]string
+	functions                        map[string]function
+	types                            map[string]string
+	vars                             map[string]string
+	pending                          map[string]bool
+	exe, goal, draft, runRef         string
+	status                           int
+	interrupted                      bool
+	signals                          <-chan os.Signal
+	loopDepth, testDepth             int
+	errexit, nounset                 bool
+	jump                             loopJump
+	zero                             string
+	args                             []string
+	done, tty, pipefail              bool
+	jobs                             map[int]*job
+	next                             int
+	pipe                             []string
 }
 type exitStatus int
 
@@ -77,6 +80,23 @@ func native(root string, args []string) error {
 	}
 	m := &machine{exe: exe, zero: "rlsh", args: []string{}, jobs: make(map[int]*job)}
 	m.loadShellVars()
+	m.shellPID = os.Getpid()
+	if len(args) >= 6 && args[0] == "--child" && args[4] == "-c" {
+		pid, err := strconv.Atoi(args[1])
+		if err != nil || pid <= 0 {
+			return errors.New("invalid parent pid")
+		}
+		status, err := strconv.Atoi(args[2])
+		if err != nil {
+			return err
+		}
+		m.shellPID = pid
+		if err := m.program(args[3], false); err != nil {
+			return err
+		}
+		m.status = status
+		args = args[4:]
+	}
 	args, e = m.invocation(args)
 	if e != nil {
 		return e
@@ -233,7 +253,8 @@ func (m *machine) self(in string, args ...string) (string, error) {
 }
 func (m *machine) fail(e error) {
 	var unset expand.UnsetParameterError
-	if errors.As(e, &unset) {
+	var unmatched noMatch
+	if errors.As(e, &unset) || errors.As(e, &unmatched) {
 		m.interrupted = true
 	}
 	m.pipe = nil
@@ -307,6 +328,7 @@ func (m *machine) line(src string, next func() (string, error)) error {
 }
 
 type command struct {
+	inline      func()
 	argv, env   []string
 	declaration bool
 	redirects   []redir
@@ -324,13 +346,15 @@ type redir struct {
 // Consult the live environment on demand. Only expansions that enumerate
 // variable names need to build and sort a complete environment.
 type wordEnv struct {
-	arrays   map[string][]string
-	status   int
-	pipeline []string
-	assigned []string
-	zero     string
-	args     []string
-	shell    map[string]string
+	pid            int
+	allowUnmatched bool
+	arrays         map[string][]string
+	status         int
+	pipeline       []string
+	assigned       []string
+	zero           string
+	args           []string
+	shell          map[string]string
 }
 
 func (e wordEnv) Get(name string) expand.Variable {
@@ -345,7 +369,7 @@ func (e wordEnv) Get(name string) expand.Variable {
 	case "?":
 		value = strconv.Itoa(e.status)
 	case "$":
-		value = strconv.Itoa(os.Getpid())
+		value = strconv.Itoa(e.pid)
 	case "pipestatus", "PIPESTATUS":
 		list := e.pipeline
 		if len(list) == 0 {
@@ -425,48 +449,58 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		}
 		return
 	}
-	switch x := s.Cmd.(type) {
-	case *syntax.IfClause, *syntax.ForClause, *syntax.WhileClause, *syntax.CaseClause, *syntax.Block, *syntax.Subshell:
-		if s.Background || len(s.Redirs) != 0 {
-			m.fail(errors.New("run a foreground block and redirect individual commands"))
-			return
-		}
-		switch block := x.(type) {
-		case *syntax.Block:
-			m.statements(block.Stmts, src)
-			return
-		case *syntax.Subshell:
-			m.subshell(block, src)
-			m.checkFailure()
-			return
-		case *syntax.IfClause:
-			m.conditional(block, src)
-			return
-		case *syntax.WhileClause:
-			m.whileLoop(block, src)
-			return
+	if len(s.Redirs) == 0 {
+		switch x := s.Cmd.(type) {
+		case *syntax.IfClause, *syntax.ForClause, *syntax.WhileClause, *syntax.CaseClause, *syntax.Block, *syntax.Subshell:
+			if s.Background || len(s.Redirs) != 0 {
+				m.fail(errors.New("run a foreground block and redirect individual commands"))
+				return
+			}
+			switch block := x.(type) {
+			case *syntax.Block:
+				m.statements(block.Stmts, src)
+				return
+			case *syntax.Subshell:
+				m.subshell(block, src)
+				m.checkFailure()
+				return
+			case *syntax.IfClause:
+				m.conditional(block, src)
+				return
+			case *syntax.WhileClause:
+				m.whileLoop(block, src)
+				return
+			}
 		}
 	}
 	if m.vars == nil {
 		m.vars = map[string]string{}
 	}
-	env := wordEnv{arrays: m.arrays, status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args, shell: m.vars}
+	env := wordEnv{pid: m.shellPID, allowUnmatched: m.allowUnmatched, arrays: m.arrays, status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args, shell: m.vars}
 	m.pipe = nil
-	cfg := &expand.Config{Env: env, ReadDir2: os.ReadDir, NoUnset: m.nounset}
+	cfg := &expand.Config{Env: env, ReadDir2: os.ReadDir, GlobStar: true, NullGlob: m.nullGlob, NoUnset: m.nounset}
+	if m.noGlob {
+		cfg.ReadDir2 = nil
+	}
 	subStatus := 0
+	var preceding []string
 	cfg.CmdSubst = func(w io.Writer, sub *syntax.CmdSubst) error {
 		var buf bytes.Buffer
 		if err := m.childOptions(&buf); err != nil {
 			return err
 		}
+		start := buf.Len()
 		for _, st := range sub.Stmts {
 			if err := syntax.NewPrinter().Print(&buf, st); err != nil {
 				return err
 			}
 			buf.WriteByte('\n')
 		}
-		c := exec.Command(m.exe, append([]string{"-c", buf.String(), m.zero}, m.args...)...)
+		argv := m.childCommand(&buf, start, m.zero, m.args)
+		c := exec.Command(m.exe, argv[1:]...)
 		c.Env = append(os.Environ(), m.shellVarsEnv()...)
+		c.Env = append(c.Env, preceding...)
+		c.Stdin = os.Stdin
 		c.Stdout = w
 		c.Stderr = os.Stderr
 		err := c.Run()
@@ -506,6 +540,15 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	var cmds []command
 	var arrayName string
 	var arrayValues []string
+	last := s
+	for {
+		b, ok := last.Cmd.(*syntax.BinaryCmd)
+		if !ok || b.Op != syntax.Pipe {
+			break
+		}
+		last = b.Y
+	}
+	canInline := !s.Background && (last == s || !m.tty)
 	var add func(*syntax.Stmt) error
 	add = func(st *syntax.Stmt) error {
 		if st.Negated || st.Coprocess {
@@ -522,6 +565,23 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		var assignments []*syntax.Assign
 		var indexed bool
 		switch x := st.Cmd.(type) {
+		case *syntax.Block, *syntax.Subshell, *syntax.IfClause, *syntax.ForClause, *syntax.WhileClause, *syntax.CaseClause:
+			bare := *st
+			bare.Redirs = nil
+			if st == last && canInline {
+				c.inline = func() { m.eval(&bare, src) }
+			} else {
+				var body bytes.Buffer
+				if err := m.childOptions(&body); err != nil {
+					return err
+				}
+				start := body.Len()
+				if err := syntax.NewPrinter().Print(&body, &bare); err != nil {
+					return err
+				}
+				c.argv = m.childCommand(&body, start, m.zero, m.args)
+				c.env = m.shellVarsEnv()
+			}
 		case *syntax.CallExpr:
 			args = x.Args
 			assignments = x.Assigns
@@ -617,10 +677,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				// Declaration arguments all expand before any is assigned.
 				local.assigned = append(env.assigned, c.env...)
 				values.Env = local
+				preceding = c.env
 			}
 		}
 		var e error
-		c.argv, e = arrayFields(cfg, args...)
+		preceding = nil
+		if args != nil {
+			c.argv, e = arrayFields(cfg, args...)
+		}
 		if e != nil {
 			return e
 		}
@@ -630,15 +694,15 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		for _, r := range st.Redirs {
 			fd := 1
 			switch r.Op {
-			case syntax.RdrIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
+			case syntax.RdrIn, syntax.RdrInOut, syntax.DplIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
 				fd = 0
-			case syntax.RdrOut, syntax.AppOut, syntax.DplOut:
+			case syntax.RdrOut, syntax.ClbOut, syntax.RdrAll, syntax.AppAll, syntax.AppOut, syntax.DplOut:
 			default:
 				return errors.New("unsupported redirection")
 			}
 			if r.N != nil {
 				fd, e = strconv.Atoi(r.N.Value)
-				if e != nil || fd < 0 || fd > 2 {
+				if e != nil || fd < 0 || fd > 9 {
 					return errors.New("unsupported fd")
 				}
 			}
@@ -671,6 +735,9 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	}
 	for i := range cmds {
 		c := &cmds[i]
+		if c.inline != nil {
+			continue
+		}
 		a := c.argv
 		single := len(cmds) == 1 && !s.Background && len(c.redirects) == 0
 		if len(a) == 0 {
@@ -702,11 +769,33 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			m.status = subStatus
 			return
 		}
+		if len(a) == 1 && a[0] == "exec" && len(c.redirects) > 0 && len(cmds) == 1 && !s.Background && len(c.env) == 0 {
+			m.status = 0
+			for _, r := range c.redirects {
+				if err := m.persistFD(r); err != nil {
+					m.fail(err)
+					return
+				}
+			}
+			return
+		}
 		if prefix, ok := m.aliases[a[0]]; ok {
 			a = append(append([]string{}, prefix...), a[1:]...)
 			c.argv = a
 		}
+		if canInline && i == len(cmds)-1 && len(c.env) == 0 && a[0] == "read" {
+			c.inline = func() {
+				if err := m.readLine(cfg, a[1:]); err != nil {
+					m.fail(err)
+				}
+			}
+			continue
+		}
 		if body := m.procedures[a[0]]; body != nil {
+			if canInline && !single && i == len(cmds)-1 && len(c.env) == 0 {
+				c.inline = func() { m.callFunction(body, a, src) }
+				continue
+			}
 			if len(cmds) > 1 && !s.Background {
 				// Use the normal stage plumbing for pipes, signals and status.
 				// Even the function name travels as data, outside the program.
@@ -715,9 +804,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					m.fail(err)
 					return
 				}
+				start := program.Len()
 				program.WriteString(`"$0" "$@"`)
 				c.env = append(c.env, m.shellVarsEnv()...)
-				c.argv = append([]string{m.exe, "-c", program.String()}, a...)
+				c.argv = m.childCommand(&program, start, a[0], a[1:])
 				continue
 			}
 			if !single || len(c.env) > 0 {
@@ -809,6 +899,8 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				c.argv = append([]string{m.exe}, a...)
 				continue
 			}
+		} else if a[0] == "compare" && (m.goal == "" || len(c.env) > 0) {
+			continue
 		} else if a[0] == "resume" || a[0] == "save" || a[0] == "packet" || a[0] == "json" {
 			continue
 		}

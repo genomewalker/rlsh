@@ -137,10 +137,15 @@ assert program("/bin/sh -c 'kill -INT $$' | cat\ntouch wrong",130) == ''
 assert program("/bin/sh -c 'exit 130'\nprint $?") == '130\n'
 for src in ['break','continue','for x in a; do continue 2; done','for x in a; do break 0; done',
             'for x in a; do break junk; done','for x in a; do continue 1 2; done',
-            'while true; do touch wrong; done > wrong','until false; do touch wrong; done &',
+            'until false; do touch wrong; done &',
             'while ; do touch wrong; done','until false; do done','while true; do touch wrong']:
     program(src, 1)
 assert not Path("wrong").exists()
+assert program('v=one; while [[ $v == one ]]; do print yes; v=two; done >loop; cat loop; print $v') == 'yes\ntwo\n'
+assert program("python3 -c 'print(42 * \"a\" * 10000)' >a >b; cmp a b") == ''
+assert Path('a').read_bytes() == b'a'*420000 + b'\n'
+assert program('print test >one >two | read x; print "$x"; cat one two') == 'test\ntest\ntest\n'
+assert program('print test >before >missing-dir/failed', 1) == ''
 assert program('bind n:int 3; for n in bad; do print no; done || print "$n"')=='3\n'
 assert program('print "two\nlines" |\ncat') == 'two\nlines\n'
 assert program('for v in "$@"; do print no; done') == ''

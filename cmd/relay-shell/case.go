@@ -10,14 +10,11 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// The subject is expanded once without splitting. Patterns are expanded in
-// order only until one matches, so a later substitution never runs early.
-// Only ;; is supported: the fallthrough forms are rejected before any part
-// of the statement runs.
+// ;& skips the next pattern test. ;| resumes ordinary pattern matching.
 func (m *machine) caseClause(c *syntax.CaseClause, cfg *expand.Config, src string) {
 	for _, item := range c.Items {
-		if item.Op != syntax.Break {
-			m.fail(errors.New("case supports only ;; (no ;&, ;;& or ;| fallthrough)"))
+		if item.Op == syntax.Resume {
+			m.fail(errors.New("use ;| to resume case matching"))
 			return
 		}
 	}
@@ -26,21 +23,38 @@ func (m *machine) caseClause(c *syntax.CaseClause, cfg *expand.Config, src strin
 		m.fail(err)
 		return
 	}
+	forced, ran := false, false
 	for _, item := range c.Items {
-		for _, word := range item.Patterns {
-			pat, err := expand.Pattern(cfg, word)
-			if err != nil {
-				m.fail(err)
-				return
+		if !forced {
+			match := false
+			for _, word := range item.Patterns {
+				pat, err := expand.Pattern(cfg, word)
+				if err != nil {
+					m.fail(err)
+					return
+				}
+				if caseMatch(pat, subject) {
+					match = true
+					break
+				}
 			}
-			if caseMatch(pat, subject) {
-				m.status = 0
-				m.statements(item.Stmts, src)
-				return
+			if !match {
+				continue
 			}
 		}
+		ran = true
+		if len(item.Stmts) == 0 {
+			m.status = 0
+		}
+		m.statements(item.Stmts, src)
+		if item.Op == syntax.Break || m.stopList() {
+			return
+		}
+		forced = item.Op == syntax.Fallthrough
 	}
-	m.status, m.pipe = 0, nil
+	if !ran {
+		m.status, m.pipe = 0, nil
+	}
 }
 
 // A pattern that is not a valid glob, such as a lone "[", matches itself.

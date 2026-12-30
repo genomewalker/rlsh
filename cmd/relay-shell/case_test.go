@@ -62,19 +62,16 @@ func TestCaseMatching(t *testing.T) {
 	}
 }
 
-func TestCaseRejectsFallthrough(t *testing.T) {
-	// ;| is a parse error under the bash grammar, which also refuses it.
-	if out, _, err := runCaseProgram(t, "case a in a) print ran;| b) print next;; esac"); err == nil || out != "" {
-		t.Fatalf(";|: got %q err %v, want parse rejection", out, err)
+func TestCaseContinuation(t *testing.T) {
+	for op, want := range map[string]string{";&": "ran\nnext\n", ";|": "ran\nmatched\n"} {
+		out, status, err := runCaseProgram(t, "case a in a) print ran"+op+" b) print next;; a) print matched;; esac")
+		if err != nil || status != 0 || out != want {
+			t.Fatalf("%s: got %q status %d err %v", op, out, status, err)
+		}
 	}
-	for _, op := range []string{";&", ";;&"} {
-		out, status, err := runCaseProgram(t, "case a in a) print ran"+op+" b) print next;; esac")
-		if err != nil {
-			t.Fatalf("%s: %v", op, err)
-		}
-		if out != "" || status != 1 {
-			t.Fatalf("%s: got %q status %d, want rejection before running", op, out, status)
-		}
+	out, status, err := runCaseProgram(t, "case a in a) print ran;;& b) print next;; esac")
+	if err != nil || status != 1 || out != "" {
+		t.Fatalf("expected rejection before execution, got %q status %d err %v", out, status, err)
 	}
 }
 

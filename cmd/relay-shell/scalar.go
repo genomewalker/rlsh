@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"os/exec"
 	"strings"
 	"unicode/utf8"
 
@@ -17,14 +19,38 @@ func nativeFields(cfg *expand.Config, words ...*syntax.Word) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		values, err := expand.Fields(cfg, parts...)
-		if err != nil {
-			return nil, err
+		for _, part := range parts {
+			variants := []*syntax.Word{part}
+			if syntax.SplitBraces(part) {
+				variants = expand.Braces(part)
+			}
+			for _, v := range variants {
+				opts := *cfg
+				env, _ := cfg.Env.(wordEnv)
+				// NullGlob lets us distinguish no matches from a real file
+				// whose name happens to be the pattern itself.
+				opts.NullGlob = !env.allowUnmatched || cfg.NullGlob
+				values, err := expand.Fields(&opts, v)
+				if err != nil {
+					return nil, err
+				}
+				if len(values) == 0 && !env.allowUnmatched && !cfg.NullGlob {
+					pattern, err := expand.Literal(&opts, v)
+					if err != nil {
+						return nil, err
+					}
+					return nil, noMatch(pattern)
+				}
+				fields = append(fields, values...)
+			}
 		}
-		fields = append(fields, values...)
 	}
 	return fields, nil
 }
+
+type noMatch string
+
+func (e noMatch) Error() string { return fmt.Sprintf("no matches found: %s", string(e)) }
 
 func nativeFieldWords(cfg *expand.Config, word *syntax.Word) ([]*syntax.Word, error) {
 	var words []*syntax.Word
@@ -52,6 +78,35 @@ func nativeFieldWords(cfg *expand.Config, word *syntax.Word) ([]*syntax.Word, er
 	for _, part := range word.Parts {
 		single := &syntax.Word{Parts: []syntax.WordPart{part}}
 		switch p := part.(type) {
+		case *syntax.Lit:
+			if len(word.Parts) == 1 && strings.HasPrefix(p.Value, "=") && len(p.Value) > 1 && !strings.ContainsAny(p.Value[1:], "=*?[/\\") {
+				path, err := exec.LookPath(p.Value[1:])
+				if err != nil {
+					return nil, err
+				}
+				add([]string{path}, true)
+				continue
+			}
+			// Keep escaped metacharacters quoted through pathname expansion.
+			lit := p.Value
+			for i := 0; i+1 < len(lit); i++ {
+				if lit[i] != '\\' {
+					continue
+				}
+				if !strings.ContainsRune("*?[]\\", rune(lit[i+1])) {
+					i++
+					continue
+				}
+				if i > 0 {
+					current = append(current, &syntax.Lit{Value: lit[:i]})
+				}
+				add([]string{lit[i+1 : i+2]}, true)
+				lit = lit[i+2:]
+				i = -1
+			}
+			if lit != "" {
+				current = append(current, &syntax.Lit{Value: lit})
+			}
 		case *syntax.ParamExp, *syntax.ArithmExp:
 			if pe, ok := p.(*syntax.ParamExp); ok && plainPositional(pe, true) {
 				add(cfg.Env.Get(pe.Param.Value).List, false)
