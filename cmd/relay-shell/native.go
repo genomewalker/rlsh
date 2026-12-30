@@ -53,6 +53,9 @@ func native(root string, args []string) error {
 		return e
 	}
 	m := &machine{exe: exe, zero: "rlsh", args: []string{}, jobs: make(map[int]*job)}
+	if len(args) > 0 && args[0] == "-lc" {
+		args = append([]string{"--profile", "-c"}, args[1:]...)
+	}
 	if len(args) > 0 && args[0] == "--profile" {
 		if len(args) < 3 || (args[1] != "-c" && args[1] != "run") {
 			return errors.New("use --profile -c PROGRAM or --profile run FILE")

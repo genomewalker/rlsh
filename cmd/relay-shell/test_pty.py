@@ -28,7 +28,7 @@ def start():
     global fd,pid
     pid,fd=pty.fork()
     if pid==0:
-        os.execv(binary,[binary])
+        os.execv(binary,[binary,'zsh'])
     data=read()
     assert b'Relay Shell' in data and b'error' not in data,data
 def stop():

@@ -129,7 +129,8 @@ const help = `Relay Shell   ·   rlsh
 
   rlsh cap [-b BYTES] PROGRAM [ARG ...]    bounded output, combined streams
   rlsh --profile -c PROGRAM   native script with personal startup
-  rlsh native   independent prompt       rlsh zsh   compatibility prompt
+  rlsh          native prompt or stdin   rlsh zsh   compatibility prompt
+  rlsh -lc PROGRAM    shorthand for --profile -c PROGRAM
   rlsh -c 'program' [NAME ARG ...]   or   rlsh run FILE [ARG ...]
   agent doctor | list | show ID | status ID | watch ID
   agent run KEY claude|codex|agy ACCOUNT MODEL   visible, read-only
@@ -170,7 +171,7 @@ const help = `Relay Shell   ·   rlsh
   work json                           stream one JSON object per attempt
   goal                                list saved goals     goal -   leave the goal
 
-Tab completes. Right accepts a suggestion. Ctrl-R searches. Exit returns to your shell.
+Tab completes. Ctrl-R searches. In Zsh, Right accepts a suggestion. Exit returns to your shell.
 Only :label lines enter the journal. Ordinary history is separate. Omit secrets.`
 
 func run(args []string) error {
@@ -197,7 +198,7 @@ func run(args []string) error {
 		return err
 	}
 	if len(args) == 0 {
-		return launch(root)
+		return native(root, nil)
 	}
 	var link runLink
 	if args[0] == "linked" {
@@ -220,7 +221,7 @@ func run(args []string) error {
 		return tabWork(root, link.Goal, args, relayCall)
 	case "agent":
 		return agent(root, args[1:], link)
-	case "-c", "run", "--profile":
+	case "-c", "-lc", "run", "--profile":
 		return native(root, args)
 	case "native":
 		return native(root, args[1:])

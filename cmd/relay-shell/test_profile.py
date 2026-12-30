@@ -25,12 +25,16 @@ EOF
         assert proc.returncode == status, (args, proc)
         return proc.stdout
     assert check(['-c','print "$CONDA_PREFIX"']) == b'before\n'
+    assert check(['-lc','say "$0" "$1"','job','two words']) == b'prefix job two words\n'
+    check(['-lc'],1)
+    check(['-lc','exit 42'],42)
     cmd = "conda activate '$(touch injected)' && say \"$CONDA_PREFIX\"; conda activate fail || print \"$CONDA_PREFIX\""
     assert check(['--profile','-c',cmd]) == b'prefix $(touch injected)\n$(touch injected)\n'
     assert not (home / 'injected').exists()
     assert check(['-c','PATH=/a:/b:/a; path-unique; test -n "$PATH" && test -z "" && print "$PATH"']) == b'/a:/b\n'
     env['RLSH_NO_PROFILE']='1'
     assert check(['--profile','-c','print "$CONDA_PREFIX"']) == b'before\n'
+    assert check(['-lc','print "$MAMBA_EXE"'],0) == (env.get('MAMBA_EXE','')+'\n').encode()
     del env['RLSH_NO_PROFILE']
     cfg.chmod(0o666)
     check(['--profile','-c','true'],1)

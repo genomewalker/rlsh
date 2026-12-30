@@ -1,7 +1,8 @@
 # Relay Shell
 
-`rlsh` runs an interactive Zsh session with a local command journal.
-`rlsh native` runs the built-in shell instead. Both use the same journal.
+`rlsh` starts the built-in shell and keeps a local command journal.
+Use `rlsh zsh` for interactive Zsh with the same journal.
+The downloadable rc.3 still starts Zsh by default. Run `rlsh native` there.
 
 ## Pipeline exit status
 
@@ -65,10 +66,10 @@ SQLite library. If your device requires a signed distribution, build locally.
 
 Install Git, Make, Go 1.24 or newer, stable Rust with Cargo, a C compiler,
 pkg-config and SQLite development headers. For example, on Debian the
-SQLite package is libsqlite3-dev. The default interactive mode needs
-/bin/zsh. Native mode works without Zsh. Python 3 is used for testing.
+SQLite package is libsqlite3-dev. Only the compatibility prompt needs
+/bin/zsh. Python 3 is used for testing.
 
-    git clone --branch v0.1.0-rc.3 https://github.com/genomewalker/rlsh.git
+    git clone https://github.com/genomewalker/rlsh.git
     cd rlsh
     make build
     export PATH="$PWD/dist/bin:$PATH"
@@ -81,7 +82,7 @@ From the terminal where you set PATH, check that both executables respond.
     relay-sh help
 
 The [snapshot example](#ten-minute-walkthrough) uses the native prompt.
-Use `rlsh native` for the built-in prompt or plain `rlsh` for interactive Zsh.
+Use `rlsh native` for the built-in prompt on any version or `rlsh zsh` for Zsh.
 Exit either with `exit`. To keep this version on PATH, add the export with
 an absolute directory to your parent shell's startup file.
 
@@ -104,9 +105,10 @@ back up [both state directories](#storage-and-recovery) with writers stopped.
 
 ## Choosing a mode
 
-- `rlsh` starts the Zsh frontend with the work commands.
-- `rlsh native` starts the native prompt. Use `rlsh run FILE [ARG ...]`
-  for a script or `rlsh -c 'COMMAND'` for one command.
+- `rlsh` and `rlsh native` open the built-in prompt in a terminal.
+  With redirected input, both read native commands from standard input.
+- `rlsh zsh` opens interactive Zsh with the work commands.
+- Use `rlsh run FILE [ARG ...]` for scripts or `rlsh -c 'COMMAND'` for one command.
 - `relay-sh` starts the Flow query prompt. Use `relay-sh help` for syntax.
 - `rlsh --help` shows launcher commands. The complete guide ships inside
   the executable. Use `rlsh --manual | less` to read it offline.
@@ -120,7 +122,7 @@ run `relay-shell --manual | less`. Inside, use `work manual | less`.
 
 Start with `rlsh native`. Use `rlsh -c 'print hello | wc -c'` or
 `rlsh run FILE` for scripts. These modes parse commands and run processes
-directly. Plain `rlsh` and `rlsh zsh` start the Zsh prompt.
+directly. Use `rlsh zsh` for Zsh-specific syntax and plugins.
 
     bind n:int 3
     fn report word = print "$word-$n" | tr a-z A-Z
@@ -386,6 +388,8 @@ To share a summary, [preview a handoff](#relay-and-chitta-handoff).
 
 ## Daily use
 
+This section covers the compatibility prompt. Start it with `rlsh zsh`.
+
 The first prompt line shows the host and current directory, followed by
 available Git, environment and goal information. Git marks staged edits with
 +, unstaged edits with ~, ahead and behind counts with arrows, and an
@@ -612,7 +616,18 @@ The Zsh prompt reads ~/.config/relay/rlsh.zsh then ~/.config/rlsh/init.zsh.
 Use regular files owned by you and not writable by group or others. Set
 RLSH_NO_PROFILE=1 to bypass both modes’ profiles. Neither sources Bash startup
 files. For a native script, use rlsh --profile -c 'll' or rlsh --profile run FILE.
-Plain -c and run inherit the parent environment and skip both files.
+Plain `-c`, `run` and piped input inherit the parent environment and skip both files.
+`rlsh -lc PROGRAM` is shorthand for `rlsh --profile -c PROGRAM`. It loads
+the native profile only. It does not start a system login shell.
+
+For agent tasks, pass the executable and arguments separately. Keep variable
+data out of the program text. The first argument after the program sets
+`$0`, and the next sets `$1`. For example, this prints one path with spaces.
+
+    rlsh -c 'print "$1"' job 'build logs/result.txt'
+
+For pipelines where every stage matters, start the program with
+`set -o pipefail` and check its exit status. Use `&&` to chain dependent steps.
 
     alias ll ls -lh
     alias conda micromamba
