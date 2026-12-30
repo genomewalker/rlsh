@@ -95,7 +95,7 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 			flags := os.O_RDONLY
 			switch r.op {
 			case syntax.DplOut:
-				n, e := strconv.Atoi(r.path)
+				n, e := strconv.Atoi(r.value)
 				if e != nil || n < 0 || n > 2 {
 					m.fail(errors.New("use 2>&1 or 1>&2"))
 					return 2
@@ -107,7 +107,13 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 			case syntax.AppOut:
 				flags = os.O_WRONLY | os.O_CREATE | os.O_APPEND
 			}
-			f, e := os.OpenFile(r.path, flags, 0666)
+			var f *os.File
+			var e error
+			if r.op == syntax.Hdoc || r.op == syntax.DashHdoc {
+				f, e = heredocInput(scratch.Path, r.value)
+			} else {
+				f, e = os.OpenFile(r.value, flags, 0666)
+			}
 			if e != nil {
 				m.fail(e)
 				return 1

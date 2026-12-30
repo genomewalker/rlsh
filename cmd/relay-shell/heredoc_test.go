@@ -1,0 +1,65 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Run the native stdin reader in a subprocess so a blocked redirect is
+// bounded and malformed input cannot consume the test runner's stdin.
+func TestHeredoc(t *testing.T) {
+	if os.Getenv("RLSH_HEREDOC_CHILD") == "1" {
+		if err := native(os.Getenv("HOME"), nil); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	large := strings.Repeat(strings.Repeat("x", 127)+"\n", 16384)
+	for _, tc := range []struct {
+		name, program, want string
+		fail                bool
+	}{
+		{"python", "python3 - <<'PY' | cat\nprint('$V $(print bad)')\nPY\nprint after\n", "$V $(print bad)\nafter\n", false},
+		{"quoted", "cat <<\"END\"\n\\$V \\\\ $V \" *\nEND\n", "\\$V \\\\ $V \" *\n", false},
+		{"escaped", "cat <<\\END\n$V\nEND\n", "$V\n", false},
+		{"mixed", "cat <<'E'ND\n$V $(print bad)\nEND\n", "$V $(print bad)\n", false},
+		{"expand", "cat 0<<END\n$V  $((2+3)) \\$V \" * ~\nEND\n", "two words  5 $V \" * ~\n", false},
+		{"tabs", "cat <<-END\n\t\n\t$V\tend\n \tkeep\n\tEND\n", "\ntwo words\tend\n \tkeep\n", false},
+		{"literal tabs", "cat <<-'END'\n\t\t$V\n\tEND\n", "$V\n", false},
+		{"empty", "cat <<END\nEND\nprint after\n", "after\n", false},
+		{"last wins", "cat <<A <<B\nfirst\nA\nsecond\nB\n", "second\n", false},
+		{"pipeline stdin", "printf ignored | cat <<A\nbody\nA\n", "body\n", false},
+		{"large", "cat <<'END' | cat\n" + large + "END\n", large, false},
+		{"unread", "true <<END\n" + large + "END\nprint done\n", "done\n", false},
+		{"missing", "cat <<\nprint bad\n", "", true},
+		{"EOF", "cat <<END\nprint bad\n", "", true},
+		{"quoted EOF", "cat <<'END'\nprint bad\n", "", true},
+		{"wrong fd", "cat 2<<END\nbody\nEND\n", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "python" {
+				if _, err := exec.LookPath("python3"); err != nil {
+					t.Skip("requires python3")
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHeredoc$")
+			cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "V=two words", "RLSH_HEREDOC_CHILD=1")
+			cmd.Stdin = strings.NewReader(tc.program)
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			got, err := cmd.Output()
+			if ctx.Err() != nil || (err != nil) != tc.fail || (stderr.Len() > 0) != tc.fail || string(got) != tc.want {
+				t.Fatalf("exit %v, context %v, stderr %q, stdout %d bytes %.100q, want %d bytes %.100q", err, ctx.Err(), stderr.String(), len(got), got, len(tc.want), tc.want)
+			}
+		})
+	}
+}

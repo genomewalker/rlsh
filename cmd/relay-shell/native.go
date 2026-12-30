@@ -319,9 +319,9 @@ type command struct {
 	redirects   []redir
 }
 type redir struct {
-	fd   int
-	op   syntax.RedirOperator
-	path string
+	fd    int
+	op    syntax.RedirOperator
+	value string
 }
 
 // Consult the live environment on demand. Only expansions that enumerate
@@ -525,7 +525,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		for _, r := range st.Redirs {
 			fd := 1
 			switch r.Op {
-			case syntax.RdrIn:
+			case syntax.RdrIn, syntax.Hdoc, syntax.DashHdoc:
 				fd = 0
 			case syntax.RdrOut, syntax.AppOut, syntax.DplOut:
 			default:
@@ -537,11 +537,19 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					return errors.New("unsupported fd")
 				}
 			}
-			path, e := expand.Literal(cfg, r.Word)
+			var value string
+			if r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc {
+				if fd != 0 {
+					return errors.New("here-documents require stdin")
+				}
+				value, e = heredocBody(cfg, r, src)
+			} else {
+				value, e = expand.Literal(cfg, r.Word)
+			}
 			if e != nil {
 				return e
 			}
-			c.redirects = append(c.redirects, redir{fd, r.Op, path})
+			c.redirects = append(c.redirects, redir{fd, r.Op, value})
 		}
 		cmds = append(cmds, c)
 		return nil
