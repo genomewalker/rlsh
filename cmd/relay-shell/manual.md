@@ -200,6 +200,23 @@ incoming settings until you change them. Test options with
 GLOB_DOTS, SH_WORD_SPLIT, EQUALS and ALIASES. The option list covers the
 native subset. LOCAL_TRAPS and LOCAL_PATTERNS record option state only.
 
+Use `zparseopts` inside a function to separate flags from file names.
+
+    report() {
+        local -a verbose output
+        zparseopts -D -F -- v+=verbose o:=output || return 1
+        print -r -- "verbosity=$#verbose output=$output[2] files=$*"
+    }
+    report -vv -o results.txt -- input.txt
+
+`-D` removes parsed arguments. Add `-E` to scan past operands or `-F` to
+reject unknown options. A missing required value or rejected option
+leaves the arguments and output arrays unchanged. Use `-a` for a default
+array, `-A` for an associative array keyed by option spelling, `-K` to
+keep defaults and `-M` to map one option to another. Destinations must
+be simple variable names. Put `--` before the descriptions to disambiguate
+long names such as `-all` from the parser's own switches.
+
 To load trusted functions, set `fpath` or `FPATH` explicitly. For example,
 put a function body in `$HOME/functions/report-status` and run
 

@@ -1112,7 +1112,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			continue
 		}
 		switch a[0] {
-		case "autoload", "unfunction", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "setopt", "unsetopt", "set", "path-unique", "integer", "bind", "cd", "exit", "unset", "goal", "resume", "again", "fg", "bg", "jobs":
+		case "autoload", "unfunction", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "zparseopts", "setopt", "unsetopt", "set", "path-unique", "integer", "bind", "cd", "exit", "unset", "goal", "resume", "again", "fg", "bg", "jobs":
 			if !single || len(c.env) > 0 {
 				m.fail(errors.New("stateful command must run alone in foreground"))
 				return
@@ -1166,6 +1166,10 @@ func (m *machine) builtin(a []string) error {
 		}
 		m.done = true
 		m.status = prev
+	case "zparseopts":
+		if err := m.parseOptions(a[1:]); err != nil {
+			return fmt.Errorf("zparseopts: %w", err)
+		}
 	case "shift":
 		n := 1
 		if len(a) == 2 {

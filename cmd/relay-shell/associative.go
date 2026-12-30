@@ -30,6 +30,13 @@ func assocKey(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
 	switch x := expr.(type) {
 	case *syntax.Word:
 		return arrayLiteral(cfg, x)
+	case *syntax.UnaryArithm:
+		// Option names such as -v and --verbose are literal keys, never
+		// negation or a pre-decrement of the variable after the dashes.
+		if !x.Post && (x.Op.String() == "-" || x.Op.String() == "--") {
+			key, err := assocKey(cfg, x.X)
+			return x.Op.String() + key, err
+		}
 	case *syntax.BinaryArithm:
 		if x.Op.String() == "-" || x.Op.String() == "/" || x.Op.String() == "." {
 			a, err := assocKey(cfg, x.X)

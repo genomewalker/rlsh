@@ -115,6 +115,21 @@ incoming settings until you change them. Test options with
 <code>[[ -o pipefail ]]</code> or read <code>$options[pipefail]</code>. Native mode also supports
 GLOB_DOTS, SH_WORD_SPLIT, EQUALS and ALIASES. The option list covers the
 native subset. LOCAL_TRAPS and LOCAL_PATTERNS record option state only.</p>
+<p>Use <code>zparseopts</code> inside a function to separate flags from file names.</p>
+<pre><code>report() {
+    local -a verbose output
+    zparseopts -D -F -- v+=verbose o:=output || return 1
+    print -r -- "verbosity=$#verbose output=$output[2] files=$*"
+}
+report -vv -o results.txt -- input.txt
+</code></pre>
+<p><code>-D</code> removes parsed arguments. Add <code>-E</code> to scan past operands or <code>-F</code> to
+reject unknown options. A missing required value or rejected option
+leaves the arguments and output arrays unchanged. Use <code>-a</code> for a default
+array, <code>-A</code> for an associative array keyed by option spelling, <code>-K</code> to
+keep defaults and <code>-M</code> to map one option to another. Destinations must
+be simple variable names. Put <code>--</code> before the descriptions to disambiguate
+long names such as <code>-all</code> from the parser's own switches.</p>
 <p>To load trusted functions, set <code>fpath</code> or <code>FPATH</code> explicitly. For example,
 put a function body in <code>$HOME/functions/report-status</code> and run</p>
 <pre><code>fpath=("$HOME/functions")
