@@ -22,6 +22,17 @@ func (e arithmeticEnv) Set(name string, v expand.Variable) error {
 	if !syntax.ValidName(name) || v.Kind != expand.String {
 		return fmt.Errorf("invalid arithmetic variable %q", name)
 	}
+	if kind := e.Get(name).Kind; kind == expand.Indexed || kind == expand.Associative {
+		return fmt.Errorf("expected a scalar arithmetic variable %q", name)
+	}
+	if e.stageWrites != nil {
+		for _, k := range []string{name, pathPeer(name)} {
+			if _, saved := e.stageWrites[k]; k != "" && !saved {
+				kind, typed := e.shell.types[k]
+				e.stageWrites[k] = savedLocal{e.shell.varState(k), kind, typed, e.shell.unique[k]}
+			}
+		}
+	}
 	return e.shell.assign(name, v.Str, e.shell.types[name])
 }
 
@@ -189,6 +200,33 @@ func testExpression(cfg *expand.Config, expr syntax.TestExpr) (bool, error) {
 	return false, fmt.Errorf("unsupported conditional")
 }
 
+func arithmeticWrite(node syntax.Node) bool {
+	switch x := node.(type) {
+	case *syntax.UnaryArithm:
+		return x.Op == syntax.Inc || x.Op == syntax.Dec
+	case *syntax.BinaryArithm:
+		switch x.Op {
+		case syntax.Assgn, syntax.AddAssgn, syntax.SubAssgn, syntax.MulAssgn, syntax.QuoAssgn, syntax.RemAssgn, syntax.AndAssgn, syntax.OrAssgn, syntax.XorAssgn, syntax.ShlAssgn, syntax.ShrAssgn:
+			return true
+		}
+	}
+	return false
+}
+
+// Only explicit arithmetic gets a writable environment. Copy the config so
+// the following words still see a wordEnv, including their parameter flags.
+func expandArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
+	local := *cfg
+	if e, ok := cfg.Env.(wordEnv); ok && e.machine != nil {
+		local.Env = arithmeticEnv{e, e.machine}
+	}
+	expr, err := nestedArithmetic(&local, expr)
+	if err != nil {
+		return 0, err
+	}
+	return arithmetic(&local, expr)
+}
+
 // Preserve short-circuiting even in assignments and nested arithmetic.
 // The expansion library evaluates both operands of logical operators.
 func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
@@ -197,6 +235,11 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 	}
 	switch x := expr.(type) {
 	case *syntax.Word:
+		if raw := x.Lit(); raw != "" {
+			if n, ok, err := basedNumber(raw); ok {
+				return n, err
+			}
+		}
 		if len(x.Parts) == 1 {
 			if p, ok := x.Parts[0].(*syntax.ParamExp); ok && strings.HasPrefix(p.Param.Value, "+") {
 				return presenceNumber(cfg, p)
@@ -217,10 +260,7 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 		return expand.Arithm(cfg, &copy)
 	case *syntax.BinaryArithm:
 		copy := *x
-		switch x.Op {
-		case syntax.Assgn, syntax.AddAssgn, syntax.SubAssgn, syntax.MulAssgn, syntax.QuoAssgn, syntax.RemAssgn, syntax.AndAssgn, syntax.OrAssgn, syntax.XorAssgn, syntax.ShlAssgn, syntax.ShrAssgn:
-			// Keep the assignment target intact.
-		default:
+		if !arithmeticWrite(x) {
 			a, err := arithmetic(cfg, x.X)
 			if err != nil {
 				return 0, err
@@ -254,4 +294,45 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 		return expand.Arithm(cfg, &copy)
 	}
 	return expand.Arithm(cfg, expr)
+}
+
+// Zsh expands explicit nested $((...)) before looking up bare names in
+// the enclosing expression. Copy nodes so a loop can reuse the parsed tree.
+func nestedArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (syntax.ArithmExpr, error) {
+	var err error
+	switch x := expr.(type) {
+	case *syntax.BinaryArithm:
+		v := *x
+		v.X, err = nestedArithmetic(cfg, x.X)
+		if err == nil {
+			v.Y, err = nestedArithmetic(cfg, x.Y)
+		}
+		return &v, err
+	case *syntax.UnaryArithm:
+		v := *x
+		v.X, err = nestedArithmetic(cfg, x.X)
+		return &v, err
+	case *syntax.ParenArithm:
+		v := *x
+		v.X, err = nestedArithmetic(cfg, x.X)
+		return &v, err
+	case *syntax.Word:
+		var parts []syntax.WordPart
+		for i, part := range x.Parts {
+			if sub, ok := part.(*syntax.ArithmExp); ok {
+				n, err := expandArithmetic(cfg, sub.X)
+				if err != nil {
+					return nil, err
+				}
+				if parts == nil {
+					parts = append([]syntax.WordPart(nil), x.Parts...)
+				}
+				parts[i] = &syntax.Lit{Value: strconv.Itoa(n)}
+			}
+		}
+		if parts != nil {
+			return &syntax.Word{Parts: parts}, nil
+		}
+	}
+	return expr, nil
 }

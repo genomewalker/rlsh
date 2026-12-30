@@ -451,10 +451,13 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 
 func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*syntax.Word, error) {
 	// arrayWords runs before the ordinary scalar pass. Snapshot plain
-	// references in lexical order when a later default can write a scalar.
+	// references in lexical order when a later default or arithmetic expansion can write a scalar.
 	ordered := false
 	for _, w := range words {
 		syntax.Walk(w, func(n syntax.Node) bool {
+			if arithmeticWrite(n) {
+				ordered = true
+			}
 			if p, ok := n.(*syntax.ParamExp); ok && (strings.Contains(p.Param.Value, ":=") || p.Exp != nil && (p.Exp.Op == syntax.AssignUnsetOrNull || p.Exp.Op == syntax.AssignUnset)) {
 				ordered = true
 			}
@@ -479,8 +482,8 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 		visit = func(in []syntax.WordPart, quoted bool) error {
 			for i := 0; i < len(in); i++ {
 				part := in[i]
-				if ar, ok := part.(*syntax.ArithmExp); ok && hasPresence(ar.X) {
-					n, err := arithmetic(cfg, ar.X)
+				if ar, ok := part.(*syntax.ArithmExp); ok {
+					n, err := expandArithmetic(cfg, ar.X)
 					if err != nil {
 						return err
 					}
@@ -494,17 +497,16 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 					}
 					continue
 				}
-				// Capture substitutions before a later default writes a variable.
+				// Capture substitutions before a later write.
 				if ordered {
 					_, cmd := part.(*syntax.CmdSubst)
-					_, arith := part.(*syntax.ArithmExp)
-					if cmd || arith {
+					if cmd {
 						value, err := expand.Document(cfg, &syntax.Word{Parts: []syntax.WordPart{part}})
 						if err != nil {
 							return err
 						}
 						changed = true
-						if cmd && fields && !quoted {
+						if fields && !quoted {
 							values, leading, trailing := splitCommand(cfg, value)
 							if leading {
 								flush()

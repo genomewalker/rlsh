@@ -189,7 +189,12 @@ trailing newline to a command.</p>
 <p>Native <code>[[ ... ]]</code> supports string and decimal integer comparisons, common
 file checks, glob patterns, Go regular expressions and short-circuit logic.
 <code>(( ... ))</code> evaluates integer arithmetic. A result of zero returns status 1.
-Use a prefix increment if a loop starts at zero under <code>set -e</code>.</p>
+Use a prefix increment if a loop starts at zero under <code>set -e</code>.
+In ordinary command arguments, <code>$(( ... ))</code> returns the decimal result.
+It accepts hexadecimal, binary and explicit base literals such as <code>16#FF</code>.
+Scalar writes take effect in order. With <code>n=3</code>, <code>print $((n++)) $n</code> prints
+<code>3 4</code>. The unselected branches of logical and conditional operators skip
+arithmetic writes. Explicit nested expansions run before the outer calculation.</p>
 <pre><code>n=0
 while (( n &lt; 3 )); do
     (( ++n ))

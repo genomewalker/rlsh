@@ -53,7 +53,18 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string) {
 	m.suppressAliases = m.lazy[argv[0]]
 	m.eval(body, src)
 	m.suppressAliases = savedAliases
-	for k, old := range m.frame.locals {
+	m.restoreLocals(m.frame.locals)
+	m.stack = m.stack[1:]
+	if m.extra.localOptions {
+		m.applyOptions(savedOpts)
+	} else {
+		m.extra.localOptions = savedOpts.localOptions
+	}
+	m.frame, m.args, m.zero = prev, args, zero
+}
+
+func (m *machine) restoreLocals(locals map[string]savedLocal) {
+	for k, old := range locals {
 		m.restoreVar(k, old.state)
 		m.markUnique(k, old.unique)
 		if old.typed {
@@ -62,13 +73,6 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string) {
 			delete(m.types, k)
 		}
 	}
-	m.stack = m.stack[1:]
-	if m.extra.localOptions {
-		m.applyOptions(savedOpts)
-	} else {
-		m.extra.localOptions = savedOpts.localOptions
-	}
-	m.frame, m.args, m.zero = prev, args, zero
 }
 
 func (m *machine) saveLocal(k string) {

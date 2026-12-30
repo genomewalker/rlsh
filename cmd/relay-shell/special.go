@@ -148,17 +148,6 @@ func (e wordEnv) commandTable(idx string, single bool) (map[string]string, bool)
 	return e.externalCommands(idx, single), true
 }
 
-func hasPresence(x syntax.ArithmExpr) bool {
-	found := false
-	syntax.Walk(x, func(n syntax.Node) bool {
-		if pe, ok := n.(*syntax.ParamExp); ok && strings.HasPrefix(pe.Param.Value, "+") {
-			found = true
-		}
-		return !found
-	})
-	return found
-}
-
 func presenceNumber(cfg *expand.Config, p *syntax.ParamExp) (int, error) {
 	values, _, _, err := arrayParam(cfg, p, nil, false, false, nil)
 	if err != nil {

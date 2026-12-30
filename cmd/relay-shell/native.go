@@ -381,6 +381,7 @@ type redir struct {
 // Consult the live environment on demand. Only expansions that enumerate
 // variable names need to build and sort a complete environment.
 type wordEnv struct {
+	stageWrites    map[string]savedLocal
 	machine        *machine
 	opts           optionState
 	stack          []string
@@ -621,6 +622,19 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			return add(b.Y)
 		}
 		var c command
+		// Expand each stage in order, preserving multios in the parent.
+		// Only the final foreground stage can change the caller's variables.
+		env := env
+		stageConfig := *cfg
+		cfg := &stageConfig
+		isolate := func() {
+			env.stageWrites = make(map[string]savedLocal)
+			cfg.Env = env
+		}
+		if st != last || s.Background {
+			isolate()
+		}
+		defer func() { m.restoreLocals(env.stageWrites) }()
 		var args []*syntax.Word
 		var assignments []*syntax.Assign
 
@@ -785,6 +799,13 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		if len(args) > 0 && len(c.argv) == 0 {
 			return errors.New("empty command")
 		}
+		// External programs expand redirections after the fork in Zsh.
+		if len(st.Redirs) > 0 && len(c.argv) > 0 && env.stageWrites == nil {
+			name := c.argv[0]
+			if !listed(nativeBuiltins, name) && name != "exec" && m.procedures[name] == nil && !m.lazy[name] {
+				isolate()
+			}
+		}
 		for _, r := range st.Redirs {
 			fd := 1
 			switch r.Op {
@@ -819,6 +840,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return e
 			}
 			c.redirects = append(c.redirects, redir{fd, r.Op, value})
+		}
+		for name := range env.stageWrites {
+			if v, ok := os.LookupEnv(name); ok {
+				c.env = append(c.env, name+"="+v)
+			}
 		}
 		cmds = append(cmds, c)
 		return nil

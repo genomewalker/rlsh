@@ -16,3 +16,28 @@ func TestIntegerInput(t *testing.T) {
 		t.Fatal("strict bind accepted arithmetic")
 	}
 }
+
+func TestRejectedBackgroundArithmetic(t *testing.T) {
+	m := &machine{vars: map[string]string{"n": "3"}}
+	if err := m.program("print $((++n)) >out$((++n)) &", false); err != nil || m.status == 0 || m.vars["n"] != "3" {
+		t.Fatalf("rejected background: status %d, n=%q, err=%v", m.status, m.vars["n"], err)
+	}
+}
+
+func TestArithmeticExpansionGuards(t *testing.T) {
+	m := &machine{vars: map[string]string{"n": "3"}}
+	if err := m.program("print $((n=2#99)) || n=9", false); err != nil || m.status != 1 || m.vars["n"] != "3" {
+		t.Fatalf("invalid base digit: status %d, n=%q, err=%v", m.status, m.vars["n"], err)
+	}
+	for _, tc := range []struct{ src, want string }{
+		{`a=(one two); print $((a++)) || print "$a"`, "one two\n"},
+		{`n=3; print $((n/=0)) || print $n`, "3\n"},
+		{`n=3; a='n++'; print $((a)) $n`, "0 3\n"},
+		{`n=3; print $((0 && ++n)) $((1 || n++)) $n`, "0 1 3\n"},
+	} {
+		out, status, err := runCaseProgram(t, tc.src)
+		if err != nil || status != 0 || out != tc.want {
+			t.Errorf("%s: got %q status %d err %v", tc.src, out, status, err)
+		}
+	}
+}

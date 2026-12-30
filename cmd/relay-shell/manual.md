@@ -284,6 +284,11 @@ Native `[[ ... ]]` supports string and decimal integer comparisons, common
 file checks, glob patterns, Go regular expressions and short-circuit logic.
 `(( ... ))` evaluates integer arithmetic. A result of zero returns status 1.
 Use a prefix increment if a loop starts at zero under `set -e`.
+In ordinary command arguments, `$(( ... ))` returns the decimal result.
+It accepts hexadecimal, binary and explicit base literals such as `16#FF`.
+Scalar writes take effect in order. With `n=3`, `print $((n++)) $n` prints
+`3 4`. The unselected branches of logical and conditional operators skip
+arithmetic writes. Explicit nested expansions run before the outer calculation.
 
     n=0
     while (( n < 3 )); do

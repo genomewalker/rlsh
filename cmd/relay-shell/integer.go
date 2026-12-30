@@ -108,3 +108,29 @@ func (m *machine) declareInteger(args []string) error {
 	}
 	return m.declare("integer", opts, items)
 }
+
+// Ordinary leading zeroes stay decimal unless an explicit base is present.
+func basedNumber(raw string) (int, bool, error) {
+	var base int
+	switch {
+	case strings.HasPrefix(raw, "0x"), strings.HasPrefix(raw, "0X"):
+		base, raw = 16, raw[2:]
+	case strings.HasPrefix(raw, "0b"), strings.HasPrefix(raw, "0B"):
+		base, raw = 2, raw[2:]
+	default:
+		prefix, digits, ok := strings.Cut(raw, "#")
+		if !ok {
+			return 0, false, nil
+		}
+		base, _ = strconv.Atoi(prefix)
+		if base < 2 || base > 36 {
+			return 0, true, errInteger
+		}
+		raw = digits
+	}
+	n, err := strconv.ParseUint(raw, base, 64)
+	if err != nil {
+		return 0, true, errInteger
+	}
+	return int(n), true, nil
+}
