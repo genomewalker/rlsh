@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
@@ -19,61 +21,230 @@ func withStreams(fds [3]*os.File, run func()) {
 	run()
 }
 
-func (m *machine) readLine(cfg *expand.Config, args []string) error {
-	raw := false
-	if len(args) > 0 && args[0] == "-r" {
-		raw = true
+type readOptions struct {
+	raw, array, echo, echoOnly bool
+	delimiter                  string
+	fd                         int
+}
+
+func parseRead(args []string) (readOptions, []string, error) {
+	o := readOptions{delimiter: "\n"}
+	for len(args) > 0 && len(args[0]) > 1 && args[0][0] == '-' {
+		flags := args[0][1:]
 		args = args[1:]
-	}
-	if len(args) > 0 && args[0] == "--" {
-		args = args[1:]
+		if flags == "-" {
+			break
+		}
+		for len(flags) > 0 {
+			f := flags[0]
+			flags = flags[1:]
+			switch f {
+			case 'r':
+				o.raw = true
+			case 'A':
+				o.array = true
+			case 'e', 'E':
+				o.echo = true
+				o.echoOnly = f == 'e'
+			case 'd', 'u':
+				value := flags
+				flags = ""
+				if value == "" {
+					if len(args) == 0 {
+						return o, nil, fmt.Errorf("read: argument expected: -%c", f)
+					}
+					value, args = args[0], args[1:]
+				}
+				if f == 'd' {
+					if value == "" {
+						value = "\x00"
+					}
+					_, n := utf8.DecodeRuneInString(value)
+					o.delimiter = value[:n]
+				} else {
+					fd, err := strconv.Atoi(value)
+					if err != nil || fd < 0 {
+						return o, nil, fmt.Errorf("read: invalid descriptor: %s", value)
+					}
+					o.fd = fd
+				}
+			default:
+				return o, nil, fmt.Errorf("read: bad option: -%c", f)
+			}
+		}
 	}
 	if len(args) == 0 {
-		args = []string{"REPLY"}
+		if o.array {
+			args = []string{"reply"}
+		} else {
+			args = []string{"REPLY"}
+		}
+	}
+	if o.array && len(args) > 1 {
+		return o, nil, fmt.Errorf("read: only one array argument allowed")
 	}
 	for _, name := range args {
 		if !syntax.ValidName(name) {
-			return fmt.Errorf("read: expected read [-r] [name ...]")
+			return o, nil, fmt.Errorf("read: not an identifier: %s", name)
 		}
 	}
-	// Don't buffer across a newline. Another read or external command may
-	// consume the rest of this pipe.
-	var line strings.Builder
+	return o, args, nil
+}
+
+// Never read ahead. A subsequent command can inherit this pipe or descriptor.
+func readRecord(in io.Reader, o readOptions) (string, int, error) {
+	var line []byte
 	var ch [1]byte
 	escaped := false
-	m.status = 0
 	for {
-		_, err := io.ReadFull(os.Stdin, ch[:])
+		_, err := io.ReadFull(in, ch[:])
 		if err == io.EOF {
-			m.status = 1
-			break
+			return string(line), 1, nil
 		}
 		if err != nil {
-			return err
+			return "", 1, err
 		}
-		if ch[0] == '\n' {
-			if !escaped {
-				break
+		line = append(line, ch[0])
+		if len(line) >= len(o.delimiter) && string(line[len(line)-len(o.delimiter):]) == o.delimiter {
+			at := len(line) - len(o.delimiter)
+			if len(o.delimiter) > 1 {
+				escaped = false
+				for j := at - 1; !o.raw && j >= 0 && line[j] == '\\'; j-- {
+					escaped = !escaped
+				}
 			}
+			if !escaped {
+				return string(line[:at]), 0, nil
+			}
+			line = line[:at-1]
 			escaped = false
 			continue
 		}
-		if escaped {
-			line.WriteByte('\\')
-			escaped = false
-		} else if !raw && ch[0] == '\\' {
-			escaped = true
-			continue
-		}
-		line.WriteByte(ch[0])
+		escaped = !o.raw && !escaped && ch[0] == '\\'
 	}
-	fields := expand.ReadFields(cfg, line.String(), len(args), raw)
-	for i, name := range args {
-		v := ""
-		if i < len(fields) {
-			v = fields[i]
+}
+
+// A non-whitespace IFS character and adjacent IFS whitespace form one
+// separator. Doubled whitespace in IFS behaves like a non-space separator.
+// A scalar's final slot gets the remainder. An array gets every field,
+// including the empty field after a trailing separator.
+func readFields(line, ifs string, raw, byteMode bool, limit int) []string {
+	space := func(r rune) bool {
+		return (r == ' ' || r == '\t' || r == '\n') && strings.ContainsRune(ifs, r) && !strings.Contains(ifs, string(r)+string(r))
+	}
+	var fields []string
+	var word strings.Builder
+	quoted, skipSpace, afterSpace := false, true, false
+	for i := 0; i < len(line); {
+		r, size := rune(line[i]), 1
+		if !byteMode && r >= utf8.RuneSelf {
+			r, size = utf8.DecodeRuneInString(line[i:])
 		}
-		if err := m.assign(name, v, m.types[name]); err != nil {
+		part := line[i : i+size]
+		i += size
+		if !quoted && !raw && r == '\\' {
+			quoted = true
+			continue
+		}
+		if !quoted && strings.Contains(ifs, part) {
+			ws := space(r)
+			if ws && skipSpace {
+				continue
+			}
+			if !ws && afterSpace {
+				afterSpace = false
+				continue
+			}
+			if len(fields)+1 != limit {
+				fields = append(fields, word.String())
+				word.Reset()
+				skipSpace, afterSpace = true, ws
+				continue
+			}
+		}
+		quoted, skipSpace, afterSpace = false, false, false
+		word.WriteString(part)
+	}
+	last := word.String()
+	if len(fields)+1 == limit {
+		last = strings.TrimRightFunc(last, space)
+	}
+	return append(fields, last)
+}
+
+func (m *machine) readLine(cfg *expand.Config, args, assignments []string) error {
+	o, names, err := parseRead(args)
+	if err != nil {
+		return err
+	}
+	input := os.Stdin
+	switch o.fd {
+	case 0:
+	case 1:
+		input = os.Stdout
+	case 2:
+		input = os.Stderr
+	default:
+		if o.fd >= len(m.descriptors) {
+			return fmt.Errorf("read: bad file descriptor: %d", o.fd)
+		}
+		input = m.descriptors[o.fd]
+	}
+	if input == nil {
+		return fmt.Errorf("read: bad file descriptor: %d", o.fd)
+	}
+	ifs := " \t\n\x00"
+	if v := cfg.Env.Get("IFS"); v.IsSet() {
+		ifs = v.String()
+	}
+	for _, a := range assignments {
+		if value, ok := strings.CutPrefix(a, "IFS="); ok {
+			ifs = value
+		}
+	}
+	// In the C locale Zsh treats both IFS and -d as bytes.
+	byteMode := true
+	for _, key := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+		value, _ := m.lookupVar(key)
+		for _, a := range assignments {
+			if v, ok := strings.CutPrefix(a, key+"="); ok {
+				value = v
+			}
+		}
+		if value != "" {
+			byteMode = value == "C" || value == "POSIX"
+			break
+		}
+	}
+	if byteMode {
+		o.delimiter = o.delimiter[:1]
+	}
+	line, status, err := readRecord(input, o)
+	if err != nil {
+		return err
+	}
+	m.status = status
+	limit := len(names)
+	if o.array {
+		limit = 0
+	}
+	fields := readFields(line, ifs, o.raw, byteMode, limit)
+	for len(fields) < limit {
+		fields = append(fields, "")
+	}
+	if o.echo {
+		for _, v := range fields {
+			fmt.Fprintln(os.Stdout, v)
+		}
+		if o.echoOnly {
+			return nil
+		}
+	}
+	if o.array {
+		return m.setArray(names[0], fields)
+	}
+	for i, name := range names {
+		if err := m.assign(name, fields[i], m.types[name]); err != nil {
 			return err
 		}
 	}

@@ -234,6 +234,15 @@ Persistent descriptors are limited to numbers 3 through 9.</p>
 print "$second"
 for ((i=0; i&lt;3; i++)); do print "$i"; done
 </code></pre>
+<p>Use <code>IFS= read -r line</code> to keep whitespace and backslashes. With multiple
+names, the last receives the remaining fields. Use <code>read -A words</code> for
+an array or omit the name for <code>reply</code> (array) or <code>REPLY</code> (scalar).
+Use <code>-d</code> to choose a delimiter, <code>-d ''</code> for NUL, and <code>-u</code> to select
+an open descriptor. <code>-e</code> prints fields and <code>-E</code> prints and assigns them.
+A partial record at EOF is assigned with status 1.</p>
+<pre><code>IFS=: read -rA fields &lt;&lt;&lt; 'one::three'
+print -r -- "$fields[3]"
+</code></pre>
 <p>Unmatched patterns stop a script by default. Use <code>setopt nullglob</code> to
 omit them, <code>unsetopt nomatch</code> to keep them literal or <code>unsetopt glob</code>
 to disable filename generation.</p>

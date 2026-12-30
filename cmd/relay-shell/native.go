@@ -1119,9 +1119,9 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			continue
 		}
-		if canInline && i == len(cmds)-1 && len(c.env) == 0 && a[0] == "read" {
+		if canInline && i == len(cmds)-1 && a[0] == "read" {
 			c.inline = func() {
-				if err := m.readLine(cfg, a[1:]); err != nil {
+				if err := m.readLine(cfg, a[1:], c.env); err != nil {
 					m.fail(err)
 				}
 			}

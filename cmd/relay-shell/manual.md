@@ -339,6 +339,16 @@ Persistent descriptors are limited to numbers 3 through 9.
     print "$second"
     for ((i=0; i<3; i++)); do print "$i"; done
 
+Use `IFS= read -r line` to keep whitespace and backslashes. With multiple
+names, the last receives the remaining fields. Use `read -A words` for
+an array or omit the name for `reply` (array) or `REPLY` (scalar).
+Use `-d` to choose a delimiter, `-d ''` for NUL, and `-u` to select
+an open descriptor. `-e` prints fields and `-E` prints and assigns them.
+A partial record at EOF is assigned with status 1.
+
+    IFS=: read -rA fields <<< 'one::three'
+    print -r -- "$fields[3]"
+
 Unmatched patterns stop a script by default. Use `setopt nullglob` to
 omit them, `unsetopt nomatch` to keep them literal or `unsetopt glob`
 to disable filename generation.
