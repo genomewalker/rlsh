@@ -25,6 +25,7 @@ import (
 // The native evaluator owns process creation, terminal control and the journal.
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
+	functionPipes                    []*processPipe
 	stateHome                        string
 	optPosition, optOffset           int
 	lastSub                          [2]string
@@ -546,6 +547,7 @@ func (m *machine) line(src string, next func() (string, error)) error {
 }
 
 type command struct {
+	processPipes []*processPipe
 	jobText      string
 	printBuiltin bool
 	persist      bool
@@ -739,7 +741,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		return m.assign(name, value, m.types[name])
 	}, pid: m.shellPID, allowUnmatched: m.allowUnmatched, arrays: m.arrays, assoc: m.assoc, status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args, shell: m.vars}
 	m.pipe = nil
-	cfg := &expand.Config{Env: env, ReadDir2: os.ReadDir, GlobStar: true, NullGlob: m.nullGlob, NoUnset: m.nounset}
+	cfg := &expand.Config{ProcSubst: unsupportedProcessSubstitution, Env: env, ReadDir2: os.ReadDir, GlobStar: true, NullGlob: m.nullGlob, NoUnset: m.nounset}
 	if m.noGlob {
 		cfg.ReadDir2 = nil
 	}
@@ -777,7 +779,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		}
 		argv := m.subshellCommand(&buf, start, false)
 		c := exec.Command(m.exe, argv[1:]...)
-		c.ExtraFiles = m.descriptors[3:]
+		c.ExtraFiles = withProcessPipes(m.descriptors[:], m.functionPipes)[3:]
 		c.Env = append(os.Environ(), m.shellVarsEnv()...)
 		c.Env = append(c.Env, preceding...)
 		c.Stdin = os.Stdin
@@ -830,6 +832,19 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		last = b.Y
 	}
 	canInline := !s.Background && (last == s || !m.tty)
+	var processPipes []*processPipe
+	defer func() {
+		for _, p := range processPipes {
+			p.end.Close()
+		}
+		// Standalone builtins and expansion errors bypass spawn. Close every
+		// writer first so an output consumer can finish reading before we join it.
+		for _, p := range processPipes {
+			if p.sink != nil {
+				<-p.sink
+			}
+		}
+	}()
 	var add func(*syntax.Stmt) error
 	add = func(st *syntax.Stmt) error {
 		if st.Negated || (st.Coprocess && !st.Background) {
@@ -866,6 +881,15 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		env := env
 		stageConfig := *cfg
 		cfg := &stageConfig
+		cfg.ProcSubst = func(sub *syntax.ProcSubst) (string, error) {
+			p, err := m.processSubstitution(sub, preceding)
+			if err != nil {
+				return "", err
+			}
+			processPipes = append(processPipes, p)
+			c.processPipes = append(c.processPipes, p)
+			return p.end.Name(), nil
+		}
 		isolate := func() {
 			env.stageWrites = make(map[string]savedLocal)
 			cfg.Env = env
@@ -1315,7 +1339,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		if _, lazy := m.lazy[a[0]]; !forceBuiltin && (lazy || m.procedures[a[0]] != nil) {
 			body := m.procedures[a[0]]
 			if canInline && !single && i == len(cmds)-1 && len(c.env) == 0 {
-				c.inline = func() { m.callFunction(body, a, src) }
+				c.inline = func() { m.callWithPipes(c.processPipes, body, a, src) }
 				continue
 			}
 			if len(cmds) > 1 || s.Background {
@@ -1336,7 +1360,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				m.fail(errors.New("run standalone functions in the foreground without redirects or assignment prefixes"))
 				return
 			}
-			m.callFunction(body, a, src)
+			m.callWithPipes(c.processPipes, body, a, src)
 			return
 		}
 		if f, ok := m.functions[a[0]]; ok && !forceBuiltin {
@@ -1557,6 +1581,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			src = desc.String()
 		}
 	}
+	processPipes = nil // spawn owns pipe cleanup, including background jobs
 	m.status = m.spawn(cmds, s.Background, s.Coprocess, src, scratch)
 	scratch = nil
 }

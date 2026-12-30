@@ -5,6 +5,58 @@ zsh=shutil.which('zsh')
 if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 cases = [
+('process substitution 0', 'cat <(print hi)'),
+('process substitution 1', 'diff <(print x) <(print y)'),
+('process substitution 2', 'print hi > >(cat)'),
+('process substitution 3', 'cat < <(print hi)'),
+('process substitution 4', 'sort <(print -l b a) | cat'),
+('process substitution 5', 'cat <(print one) <(print two)'),
+('process substitution 6', 'cat <(cat <(print two))'),
+('process substitution 10', 'cat <(head -c 262144 /dev/zero) | wc -c'),
+('process substitution 11', 'head -c 262144 /dev/zero > >(wc -c)'),
+('process substitution 12', 'head -n 1 <(yes ok)'),
+('process substitution 13', 'v=ok; cat <(print "$v"; v=bad); print $v'),
+('process substitution 14', 'a=(ok hi); cat <(print $a[2])'),
+('process substitution 15', 'foo(){ print hello; }; cat <(foo)'),
+('process substitution 16', 'cat <(print "$1")'),
+('process substitution 17', 'cat <(print hi; exit 7); print $?'),
+('process substitution 19', 'cat <(print a) & wait $!; print $?'),
+('process substitution 20', 'cat <(print hi) >out & wait $!; cat out'),
+('process substitution 22', 'read v < <(print abc); print $v'),
+('process substitution 23', 'cat <(print ok) | read v; print $v'),
+('process substitution 24', 'print ok | cat > >(tr a-z A-Z)'),
+('process substitution 26', 'v=\'$(touch BAD)\'; cat <(print -r -- "$v")'),
+('process substitution 27', 'print -r -- "<(touch BAD)"'),
+('process substitution 28', 'cat <(print hi) <(print ok) 3>o'),
+('process substitution 29', 'cat <(print hi) <(print ok) <<<yo'),
+('process substitution 30', 'cat <(print hi) | cat <(print other)'),
+('process substitution 32', 'cat <(print $((2+3)))'),
+('process substitution 33', 'cat <(print -n "a\\x00b") | wc -c'),
+('process substitution 34', 'exec 3>o; cat <(print -u3 ok); exec 3>&-; cat o'),
+('process substitution 35', 'for i in 1 2 3; do cat <(print $i); done'),
+('process substitution 36', 'f(){ cat "$1"; }; f <(print yes)'),
+('process substitution 37', 'cat <(print hi) <(print bye) | sort'),
+('process substitution 39', 'cat <(false); print $?'),
+('process substitution 41', 'xx=$(cat <(print ok)); print "$xx"'),
+('process substitution 43', 'true <(print hi); print ok'),
+('process substitution 47', 'cat <(print hi) <(print bye) 3>&1 | cat'),
+('process substitution 48', 'f(){ print "$1"; }; cat <(f hi)'),
+('process substitution 49', 'cat <(print "x y") | read a b; print "$b"'),
+('process substitution nested 0', 'f(){ cat "$1"; }; f <(print fine) | cat'),
+('process substitution nested 1', 'f(){ cat "$1"; }; f <(print fine) & wait'),
+('process substitution nested 2', 'f(){ cat "$1" <<<abc & wait; }; f <(print fine)'),
+('process substitution nested 3', 'f(){ cat "$1" <<<abc <<<xyz <<<ppp <<<aaa <<<bbb <<<ccc <<<ddd <<<eee & wait; }; f <(print fine)'),
+('process substitution nested 4', 'f(){ g "$1"; }; g(){ cat "$1"; }; f <(print fine)'),
+('process substitution nested 5', 'f(){ cat <(cat "$1"); }; f <(print fine)'),
+('process substitution nested 6', 'f(){ v=$(cat "$1"); print -r -- "$v"; }; f <(print fine)'),
+('process substitution nested 8', 'f(){ print abc > "$1"; }; f >(cat)'),
+('process substitution nested 10', 'f(){ dd=$1; cat "$1"; }; f <(print ok); [[ -p "$dd" ]] && print bad; print done'),
+('process substitution nested 11', 'f(){ cat "$1"; }; f <(print hi) >out; cat out'),
+('process substitution nested 18', 'f(){ true; }; f >(cat); print ok'),
+('process substitution nested 19', 'f(){ print yes; }; f >(cat); print ok'),
+('process substitution nested 22', 'x=<(print hi); [[ -p "$x" ]]; print $?'),
+('process substitution nested 23', 'exec 3< <(print hi); read -u3 x; print "$x"; exec 3<&-'),
+('process substitution scoped path', 'f(){ dd=$1; [[ -p "$dd" ]] && print pipe; cat "$dd"; }; f <(print ok); [[ -p "$dd" ]] && print bad; print done'),
 ('printf precision 45', "printf '[% .0d]' 0 -1 23"),
 ('printf precision 56', "printf '[%#08o]' 0 -1 23"),
 ('printf precision 57', "printf '[%#08x]' 0 -1 23"),
@@ -3283,7 +3335,7 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

@@ -48,31 +48,7 @@ func (m *machine) reclaim() {
 	}
 }
 func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *housekeeping.Scratch) (status int) {
-	if scratch == nil {
-		var err error
-		scratch, err = newScratch(m.stateHome, "rlsh", m.goal, m.runRef)
-		if err != nil {
-			m.fail(err)
-			return 1
-		}
-	}
-	handed := false
-	defer func() {
-		if !handed {
-			scratch.Finish()
-		}
-	}()
-	j := &job{scratch: scratch, pipefail: m.pipefail, pending: map[int]int{}, desc: clean(src), codes: make([]int, len(cmds))}
-	if bg || m.tty {
-		j.dir, _ = os.Getwd()
-	}
 	var handles []*os.File
-	var files [][10]*os.File
-	var stages map[int]*redirectLaunch
-	if bg && !m.tty {
-		stages = make(map[int]*redirectLaunch)
-	}
-	pipeReaders := make([]*os.File, len(cmds))
 	// Join copies after closeAll releases our pipe ends. A failed
 	// destination must be visible even when the producer itself succeeded.
 	var copies []<-chan error
@@ -95,6 +71,38 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 		handles = nil
 	}
 	defer closeAll()
+	for _, c := range cmds {
+		for _, p := range c.processPipes {
+			handles = append(handles, p.end)
+			if p.sink != nil {
+				copies = append(copies, p.sink)
+			}
+		}
+	}
+	if scratch == nil {
+		var err error
+		scratch, err = newScratch(m.stateHome, "rlsh", m.goal, m.runRef)
+		if err != nil {
+			m.fail(err)
+			return 1
+		}
+	}
+	handed := false
+	defer func() {
+		if !handed {
+			scratch.Finish()
+		}
+	}()
+	j := &job{scratch: scratch, pipefail: m.pipefail, pending: map[int]int{}, desc: clean(src), codes: make([]int, len(cmds))}
+	if bg || m.tty {
+		j.dir, _ = os.Getwd()
+	}
+	var files [][10]*os.File
+	var stages map[int]*redirectLaunch
+	if bg && !m.tty {
+		stages = make(map[int]*redirectLaunch)
+	}
+	pipeReaders := make([]*os.File, len(cmds))
 	for i, c := range cmds {
 		if c.inline == nil && !c.persist {
 			path, e := commandPath(c)
@@ -175,7 +183,7 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 			// writer before reading, so the final reader can observe EOF.
 			fds := files[i]
 			for _, h := range handles {
-				if h != nil && !slices.Contains(fds[:], h) {
+				if h != nil && !slices.Contains(fds[:], h) && !slices.ContainsFunc(c.processPipes, func(p *processPipe) bool { return p.end == h }) {
 					h.Close()
 				}
 			}
@@ -205,6 +213,8 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 		}
 		if stage := stages[i]; stage != nil {
 			c.argv, fds = stage.argv, stage.files
+		} else {
+			fds = withProcessPipes(fds, m.functionPipes, c.processPipes)
 		}
 		attr := &os.ProcAttr{Files: fds, Env: env}
 		if m.tty {

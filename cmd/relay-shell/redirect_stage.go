@@ -66,8 +66,9 @@ func (m *machine) redirectStage(c command, files [10]*os.File, in, out bool, dir
 	}
 	stage := &redirectLaunch{
 		argv:  []string{m.exe, "native", "--redirect-stage", strconv.Itoa(mask), m.sourceName, strconv.Itoa(m.sourceLine), strconv.Itoa(len(c.redirects))},
-		files: append(files[:], writer),
+		files: withProcessPipes(append(files[:], writer), m.functionPipes, c.processPipes),
 	}
+	stage.argv = append(stage.argv, strconv.Itoa(len(stage.files)))
 	for _, r := range c.redirects {
 		v := r.value
 		switch r.op {
@@ -103,18 +104,19 @@ func (r *redirectChild) document(key string) (*os.File, error) {
 var badStage = errors.New("invalid redirect stage")
 
 func runRedirectStage(args []string) error {
-	if len(args) < 8 {
+	if len(args) < 9 {
 		return badStage
 	}
 	mask, e1 := strconv.Atoi(args[0])
 	line, e2 := strconv.Atoi(args[2])
 	count, e3 := strconv.Atoi(args[3])
-	if e1 != nil || e2 != nil || e3 != nil || mask < 0 || mask >= 1<<14 || count < 1 || count > (len(args)-5)/3 {
+	docBase, e4 := strconv.Atoi(args[4])
+	if e4 != nil || docBase <= completionFD || docBase > 1<<30 || e1 != nil || e2 != nil || e3 != nil || mask < 0 || mask >= 1<<14 || count < 1 || count > (len(args)-6)/3 {
 		return badStage
 	}
 	m := machine{sourceName: args[1], sourceLine: line}
 	m.extra.noMultios = mask&(1<<12) != 0
-	args = args[4:]
+	args = args[5:]
 	child := &redirectChild{completion: os.NewFile(completionFD, "completion"), docs: make(map[string]*os.File)}
 	unix.CloseOnExec(completionFD)
 	var c command
@@ -127,7 +129,7 @@ func runRedirectStage(args []string) error {
 		r := redir{fd, syntax.RedirOperator(op), args[2]}
 		switch r.op {
 		case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
-			n := completionFD + 1 + len(child.docs)
+			n := docBase + len(child.docs)
 			if r.value != strconv.Itoa(n) {
 				return badStage
 			}
