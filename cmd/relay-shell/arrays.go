@@ -596,34 +596,34 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 					}
 					continue
 				}
-				// Capture substitutions before a later write.
-				if ordered {
-					_, cmd := part.(*syntax.CmdSubst)
-					if cmd {
-						value, err := expand.Document(cfg, &syntax.Word{Parts: []syntax.WordPart{part}})
-						if err != nil {
-							return err
-						}
-						changed = true
-						if fields && !quoted {
-							values, leading, trailing := splitCommand(cfg, value)
-							if leading {
-								flush()
-							}
-							for j, v := range values {
-								if j > 0 {
-									flush()
-								}
-								parts = append(parts, &syntax.SglQuoted{Value: v})
-							}
-							if trailing {
-								flush()
-							}
-						} else {
-							parts = append(parts, &syntax.SglQuoted{Value: value})
-						}
-						continue
+				// Capture in lexical order. The generic expansion path strips
+				// embedded NULs, which Zsh retains in quoted words and scalars.
+				if sub, ok := part.(*syntax.CmdSubst); ok && cfg.CmdSubst != nil {
+					var output strings.Builder
+					err := cfg.CmdSubst(&output, sub)
+					value := strings.TrimRight(output.String(), "\n")
+					if err != nil {
+						return err
 					}
+					changed = true
+					if fields && !quoted {
+						values, leading, trailing := splitCommand(cfg, value)
+						if leading {
+							flush()
+						}
+						for j, v := range values {
+							if j > 0 {
+								flush()
+							}
+							parts = append(parts, &syntax.SglQuoted{Value: v})
+						}
+						if trailing {
+							flush()
+						}
+					} else {
+						parts = append(parts, &syntax.SglQuoted{Value: value})
+					}
+					continue
 				}
 				if p, ok := part.(*syntax.ParamExp); ok {
 					var next *syntax.Lit

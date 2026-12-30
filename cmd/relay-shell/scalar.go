@@ -190,7 +190,7 @@ func splitCommand(cfg *expand.Config, value string) ([]string, bool, bool) {
 	if value == "" {
 		return nil, false, false
 	}
-	ifs := " \t\n"
+	ifs := " \t\n\x00"
 	if v := cfg.Env.Get("IFS"); v.IsSet() {
 		ifs = v.String()
 	}

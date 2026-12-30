@@ -13,6 +13,8 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
+var errBareBackground = errors.New("parse error near `&'")
+
 // Feed exactly one physical line per read. The parser requests more only
 // for unfinished syntax. Keep the original text for jobs and the journal.
 type commandInput struct {
@@ -231,6 +233,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			switch b := n.(type) {
 			case *syntax.Stmt:
 				if b.Background {
+					if b.Cmd == nil && err == nil {
+						err = errBareBackground
+					}
 					i := int(b.Semicolon.Offset()) + 1
 					delete(separators, i)
 					if suffix[i] {

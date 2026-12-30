@@ -79,6 +79,11 @@ func (e exitStatus) Error() string { return fmt.Sprintf("exit %d", e) }
 
 func (m *machine) runPrintStage(args []string) error {
 	var context *promptContext
+	if args[0] == binaryPrintStage {
+		if err := decodePrintArgs(args); err != nil {
+			return err
+		}
+	}
 	if args[0] == promptStage {
 		if len(args) < 3 || json.Unmarshal([]byte(args[2]), &context) != nil {
 			return exitStatus(2)
@@ -101,7 +106,7 @@ func native(home string, args []string) error {
 	defer func() { os.Stdin, os.Stdout, os.Stderr = in, out, errOut }()
 	m.inheritDescriptors()
 	defer m.closeDescriptors()
-	if len(args) >= 2 && (args[0] == printStage || args[0] == promptStage) && (args[1] == "print" || args[1] == "echo") {
+	if isPrintStage(args) {
 		return m.runPrintStage(args)
 	}
 	// Launchers can change directory without updating the inherited PWD.
@@ -123,6 +128,16 @@ func native(home string, args []string) error {
 	}
 	m.exe = exe
 	m.loadShellVars()
+	// Native children inherit the parent's shell variables, including
+	// deliberately unset redirection defaults.
+	if len(args) == 0 || args[0] != "--child" {
+		if _, ok := m.lookupVar("NULLCMD"); !ok {
+			m.setShell("NULLCMD", "cat")
+		}
+		if _, ok := m.lookupVar("READNULLCMD"); !ok {
+			m.setShell("READNULLCMD", "more")
+		}
+	}
 	if _, ok := m.arrays["dirstack"]; !ok {
 		if m.arrays == nil {
 			m.arrays = make(map[string][]string)
@@ -209,6 +224,11 @@ func native(home string, args []string) error {
 		}
 		m.commandEnd = 1 + strings.Count(strings.TrimRight(args[1], " \t\r\n"), "\n")
 		if err := m.program(args[1], false); err != nil {
+			if errors.Is(err, errBareBackground) {
+				m.sourceLine = m.sourceBase + 1
+				m.reportCommandError("", errBareBackground)
+				return exitStatus(1)
+			}
 			return err
 		}
 	case len(args) >= 2 && args[0] == "run":
@@ -720,6 +740,24 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	subStatus := 0
 	var preceding []string
 	cfg.CmdSubst = func(w io.Writer, sub *syntax.CmdSubst) error {
+		// A single input redirect in command substitution reads the file
+		// directly, without running a pager or looking anything up on PATH.
+		if word := substitutionFile(sub); word != nil {
+			local := env
+			local.assigned = preceding
+			input := *cfg
+			input.Env = local
+			name, err := arrayLiteral(&input, word)
+			if err != nil {
+				return err
+			}
+			subStatus = 0
+			if err := readSubstitution(w, name); err != nil {
+				subStatus = 1
+				m.reportCommandError("", err)
+			}
+			return nil
+		}
 		var buf bytes.Buffer
 		if err := m.childOptions(&buf); err != nil {
 			return err
@@ -850,6 +888,21 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			return nil
 		}
 		switch x := st.Cmd.(type) {
+		case nil:
+			if len(st.Redirs) == 0 {
+				return errors.New("empty command")
+			}
+			name, _ := m.lookupVar("NULLCMD")
+			if name == "" {
+				m.done = !m.tty
+				return errors.New("redirection with no command")
+			}
+			if len(st.Redirs) == 1 && st.Redirs[0].Op == syntax.RdrIn {
+				if read, _ := m.lookupVar("READNULLCMD"); read != "" {
+					name = read
+				}
+			}
+			c.argv = []string{name}
 		case *syntax.Block, *syntax.Subshell, *syntax.IfClause, *syntax.ForClause, *syntax.WhileClause, *syntax.CaseClause:
 			bare := *st
 			bare.Redirs = nil
@@ -1455,7 +1508,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				c.argv[2] = promptStage
 				c.argv = append(c.argv, string(data))
 			}
-			c.argv = append(c.argv, a[1:]...)
+			c.argv = append(c.argv[:2], encodePrintArgs(c.argv[2:], a[1:])...)
 			// Prefix assignments do not affect these builtins.
 			c.env = nil
 		}

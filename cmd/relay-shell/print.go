@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,47 @@ import (
 // Run a pipeline stage with argv preserved as data and with the descriptors
 // installed by the ordinary job launcher.
 const printStage = "--print-stage"
+
+const binaryPrintStage = "--binary-print-stage"
+
+func isPrintStage(args []string) bool {
+	return len(args) >= 2 && (args[0] == printStage || args[0] == promptStage || args[0] == binaryPrintStage) && (args[1] == "print" || args[1] == "echo")
+}
+
+// exec cannot carry NUL bytes. Keep the stage and command name visible,
+// then encode the remaining arguments individually to retain boundaries,
+// including empty words and non-UTF-8 data.
+func encodePrintArgs(stage, words []string) []string {
+	for _, word := range words {
+		if strings.IndexByte(word, 0) < 0 {
+			continue
+		}
+		if stage[0] == printStage {
+			stage = append(stage, "null")
+		}
+		stage[0] = binaryPrintStage
+		for _, w := range words {
+			stage = append(stage, base64.StdEncoding.EncodeToString([]byte(w)))
+		}
+		return stage
+	}
+	return append(stage, words...)
+}
+
+func decodePrintArgs(args []string) error {
+	if len(args) < 3 {
+		return exitStatus(2)
+	}
+	for i := 3; i < len(args); i++ {
+		data, err := base64.StdEncoding.DecodeString(args[i])
+		if err != nil {
+			return exitStatus(2)
+		}
+		args[i] = string(data)
+	}
+	args[0] = promptStage
+	return nil
+}
 
 type printOptions struct {
 	raw, noEnd, lines, nul, bindkey, prompt, explicitFD bool

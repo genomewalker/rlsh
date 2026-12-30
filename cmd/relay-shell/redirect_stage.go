@@ -164,7 +164,7 @@ func runRedirectStage(args []string) error {
 	// Exec of another Go process would silently replace closed standard
 	// descriptors with /dev/null. Use the actual stream map for print.
 	if mask&(1<<13) != 0 {
-		if len(args) < 4 || args[1] != "native" || (args[2] != printStage && args[2] != promptStage) || (args[3] != "print" && args[3] != "echo") {
+		if len(args) < 4 || args[1] != "native" || !isPrintStage(args[2:]) {
 			return badStage
 		}
 		os.Stdin, os.Stdout, os.Stderr = files[0], files[1], files[2]
