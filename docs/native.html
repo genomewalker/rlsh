@@ -215,6 +215,10 @@ current positional arguments. Use <code>&lt;&lt;&lt; "$text"</code> to send a st
 trailing newline to a command.</p>
 <p>Native <code>[[ ... ]]</code> supports string and decimal integer comparisons, common
 file checks, glob patterns, Go regular expressions and short-circuit logic.
+In <code>case</code> and on the right of <code>[[ ... == ... ]]</code>, array subscripts select
+values before pattern matching. Wildcards in those values are literal.
+For example, <code>[[ $file == "$paths[1]"/* ]]</code> matches a child path even
+when the directory name contains brackets.
 <code>(( ... ))</code> evaluates integer arithmetic. A result of zero returns status 1.
 Use a prefix increment if a loop starts at zero under <code>set -e</code>.
 In ordinary command arguments, <code>$(( ... ))</code> returns the decimal result.

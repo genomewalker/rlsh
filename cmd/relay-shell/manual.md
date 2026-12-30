@@ -313,6 +313,10 @@ trailing newline to a command.
 
 Native `[[ ... ]]` supports string and decimal integer comparisons, common
 file checks, glob patterns, Go regular expressions and short-circuit logic.
+In `case` and on the right of `[[ ... == ... ]]`, array subscripts select
+values before pattern matching. Wildcards in those values are literal.
+For example, `[[ $file == "$paths[1]"/* ]]` matches a child path even
+when the directory name contains brackets.
 `(( ... ))` evaluates integer arithmetic. A result of zero returns status 1.
 Use a prefix increment if a loop starts at zero under `set -e`.
 In ordinary command arguments, `$(( ... ))` returns the decimal result.

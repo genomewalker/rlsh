@@ -58,6 +58,31 @@ func (m *machine) caseClause(c *syntax.CaseClause, cfg *expand.Config, src strin
 }
 
 func matchWord(cfg *expand.Config, w *syntax.Word, subject string) (bool, error) {
+	// Expand parameter subscripts before interpreting pattern syntax. A
+	// pattern is a single operand, even when an array yields many words.
+	words, err := arrayWords(cfg, false, w)
+	if err != nil {
+		return false, err
+	}
+	var parts []syntax.WordPart
+	for i, word := range words {
+		if i > 0 {
+			parts = append(parts, &syntax.SglQuoted{Value: " "})
+		}
+		for _, part := range word.Parts {
+			// Only operators in the source are active by default.
+			switch part.(type) {
+			case *syntax.ParamExp, *syntax.CmdSubst:
+				value, err := expand.Document(cfg, &syntax.Word{Parts: []syntax.WordPart{part}})
+				if err != nil {
+					return false, err
+				}
+				part = &syntax.SglQuoted{Value: value}
+			}
+			parts = append(parts, part)
+		}
+	}
+	w = &syntax.Word{Parts: parts}
 	env, _ := cfg.Env.(wordEnv)
 	if expr, active, err := zPattern(cfg, w, env.opts.extendedGlob, true); active {
 		if err != nil {
