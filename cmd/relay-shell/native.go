@@ -1,0 +1,825 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/chzyer/readline"
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// The native evaluator owns process creation, terminal control and the journal.
+// Only word expansion and parsing of ordinary command lists use shell libraries.
+type machine struct {
+	aliases                  map[string][]string
+	functions                map[string]function
+	types                    map[string]string
+	exe, goal, draft, runRef string
+	status                   int
+	interrupted              bool
+	signals                  <-chan os.Signal
+	loopDepth                int
+	jump                     loopJump
+	zero                     string
+	args                     []string
+	done, tty, pipefail      bool
+	jobs                     map[int]*job
+	next                     int
+	pipe                     []string
+}
+type exitStatus int
+
+func (e exitStatus) Error() string { return fmt.Sprintf("exit %d", e) }
+
+func native(root string, args []string) error {
+	exe, e := os.Executable()
+	if e != nil {
+		return e
+	}
+	exe, e = filepath.EvalSymlinks(exe)
+	if e != nil {
+		return e
+	}
+	m := &machine{exe: exe, zero: "rlsh", args: []string{}, jobs: make(map[int]*job)}
+	if len(args) > 0 && args[0] == "--profile" {
+		if len(args) < 3 || (args[1] != "-c" && args[1] != "run") {
+			return errors.New("use --profile -c PROGRAM or --profile run FILE")
+		}
+		if err := m.profile(); err != nil {
+			return err
+		}
+		args = args[1:]
+	}
+	switch {
+	case len(args) >= 2 && args[0] == "-c":
+		if len(args) > 2 {
+			m.zero, m.args = args[2], args[3:]
+		}
+		if err := m.program(args[1], false); err != nil {
+			return err
+		}
+	case len(args) >= 2 && args[0] == "run":
+		b, err := os.ReadFile(args[1])
+		if err != nil {
+			return err
+		}
+		m.zero, m.args = args[1], args[2:]
+		if err := m.program(string(b), false); err != nil {
+			return err
+		}
+	case len(args) == 0 && readline.IsTerminal(int(os.Stdin.Fd())):
+		if err := m.interactive(root); err != nil {
+			return err
+		}
+	case len(args) == 0:
+		s := bufio.NewScanner(os.Stdin)
+		s.Buffer(nil, 1<<20)
+		if err := m.runLines(func() (string, error) {
+			if s.Scan() {
+				return s.Text(), nil
+			}
+			if s.Err() != nil {
+				return "", s.Err()
+			}
+			return "", io.EOF
+		}, false); err != nil {
+			return err
+		}
+	default:
+		return errors.New("use rlsh native, rlsh -c 'program' or rlsh run FILE")
+	}
+	if m.status != 0 {
+		return exitStatus(m.status)
+	}
+	return nil
+}
+func (m *machine) program(src string, profile bool) error {
+	n := 0
+	err := m.runLines(func() (string, error) {
+		if src == "" {
+			return "", io.EOF
+		}
+		var line string
+		line, src, _ = strings.Cut(src, "\n")
+		n++
+		return strings.TrimSuffix(line, "\r"), nil
+	}, profile)
+	if err != nil {
+		return fmt.Errorf("line %d: %w", n, err)
+	}
+	return nil
+}
+func (m *machine) interactive(root string) error {
+	if err := m.profile(); err != nil {
+		m.fail(err)
+		m.done = false
+	}
+	m.tty = true
+	// Catch, rather than ignore, so exec restores the default in each child.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTSTP, syscall.SIGINT, syscall.SIGQUIT)
+	defer signal.Stop(sig)
+	m.signals = sig
+	ed, e := readline.NewEx(&readline.Config{HistoryFile: filepath.Join(root, "native-history"), HistoryLimit: 5000, DisableAutoSaveHistory: true, AutoComplete: m, InterruptPrompt: "^C"})
+	if e != nil {
+		return e
+	}
+	defer ed.Close()
+	for !m.done {
+		m.reap()
+		cwd, _ := os.Getwd()
+		badge := ""
+		if env := os.Getenv("CONDA_DEFAULT_ENV"); env != "" {
+			badge = " (" + clean(env) + ")"
+		}
+		if m.goal != "" {
+			badge += " [" + m.goal + "]"
+		}
+		if m.status != 0 {
+			badge += fmt.Sprintf(" !%d", m.status)
+		}
+		ed.SetPrompt("rlsh " + clean(filepath.Base(cwd)) + badge + " > ")
+		draft := m.draft
+		m.draft = ""
+		line, err := ed.ReadlineWithDefault(draft)
+		if err == readline.ErrInterrupt {
+			m.status = 130
+			continue
+		}
+		if err == io.EOF {
+			if len(m.jobs) > 0 {
+				fmt.Fprintln(os.Stderr, "Jobs remain. See jobs or use exit explicitly.")
+				continue
+			}
+			break
+		}
+		if err != nil {
+			return err
+		}
+		multi := false
+		err = m.line(line, func() (string, error) {
+			multi = true
+			ed.SetPrompt("... > ")
+			return ed.Readline()
+		})
+		if errors.Is(err, readline.ErrInterrupt) {
+			m.status, m.pipe = 130, nil
+			continue
+		}
+		if err != nil {
+			m.fail(err)
+			continue
+		}
+		if !multi && line != "" && !strings.HasPrefix(line, " ") {
+			ed.SaveHistory(line)
+		}
+	}
+	return nil
+}
+
+// Completion is lexical only. Never expand command substitutions on Tab.
+func (m *machine) Do(line []rune, pos int) (out [][]rune, length int) {
+	s := string(line[:pos])
+	i := strings.LastIndexAny(s, " \t|;") + 1
+	prefix := s[i:]
+	choices := strings.Fields("fn bind agent work goal compare budget brief again flow jobs fg bg cd exit export unset print alias pwd set true false if then elif else fi for in while until do done break continue cap path-unique")
+	for k := range m.aliases {
+		choices = append(choices, k)
+	}
+	for k := range m.functions {
+		choices = append(choices, k)
+	}
+	if i > 0 {
+		choices = nil
+	}
+	if s[:i] == "agent " {
+		choices = strings.Fields("run status watch list show doctor")
+	}
+	if s[:i] == "work " {
+		choices = strings.Fields("help manual here on saved inspect export import resume goal list status next stop reopen plan limits advance timeline view verify jobs recover compare again brief json budget packet save agent")
+	}
+	dir, base := filepath.Split(prefix)
+	path := dir
+	if path == "" {
+		path = "."
+	}
+	entries, _ := os.ReadDir(path)
+	for _, f := range entries {
+		if !strings.HasPrefix(f.Name(), base) || !valid.MatchString(f.Name()) {
+			continue
+		}
+		name := dir + f.Name()
+		if f.IsDir() {
+			name += "/"
+		}
+		choices = append(choices, name)
+	}
+	for _, v := range choices {
+		if strings.HasPrefix(v, prefix) {
+			out = append(out, []rune(v[len(prefix):]))
+		}
+	}
+	return out, len([]rune(prefix))
+}
+func (m *machine) self(in string, args ...string) (string, error) {
+	c := exec.Command(m.exe, args...)
+	c.Stdin = strings.NewReader(in)
+	c.Stderr = os.Stderr
+	b, e := c.Output()
+	return strings.TrimSuffix(string(b), "\n"), e
+}
+func (m *machine) fail(e error) {
+	m.pipe = nil
+	fmt.Fprintln(os.Stderr, "rlsh:", clean(e.Error()))
+	m.status = 1
+}
+func (m *machine) line(src string, next func() (string, error)) error {
+	m.interrupted = false
+	src = strings.TrimLeft(src, " \t\r")
+	if src == "" || src[0] == '#' {
+		return nil
+	}
+	if strings.HasPrefix(src, "fn ") {
+		m.pipe = nil
+		if e := m.define(src); e != nil {
+			return e
+		} else {
+			m.status = 0
+		}
+		return nil
+	}
+	label := ""
+	if src[0] == ':' && len(src) > 1 {
+		i := strings.IndexAny(src, " \t")
+		if i < 2 || !valid.MatchString(src[1:i]) || m.goal == "" {
+			return errors.New("select a goal and use :label command")
+		}
+		home, e := os.UserHomeDir()
+		if e != nil {
+			return e
+		}
+		if e = checkActive(filepath.Join(home, ".local", "state", "relay-shell", m.goal+".runs")); e != nil {
+			return e
+		}
+		ref, e := newRef()
+		if e != nil {
+			return e
+		}
+		old := m.runRef
+		m.runRef = ref
+		defer func() { m.runRef = old }()
+		label = src[1:i]
+		src = strings.TrimSpace(src[i:])
+	}
+	dir, _ := os.Getwd()
+	g := m.goal
+	start := time.Now()
+	if strings.HasPrefix(src, ",") {
+		m.pipe = nil
+		q := strings.TrimSpace(src[1:])
+		if q == "" {
+			q = "help"
+		}
+		m.status = m.spawn([]command{{argv: []string{filepath.Join(filepath.Dir(m.exe), "relay-sh"), q}}}, false, src, nil)
+	} else {
+		stmts, full, err := parseCommand(src, next)
+		if err != nil {
+			return err
+		}
+		src = full
+		if label != "" && (len(stmts) != 1 || stmts[0].Background || strings.Contains(src, "\n")) {
+			return errors.New("record one single-line foreground command or pipeline")
+		}
+		m.statements(stmts, src)
+	}
+	if label != "" {
+		if len(m.pipe) == 0 {
+			m.pipe = []string{strconv.Itoa(m.status)}
+		}
+		msg, e := m.self(src, "record", g, label, dir, strconv.Itoa(m.status), strings.Join(m.pipe, ","), strconv.FormatInt(time.Since(start).Milliseconds(), 10), m.runRef)
+		if e != nil {
+			return errors.New("journal write failed")
+		}
+		fmt.Println(msg)
+	}
+	return nil
+}
+
+type command struct {
+	argv, env   []string
+	declaration bool
+	redirects   []redir
+}
+type redir struct {
+	fd   int
+	op   syntax.RedirOperator
+	path string
+}
+
+// Consult the live environment on demand. Only expansions that enumerate
+// variable names need to build and sort a complete environment.
+type wordEnv struct {
+	status   int
+	pipeline []string
+	assigned []string
+	zero     string
+	args     []string
+}
+
+func (e wordEnv) Get(name string) expand.Variable {
+	var value string
+	switch name {
+	case "0":
+		value = e.zero
+	case "#":
+		value = strconv.Itoa(len(e.args))
+	case "@", "*":
+		return expand.Variable{Set: true, Kind: expand.Indexed, List: e.args}
+	case "?":
+		value = strconv.Itoa(e.status)
+	case "$":
+		value = strconv.Itoa(os.Getpid())
+	case "PIPESTATUS":
+		value = strings.Join(e.pipeline, " ")
+		if len(e.pipeline) == 0 {
+			value = strconv.Itoa(e.status)
+		}
+	default:
+		if len(name) > 0 && name[0] >= '1' && name[0] <= '9' {
+			if n, err := strconv.Atoi(name); err == nil && n <= len(e.args) {
+				return shellString(e.args[n-1])
+			}
+			return expand.Variable{}
+		}
+		for i := len(e.assigned) - 1; i >= 0; i-- {
+			k, v, _ := strings.Cut(e.assigned[i], "=")
+			if k == name {
+				return shellString(v)
+			}
+		}
+		v, ok := os.LookupEnv(name)
+		if !ok {
+			return expand.Variable{}
+		}
+		value = v
+	}
+	return shellString(value)
+}
+
+func shellString(value string) expand.Variable {
+	return expand.Variable{Set: true, Exported: true, Kind: expand.String, Str: value}
+}
+
+func (e wordEnv) Each(f func(string, expand.Variable) bool) {
+	pairs := append(os.Environ(), e.assigned...)
+	for _, k := range []string{"?", "$", "PIPESTATUS"} {
+		pairs = append(pairs, k+"="+e.Get(k).Str)
+	}
+	expand.ListEnviron(pairs...).Each(f)
+}
+
+func (m *machine) eval(s *syntax.Stmt, src string) {
+	if s.Negated {
+		positive := *s
+		positive.Negated = false
+		m.eval(&positive, src)
+		if !m.stopList() {
+			if m.status == 0 {
+				m.status = 1
+			} else {
+				m.status = 0
+			}
+		}
+		return
+	}
+	if s.Coprocess {
+		m.fail(errors.New("unsupported statement"))
+		return
+	}
+	if b, ok := s.Cmd.(*syntax.BinaryCmd); ok && (b.Op == syntax.AndStmt || b.Op == syntax.OrStmt) {
+		if s.Background {
+			m.fail(errors.New("background a single pipeline"))
+			return
+		}
+		m.eval(b.X, src)
+		if !m.stopList() && (m.status == 0) == (b.Op == syntax.AndStmt) {
+			m.eval(b.Y, src)
+		}
+		return
+	}
+	switch x := s.Cmd.(type) {
+	case *syntax.IfClause, *syntax.ForClause, *syntax.WhileClause:
+		if s.Background || len(s.Redirs) != 0 {
+			m.fail(errors.New("run a foreground block and redirect individual commands"))
+			return
+		}
+		switch block := x.(type) {
+		case *syntax.IfClause:
+			m.conditional(block, src)
+			return
+		case *syntax.WhileClause:
+			m.whileLoop(block, src)
+			return
+		}
+	}
+	env := wordEnv{status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args}
+	m.pipe = nil
+	cfg := &expand.Config{Env: env, ReadDir2: os.ReadDir}
+	cfg.CmdSubst = func(w io.Writer, sub *syntax.CmdSubst) error {
+		var buf bytes.Buffer
+		for _, st := range sub.Stmts {
+			if err := syntax.NewPrinter().Print(&buf, st); err != nil {
+				return err
+			}
+			buf.WriteByte('\n')
+		}
+		c := exec.Command(m.exe, append([]string{"-c", buf.String(), m.zero}, m.args...)...)
+		c.Stdout = w
+		c.Stderr = os.Stderr
+		return c.Run()
+	}
+	if loop, ok := s.Cmd.(*syntax.ForClause); ok {
+		m.forWords(loop, cfg, src)
+		return
+	}
+	scratch, err := newScratch("rlsh", m.goal, m.runRef)
+	if err != nil {
+		m.fail(err)
+		return
+	}
+	defer func() { scratch.Finish() }()
+	env.assigned = scratch.Env(nil)
+	cfg.Env = env
+	var cmds []command
+	var add func(*syntax.Stmt) error
+	add = func(st *syntax.Stmt) error {
+		if st.Negated || st.Coprocess {
+			return errors.New("unsupported stage")
+		}
+		if b, ok := st.Cmd.(*syntax.BinaryCmd); ok && b.Op == syntax.Pipe {
+			if e := add(b.X); e != nil {
+				return e
+			}
+			return add(b.Y)
+		}
+		var c command
+		var args []*syntax.Word
+		var assignments []*syntax.Assign
+		switch x := st.Cmd.(type) {
+		case *syntax.CallExpr:
+			args = x.Args
+			assignments = x.Assigns
+		case *syntax.DeclClause:
+			if x.Variant.Value != "export" {
+				return errors.New("only export declarations are supported")
+			}
+			assignments = x.Args
+			c.declaration = len(x.Args) > 0
+		default:
+			return errors.New("unsupported native statement, use rlsh zsh for compatibility")
+		}
+		// Earlier assignments in the same list are visible to later ones,
+		// but command arguments still expand against the original environment.
+		values := *cfg
+		local := env
+		for _, a := range assignments {
+			if a.Name == nil || a.Index != nil || a.Array != nil || a.Append {
+				return errors.New("use NAME=value")
+			}
+			v := ""
+			if a.Naked {
+				// Variables in rlsh are already exported.
+				continue
+			}
+			if a.Value != nil {
+				val, e := expand.Literal(&values, a.Value)
+				if e != nil {
+					return e
+				}
+				v = val
+			}
+			c.env = append(c.env, a.Name.Value+"="+v)
+			local.assigned = append(env.assigned, c.env...)
+			values.Env = local
+		}
+		var e error
+		c.argv, e = expand.Fields(cfg, args...)
+		if e != nil {
+			return e
+		}
+		if len(args) > 0 && len(c.argv) == 0 {
+			return errors.New("empty command")
+		}
+		for _, r := range st.Redirs {
+			fd := 1
+			switch r.Op {
+			case syntax.RdrIn:
+				fd = 0
+			case syntax.RdrOut, syntax.AppOut, syntax.DplOut:
+			default:
+				return errors.New("unsupported redirection")
+			}
+			if r.N != nil {
+				fd, e = strconv.Atoi(r.N.Value)
+				if e != nil || fd < 0 || fd > 2 {
+					return errors.New("unsupported fd")
+				}
+			}
+			path, e := expand.Literal(cfg, r.Word)
+			if e != nil {
+				return e
+			}
+			c.redirects = append(c.redirects, redir{fd, r.Op, path})
+		}
+		cmds = append(cmds, c)
+		return nil
+	}
+	if e := add(s); e != nil {
+		m.fail(e)
+		return
+	}
+	for i := range cmds {
+		c := &cmds[i]
+		a := c.argv
+		single := len(cmds) == 1 && !s.Background && len(c.redirects) == 0
+		if len(a) == 0 {
+			if !single || (len(c.env) == 0 && !c.declaration) {
+				m.fail(errors.New("use standalone assignments"))
+				return
+			}
+			for _, v := range c.env {
+				k, val, _ := strings.Cut(v, "=")
+				if err := m.assign(k, val, m.types[k]); err != nil {
+					m.fail(err)
+					return
+				}
+			}
+			m.status = 0
+			return
+		}
+		if prefix, ok := m.aliases[a[0]]; ok {
+			a = append(append([]string{}, prefix...), a[1:]...)
+			c.argv = a
+		}
+		if f, ok := m.functions[a[0]]; ok {
+			if len(f.params) != len(a)-1 {
+				m.fail(errors.New("wrong number of arguments"))
+				return
+			}
+			for i, k := range f.params {
+				c.env = append(c.env, k+"="+a[i+1])
+			}
+			c.argv = []string{m.exe, "-c", f.body}
+			continue
+		}
+		if a[0] == "micromamba" && len(a) > 1 && (a[1] == "activate" || a[1] == "deactivate" || a[1] == "reactivate") && os.Getenv("MAMBA_EXE") != "" {
+			if !single || len(c.env) > 0 {
+				m.fail(errors.New("activation requires standalone foreground command"))
+				return
+			}
+			m.status = 0
+			if err := m.activate(a[1:]); err != nil {
+				m.fail(err)
+			}
+			return
+		}
+		if single && len(c.env) == 0 {
+			switch a[0] {
+			case "print":
+				m.status = 0
+				if _, err := fmt.Println(strings.Join(a[1:], " ")); err != nil {
+					m.fail(err)
+				}
+				return
+			case "test":
+				if len(a) == 3 && (a[1] == "-n" || a[1] == "-z") {
+					m.status = 0
+					if (a[1] == "-n") != (a[2] != "") {
+						m.status = 1
+					}
+					return
+				}
+			case "true":
+				m.status = 0
+				return
+			case "false":
+				m.status = 1
+				return
+			case "pwd":
+				if len(a) == 1 {
+					dir, err := os.Getwd()
+					if err != nil {
+						m.fail(err)
+						return
+					}
+					fmt.Println(dir)
+					m.status = 0
+					return
+				}
+			}
+		}
+		if a[0] == "work" {
+			a = a[1:]
+			if len(a) == 0 {
+				a = []string{"help"}
+			}
+			switch a[0] {
+			case "jobs", "recover", "inspect", "on":
+				c.argv = append([]string{m.exe, "linked", m.goal, m.runRef}, a...)
+				continue
+			case "status", "next", "stop", "reopen", "plan", "limits", "advance", "timeline", "view", "verify":
+				if m.goal == "" {
+					m.fail(errors.New("select a goal first"))
+					return
+				}
+				c.argv = append([]string{m.exe, a[0], m.goal}, a[1:]...)
+				continue
+			case "goal", "resume", "again", "budget", "brief", "compare", "json", "packet", "save", "agent":
+			default:
+				c.argv = append([]string{m.exe}, a...)
+				continue
+			}
+		} else if a[0] == "resume" || a[0] == "save" || a[0] == "packet" || a[0] == "json" {
+			continue
+		}
+		switch a[0] {
+		case "break", "continue", "set", "path-unique", "alias", "bind", "cd", "exit", "unset", "goal", "resume", "again", "fg", "bg", "jobs":
+			if !single || len(c.env) > 0 {
+				m.fail(errors.New("stateful command must run alone in foreground"))
+				return
+			}
+			if e := m.builtin(a); e != nil {
+				m.fail(e)
+			}
+			return
+		case "agent":
+			c.argv = append([]string{m.exe, "linked", m.goal, m.runRef}, a...)
+		case "cap":
+			c.argv = append([]string{m.exe}, a...)
+		case "flow":
+			c.argv = append([]string{filepath.Join(filepath.Dir(m.exe), "relay-sh")}, a[1:]...)
+		case "budget", "brief", "compare", "json", "packet", "save":
+			if m.goal == "" {
+				m.fail(errors.New("select a goal first"))
+				return
+			}
+			c.argv = append([]string{m.exe, a[0], m.goal}, a[1:]...)
+		case "print":
+			c.argv = append([]string{"printf", "%s\\n"}, strings.Join(a[1:], " "))
+		}
+	}
+	m.status = m.spawn(cmds, s.Background, src, scratch)
+	scratch = nil
+}
+func (m *machine) builtin(a []string) error {
+	prev := m.status
+	m.status = 0
+	switch a[0] {
+	case "break", "continue":
+		return m.jumpLoop(a)
+	case "exit":
+		if len(a) > 2 {
+			return errors.New("exit [code]")
+		}
+		if len(a) == 2 {
+			n, e := strconv.Atoi(a[1])
+			if e != nil || n < 0 || n > 255 {
+				return errors.New("invalid exit code")
+			}
+			prev = n
+		}
+		m.done = true
+		m.status = prev
+	case "set":
+		if len(a) != 3 || (a[1] != "-o" && a[1] != "+o") || a[2] != "pipefail" {
+			return errors.New("use set -o pipefail or set +o pipefail")
+		}
+		m.pipefail = a[1] == "-o"
+	case "cd":
+		if len(a) > 2 {
+			return errors.New("cd [directory|-]")
+		}
+		dir := os.Getenv("HOME")
+		back := len(a) == 2 && a[1] == "-"
+		if back {
+			dir = os.Getenv("OLDPWD")
+			if dir == "" {
+				return errors.New("OLDPWD is unset")
+			}
+		} else if len(a) == 2 {
+			dir = a[1]
+		}
+		for _, name := range []string{"PWD", "OLDPWD"} {
+			if t := m.types[name]; t != "" && t != "str" {
+				return fmt.Errorf("cannot overwrite typed variable %s", name)
+			}
+		}
+		old, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		if err = os.Chdir(dir); err != nil {
+			return err
+		}
+		now, err := os.Getwd()
+		if err != nil {
+			return errors.Join(err, os.Chdir(old))
+		}
+		if err = os.Setenv("OLDPWD", old); err != nil {
+			return err
+		}
+		if err = os.Setenv("PWD", now); err != nil {
+			return err
+		}
+		if back {
+			_, err = fmt.Println(now)
+		}
+		return err
+	case "path-unique":
+		if len(a) != 1 {
+			return errors.New("use path-unique")
+		}
+		if val, ok := os.LookupEnv("PATH"); ok {
+			seen := make(map[string]bool)
+			parts := strings.Split(val, ":")
+			out := parts[:0]
+			for _, p := range parts {
+				if !seen[p] {
+					seen[p] = true
+					out = append(out, p)
+				}
+			}
+			return m.assign("PATH", strings.Join(out, ":"), m.types["PATH"])
+		}
+	case "alias":
+		if len(a) < 3 || !namePattern.MatchString(a[1]) || a[2] == "" {
+			return errors.New("use alias NAME COMMAND [ARG ...]")
+		}
+		if m.aliases == nil {
+			m.aliases = map[string][]string{}
+		}
+		m.aliases[a[1]] = a[2:]
+	case "bind":
+		if len(a) != 3 {
+			return errors.New("bind NAME:TYPE VALUE")
+		}
+		k, t, _ := strings.Cut(a[1], ":")
+		if !namePattern.MatchString(k) || t == "" {
+			return errors.New("bind NAME:TYPE VALUE")
+		}
+		return m.assign(k, a[2], t)
+	case "unset":
+		for _, v := range a[1:] {
+			delete(m.types, v)
+			if e := os.Unsetenv(v); e != nil {
+				return e
+			}
+		}
+	case "goal":
+		if len(a) == 2 && a[1] == "-" {
+			m.goal = ""
+			return nil
+		}
+		if len(a) == 1 {
+			a = []string{"list"}
+		}
+		s, e := m.self("", a...)
+		if e != nil {
+			return e
+		}
+		fmt.Println(s)
+		if len(a) > 1 {
+			m.goal = a[1]
+		}
+	case "resume":
+		s, e := m.self("", append([]string{"linked", m.goal, m.runRef}, a...)...)
+		if e != nil || !valid.MatchString(s) {
+			return errors.New("resume failed")
+		}
+		m.goal = s
+	case "again":
+		if !m.tty || len(a) != 2 {
+			return errors.New("again LABEL requires interactive mode")
+		}
+		s, e := m.self("", "recall", m.goal, a[1])
+		if e != nil {
+			return e
+		}
+		m.draft = ":" + a[1] + " " + clean(s)
+	case "jobs", "fg", "bg":
+		return m.jobControl(a)
+	}
+	return nil
+}

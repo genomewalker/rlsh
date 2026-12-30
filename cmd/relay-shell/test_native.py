@@ -1,0 +1,233 @@
+"""Focused native runtime and terminal regression tests. Pass a staged executable."""
+import errno, json, os, pty, re, select, subprocess, sys, tempfile, time
+from pathlib import Path
+binary = os.path.abspath(sys.argv[1])
+temp = tempfile.TemporaryDirectory()
+os.chdir(temp.name)
+os.environ.update(HOME=temp.name, TERM='xterm-256color', PWD=os.getcwd())
+def program(src, code=0):
+    p = subprocess.run([binary, '-c', src], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+    assert p.returncode == code, (src, p)
+    return p.stdout.decode()
+assert program("""bind n:int 3
+n=bad
+fn rep x = print "$x-$n" | tr a-z A-Z
+rep '$(touch injected)' | cat
+false && print NO || print "$?"
+print "$(print success)"
+""") == '$(TOUCH INJECTED)-3\n1\nsuccess\n'
+assert not Path("injected").exists()
+program("bind x:bool maybe", 1)
+program("bind x:json '{'", 1)
+assert program('X=before; export X; print "<$X>"; export A=ok B=$A; print "$B"; X=next Y=$X; print "$Y"; export X=; print "<$X>"') == '<before>\nok\nnext\n<>\n'
+assert program('cd /; cd ./missing-rlsh-dir || cd -; print "$PWD $OLDPWD"') == os.getcwd()+'\n'+os.getcwd()+' /\n'
+program('unset OLDPWD; cd -',1)
+program('set -o pipefail; false | true',1)
+program("set -o pipefail; false | sh -c 'exit 9' | true",9)
+assert program('set -o pipefail; false | true || print failed; set +o pipefail; false | true && print default')=='failed\ndefault\n'
+program('set -o pipefail; true | true')
+assert program('false | true; print "$? $PIPESTATUS"; set -o pipefail; false | true || print "$? $PIPESTATUS"') == '0 1 0\n1 1 0\n'
+assert program('true | false\nprint "$PIPESTATUS"\nprint "$PIPESTATUS"') == '0 1\n0\n'
+assert program('unset N; V=; print "${N-default}:${V-default}:${V:-default}"; V=value; print "$V"; unset V; print "${V-back}"') == 'default::default\nvalue\nback\n'
+assert program('N=old; N=first N=second T=$N sh -c \'echo "$N $T $1"\' sh "$N"; print "$N"') == 'second second old\nold\n'
+program("exit 23", 23)
+program("sleep 5 &", 2)
+assert program("print abc >x; print def >>x; cat <x | tr a-z A-Z") == 'ABC\nDEF\n'
+program("goal trial 'measure pipeline'\n:one false | true")
+packet = json.loads(program("goal trial\nwork packet 'inspect results'").splitlines()[-1])
+assert '1,0' in json.dumps(packet), packet
+# Each invocation starts a new process. A decision needs specific evidence.
+program("goal status 'both stages healthy'\n:retry false | true\nwork next 'check both'")
+assert 'next check both' in program('goal status\nwork status')
+handoff=json.loads(program('goal status\nwork packet').splitlines()[-1])
+assert handoff['next']=='check both' and 'false | true' not in str(handoff)
+program("goal status\nwork stop done wrong retry",1)
+program("goal status\n:retry sleep 0.02 | true")
+ids=re.findall(r'@[a-f0-9]{16}',program('goal status\nbrief'))
+assert len(ids)==2 and ids[0]!=ids[1]
+program("goal status\nwork stop done ambiguous retry",1)
+program("goal status\nwork stop done wrong "+ids[0],1)
+program("goal status\nbudget 5s\nwork stop done 'two stages passed' "+ids[1])
+view=program("goal status\nbudget 1ms\nwork status")
+assert "latest retry "+ids[1]+" · over" in view and "reason two stages passed" in view
+assert "evidence retry "+ids[1]+" · passed · decision budget 5000 ms" in view
+program('goal status\n:skip touch refused',1)
+assert not Path('refused').exists()
+program('goal status\nwork next later',1)
+records=sorted(Path('.local/state/relay-shell/status.runs').glob('*.json'))
+assert len(records)==2
+records[-1].write_bytes(records[-1].read_bytes()+b' ')
+program('goal status\nwork status',1)
+program("goal status\nwork reopen\n:ok true\nwork stop blocked 'pending review'")
+assert 'blocked' in program('goal status\nwork status')
+program('goal status\nwork reopen\nwork stop stopped cancelled')
+assert 'stopped' in program('goal status\nwork status')
+Path("script").write_text("print SCRIPT\n")
+assert subprocess.check_output([binary,"run","script"]) == b"SCRIPT\n"
+# A block must be parsed completely before any branch is run.
+assert program("""if false; then
+ touch wrong
+elif true; then
+ for v in 'a b' '' '$(touch injected)'; do
+  if test -n "$v"; then print "<$v>"; else print empty; fi
+ done
+else
+ touch wrong
+fi
+print "last:$v"
+""") == "<a b>\nempty\n<$(touch injected)>\nlast:$(touch injected)\n"
+assert not Path('wrong').exists() and not Path('injected').exists()
+for src in ["if true; then\ntouch wrong", "for x in a; do\ntouch wrong", "if ; then\ntouch wrong\nfi", "print hi; if true; then\ntouch wrong"]:
+    p = subprocess.run([binary, '-c', src], capture_output=True, timeout=5)
+    assert p.returncode and not p.stdout and not Path("wrong").exists(), (src,p)
+assert program("if false; then false; fi\nprint $?\nfor a in; do false; done\nprint $?") == '0\n0\n'
+assert program("if ! false; then print yes; else print no; fi") == 'yes\n'
+assert program('set -o pipefail; if false | true; then print no; else print "$? $PIPESTATUS"; fi') == '1 1 0\n'
+assert program('for a in one two; do print "$a"; exit 19; done; print no',19)=='one\n'
+assert program("""x=start
+while test -n "$x"; do
+ print "$x"
+ x=
+ false
+done
+print "$?"
+until test -n "$x"; do x=ready; done
+print "$x"
+while false; do touch wrong; done
+print "$?"
+until true; do touch wrong; done
+print "$?"
+""") == 'start\n1\nready\n0\n0\n'
+assert program('for a in one two; do for b in a b; do print "$a$b"; if true; then continue 2 && touch wrong; fi; touch wrong; done; touch wrong; done; print OK') == 'onea\ntwoa\nOK\n'
+assert program('while true; do for x in one two; do print "$x"; ! break 2 || touch wrong; done; touch wrong; done; print OK') == 'one\nOK\n'
+assert program('for a in x y; do until false; do print "$a"; break; touch wrong; done; print next; done') == 'x\nnext\ny\nnext\n'
+assert program('while break; do touch wrong; done; print OK') == 'OK\n'
+assert program('while true; do exit 23; done; touch wrong',23) == ''
+assert program('set -o pipefail; x=1; while test -n "$x"; do x=; false | true; done; print "$? $PIPESTATUS"') == '1 1 0\n'
+assert program("while true; do /bin/sh -c 'kill -INT $$'; touch wrong; done\ntouch wrong",130) == ''
+assert program("/bin/sh -c 'kill -INT $$' | cat\ntouch wrong",130) == ''
+assert program("/bin/sh -c 'exit 130'\nprint $?") == '130\n'
+for src in ['break','continue','for x in a; do continue 2; done','for x in a; do break 0; done',
+            'for x in a; do break junk; done','for x in a; do continue 1 2; done',
+            'while true; do touch wrong; done > wrong','until false; do touch wrong; done &',
+            'while ; do touch wrong; done','until false; do done','while true; do touch wrong']:
+    program(src, 1)
+assert not Path("wrong").exists()
+assert program('bind n:int 3; for n in bad; do print no; done || print "$n"')=='3\n'
+assert program('print "two\nlines" |\ncat') == 'two\nlines\n'
+assert program('for v in "$@"; do print no; done') == ''
+assert subprocess.check_output([binary,'native'],input=b'if true; then\nprint streamed\nfi\nprint next\n',timeout=5)==b'streamed\nnext\n'
+Path("args.rlsh").write_text('print "$0:$#:$1"\nfor arg; do print "<$arg>"; done\nprint "$(print "$2")"\n')
+assert subprocess.check_output([binary,'run','args.rlsh','two words','$(touch injected)',''],timeout=5)==b'args.rlsh:3:two words\n<two words>\n<$(touch injected)>\n<>\n$(touch injected)\n'
+assert not Path("injected").exists()
+assert subprocess.check_output([binary,'-c','for v in "$@"; do print "<$v>"; done','name','','x y'],timeout=5)==b'<>\n<x y>\n'
+pid,fd=pty.fork()
+if pid==0:
+    import fcntl, termios, struct
+    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH',24,120,0,0))
+    os.execv(binary,[binary,'native'])
+def read(pattern):
+    b = b''
+    end = time.monotonic()+7
+    while True:
+        assert select.select([fd],[],[],max(0,end-time.monotonic()))[0], (pattern,b[-350:])
+        block = os.read(fd,4096)
+        assert block,(os.waitpid(pid,0),b[-300:])
+        b += block
+        plain = re.sub(rb'\x1b\[[0-9;?]*[a-zA-Z]',b'',b).replace(b' \x08',b'').replace(b'\x08',b'').replace(b'\r',b'')
+        if re.search(pattern,plain):
+            return plain
+def send(s):
+    time.sleep(.12)  # let readline re-enter raw mode after painting the prompt
+    os.write(fd,s.encode())
+def line(s,pattern):
+    send(s+'\r')
+    return read(pattern+rb'.*?\nrlsh [^\n]+ > ')
+read(rb'rlsh [^\n]+ > ')
+line('print READY',rb'\nREADY')
+send('if true; then\r')
+read(rb'\.\.\. > ')
+send('print BLOCK\r')
+read(rb'\.\.\. > ')
+line('fi',rb'\nBLOCK')
+send('if true; then\r')
+read(rb'\.\.\. > ')
+send('\x03')
+read(rb'rlsh [^\n]+ !130 > ')
+line("print RESET",rb"\nRESET")
+send('for x in one two; do print START; sleep 15; touch wrong; done\r')
+read(rb"\nSTART\n")
+time.sleep(.35)
+send('\x03')
+read(rb'rlsh [^\n]+ !130 > ')
+assert not Path("wrong").exists()
+send('print SPIN; while true; do true; done; touch wrong\r')
+read(rb"\nSPIN\n")
+send('\x03')
+read(rb'rlsh [^\n]+ !130 > ')
+assert not Path("wrong").exists()
+line('print "$? RECOVERED"',rb'\n130 RECOVERED')
+send('pri\t')
+line(' HELLO',rb'\nHELLO')
+send('sleep 30 | cat\r')
+time.sleep(.35)
+send('\x1a')
+read(rb'stopped .*?\nrlsh [^\n]+ > ')
+send('bg\r')
+read(rb'\nrlsh [^\n]+ > ')
+line('jobs',rb'running sleep')
+send('fg\r')
+time.sleep(.35)
+send('\x03')
+read(rb'rlsh [^\n]+ !130 > ')
+line('print OK',rb'\nOK')
+send('exit 0\r')
+while select.select([fd],[],[],5)[0]:
+    try:
+        if not os.read(fd,4096): break
+    except OSError as e:
+        if e.errno != errno.EIO: raise
+        break
+else: raise AssertionError("exit timeout")
+assert os.waitpid(pid,0)[1]==0
+os.close(fd)
+print("native script, journal, PTY, completion, stop/resume and interrupt passed")
+
+# Each invocation starts a new process. A plan uses the saved argv once.
+def bounded_trial(name,permanent):
+    Path("actual").write_text("wrong\n")
+    Path("expected").write_text("ready\n")
+    plan=dict(owner="operator", cwd=os.getcwd(), attempts=2, seconds=15,
+              progress="actual", check=["/usr/bin/grep","-qx","ready","actual"],
+              correct=["/bin/cp","expected","actual"],
+              confirm=["/usr/bin/cmp","-s","expected","actual"])
+    if permanent:
+        plan["correct"]=["/bin/sh","-c","echo retry >> actual"]
+    Path("plan.json").write_text(json.dumps(plan))
+    goal="goal "+name+"\n"
+    preview=program("goal "+name+" 'Test contents'\nwork plan plan.json")
+    digest=re.search(r"· ([0-9a-f]{64})\n",preview).group(1)
+    Path("plan.json").write_text("{}")
+    start=goal+"work advance "+digest
+    program(start,1 if permanent else 0)
+    state=program(goal+"work limits")
+    if permanent:
+        assert "attempt limit · 0 corrections left" in state and state.count("correct exit 0")==2,state
+        expected="wrong\nretry\nretry\n"
+    else:
+        assert "confirmed · 1 corrections left" in state and "confirm exit 0" in state,state
+        assert state.index("check exit 1")<state.index("correct exit 0")<state.index("check exit 0")<state.index("confirm exit 0")
+        expected="ready\n"
+    program(start,1)
+    assert program(goal+"work limits")==state and Path("actual").read_text()==expected
+
+bounded_trial("bounded-success",False)
+bounded_trial("bounded-failure",True)
+print("bounded runs and restart passed")
+
+with tempfile.TemporaryDirectory() as h:
+    p=subprocess.run([binary,'-c','/bin/echo keep > "$TMPDIR/result"; false'],env=dict(os.environ,HOME=h))
+    assert p.returncode==1
+    items=json.loads(subprocess.check_output([binary,'leftovers','--json'],env=dict(os.environ,HOME=h)))['items']
+    scratch=[i for i in items if i['kind']=='scratch']
+    assert len(scratch)==1 and (Path(scratch[0]['path'])/'result').read_text().strip()=='keep'

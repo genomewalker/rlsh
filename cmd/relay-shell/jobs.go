@@ -1,0 +1,298 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"github.com/genomewalker/rlsh/internal/housekeeping"
+	"golang.org/x/sys/unix"
+	"mvdan.cc/sh/v3/syntax"
+)
+
+type job struct {
+	scratch           *housekeeping.Scratch
+	id, group         int
+	desc              string
+	pending           map[int]int
+	codes             []int
+	stopped, pipefail bool
+	interruptCode     int
+}
+
+func (m *machine) terminal(group int) error {
+	if !m.tty {
+		return nil
+	}
+	return unix.IoctlSetPointerInt(0, unix.TIOCSPGRP, group)
+}
+
+// A background process group must ignore SIGTTOU while taking the tty back.
+// Restore the disposition before starting any more children.
+func (m *machine) reclaim() {
+	signal.Ignore(syscall.SIGTTOU)
+	defer signal.Reset(syscall.SIGTTOU)
+	if err := m.terminal(syscall.Getpgrp()); err != nil {
+		m.fail(fmt.Errorf("restore foreground group: %w", err))
+		m.done = true
+	}
+}
+func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeeping.Scratch) int {
+	if scratch == nil {
+		var err error
+		scratch, err = newScratch("rlsh", m.goal, m.runRef)
+		if err != nil {
+			m.fail(err)
+			return 1
+		}
+	}
+	handed := false
+	defer func() {
+		if !handed {
+			scratch.Finish()
+		}
+	}()
+	if bg && !m.tty {
+		m.fail(errors.New("background jobs require interactive mode"))
+		return 2
+	}
+	j := &job{scratch: scratch, pipefail: m.pipefail, pending: map[int]int{}, desc: clean(src), codes: make([]int, len(cmds))}
+	var handles []*os.File
+	var files [][3]*os.File
+	closeAll := func() {
+		for _, f := range handles {
+			f.Close()
+		}
+		handles = nil
+	}
+	defer closeAll()
+	for i, c := range cmds {
+		path, e := exec.LookPath(c.argv[0])
+		if e != nil {
+			m.fail(e)
+			return 127
+		}
+		cmds[i].argv[0] = path
+		files = append(files, [3]*os.File{os.Stdin, os.Stdout, os.Stderr})
+		if i > 0 {
+			r, w, err := os.Pipe()
+			if err != nil {
+				m.fail(err)
+				return 1
+			}
+			handles = append(handles, r, w)
+			files[i-1][1] = w
+			files[i][0] = r
+		}
+	}
+	for i, c := range cmds {
+		for _, r := range c.redirects {
+			flags := os.O_RDONLY
+			switch r.op {
+			case syntax.DplOut:
+				n, e := strconv.Atoi(r.path)
+				if e != nil || n < 0 || n > 2 {
+					m.fail(errors.New("use 2>&1 or 1>&2"))
+					return 2
+				}
+				files[i][r.fd] = files[i][n]
+				continue
+			case syntax.RdrOut:
+				flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+			case syntax.AppOut:
+				flags = os.O_WRONLY | os.O_CREATE | os.O_APPEND
+			}
+			f, e := os.OpenFile(r.path, flags, 0666)
+			if e != nil {
+				m.fail(e)
+				return 1
+			}
+			handles = append(handles, f)
+			files[i][r.fd] = f
+		}
+	}
+	if !bg && m.tty {
+		defer m.reclaim()
+	}
+	for i, c := range cmds {
+		env := scratch.Env(os.Environ())
+		for _, v := range c.env {
+			k, _, _ := strings.Cut(v, "=")
+			for n := 0; n < len(env); n++ {
+				if strings.HasPrefix(env[n], k+"=") {
+					env = append(env[:n], env[n+1:]...)
+					break
+				}
+			}
+			env = append(env, v)
+		}
+		attr := &os.ProcAttr{Files: files[i][:], Env: env}
+		if m.tty {
+			attr.Sys = &syscall.SysProcAttr{Setpgid: true, Pgid: j.group, Foreground: !bg && i == 0, Ctty: 0}
+		}
+		p, e := os.StartProcess(c.argv[0], c.argv, attr)
+		if e != nil {
+			closeAll()
+			for pid := range j.pending {
+				syscall.Kill(pid, syscall.SIGKILL)
+				syscall.Wait4(pid, nil, 0, nil)
+			}
+			m.fail(e)
+			return 126
+		}
+		if i == 0 && m.tty {
+			j.group = p.Pid
+		}
+		j.pending[p.Pid] = i
+		p.Release()
+	}
+	closeAll()
+	handed = true
+	if bg {
+		m.keep(j)
+		return 0
+	}
+	return m.foreground(j)
+}
+func (m *machine) keep(j *job) {
+	if j.id == 0 {
+		m.next++
+		j.id = m.next
+		m.jobs[j.id] = j
+	}
+	j.print()
+}
+func (j *job) print() {
+	state := "running"
+	if j.stopped {
+		state = "stopped"
+	}
+	if len(j.pending) == 0 {
+		state = "done"
+	}
+	fmt.Fprintf(os.Stderr, "[%d] %s %s\n", j.id, state, j.desc)
+}
+func (j *job) wait(block bool) error {
+	for len(j.pending) > 0 {
+		target, opts := -j.group, syscall.WUNTRACED
+		if !block {
+			opts |= syscall.WNOHANG
+		}
+		if j.group == 0 {
+			for pid := range j.pending {
+				target = pid
+				break
+			}
+			opts = 0
+		}
+		var status syscall.WaitStatus
+		pid, e := syscall.Wait4(target, &status, opts, nil)
+		if e == syscall.EINTR {
+			continue
+		}
+		if e != nil {
+			return e
+		}
+		if pid == 0 {
+			return nil
+		}
+		if status.Stopped() {
+			j.stopped = true
+			return nil
+		}
+		code := status.ExitStatus()
+		if status.Signaled() {
+			code = 128 + int(status.Signal())
+			if status.Signal() == syscall.SIGINT || status.Signal() == syscall.SIGQUIT {
+				j.interruptCode = code
+			}
+		}
+		j.codes[j.pending[pid]] = code
+		delete(j.pending, pid)
+	}
+	j.scratch.Finish()
+	j.scratch = nil
+	return nil
+}
+func (m *machine) foreground(j *job) int {
+	if err := j.wait(true); err != nil {
+		m.fail(err)
+		return 1
+	}
+	m.interrupted = j.stopped || j.interruptCode != 0
+	if j.stopped {
+		m.keep(j)
+		return 128 + int(syscall.SIGTSTP)
+	}
+	delete(m.jobs, j.id)
+	m.pipe = nil
+	for _, c := range j.codes {
+		m.pipe = append(m.pipe, strconv.Itoa(c))
+	}
+	// An interrupted pipeline aborts the enclosing command list even
+	// when its last stage exited normally. Retain every stage in PIPESTATUS.
+	if j.interruptCode != 0 {
+		return j.interruptCode
+	}
+	if j.pipefail {
+		for i := len(j.codes) - 1; i >= 0; i-- {
+			if j.codes[i] != 0 {
+				return j.codes[i]
+			}
+		}
+	}
+	return j.codes[len(j.codes)-1]
+}
+func (m *machine) reap() {
+	for id, j := range m.jobs {
+		if err := j.wait(false); err != nil {
+			m.fail(err)
+			continue
+		}
+		if len(j.pending) == 0 {
+			j.print()
+			delete(m.jobs, id)
+		}
+	}
+}
+func (m *machine) jobControl(a []string) error {
+	m.reap()
+	id := 0
+	for n, j := range m.jobs {
+		if a[0] == "jobs" {
+			j.print()
+		}
+		if n > id {
+			id = n
+		}
+	}
+	if a[0] == "jobs" {
+		return nil
+	}
+	if len(a) == 2 {
+		id, _ = strconv.Atoi(strings.TrimPrefix(a[1], "%"))
+	}
+	j := m.jobs[id]
+	if j == nil || len(a) > 2 {
+		return errors.New("no such job")
+	}
+	if a[0] == "fg" {
+		if err := m.terminal(j.group); err != nil {
+			return err
+		}
+		defer m.reclaim()
+	}
+	if err := syscall.Kill(-j.group, syscall.SIGCONT); err != nil {
+		return err
+	}
+	j.stopped = false
+	if a[0] == "fg" {
+		m.status = m.foreground(j)
+	}
+	return nil
+}

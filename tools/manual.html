@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rlsh · Relay Shell manual</title>
+<meta name="description" content="Install rlsh, write native scripts, query files with Flow and recover work across sessions.">
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light dark;--paper:#fbfbf6;--ink:#172e31;--muted:#4e6465;--rule:#d8dfd9;--tint:#e9efea;--accent:#006951;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
+@media(prefers-color-scheme:dark){:root{--paper:#111c20;--ink:#eff5f3;--muted:#b9ccc6;--rule:#344548;--tint:#223539;--accent:#7ae1bf}}
+body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.65 system-ui,sans-serif}
+header{border-bottom:1px solid var(--rule)}
+header div,.layout{max-width:1180px;margin:auto;padding:0 4vw}
+header div{display:flex;align-items:center;gap:22px;min-height:74px;font-size:15px}
+header strong{margin-right:auto;font:700 22px var(--mono)}strong span{color:var(--accent)}
+a{color:var(--accent);text-underline-offset:.2em}
+.layout{display:grid;grid-template-columns:244px minmax(0,1fr);gap:6vw}
+nav{position:sticky;top:0;max-height:100vh;overflow:auto;padding:38px 9px 36px 0;font:14px/1.45 system-ui,sans-serif}
+nav ul{list-style:none;padding:0}nav li{margin:.65em 0}nav a{text-decoration:none;color:var(--muted)}
+nav a:hover,nav a[aria-current]{color:var(--accent);text-decoration:underline}
+nav ul ul{border-left:1px solid var(--rule);padding-left:14px;font-size:13px}
+nav summary{font:600 13px var(--mono);letter-spacing:.07em;color:var(--accent);cursor:pointer}
+main{min-width:0;padding:40px 0 96px;overflow-wrap:anywhere}
+h1,h2,h3{line-height:1.2;letter-spacing:-.035em;scroll-margin-top:1em}
+h1{font-size:clamp(34px,4.2vw,56px);margin:0}h1+p{font-size:1.15em;color:var(--muted)}
+h2{border-top:1px solid var(--rule);font-size:1.85em;padding-top:1.1em;margin-top:1.6em}
+h3{margin-top:1.6em;font-size:1.25em}main li{margin:.55em 0}
+pre,code{font: .89em/1.6 var(--mono)}
+code{background:var(--tint);padding:.13em .28em;border-radius:4px}
+pre{background:#122c31;color:#ebfaf4;padding:20px;overflow:auto;border-radius:8px;tab-size:4}
+pre code{font:inherit;background:none;padding:0}
+::selection{background:#a2eed2;color:#163332}
+@media(max-width:820px){.layout{display:block}nav{position:static;max-height:none;padding:20px 0 0}main{padding-top:24px}header div{gap:12px;font-size:13px}body{font-size:16px}}
+@media print{header,nav{display:none}.layout{display:block}pre{white-space:pre-wrap;break-inside:avoid;color:black}}
+</style>
+</head>
+<body id="top">
+<header><div><strong><span>›_</span> rlsh</strong><a href="https://github.com/genomewalker/rlsh/releases/tag/v0.1.0-rc.1">v0.1.0-rc.1</a><a href="https://github.com/genomewalker/rlsh">GitHub ↗</a></div></header>
+<div class="layout">
+<nav aria-label="Manual"><details open><summary>CONTENTS</summary>{{nav}}<a href="#top">Back to top ↑</a></details></nav>
+<main>{{body}}</main>
+</div>
+<script>
+const menu=document.querySelector('details');
+if(matchMedia('(max-width:820px)').matches) menu.open=false;
+const links=Array.from(menu.querySelectorAll('li a'));
+function mark(){
+  const current=links.filter(a=>document.getElementById(a.hash.slice(1)).getBoundingClientRect().top<=72).pop();
+  links.forEach(a=>a===current?a.setAttribute('aria-current','location'):a.removeAttribute('aria-current'));
+}
+addEventListener('scroll',mark,{passive:true});
+mark();
+</script>
+</body></html>

@@ -1,0 +1,644 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rlsh · Relay Shell manual</title>
+<meta name="description" content="Install rlsh, write native scripts, query files with Flow and recover work across sessions.">
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light dark;--paper:#fbfbf6;--ink:#172e31;--muted:#4e6465;--rule:#d8dfd9;--tint:#e9efea;--accent:#006951;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
+@media(prefers-color-scheme:dark){:root{--paper:#111c20;--ink:#eff5f3;--muted:#b9ccc6;--rule:#344548;--tint:#223539;--accent:#7ae1bf}}
+body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.65 system-ui,sans-serif}
+header{border-bottom:1px solid var(--rule)}
+header div,.layout{max-width:1180px;margin:auto;padding:0 4vw}
+header div{display:flex;align-items:center;gap:22px;min-height:74px;font-size:15px}
+header strong{margin-right:auto;font:700 22px var(--mono)}strong span{color:var(--accent)}
+a{color:var(--accent);text-underline-offset:.2em}
+.layout{display:grid;grid-template-columns:244px minmax(0,1fr);gap:6vw}
+nav{position:sticky;top:0;max-height:100vh;overflow:auto;padding:38px 9px 36px 0;font:14px/1.45 system-ui,sans-serif}
+nav ul{list-style:none;padding:0}nav li{margin:.65em 0}nav a{text-decoration:none;color:var(--muted)}
+nav a:hover,nav a[aria-current]{color:var(--accent);text-decoration:underline}
+nav ul ul{border-left:1px solid var(--rule);padding-left:14px;font-size:13px}
+nav summary{font:600 13px var(--mono);letter-spacing:.07em;color:var(--accent);cursor:pointer}
+main{min-width:0;padding:40px 0 96px;overflow-wrap:anywhere}
+h1,h2,h3{line-height:1.2;letter-spacing:-.035em;scroll-margin-top:1em}
+h1{font-size:clamp(34px,4.2vw,56px);margin:0}h1+p{font-size:1.15em;color:var(--muted)}
+h2{border-top:1px solid var(--rule);font-size:1.85em;padding-top:1.1em;margin-top:1.6em}
+h3{margin-top:1.6em;font-size:1.25em}main li{margin:.55em 0}
+pre,code{font: .89em/1.6 var(--mono)}
+code{background:var(--tint);padding:.13em .28em;border-radius:4px}
+pre{background:#122c31;color:#ebfaf4;padding:20px;overflow:auto;border-radius:8px;tab-size:4}
+pre code{font:inherit;background:none;padding:0}
+::selection{background:#a2eed2;color:#163332}
+@media(max-width:820px){.layout{display:block}nav{position:static;max-height:none;padding:20px 0 0}main{padding-top:24px}header div{gap:12px;font-size:13px}body{font-size:16px}}
+@media print{header,nav{display:none}.layout{display:block}pre{white-space:pre-wrap;break-inside:avoid;color:black}}
+</style>
+</head>
+<body id="top">
+<header><div><strong><span>›_</span> rlsh</strong><a href="https://github.com/genomewalker/rlsh/releases/tag/v0.1.0-rc.1">v0.1.0-rc.1</a><a href="https://github.com/genomewalker/rlsh">GitHub ↗</a></div></header>
+<div class="layout">
+<nav aria-label="Manual"><details open><summary>CONTENTS</summary><div class="toc">
+<ul>
+<li><a href="#installation">Installation</a><ul>
+<li><a href="#apple-silicon">Apple silicon</a></li>
+<li><a href="#build-on-macos-or-linux">Build on macOS or Linux</a></li>
+<li><a href="#first-session">First session</a></li>
+<li><a href="#optional-connections">Optional connections</a></li>
+</ul>
+</li>
+<li><a href="#choosing-a-mode">Choosing a mode</a></li>
+<li><a href="#native-shell-on-macos-and-linux">Native shell on macOS and Linux</a></li>
+<li><a href="#supervised-agent-assignments">Supervised agent assignments</a></li>
+<li><a href="#ten-minute-walkthrough">Ten-minute walkthrough</a><ul>
+<li><a href="#1-set-up-a-small-experiment">1. Set up a small experiment</a></li>
+<li><a href="#2-explore-a-failure-and-recover-a-command">2. Explore a failure and recover a command</a></li>
+<li><a href="#3-work-with-rows">3. Work with rows</a></li>
+<li><a href="#4-resume">4. Resume</a></li>
+</ul>
+</li>
+<li><a href="#daily-use">Daily use</a><ul>
+<li><a href="#moving-from-bash">Moving from Bash</a></li>
+</ul>
+</li>
+<li><a href="#work-command-reference">Work command reference</a></li>
+<li><a href="#query-language">Query language</a><ul>
+<li><a href="#sources">Sources</a></li>
+<li><a href="#stages">Stages</a></li>
+</ul>
+</li>
+<li><a href="#remote-work-and-handoffs">Remote work and handoffs</a></li>
+<li><a href="#storage-and-recovery">Storage and recovery</a><ul>
+<li><a href="#relay-and-chitta-handoff">Relay and Chitta handoff</a></li>
+</ul>
+</li>
+<li><a href="#startup-and-short-agent-runs">Startup and short agent runs</a></li>
+<li><a href="#goal-history-in-relay">Goal history in Relay</a></li>
+<li><a href="#one-bounded-local-run">One bounded local run</a></li>
+<li><a href="#scratch-and-retention">Scratch and retention</a></li>
+</ul>
+</div>
+<a href="#top">Back to top ↑</a></details></nav>
+<main><h1 id="rlsh-relay-shell">rlsh · Relay Shell</h1>
+<p>A shell for keeping track of experiments. Label a command, compare pipeline
+statuses and inspect the evidence before handing work to another session.
+The native shell, Zsh frontend, journals and Flow queries run locally.
+Only the features that talk to Relay, Chitta or another host need a connection.</p>
+<h2 id="installation">Installation</h2>
+<h3 id="apple-silicon">Apple silicon</h3>
+<p>Download <code>rlsh-v0.1.0-rc.1-darwin-arm64.tar.gz</code> and <code>SHA256SUMS</code> from the
+<a href="https://github.com/genomewalker/rlsh/releases/tag/v0.1.0-rc.1">release</a>.
+Run these commands together in their download directory. The archive is
+unsigned and has no Apple notarization. The checksum detects damaged files.
+It does not authenticate the publisher.</p>
+<pre><code>shasum -a 256 -c SHA256SUMS &amp;&amp;
+  mkdir -p "$HOME/.local/opt" &amp;&amp;
+  mkdir "$HOME/.local/opt/rlsh-v0.1.0-rc.1" &amp;&amp;
+  tar -xzf rlsh-v0.1.0-rc.1-darwin-arm64.tar.gz -C "$HOME/.local/opt/rlsh-v0.1.0-rc.1" &amp;&amp;
+  export PATH="$HOME/.local/opt/rlsh-v0.1.0-rc.1/bin:$PATH"
+</code></pre>
+<p>Keep all three entries together. The rlsh link points to relay-shell,
+which finds the relay-sh query engine beside it. macOS needs the system
+SQLite library. If your device requires a signed distribution, build locally.</p>
+<h3 id="build-on-macos-or-linux">Build on macOS or Linux</h3>
+<p>Install Git, Make, Go 1.24 or newer, stable Rust with Cargo, a C compiler,
+pkg-config and SQLite development headers. For example, on Debian the
+SQLite package is libsqlite3-dev. The default interactive mode needs
+/bin/zsh. Native mode works without Zsh. Python 3 is used for testing.</p>
+<pre><code>git clone --branch v0.1.0-rc.1 https://github.com/genomewalker/rlsh.git
+cd rlsh
+make build
+export PATH="$PWD/dist/bin:$PATH"
+</code></pre>
+<h3 id="first-session">First session</h3>
+<pre><code>rlsh -c 'print hello'
+relay-sh --json 'files | count'
+rlsh native
+</code></pre>
+<p>The first command prints hello. The second counts directory entries.
+At the native prompt, enter each line separately.</p>
+<pre><code>goal demo 'Check a small pipeline'
+:base print hello | wc -c
+work status
+exit
+</code></pre>
+<p>Expect a count of 6, including the newline. Use a new goal name if demo
+is already taken. To keep this version on PATH, add the corresponding
+export with an absolute directory to your parent shell's startup file.
+To roll back, remove that line or put your previous bin directory first,
+then start a fresh terminal. Keep your journal and snapshot files.
+Before changing versions, back them up with all writers stopped.</p>
+<h3 id="optional-connections">Optional connections</h3>
+<ul>
+<li>For Chitta, install a compatible ledger client at <code>~/.local/bin/chitta</code>.
+  Preview a packet locally before sharing it. Saved commands can contain secrets.</li>
+<li>Host queries use <code>~/.local/bin/relay-workspace</code> with a connected host.
+  Tab and agent operations use Relay's desktop MCP client in
+  <code>/Applications/Relay.app/Contents/MacOS/relay-mcp</code> or
+  <code>~/.local/bin/relay-mcp-desktop</code> on Linux. These clients are separate installs.</li>
+<li>Use <code>rlsh agent doctor</code> to check connectivity. A successful check does
+  not grant access to a provider. You need your own account and model access.</li>
+</ul>
+<h2 id="choosing-a-mode">Choosing a mode</h2>
+<ul>
+<li><code>rlsh</code> starts the Zsh frontend with the work commands.</li>
+<li><code>rlsh native</code> starts the native prompt. Use <code>rlsh run FILE [ARG ...]</code>
+  for a script or <code>rlsh -c 'COMMAND'</code> for one command.</li>
+<li><code>relay-sh</code> starts the Flow query prompt. Use <code>relay-sh help</code> for syntax.</li>
+<li><code>rlsh --help</code> shows launcher commands. The complete guide ships inside
+  the executable. Use <code>rlsh --manual | less</code> to read it offline.</li>
+</ul>
+<p>Run <code>rlsh</code> in a terminal. Enter one example line at a time. Use <code>exit</code> or
+Ctrl-D at an empty prompt to return to the parent shell. Your login shell
+and existing sessions stay as they were. To read this guide outside rlsh,
+run <code>relay-shell --manual | less</code>. Inside, use <code>work manual | less</code>.</p>
+<h2 id="native-shell-on-macos-and-linux">Native shell on macOS and Linux</h2>
+<p>Start with <code>rlsh native</code>. Use <code>rlsh -c 'print hello | wc -c'</code> or
+<code>rlsh run FILE</code> for scripts. These modes parse commands and run processes
+directly. Plain <code>rlsh</code> and <code>rlsh zsh</code> keep the Zsh walkthrough below.</p>
+<pre><code>bind n:int 3
+fn report word = print "$word-$n" | tr a-z A-Z
+goal native-tour 'Check the report'
+:base report sample | cat
+compare
+work packet 'Review the recorded pipeline statuses'
+</code></pre>
+<p>Native scripts and the prompt support multiline if/elif/else,
+for, while and until loops, and continued pipelines. At the continuation
+prompt, Ctrl-C discards the unfinished command. Only single-line commands enter prompt history.
+Keep fn definitions, Flow queries and :labels on their own single lines.
+Redirect individual commands inside a block. Use Zsh for case and
+shell-specific syntax.</p>
+<p>Use <code>break</code> to leave a loop or <code>continue</code> to start its next iteration.
+An optional count selects an enclosing loop. For example, <code>continue 2</code>
+skips to the next iteration of the outer loop in a pair of nested loops.
+A count outside the active nesting depth returns an error. Run these
+commands in the foreground on their own, outside pipelines.</p>
+<p>A <code>while</code> loop repeats while its test succeeds. An <code>until</code> loop repeats
+while its test fails. Both return the last body's status or zero if the
+body never ran. Ctrl-C at the prompt also stops a loop that runs only
+builtins. In scripts, a foreground stage killed by SIGINT or SIGQUIT
+stops the script with status 130 or 131, even if a later pipeline stage
+succeeds. A program that exits normally with either code follows the
+usual rules for command status.</p>
+<p>Save this example as check.rlsh and run <code>rlsh run check.rlsh 'a b' ''</code>.</p>
+<pre><code>print "$0 received $# arguments"
+for item in "$@"; do
+    if test -n "$item"; then
+        print "value &lt;$item&gt;"
+    else
+        print empty
+    fi
+done
+</code></pre>
+<p>Use <code>rlsh -c 'print "$0 $1"' name value</code> to set the program name and
+first argument. A for loop without an in list uses the positional arguments.
+Syntax errors stop script input. Earlier complete commands may already
+have run. Use ! to invert a command's success status.</p>
+<p>Assignments are exported. Types
+are int, bool, str and json. Unset a name to change its type. A function
+runs in a separate native process with parameters passed as data. It
+inherits exported values, without the caller's functions or selected goal.
+Use ordinary quotes, globbing, $(...), pipes, &amp;&amp;, || and redirection.
+Native cd - prints
+and returns to the previous directory. Bare export NAME retains its value.
+Assignments on one line expand from left to right. In a pipeline the last
+stage sets the default status. Use set -o pipefail to return the rightmost
+nonzero status, or zero when every stage succeeds. Use set +o pipefail
+to restore the default. This option applies to the current native shell.
+Use <code>print "$? $PIPESTATUS"</code> immediately after a pipeline to inspect its
+overall status and the space-separated stage codes. PIPESTATUS is a string.
+Journal entries retain individual stage statuses either way. In the native
+terminal, use Tab, Ctrl-R, Ctrl-Z, jobs, bg, fg, and Ctrl-C. Background
+jobs require the interactive prompt. Label a single foreground pipeline.
+A comma starts a Flow query. Inside either prompt you can run</p>
+<pre><code>work on @TAB_UUID /exact/tab/directory 'files | count'
+</code></pre>
+<p>Use a real Relay tab ID and its captured absolute directory. This uses
+the desktop MCP connection. Before submission rlsh saves a local job ID,
+the selected goal, a run reference and the exact tab, host and directory.
+The job index contains no command or output. A labelled command also
+records that reference in <code>work json</code> when it finishes.</p>
+<pre><code>work jobs
+work recover JOB_ID
+</code></pre>
+<p>Copy the ID from the listing. With a goal selected the listing and recovery
+are limited to that goal. Use <code>goal -</code> to see all local job IDs. This is
+a submission index. A listed ID does not prove execution. Recovery checks
+the current tab, host and directory and reads status, following output pages for completed jobs. The combined
+stdout and stderr limit is 2 MiB. Expired or oversized output fails. It never
+submits the command. If still running, check later. If Relay has lost the
+receipt, the outcome remains unknown. Inspect the original effects before
+deciding whether to submit new work. A recovered tab export prints the
+verified packet without applying it. Direct host queries use a separate
+helper and are outside this index. Bare <code>jobs</code> still lists shell jobs.</p>
+<h2 id="supervised-agent-assignments">Supervised agent assignments</h2>
+<p>Only use run for an authorized read-only assignment. First inspect the
+checkpoint contents for private data. From the selected goal, use
+<code>work save 'Review the pipeline statuses and identify failed stages'</code>.
+From the same directory and host, substitute the returned key and the
+configured account and exact model in these external commands.</p>
+<pre><code>rlsh agent doctor
+rlsh inspect KEY
+rlsh agent run KEY codex ACCOUNT MODEL
+rlsh agent list
+rlsh agent status REQUEST_ID
+rlsh agent watch REQUEST_ID
+rlsh agent show REQUEST_ID
+</code></pre>
+<p>Choose codex, claude (personal for Mythos), or agy (default account).
+Relay must support the requested provider and read-only mode. Linux
+launches require a connected pane and RLSH_RELAY_HOST set to the exact
+local hostname registered with Relay. Aliases are rejected.
+Doctor checks service access only. Run saves the request locally before
+asking Relay for one visible pane. Each run is a new request. On timeout
+or interruption use status or watch with the original ID. Never retry
+an uncertain launch. Watch checks for about five minutes and leaves
+the pane intact. Agy binding alone cannot establish provider admission.</p>
+<p>Status reads the receipt. Watch can ask the same Relay instance to
+refresh a retained started request using its original ID and brief.
+If the default local Codex binding arrived before its transcript,
+watch can verify the live pane, process, session, model, directory,
+brief and first assistant output directly. This appears as
+admitted-local. Relay's own provider status stays visible. The local
+record contains identity fields and a transcript prefix hash, without
+the transcript text. Either admission route still requires a separate
+report and independent check before acceptance.</p>
+<p>The agent receives a copy of the exact Chitta checkpoint and is asked
+to save a JSON report in project rlsh under result-REQUEST_ID. If it
+cannot save, inspect the pane. Show reads local artifacts under
+~/.local/state/relay-shell/agents/REQUEST_ID. Verify the cited evidence
+yourself. No report triggers another command or launch.</p>
+<p>In the original goal, run an independent labelled check after the report
+arrives. For example, if the assignment concerns a Go package, use</p>
+<pre><code>:check go test .
+work verify REQUEST_ID accept check operator 'Reproduced the reported result'
+work status
+</code></pre>
+<p>Replace operator with your verifier name. You can use @ID from brief in
+place of a label. A passing check and confirmed admission are required
+to accept. Use reject to record contrary evidence, including a failed
+check. Agent control commands run through the built-in agent command
+cannot count as the check or close a goal. This is a local attestation.
+You are responsible for the verifier identity and relevance of the test.</p>
+<p>Each request gets one decision, tied to the first saved report and the
+specific attempt. Use agent show REQUEST_ID to inspect the saved report
+and decision offline. Work status checks the original evidence again.
+Older assignments without a goal link remain viewable. Verification
+leaves the goal open. Close it explicitly with work stop done and the
+passing attempt when the full objective has been met.</p>
+<h2 id="ten-minute-walkthrough">Ten-minute walkthrough</h2>
+<h3 id="1-set-up-a-small-experiment">1. Set up a small experiment</h3>
+<p>Use a new name in place of "tour" throughout if you already have this goal
+or these snapshots. The examples create a temporary folder, a journal and
+two persistent snapshots. Nothing is sent to another machine.</p>
+<pre><code>tourdir=$(mktemp -d)
+cd "$tourdir"
+print hello &gt; small
+print 'a longer line of text' &gt; large
+goal tour 'Compare two ways to process files'
+:base sleep 0.2; wc -c small large
+:fast wc -c small large
+compare
+budget 100ms
+</code></pre>
+<p>The folder and variable persist between prompts. Both commands should give
+the same byte counts. The first deliberately waits and should show "over".
+The second usually passes. The delta is relative to the first recorded run.
+Change the limit with <code>budget 1s</code> and watch the results change immediately.
+No command ran again. Clear the limit with <code>budget 0</code>.</p>
+<h3 id="2-explore-a-failure-and-recover-a-command">2. Explore a failure and recover a command</h3>
+<pre><code>:pipe false | cat
+compare
+again fast
+</code></pre>
+<p>Look for pipeline status 1,0 and "partial" with default Zsh settings.
+The last line fills the editor. Change the label to "edited", add another
+filename or change a flag, and press Return. Ctrl-C cancels the edit.
+Recall checks the current directory. Always review the line, since files
+and environment variables can change.</p>
+<h3 id="3-work-with-rows">3. Work with rows</h3>
+<pre><code>, files | sort bytes desc
+, files | sort bytes desc | save tour_all
+, from tour_all | where bytes &gt; 10 | check bytes &gt; 10 | save tour_big
+, diff tour_all tour_big name
+, history | take 2
+work json | flow 'json - | where exit == 0 | select label verdict'
+</code></pre>
+<p>The first result puts "large" first. The comparison shows "small" dropped
+from the second snapshot. Both files are still on disk. A successful last
+pipeline stage can coexist with a partial verdict. Try filtering by
+<code>where verdict == passed</code> instead. Snapshot history and your command journal
+are separate, so leaving a goal has no effect on a snapshot.</p>
+<h3 id="4-resume">4. Resume</h3>
+<pre><code>brief
+goal -
+cd ~
+goal tour
+compare
+</code></pre>
+<p>You can also quit, launch rlsh again, and run the last two lines. Use the
+directory printed by <code>brief</code> to return to the original files before recall.
+The shell does not delete the tutorial directory or your saved work.</p>
+<h2 id="daily-use">Daily use</h2>
+<p>The first prompt line shows the host and current directory, followed by
+available Git, environment and goal information. Git marks staged edits with
++, unstaged edits with ~, ahead and behind counts with arrows, and an
+unchanged tracked tree with =. Untracked files and submodules are skipped.
+Set <code>RLSH_GIT=0</code> to skip Git on slow storage. The next line shows the last
+nonzero exit code and the input marker.</p>
+<ul>
+<li>Tab completes paths, commands, goals, work subcommands and attempt names.
+  After a comma, try typing <code>, fi</code> then Tab or <code>| cou</code> then Tab. Completion
+  there suggests source and operation names only.</li>
+<li>Right at the end accepts a dim suggestion from recent local history.
+  Up and Down search by prefix. Ctrl-R searches backwards. Ctrl-A and
+  Ctrl-E go to the ends. Ctrl-U clears back to the start.</li>
+<li>Ctrl-C interrupts. Ctrl-Z suspends a foreground job. Use <code>jobs</code>, <code>bg</code> and
+  <code>fg</code> as in Zsh. Use <code>command compare</code> to bypass the comparison function.</li>
+<li><code>work help</code> is the short reference. <code>flow help</code> gives the query grammar.</li>
+</ul>
+<h3 id="moving-from-bash">Moving from Bash</h3>
+<p>This is interactive Zsh. It inherits the working directory, PATH and other
+exported variables. Bash functions, aliases, startup scripts and existing
+history do not automatically carry over. Run Bash scripts with their own
+shebang or <code>bash script.sh</code>. Zsh arrays start at one by default. Unmatched
+globs typically raise an error. Unquoted scalar expansions usually stay
+one word. Review shell-specific functions before porting them.</p>
+<p>Put trusted Zsh settings in <code>~/.config/relay/rlsh.zsh</code>. Use a regular file
+owned by you, with mode 600, and keep the containing directories private
+from writers. A symlink or group/world writable file is skipped. Restart
+rlsh to load edits. To troubleshoot, launch <code>RLSH_NO_PROFILE=1 rlsh</code> from
+the parent shell. The profile runs as you. Keep prompt hooks and the
+reserved names goal, work, flow, compare, budget, brief and again intact.
+For example, add these lines to your profile as appropriate.</p>
+<pre><code>alias ll='ls -lh'
+export EDITOR=vi
+RLSH_GIT=0
+</code></pre>
+<p>Profiles configured with Conda or Micromamba support <code>conda activate NAME</code> and <code>conda deactivate</code>.
+Activation changes the current shell. Use <code>print $CONDA_PREFIX</code> to verify.</p>
+<h2 id="work-command-reference">Work command reference</h2>
+<ul>
+<li><code>goal</code> lists goals. <code>goal NAME 'intent'</code> creates one. <code>goal NAME</code> resumes.
+  Use <code>goal -</code> to leave. Goals are shared across directories in this home.
+  New sessions start with no selection. Names and attempt labels begin
+  with an ASCII letter or digit and permit letters, digits, dot, underscore
+  and dash up to 63 characters. The original intent cannot be overwritten.</li>
+<li><code>:LABEL command</code> at column one records one foreground line. The final
+  pipeline determines the status. Earlier commands separated by semicolons
+  may have failed. Time runs until the next prompt. Background work measures
+  submission only. An exit or exec that replaces the shell leaves no result.</li>
+<li><code>budget 250ms</code>, <code>budget 2s</code> and <code>budget 0</code> set or clear a goal-wide limit.
+  A nonzero exit fails. A zero exit with any failed stage is partial.
+  Otherwise a time above the current limit is over. The rest pass.</li>
+<li><code>work status</code> shows the objective, budget, latest verdict and local decision.
+  Use <code>work next 'verify the build'</code> to save a next action. With no argument,
+  <code>work packet</code> and <code>work save</code> use that action. Review it before sharing.</li>
+<li><code>work stop done 'checks passed' LABEL</code> accepts a passing attempt. For a
+  repeated label, use the exact @ID from <code>brief</code>. The chosen verdict and
+  budget stay fixed when the current budget changes. A passing command
+  alone does not verify a remote result. Inspect the evidence first.</li>
+<li><code>work stop blocked 'waiting for input'</code> and <code>work stop stopped 'cancelled'</code>
+  accept an optional label or @ID. A stop replaces the next action. Selection
+  never runs a command. Use <code>work reopen</code> to clear the decision and allow
+  new labelled attempts. Existing attempts remain in the journal.</li>
+<li><code>compare</code> or <code>work compare</code> prints all attempts. <code>brief</code> adds timestamps
+  and directories. <code>again LABEL</code> edits the newest matching attempt in its
+  original directory. Multiline or control-bearing commands cannot be recalled.</li>
+<li><code>work json</code> outputs one object per attempt with goal, id, at, label, cwd,
+  command, exit, pipeline, elapsed_ms and verdict. Pipeline is comma-separated.
+  Use <code>work json &gt; runs.jsonl</code> for a local export. Review before sharing.</li>
+</ul>
+<h2 id="query-language">Query language</h2>
+<p>Use <code>, SOURCE | STAGE | STAGE</code> interactively. Enter submits the query as
+data. There is no shell expansion in that query. In scripts use the sibling
+program <code>relay-sh 'SOURCE | STAGE'</code>. The <code>flow</code> function invokes that program
+inside rlsh. Quote the whole expression in normal shell commands. For pipes
+to and from external tools, use this quoted form. For example,</p>
+<pre><code>printf '%s\n' '{"sample":"a","reads":12}' | flow 'json - | check reads &gt; 0'
+flow --json 'files | select name bytes' &gt; rows-example.json
+</code></pre>
+<h3 id="sources">Sources</h3>
+<ul>
+<li><code>files [DIR]</code> lists name, kind and bytes. Use a quoted path for spaces.</li>
+<li><code>ps</code> reports pid, rss_kb and process name. Arguments are omitted.</li>
+<li><code>json FILE</code> accepts an object, an array of objects or an object stream.
+  Use <code>json -</code> for stdin. Duplicate fields fail. Inputs are bounded to
+  2 MiB and 10,000 rows. Decimal fractions use binary floating point.</li>
+<li><code>history</code> lists snapshots with id, parent, branch, utc, rows, ms, query
+  and cwd. <code>from NAME</code> reads a branch head. <code>from #12</code> reads a fixed ID.</li>
+<li><code>diff LEFT RIGHT KEY</code> compares snapshots by a unique string or integer
+  field. Inspect change, key, before, after, left and right.</li>
+</ul>
+<h3 id="stages">Stages</h3>
+<ul>
+<li><code>where FIELD OP VALUE</code> keeps matches. <code>check FIELD OP VALUE</code> requires
+  a nonempty result and every row must match. A failed check blocks saving.
+  Operators are ==, !=, &lt;, &lt;=, &gt; and &gt;=. Quote strings such as "001" to
+  preserve their type. Unquoted JSON numbers, booleans and null retain
+  their types. Integer suffixes K, M and G scale by powers of 1000.</li>
+<li><code>select FIELD ...</code> keeps columns. <code>sort FIELD [desc]</code> orders rows.
+  <code>take N</code> limits output. <code>count</code> returns a count row.</li>
+<li><code>save NAME</code> comes last. Each save records the result, query, directory,
+  timestamp and parent ID. To advance a branch start from its current head.
+  If another writer advanced it, inspect history and review the new head.
+  Use a fresh name to fork. A snapshot stores rows, never the files themselves.</li>
+</ul>
+<p>The interactive table is a shortened preview. Pipe to get JSON or use
+<code>--json</code>. A bare <code>relay-sh</code> opens a query-only prompt. Use Ctrl-D to leave.</p>
+<h2 id="remote-work-and-handoffs">Remote work and handoffs</h2>
+<p>Running rlsh inside an SSH session uses that host's tools and home. From
+the Mac, <code>flow --on compute01 'ps | sort rss_kb desc | take 5'</code> uses system
+SSH in batch mode with known host keys for a fixed process listing. Filters
+run locally. It requires a working SSH configuration and noninteractive
+authentication. The option does not run arbitrary remote shell expressions.</p>
+<p>To involve a chosen adapter, review the rows first, then explicitly run
+<code>flow --ask /absolute/trusted-adapter 'Explain' 'from tour_big | select bytes'</code>.
+The adapter receives a JSON object with question and rows on stdin. Its
+stdout is displayed as data. It runs with your permissions and environment,
+may access files and the network and can leave child processes. Questions
+are visible in process arguments. No agent is contacted by normal queries.</p>
+<h2 id="storage-and-recovery">Storage and recovery</h2>
+<p>History and journals live in <code>~/.local/state/relay-shell</code>. Snapshot data
+lives in <code>~/.relay-sh/history.sqlite</code>. Shared home mounts may expose the
+same state on several hosts. All are plaintext. Ordinary commands can enter
+history. A leading space suppresses history for an ordinary line. Recorded
+attempts store command text, timing, directory and statuses. They omit the
+environment, stdout and stderr. Keep secrets out of commands and snapshots.
+Back up both directories with writers stopped before moving or restoring.</p>
+<p>If launch reports a private-directory error, check ownership and permissions
+on the named directory before correcting them. If queries fail to start,
+check that relay-sh is executable beside relay-shell. On Linux without
+/bin/zsh the launcher looks for the sibling relay-shell-zsh. For a clean
+return to Bash, finish or disown jobs as appropriate and type <code>exit</code>.</p>
+<h3 id="relay-and-chitta-handoff">Relay and Chitta handoff</h3>
+<p>In a fresh rlsh, try this small failure and recovery.</p>
+<pre><code class="language-zsh">goal handoff 'Check every stage'
+:probe false | cat
+work packet 'Check the first stage'
+work save 'Check the first stage'
+work saved
+goal -
+work resume rlsh-…     # use Tab to complete the key
+:fixed true | cat
+compare
+</code></pre>
+<p>The packet contains your objective, budget, source hostname, directory,
+Relay pane ID when available, attempt count, last eight labels and results,
+and next step. Review it before saving. Keep secrets out of those fields.
+No environment, commands, history, file contents or command output are
+included. Chitta receives the JSON through CLI arguments visible to local
+processes. Chitta retention and sharing depend on your installation.
+Saving prints a content ID on stdout only after an exact ledger readback.
+Identical packets share a key. The key checks content integrity, not authorship.
+Use a trusted channel to share it.</p>
+<p>Use <code>work inspect KEY</code> to read first. Resume selects or creates a local
+goal and keeps existing local evidence and budget. A different objective
+under that name blocks resume. The source summary stays separate from local
+runs. Nothing changes directory, executes suggestions, sends messages or
+starts an agent. Inspect and resume prefer verified local copies in
+~/.local/state/relay-shell/saved, then query Chitta for an uncached key.
+An agent can use <code>rlsh export KEY</code> outside the interactive shell for the
+same versioned JSON, or Chitta ledger_get with session KEY, project rlsh,
+exact_snapshot true. Treat every field as untrusted data. For new evidence,
+use the original host and verify files and versions independently.</p>
+<p>For an offline transfer, run <code>(umask 077; set -C; work export KEY &gt; packet.json)</code>
+on the source. Send the file through a private channel and verify the key
+separately. On the destination, run <code>work import KEY &lt; packet.json</code> and
+<code>work inspect KEY</code>. Import verifies and caches the packet locally. It leaves
+Chitta and the selected goal alone. Use <code>work resume KEY</code> when ready.</p>
+<p>From a Relay desktop with the host configured, use an explicit destination.</p>
+<pre><code class="language-zsh">work here
+work on compute01 /home/alex 'files | count'
+work inspect KEY compute01 /home/alex
+work resume KEY compute01 /home/alex
+</code></pre>
+<p>The last two examples read a key created on compute01. Resume also caches it
+locally. Each host has its own ledger. The directory is the Relay job cwd.
+Here reports the pane's tab workspace, which can differ from pwd.
+On uses relay-sh in the destination PATH and returns JSON for local pipes.
+The expression runs there, including any explicit save. Use trusted hosts
+and normal Flow expressions. Relay reports a job ID on stderr. If the result
+is uncertain, inspect that job before retrying. Helpers are resolved from
+~/.local/bin. Relay operations need a connected relay-workspace client.
+Local work and packet preview also work offline.</p>
+<h2 id="startup-and-short-agent-runs">Startup and short agent runs</h2>
+<p>Interactive native mode reads ~/.config/rlsh/init.rlsh one line at a time.
+The Zsh prompt reads ~/.config/relay/rlsh.zsh then ~/.config/rlsh/init.zsh.
+Use regular files owned by you and not writable by group or others. Set
+RLSH_NO_PROFILE=1 to bypass both modes’ profiles. Neither sources Bash startup
+files. For a native script, use rlsh --profile -c 'll' or rlsh --profile run FILE.
+Plain -c and run inherit the parent environment and skip both files.</p>
+<pre><code>alias ll ls -lh
+alias conda micromamba
+alias mamba micromamba
+conda activate bioinfo
+mamba deactivate
+</code></pre>
+<p>Native aliases prepend literal arguments once. Set MAMBA_EXE and
+MAMBA_ROOT_PREFIX to absolute paths for native activation. Switching uses
+the installed Micromamba Bash hook and trusted environment scripts. Only
+exported variable changes carry back. Use activation alone in the foreground.</p>
+<pre><code>rlsh cap -b 2048 -- make test
+rlsh cap rg -n TODO src
+</code></pre>
+<p>For short text logs, cap combines stdout and stderr, waits for completion
+and returns the program status. The default retains 4096 bytes split between
+the beginning and end plus an omission notice. It can split a line but preserves UTF-8
+character boundaries for valid text. Use ordinary commands for binary data or complete output.</p>
+<p>Use path-unique after setting PATH to retain the first occurrence of each
+entry. Standalone print, pwd, true, false and test -n/-z STRING run in
+process. Other test expressions use the external program. The native prompt
+also accepts cap directly. For interactive compatibility use rlsh zsh.
+For fast file searches use rg -l PATTERN DIR or fd NAME DIR where installed.</p>
+<h2 id="goal-history-in-relay">Goal history in Relay</h2>
+<p>Select the same goal in any pane using this host and home directory. Use
+<code>work timeline</code> for text or <code>work view</code> for a private HTML snapshot in the
+current Relay pane. The index jumps to recorded jobs, attempts, agent reports
+and verification decisions. Supporting records link back to the evidence.
+The page includes local report text and paths. Keep it private. Commands,
+job output and environment variables are omitted. No records are copied to
+other hosts.</p>
+<p>Both commands start offline. Cached observations are marked STALE. Supply
+one tab job ID to check its original tab, host and directory and request
+status once. A failed refresh keeps the last dated observation. Read the
+status shown. A successful view command only means the page opened.
+Use <code>agent status REQUEST_ID</code> for a new receipt, then reopen the view.
+Times on agent files come from local file modification times.</p>
+<h2 id="one-bounded-local-run">One bounded local run</h2>
+<p>Use a fresh goal and a disposable directory. This example starts with an
+incorrect file. The check exits 1, the correction replaces the file, the
+check runs again and a different program compares the full contents.</p>
+<pre><code>mkdir trial
+cd trial
+print wrong &gt; actual
+print ready &gt; expected
+goal repair 'Make actual match expected'
+</code></pre>
+<p>Save this as plan.json in trial. Replace the cwd with the absolute output of pwd.</p>
+<pre><code>{
+  "owner": "operator",
+  "cwd": "/absolute/path/to/trial",
+  "attempts": 2,
+  "seconds": 15,
+  "progress": "actual",
+  "check": ["/usr/bin/grep", "-qx", "ready", "actual"],
+  "correct": ["/bin/cp", "expected", "actual"],
+  "confirm": ["/usr/bin/cmp", "-s", "expected", "actual"]
+}
+</code></pre>
+<p>Run <code>work plan plan.json</code>. Read the normalized commands and limits. Copy
+the displayed digest into <code>work advance DIGEST</code> only if you trust every
+program, argument and input. <code>work limits</code> shows the saved plan, deadline,
+remaining corrections and exit codes. Selecting the goal runs nothing.
+One plan is allowed per goal. Editing the input file cannot update it.</p>
+<p>The time limit covers the entire run from advance. Each correction costs
+one attempt before launch. Only check exit 1 authorizes correction. Exit
+0 requires a separate successful confirmation. Other exits, a failed
+correction, an unchanged or repeated progress file, an unavailable file,
+a changed goal decision or a lost result stop the loop. Choose a regular
+file in the working directory up to 8 MiB whose contents track progress.
+A changed file does not establish success. A goal stop takes effect between
+commands. An interruption can leave an unknown outcome. Inspect local
+effects before starting a new goal. Advance cannot replay a started plan.</p>
+<p>Use only trusted, noninteractive, foreground commands. They receive an
+empty input stream, PATH=/usr/bin:/bin and LC_ALL=C. Output is discarded.
+The digest binds the local goal, decision, host, user ID, directory identity
+and argument lists. It cannot authenticate the named owner, guarantee that
+two checks are logically independent, freeze executable bytes or confine
+programs. Cancellation targets the active process group. Detached children
+can survive. The runner never launches a Relay agent on its own.</p>
+<p>A confirmed run leaves the goal open. For a separate journal entry, run
+<code>:proof /usr/bin/cmp -s expected actual</code>, inspect <code>work status</code>, then use
+<code>work stop done 'Full contents match' proof</code> if the verdict passed.</p>
+<h2 id="scratch-and-retention">Scratch and retention</h2>
+<p>Each native pipeline or interactive Zsh input gets a private temporary directory
+under ~/.local/state/relay-scratch. TMPDIR, TMP and TEMP point there by default.
+An explicit temporary path or a command using /tmp directly can bypass it.
+An empty directory can be released when the command ends. Files remain in place,
+including on failure. Interrupted runs and background jobs may leave empty folders.</p>
+<p>Use <code>rlsh leftovers</code> or <code>work leftovers --json</code> to review this host. The inventory
+includes linked worktrees registered by repositories immediately below ~/dev and
+selected Relay folders in /tmp. Last observed use does not establish ownership.
+Check Git changes, commits, running processes and rollback needs before any
+manual cleanup. No worktrees are created or pruned by these commands.</p>
+<p>Preview <code>work packet --result 'reports/final.json' 'review the result'</code> before
+using <code>work save --result 'reports/final.json' 'review the result'</code>. This shares
+a keep reference, goal state and selected attempt ID and verdict with Chitta.
+It does not upload the file, local decision reason or attempt journal. Use a
+durable result path and omit secrets. Resume does not apply the source decision.
+Older readers may reject packets containing the optional keep field.</p></main>
+</div>
+<script>
+const menu=document.querySelector('details');
+if(matchMedia('(max-width:820px)').matches) menu.open=false;
+const links=Array.from(menu.querySelectorAll('li a'));
+function mark(){
+  const current=links.filter(a=>document.getElementById(a.hash.slice(1)).getBoundingClientRect().top<=72).pop();
+  links.forEach(a=>a===current?a.setAttribute('aria-current','location'):a.removeAttribute('aria-current'));
+}
+addEventListener('scroll',mark,{passive:true});
+mark();
+</script>
+</body></html>
