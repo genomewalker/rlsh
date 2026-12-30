@@ -168,10 +168,31 @@ func defaultOperator(e *syntax.Expansion) bool {
 	return false
 }
 
+// The operator's word inherits outer double quotes. Only its direct
+// literals treat \} as an escaped delimiter. Quoted subexpressions and
+// values produced by substitutions have their own quoting rules.
+var defaultEscapes = strings.NewReplacer("\\\\", "\\\\", "\\}", "}")
+
+func defaultWord(w *syntax.Word, quoted bool) *syntax.Word {
+	if !quoted || w == nil {
+		return literalEscapes(w)
+	}
+	parts := make([]syntax.WordPart, 0, len(w.Parts))
+	for _, part := range w.Parts {
+		if v, ok := part.(*syntax.Lit); ok {
+			lit := *v
+			lit.Value = defaultEscapes.Replace(v.Value)
+			part = &lit
+		}
+		parts = append(parts, part)
+	}
+	return &syntax.Word{Parts: []syntax.WordPart{&syntax.DblQuoted{Parts: parts}}}
+}
+
 // Evaluate only the chosen branch. A substitution in the other branch
 // must never run. Keep an existing array as separate fields until quoting
 // and flags have been applied. Assign the original value before conversion.
-func parameterDefault(cfg *expand.Config, p *syntax.ParamExp, name string, values []string, set, assignable bool) ([]string, bool, error) {
+func parameterDefault(cfg *expand.Config, p *syntax.ParamExp, name string, values []string, set, assignable, quoted bool) ([]string, bool, error) {
 	e := p.Exp
 	missing := !set
 	switch e.Op {
@@ -189,9 +210,10 @@ func parameterDefault(cfg *expand.Config, p *syntax.ParamExp, name string, value
 	if assigning && !assignable {
 		return nil, false, errors.New("expected a scalar for default assignment")
 	}
+	word := defaultWord(e.Word, quoted)
 	if !assigning && e.Op != syntax.ErrorUnset && e.Op != syntax.ErrorUnsetOrNull && e.Word != nil {
 		// Do not collapse a fallback array into a space-separated scalar.
-		words, err := arrayWords(cfg, false, e.Word)
+		words, err := arrayWords(cfg, false, word)
 		if err != nil {
 			return nil, false, err
 		}
@@ -205,7 +227,7 @@ func parameterDefault(cfg *expand.Config, p *syntax.ParamExp, name string, value
 		}
 		return values, true, nil
 	}
-	value, err := arrayLiteral(cfg, e.Word)
+	value, err := arrayLiteral(cfg, word)
 	if err != nil {
 		return nil, false, err
 	}

@@ -395,7 +395,7 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 	if hasDefault {
 		var replaced bool
 		var err error
-		list, replaced, err = parameterDefault(cfg, p, name, list, set, scalar && !single && p.Index == nil && namePattern.MatchString(name))
+		list, replaced, err = parameterDefault(cfg, p, name, list, set, scalar && !single && p.Index == nil && namePattern.MatchString(name), quoted)
 		if err != nil {
 			return nil, 0, false, err
 		}

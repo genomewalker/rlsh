@@ -16,9 +16,10 @@ import (
 // Feed exactly one physical line per read. The parser requests more only
 // for unfinished syntax. Keep the original text for jobs and the journal.
 type commandInput struct {
-	rest   string
-	source strings.Builder
-	next   func() (string, error)
+	rest        string
+	source      strings.Builder
+	next        func() (string, error)
+	apostrophes map[int]bool
 }
 
 func (in *commandInput) Read(p []byte) (int, error) {
@@ -32,7 +33,7 @@ func (in *commandInput) Read(p []byte) (int, error) {
 		}
 		in.source.WriteByte('\n')
 		in.source.WriteString(line)
-		in.rest = line + "\n"
+		in.rest = in.defaultQuotes(line) + "\n"
 	}
 	n := copy(p, in.rest)
 	in.rest = in.rest[n:]
@@ -54,8 +55,9 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 	if strings.ContainsAny(first, "{}") {
 		first = compactGroups("", first)
 	}
-	in := &commandInput{rest: first + "\n", next: next}
+	in := &commandInput{next: next}
 	in.source.WriteString(first)
+	in.rest = in.defaultQuotes(first) + "\n"
 	return parseShell(in, short, false)
 }
 
@@ -93,6 +95,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	modifierMasks := map[int]bool{}
 	replay := func(lang syntax.LangVariant) error {
 		buf := []byte(in.source.String())
+		for pos := range in.apostrophes {
+			buf[pos] = '.'
+		}
 		for at, word := range masks {
 			fill := "_"
 			if qualifiers[at+len(word)] != "" {
@@ -190,6 +195,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	}
 	if err == nil && result == nil {
 		err = errors.New("incomplete command")
+	}
+	if err == nil && !restoreApostrophes(result, in.apostrophes, in.source.String()) {
+		return nil, in.source.String(), errors.New("invalid quote in parameter expansion")
 	}
 	// The parser also accepts empty conditions, which would otherwise
 	// be indistinguishable from an unconditional else during execution.
