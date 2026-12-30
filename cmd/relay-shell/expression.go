@@ -5,6 +5,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"mvdan.cc/sh/v3/expand"
@@ -195,6 +196,12 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 		return &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: strconv.Itoa(n)}}}
 	}
 	switch x := expr.(type) {
+	case *syntax.Word:
+		if len(x.Parts) == 1 {
+			if p, ok := x.Parts[0].(*syntax.ParamExp); ok && strings.HasPrefix(p.Param.Value, "+") {
+				return presenceNumber(cfg, p)
+			}
+		}
 	case *syntax.ParenArithm:
 		return arithmetic(cfg, x.X)
 	case *syntax.UnaryArithm:

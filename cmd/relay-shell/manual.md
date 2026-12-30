@@ -857,6 +857,18 @@ replacement commands are unsupported. Use `command -v`, `type`, `which`
 or `whence` for lookup. Use `command NAME` to run an executable or
 `builtin NAME` to bypass a function with the same name.
 
+Plugins can check for names before defining a command.
+
+    if (( $+commands[git] && ! $+functions[git-summary] )); then
+        git-summary() { command git status --short; }
+    fi
+
+Use a simple name or a variable as the key. The native shell exposes
+`commands`, `aliases`, `builtins` and `functions` for lookup. Their contents
+reflect native definitions and executable search rules. Function text
+formatting and predefined aliases can differ from Zsh. Use `rlsh --zsh`
+for plugins that modify these tables or require Zsh modules.
+
 Set MAMBA_EXE and
 MAMBA_ROOT_PREFIX to absolute paths for native activation. Switching uses
 the installed Micromamba Bash hook and trusted environment scripts. Only

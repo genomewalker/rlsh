@@ -376,6 +376,7 @@ type redir struct {
 // Consult the live environment on demand. Only expansions that enumerate
 // variable names need to build and sort a complete environment.
 type wordEnv struct {
+	machine        *machine
 	opts           optionState
 	stack          []string
 	assignDefault  func(string, string) error
@@ -444,6 +445,9 @@ func (e wordEnv) Get(name string) expand.Variable {
 		}
 		if list, ok := e.arrays[name]; ok {
 			return expand.Variable{Set: true, Kind: expand.Indexed, List: list}
+		}
+		if table, ok := e.specialMap(name); ok {
+			return expand.Variable{Set: true, Kind: expand.Associative, Map: table}
 		}
 		v, ok := e.shell[name]
 		if !ok {
@@ -529,7 +533,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	if m.vars == nil {
 		m.vars = map[string]string{}
 	}
-	env := wordEnv{opts: m.options(), stack: m.stack, assignDefault: func(name, value string) error {
+	env := wordEnv{machine: m, opts: m.options(), stack: m.stack, assignDefault: func(name, value string) error {
 		return m.assign(name, value, m.types[name])
 	}, pid: m.shellPID, allowUnmatched: m.allowUnmatched, arrays: m.arrays, assoc: m.assoc, status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args, shell: m.vars}
 	m.pipe = nil

@@ -41,6 +41,10 @@ func (in *commandInput) Read(p []byte) (int, error) {
 var shortFor = regexp.MustCompile("^for[ \\t]+([a-zA-Z_][a-zA-Z_0-9]*)[ \\t]+\\(([a-zA-Z_0-9. /-]+)\\)[ \\t]*\\{")
 
 func parseCommand(first string, next func() (string, error)) ([]*syntax.Stmt, string, error) {
+	return parseInput(first, next, true)
+}
+
+func parseInput(first string, next func() (string, error), short bool) ([]*syntax.Stmt, string, error) {
 	if h := shortFor.FindStringSubmatch(first); h != nil {
 		first = "for " + h[1] + " in " + h[2] + "; {" + first[len(h[0]):]
 	}
@@ -146,6 +150,11 @@ func parseCommand(first string, next func() (string, error)) ([]*syntax.Stmt, st
 			}
 			return err == nil
 		})
+	}
+	if short && err == nil {
+		if revised := bracePresence(in.source.String(), result); revised != in.source.String() {
+			return parseInput(revised, func() (string, error) { return "", io.EOF }, false)
+		}
 	}
 	return result, in.source.String(), err
 }

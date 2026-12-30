@@ -200,6 +200,15 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 	}
 	count := len(list)
 	single := (p.Index != nil || strings.HasPrefix(suffix, "[")) && idx != "@" && idx != "*"
+	if assoc && name == "commands" {
+		if e, ok := env.(interface {
+			commandTable(string, bool) (map[string]string, bool)
+		}); ok {
+			if table, ok := e.commandTable(idx, single); ok {
+				v.Map = table
+			}
+		}
+	}
 	if assoc && !single {
 		list = flags.entries(v.Map)
 		count = len(v.Map)
@@ -369,6 +378,15 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 		visit = func(in []syntax.WordPart, quoted bool) error {
 			for i := 0; i < len(in); i++ {
 				part := in[i]
+				if ar, ok := part.(*syntax.ArithmExp); ok && hasPresence(ar.X) {
+					n, err := arithmetic(cfg, ar.X)
+					if err != nil {
+						return err
+					}
+					changed = true
+					parts = append(parts, &syntax.SglQuoted{Value: strconv.Itoa(n)})
+					continue
+				}
 				if q, ok := part.(*syntax.DblQuoted); ok && len(q.Parts) > 0 {
 					if err := visit(q.Parts, true); err != nil {
 						return err

@@ -104,6 +104,16 @@ command name to skip expansion. Global and suffix aliases and compound
 replacement commands are unsupported. Use <code>command -v</code>, <code>type</code>, <code>which</code>
 or <code>whence</code> for lookup. Use <code>command NAME</code> to run an executable or
 <code>builtin NAME</code> to bypass a function with the same name.</p>
+<p>Plugins can check for names before defining a command.</p>
+<pre><code>if (( $+commands[git] &amp;&amp; ! $+functions[git-summary] )); then
+    git-summary() { command git status --short; }
+fi
+</code></pre>
+<p>Use a simple name or a variable as the key. The native shell exposes
+<code>commands</code>, <code>aliases</code>, <code>builtins</code> and <code>functions</code> for lookup. Their contents
+reflect native definitions and executable search rules. Function text
+formatting and predefined aliases can differ from Zsh. Use <code>rlsh --zsh</code>
+for plugins that modify these tables or require Zsh modules.</p>
 <p>Set MAMBA_EXE and
 MAMBA_ROOT_PREFIX to absolute paths for native activation. Switching uses
 the installed Micromamba Bash hook and trusted environment scripts. Only
