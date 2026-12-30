@@ -152,31 +152,54 @@ func arrayIndexText(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) 
 	return strconv.FormatInt(n, 10), err
 }
 
-// Only assemble literal source and simple variable tokens inside a short
-// subscript. A value obtained by expanding a token cannot close the bracket.
-func shortIndex(parts []syntax.WordPart) (*syntax.Lit, int, error) {
-	var s strings.Builder
+// Locate a literal closing bracket before permitting arithmetic side
+// effects. Only decimal results and variable names enter the index parser.
+func shortIndex(cfg *expand.Config, parts []syntax.WordPart) (*syntax.Lit, int, error) {
+	end := -1
 	for i, part := range parts {
-		if i > 128 || s.Len() > 4096 {
+		if i > 128 {
 			break
 		}
 		switch x := part.(type) {
 		case *syntax.Lit:
-			s.WriteString(x.Value)
 			if strings.Contains(x.Value, "]") {
-				return &syntax.Lit{Value: s.String()}, i, nil
+				end = i
 			}
 		case *syntax.ParamExp:
-			if !x.Short || !namePattern.MatchString(x.Param.Value) {
+			if !namePattern.MatchString(x.Param.Value) || x.Length || x.Width || x.Excl || x.Names != 0 || x.Index != nil || x.Exp != nil || x.Repl != nil || x.Slice != nil {
 				return nil, 0, errIndex
 			}
-			s.WriteByte('$')
-			s.WriteString(x.Param.Value)
+		case *syntax.ArithmExp:
 		default:
 			return nil, 0, errIndex
 		}
+		if end >= 0 {
+			break
+		}
 	}
-	return nil, 0, errIndex
+	if end < 0 {
+		return nil, 0, errIndex
+	}
+	var s strings.Builder
+	for _, part := range parts[:end+1] {
+		if s.Len() > 4096 {
+			return nil, 0, errIndex
+		}
+		switch x := part.(type) {
+		case *syntax.Lit:
+			s.WriteString(x.Value)
+		case *syntax.ArithmExp:
+			n, err := expandArithmetic(cfg, x.X)
+			if err != nil {
+				return nil, 0, err
+			}
+			s.WriteString(strconv.Itoa(n))
+		case *syntax.ParamExp:
+			s.WriteByte('$')
+			s.WriteString(x.Param.Value)
+		}
+	}
+	return &syntax.Lit{Value: s.String()}, end, nil
 }
 
 func shortIndexText(cfg *expand.Config, s string) (string, error) {

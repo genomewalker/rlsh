@@ -217,7 +217,13 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		if assoc {
 			idx, err = assocKey(cfg, p.Index)
 		} else {
-			idx, err = readIndex(cfg, p.Index)
+			// Evaluate explicit arithmetic in the parsed source once.
+			// Never parse an expanded parameter value as shell input.
+			var expr syntax.ArithmExpr
+			expr, err = nestedArithmetic(cfg, p.Index)
+			if err == nil {
+				idx, err = readIndex(cfg, expr)
+			}
 		}
 		if err != nil {
 			return nil, 0, false, err
@@ -471,6 +477,10 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 	ordered := false
 	for _, w := range words {
 		syntax.Walk(w, func(n syntax.Node) bool {
+			// Short unbraced subscripts are still literal tokens here.
+			if lit, ok := n.(*syntax.Lit); ok && strings.HasPrefix(lit.Value, "[") && (strings.Contains(lit.Value, "++") || strings.Contains(lit.Value, "--")) {
+				ordered = true
+			}
 			if arithmeticWrite(n) {
 				ordered = true
 			}
@@ -550,7 +560,7 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 					skip := 0
 					if p.Short && next != nil && strings.HasPrefix(next.Value, "[") && !strings.Contains(next.Value, "]") && namePattern.MatchString(p.Param.Value) {
 						var err error
-						next, skip, err = shortIndex(in[i+1:])
+						next, skip, err = shortIndex(cfg, in[i+1:])
 						if err != nil {
 							return err
 						}

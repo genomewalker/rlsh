@@ -64,3 +64,19 @@ func TestInvalidShortIndex(t *testing.T) {
 		}
 	}
 }
+
+func TestReadIndexGuards(t *testing.T) {
+	for _, src := range []string{
+		`n=1; a=(aa bb); v='n++'; print $a[$v] || print $n`,
+		`n=1; a=(aa bb); v='1+1'; print $a[v++] || print $n`,
+		`n=1; a=(aa bb); v='1]x'; print $a[${v}] || print $n`,
+		`n=1; a=(aa bb); print "$a[$((n++))" || print $n`,
+		`n=1; a=(aa bb); print $a[$((1/0))] || print $n`,
+		`n=1; a=(aa bb); print $a[${v:=2}] || print $n`,
+	} {
+		out, status, err := runCaseProgram(t, src)
+		if err != nil || status != 0 || out != "1\n" {
+			t.Errorf("%s: got %q status %d err %v", src, out, status, err)
+		}
+	}
+}

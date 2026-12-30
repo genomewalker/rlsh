@@ -405,8 +405,11 @@ when assigning through either name.
 Indexes start at one. Use negative indexes to count from the end. Use
 `$#files` for the element count. A scalar subscript selects a character.
 Use decimal indexes, variables or integer expressions such as `$files[i+1]`.
-Index arithmetic supports parentheses, integer operations and bitwise
-operators. Each intermediate result must fit a signed 32-bit integer.
+On reads, `$files[i++]` selects the current element and then increments
+`i`. Use `$files[$((i+=2))]` to advance by two before selecting an element.
+Explicit `$((...))` expansions use the shell's integer arithmetic. The
+surrounding index expression supports parentheses, arithmetic and bitwise
+operators with signed 32-bit intermediate results.
 A variable used as an index must hold a number. Native arrays hold up to
 65,536 elements. Use a standalone assignment to update an element.
 
@@ -480,7 +483,7 @@ Use `(@)` on the inner array to preserve separate fields inside quotes.
 
 Native nesting accepts simple parameter operands up to 16 levels deep
 and 4,096 bytes. Use Zsh for quoted source or command substitutions
-inside a nested operand, side effects in subscripts, assignment to
+inside a nested operand, side effects in write subscripts, assignment to
 an array element through a default, and full locale semantics.
 
     file=logs/build.out

@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 
 	"mvdan.cc/sh/v3/expand"
@@ -11,6 +12,22 @@ import (
 // Recognize the comma only on reads. A range is never an arithmetic
 // expression to evaluate or a valid index for a sparse write.
 func readIndex(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
+	// Allow a standalone counter update on reads only. Sparse writes
+	// use arrayIndexText directly. The counter must already be numeric.
+	if u, ok := expr.(*syntax.UnaryArithm); ok && arithmeticWrite(u) {
+		w, ok := u.X.(*syntax.Word)
+		if !ok || !namePattern.MatchString(w.Lit()) {
+			return "", errIndex
+		}
+		if _, err := indexNumber(cfg, w, 0); err != nil {
+			return "", err
+		}
+		n, err := expandArithmetic(cfg, u)
+		if err != nil {
+			return "", err
+		}
+		return strconv.Itoa(n), nil
+	}
 	if w, ok := expr.(*syntax.Word); ok && (w.Lit() == "@" || w.Lit() == "*") {
 		return w.Lit(), nil
 	}

@@ -297,8 +297,11 @@ print -rl -- "${files[@]}"
 <p>Indexes start at one. Use negative indexes to count from the end. Use
 <code>$#files</code> for the element count. A scalar subscript selects a character.
 Use decimal indexes, variables or integer expressions such as <code>$files[i+1]</code>.
-Index arithmetic supports parentheses, integer operations and bitwise
-operators. Each intermediate result must fit a signed 32-bit integer.
+On reads, <code>$files[i++]</code> selects the current element and then increments
+<code>i</code>. Use <code>$files[$((i+=2))]</code> to advance by two before selecting an element.
+Explicit <code>$((...))</code> expansions use the shell's integer arithmetic. The
+surrounding index expression supports parentheses, arithmetic and bitwise
+operators with signed 32-bit intermediate results.
 A variable used as an index must hold a number. Native arrays hold up to
 65,536 elements. Use a standalone assignment to update an element.</p>
 <p>Use <code>${files[(r)*.go]}</code> for the first matching element and
@@ -361,7 +364,7 @@ Double quotes can join the inner array before the outer operation.
 Use <code>(@)</code> on the inner array to preserve separate fields inside quotes.</p>
 <p>Native nesting accepts simple parameter operands up to 16 levels deep
 and 4,096 bytes. Use Zsh for quoted source or command substitutions
-inside a nested operand, side effects in subscripts, assignment to
+inside a nested operand, side effects in write subscripts, assignment to
 an array element through a default, and full locale semantics.</p>
 <pre><code>file=logs/build.out
 print -r -- "${file:h}" "${file:t}" "${file:r}" "${file:e}"
