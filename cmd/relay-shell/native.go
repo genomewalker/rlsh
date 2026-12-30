@@ -23,6 +23,8 @@ import (
 // The native evaluator owns process creation, terminal control and the journal.
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
+	procedures               map[string]*syntax.Stmt
+	frame                    *callFrame
 	aliases                  map[string][]string
 	functions                map[string]function
 	types                    map[string]string
@@ -31,7 +33,7 @@ type machine struct {
 	interrupted              bool
 	signals                  <-chan os.Signal
 	loopDepth, testDepth     int
-	errexit                  bool
+	errexit, nounset         bool
 	jump                     loopJump
 	zero                     string
 	args                     []string
@@ -214,6 +216,10 @@ func (m *machine) self(in string, args ...string) (string, error) {
 	return strings.TrimSuffix(string(b), "\n"), e
 }
 func (m *machine) fail(e error) {
+	var unset expand.UnsetParameterError
+	if errors.As(e, &unset) {
+		m.interrupted = true
+	}
 	m.pipe = nil
 	fmt.Fprintln(os.Stderr, "rlsh:", clean(e.Error()))
 	m.status = 1
@@ -318,7 +324,7 @@ func (e wordEnv) Get(name string) expand.Variable {
 		value = strconv.Itoa(e.status)
 	case "$":
 		value = strconv.Itoa(os.Getpid())
-	case "PIPESTATUS":
+	case "pipestatus", "PIPESTATUS":
 		value = strings.Join(e.pipeline, " ")
 		if len(e.pipeline) == 0 {
 			value = strconv.Itoa(e.status)
@@ -410,9 +416,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	}
 	env := wordEnv{status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args}
 	m.pipe = nil
-	cfg := &expand.Config{Env: env, ReadDir2: os.ReadDir}
+	cfg := &expand.Config{Env: env, ReadDir2: os.ReadDir, NoUnset: m.nounset}
+	subStatus := 0
 	cfg.CmdSubst = func(w io.Writer, sub *syntax.CmdSubst) error {
 		var buf bytes.Buffer
+		m.childOptions(&buf)
 		for _, st := range sub.Stmts {
 			if err := syntax.NewPrinter().Print(&buf, st); err != nil {
 				return err
@@ -422,7 +430,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		c := exec.Command(m.exe, append([]string{"-c", buf.String(), m.zero}, m.args...)...)
 		c.Stdout = w
 		c.Stderr = os.Stderr
-		return c.Run()
+		err := c.Run()
+		if c.ProcessState != nil {
+			subStatus = c.ProcessState.ExitCode()
+			if subStatus >= 0 {
+				return nil
+			}
+		}
+		return err
 	}
 	if loop, ok := s.Cmd.(*syntax.ForClause); ok {
 		m.forWords(loop, cfg, src)
@@ -433,6 +448,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		return
 	}
 	defer m.checkFailure()
+	switch s.Cmd.(type) {
+	case *syntax.FuncDecl:
+		m.declareFunction(s.Cmd.(*syntax.FuncDecl), s)
+		return
+	case *syntax.TestClause, *syntax.ArithmCmd:
+		m.expression(s, cfg)
+		return
+	}
 	scratch, err := newScratch("rlsh", m.goal, m.runRef)
 	if err != nil {
 		m.fail(err)
@@ -461,8 +484,8 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			args = x.Args
 			assignments = x.Assigns
 		case *syntax.DeclClause:
-			if x.Variant.Value != "export" {
-				return errors.New("only export declarations are supported")
+			if x.Variant.Value != "export" && (x.Variant.Value != "local" || m.frame == nil) {
+				return errors.New("use export or declare local variables in a function")
 			}
 			assignments = x.Args
 			c.declaration = len(x.Args) > 0
@@ -478,7 +501,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return errors.New("use NAME=value")
 			}
 			v := ""
-			if a.Naked {
+			if decl, ok := st.Cmd.(*syntax.DeclClause); a.Naked && ok && decl.Variant.Value == "export" {
 				// Variables in rlsh are already exported.
 				continue
 			}
@@ -504,7 +527,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		for _, r := range st.Redirs {
 			fd := 1
 			switch r.Op {
-			case syntax.RdrIn, syntax.Hdoc, syntax.DashHdoc:
+			case syntax.RdrIn, syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
 				fd = 0
 			case syntax.RdrOut, syntax.AppOut, syntax.DplOut:
 			default:
@@ -524,6 +547,12 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				value, e = heredocBody(cfg, r, src)
 			} else {
 				value, e = expand.Literal(cfg, r.Word)
+				if r.Op == syntax.WordHdoc {
+					if fd != 0 {
+						return errors.New("here-strings require stdin")
+					}
+					value += "\n"
+				}
 			}
 			if e != nil {
 				return e
@@ -548,17 +577,28 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			for _, v := range c.env {
 				k, val, _ := strings.Cut(v, "=")
+				if decl, ok := s.Cmd.(*syntax.DeclClause); ok && decl.Variant.Value == "local" {
+					m.saveLocal(k)
+				}
 				if err := m.assign(k, val, m.types[k]); err != nil {
 					m.fail(err)
 					return
 				}
 			}
-			m.status = 0
+			m.status = subStatus
 			return
 		}
 		if prefix, ok := m.aliases[a[0]]; ok {
 			a = append(append([]string{}, prefix...), a[1:]...)
 			c.argv = a
+		}
+		if body := m.procedures[a[0]]; body != nil {
+			if !single || len(c.env) > 0 {
+				m.fail(errors.New("run shell functions alone in the foreground"))
+				return
+			}
+			m.callFunction(body, a, src)
+			return
 		}
 		if f, ok := m.functions[a[0]]; ok {
 			if len(f.params) != len(a)-1 {
@@ -586,7 +626,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			switch a[0] {
 			case "print":
 				m.status = 0
-				if _, err := fmt.Println(strings.Join(a[1:], " ")); err != nil {
+				if _, err := fmt.Print(printText(a[1:])); err != nil {
 					m.fail(err)
 				}
 				return
@@ -647,7 +687,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			continue
 		}
 		switch a[0] {
-		case "break", "continue", "set", "path-unique", "alias", "bind", "cd", "exit", "unset", "goal", "resume", "again", "fg", "bg", "jobs":
+		case "return", "break", "continue", "shift", "setopt", "unsetopt", "set", "path-unique", "alias", "bind", "cd", "exit", "unset", "goal", "resume", "again", "fg", "bg", "jobs":
 			if !single || len(c.env) > 0 {
 				m.fail(errors.New("stateful command must run alone in foreground"))
 				return
@@ -669,7 +709,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			c.argv = append([]string{m.exe, a[0], m.goal}, a[1:]...)
 		case "print":
-			c.argv = append([]string{"printf", "%s\\n"}, strings.Join(a[1:], " "))
+			c.argv = []string{"printf", "%s", printText(a[1:])}
 		}
 	}
 	m.status = m.spawn(cmds, s.Background, src, scratch)
@@ -679,6 +719,8 @@ func (m *machine) builtin(a []string) error {
 	prev := m.status
 	m.status = 0
 	switch a[0] {
+	case "return":
+		return m.returnFrom(a, prev)
 	case "break", "continue":
 		return m.jumpLoop(a)
 	case "exit":
@@ -694,6 +736,35 @@ func (m *machine) builtin(a []string) error {
 		}
 		m.done = true
 		m.status = prev
+	case "shift":
+		n := 1
+		if len(a) == 2 {
+			v, err := strconv.Atoi(a[1])
+			if err != nil {
+				return err
+			}
+			n = v
+		}
+		if len(a) > 2 || n < 0 || n > len(m.args) {
+			return errors.New("invalid shift count")
+		}
+		m.args = m.args[n:]
+	case "setopt", "unsetopt":
+		if len(a) < 2 {
+			return errors.New("expected an option name")
+		}
+		flag := "-o"
+		if a[0] == "unsetopt" {
+			flag = "+o"
+		}
+		var flags []string
+		for _, name := range a[1:] {
+			flags = append(flags, flag, name)
+		}
+		if err := m.setOptions(flags); err != nil {
+			m.interrupted = true
+			return err
+		}
 	case "set":
 		if err := m.setOptions(a[1:]); err != nil {
 			// Never continue a script with a requested safety option missing.

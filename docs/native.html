@@ -104,6 +104,36 @@ commands and the left side of &amp;&amp; or || test status without stopping.
 Combine it with <code>set -o pipefail</code> to catch failures in earlier pipeline
 stages. Use <code>set +e</code> to disable it. Unsupported set options stop the script.
 A temporary PATH assignment controls lookup for that command only.</p>
+<p><code>set -euo pipefail</code> also stops on unbound parameters. Use
+<code>${name:-default}</code> for an optional value. An unset parameter in a native
+<code>[[ ... ]]</code> condition under <code>set -u</code> stops the script with status 1.
+Some Zsh versions stop there with status 0. The native options errexit,
+nounset and pipefail also accept <code>setopt</code> and <code>unsetopt</code>.</p>
+<pre><code>set -euo pipefail
+report() {
+    local file="$1"
+    [[ -f "$file" &amp;&amp; "$file" == *.go ]] || return 1
+    print -r -- "$file"
+}
+set -- go.mod cmd/relay-shell/main.go
+shift
+report "$1"
+</code></pre>
+<p>Native shell functions run in the current shell. Use them as standalone
+foreground commands. They can change the directory and global variables.
+<code>local</code> restores scalar names on return. <code>set --</code> and <code>shift</code> change the
+current positional arguments. Use <code>&lt;&lt;&lt; "$text"</code> to send a string with a
+trailing newline to a command.</p>
+<p>Native <code>[[ ... ]]</code> supports string and decimal integer comparisons, common
+file checks, glob patterns, Go regular expressions and short-circuit logic.
+<code>(( ... ))</code> evaluates integer arithmetic. A result of zero returns status 1.
+Use a prefix increment if a loop starts at zero under <code>set -e</code>.</p>
+<pre><code>n=0
+while (( n &lt; 3 )); do
+    (( ++n ))
+    print "$n"
+done
+</code></pre>
 <p>Use <code>break</code> to leave a loop or <code>continue</code> to start its next iteration.
 An optional count selects an enclosing loop. For example, <code>continue 2</code>
 skips to the next iteration of the outer loop in a pair of nested loops.
@@ -142,7 +172,8 @@ stage sets the default status. Use set -o pipefail to return the rightmost
 nonzero status, or zero when every stage succeeds. Use set +o pipefail
 to restore the default. This option applies to the current native shell.
 Use <code>print "$? $PIPESTATUS"</code> immediately after a pipeline to inspect its
-overall status and the space-separated stage codes. PIPESTATUS is a string.
+overall status and the space-separated stage codes. Both PIPESTATUS and
+pipestatus are strings in native mode.
 Journal entries retain individual stage statuses either way. In the native
 terminal, use Tab, Ctrl-R, Ctrl-Z, jobs, bg, fg, and Ctrl-C. Background
 jobs require the interactive prompt. Label a single foreground pipeline.

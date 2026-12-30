@@ -151,6 +151,9 @@ func (m *machine) forWords(loop *syntax.ForClause, cfg *expand.Config, src strin
 // Foreground children receive terminal signals directly. A loop made
 // entirely of builtins has no child, so check the shell's signals here.
 func (m *machine) stopList() bool {
+	if m.frame != nil && m.frame.returning {
+		return true
+	}
 	if m.done || m.interrupted {
 		return true
 	}

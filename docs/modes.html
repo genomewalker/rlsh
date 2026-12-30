@@ -64,11 +64,31 @@ article{padding-top:28px}
 <body id="top">
 <header><div><a href="index.html">rlsh manual</a><a href="guide.html">Examples</a><a href="work.html">Commands</a><a href="https://github.com/genomewalker/rlsh">GitHub</a><input type="search" aria-label="Search the manual" placeholder="Search the manual"></div></header>
 <div id="results" hidden></div>
-<main class="layout"><nav><strong>Manual</strong><a href="index.html">rlsh</a><a href="install.html">Installation</a><a href="guide.html">Comparing JSON snapshots</a><a href="modes.html" aria-current="page">Choose a shell</a><strong>Shell reference</strong><a href="work.html">Goals and attempts</a><a href="flow.html">Flow queries</a><a href="native.html">Native scripts</a><a href="daily.html">Interactive Zsh</a><a href="startup.html">Profiles and short runs</a><strong>Remote work</strong><a href="timeline.html">Goal history in Relay</a><a href="jobs.html">Recover a job</a><a href="remote.html">SSH and adapters</a><a href="handoff.html">Chitta handoffs</a><a href="agents.html">Supervise an agent</a><strong>Local state</strong><a href="plan.html">Bounded automation</a><a href="storage.html">Storage and recovery</a><a href="scratch.html">Scratch files</a></nav><article><h1 id="choosing-a-mode">Choosing a mode</h1>
+<main class="layout"><nav><strong>Manual</strong><a href="index.html">rlsh</a><a href="install.html">Installation</a><a href="guide.html">Comparing JSON snapshots</a><a href="modes.html" aria-current="page">Choose a shell</a><a class="sub" href="#choosing-a-shell-for-a-script">Choosing a shell for a script</a><strong>Shell reference</strong><a href="work.html">Goals and attempts</a><a href="flow.html">Flow queries</a><a href="native.html">Native scripts</a><a href="daily.html">Interactive Zsh</a><a href="startup.html">Profiles and short runs</a><strong>Remote work</strong><a href="timeline.html">Goal history in Relay</a><a href="jobs.html">Recover a job</a><a href="remote.html">SSH and adapters</a><a href="handoff.html">Chitta handoffs</a><a href="agents.html">Supervise an agent</a><strong>Local state</strong><a href="plan.html">Bounded automation</a><a href="storage.html">Storage and recovery</a><a href="scratch.html">Scratch files</a></nav><article><h1 id="choosing-a-mode">Choosing a mode</h1>
 <ul>
 <li><code>rlsh</code> and <code>rlsh native</code> open the built-in prompt in a terminal.
   With redirected input, both read native commands from standard input.</li>
 <li><code>rlsh zsh</code> opens interactive Zsh with the work commands.</li>
+<li><code>rlsh --zsh</code> runs Zsh with your own startup files. Arguments after
+  <code>--zsh</code> go directly to Zsh. For example, <code>rlsh --zsh -f script.zsh</code>
+  runs a script with user startup files disabled.</li>
+<li><code>rlsh zsh -c 'print -rl -- "$@"' job 'a b' c</code> also runs Zsh directly.</li>
+</ul>
+<h2 id="choosing-a-shell-for-a-script">Choosing a shell for a script</h2>
+<p>Use <code>rlsh -c</code> for native commands. Use <code>rlsh --zsh</code> when you need Zsh's
+exact parsing, expansion, options or plugins. The launcher replaces itself
+with /bin/zsh or the packaged relay-shell-zsh before opening the journal.
+It leaves stdin, the working directory and ZDOTDIR alone. This mode does
+not add rlsh prompt hooks. Native execution never retries a failed script
+in Zsh. A retry could repeat commands that have already run.</p>
+<p>For example, this script uses a Zsh associative array and a glob qualifier.</p>
+<pre><code>rlsh --zsh -fc 'typeset -A paths; paths[src]=cmd; print -rl -- $paths[src]/*(N/)'
+</code></pre>
+<p>Native and Zsh syntax still differ. Native unquoted scalars can split into
+multiple words and ordinary assignments are exported. Quote arguments
+individually. Use direct Zsh for arrays, glob qualifiers, Zsh parameter
+flags, completion plugins or scripts relying on Zsh's variable scope.</p>
+<ul>
 <li>Use <code>rlsh run FILE [ARG ...]</code> for scripts or <code>rlsh -c 'COMMAND'</code> for one command.</li>
 <li><code>relay-sh</code> starts the Flow query prompt. Use <code>relay-sh help</code> for syntax.</li>
 <li><code>rlsh --help</code> shows launcher commands. The complete guide ships inside

@@ -94,6 +94,27 @@ func atomic(path string, b []byte, create bool) error {
 	}
 	return os.Rename(f.Name(), path)
 }
+func zshPath(exe string) string {
+	if _, err := os.Stat("/bin/zsh"); errors.Is(err, os.ErrNotExist) {
+		return filepath.Join(filepath.Dir(exe), "relay-shell-zsh")
+	}
+	return "/bin/zsh"
+}
+
+// Hand the original argument vector to Zsh before touching the journal,
+// ZDOTDIR, startup files, stdin or the working directory.
+func execZsh(args []string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	exe, err = filepath.EvalSymlinks(exe)
+	if err != nil {
+		return err
+	}
+	return syscall.Exec(zshPath(exe), append([]string{"zsh"}, args...), os.Environ())
+}
+
 func launch(root string) error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -103,10 +124,7 @@ func launch(root string) error {
 	if err != nil {
 		return err
 	}
-	zsh := "/bin/zsh"
-	if _, err := os.Stat(zsh); errors.Is(err, os.ErrNotExist) {
-		zsh = filepath.Join(filepath.Dir(exe), "relay-shell-zsh")
-	}
+	zsh := zshPath(exe)
 	dir := filepath.Join(root, fmt.Sprintf("zsh-%x", sha256.Sum256(startup))[:20])
 	if err = private(dir); err != nil {
 		return err
@@ -130,6 +148,7 @@ const help = `Relay Shell   ·   rlsh
   rlsh cap [-b BYTES] PROGRAM [ARG ...]    bounded output, combined streams
   rlsh --profile -c PROGRAM   native script with personal startup
   rlsh          native prompt or stdin   rlsh zsh   compatibility prompt
+  rlsh --zsh [ARG ...]   run Zsh with its own startup files and options
   rlsh -lc PROGRAM    shorthand for --profile -c PROGRAM
   rlsh -c 'program' [NAME ARG ...]   or   rlsh run FILE [ARG ...]
   agent doctor | list | show ID | status ID | watch ID
@@ -175,6 +194,9 @@ Tab completes. Ctrl-R searches. In Zsh, Right accepts a suggestion. Exit returns
 Only :label lines enter the journal. Ordinary history is separate. Omit secrets.`
 
 func run(args []string) error {
+	if len(args) > 0 && (args[0] == "--zsh" || args[0] == "zsh" && len(args) > 1) {
+		return execZsh(args[1:])
+	}
 	if len(args) > 0 && args[0] == "cap" {
 		return compact(args[1:])
 	}

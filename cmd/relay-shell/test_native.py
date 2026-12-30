@@ -27,7 +27,9 @@ for command in ['false', 'true && false', 'false || false', '{ false; print bad;
                 'if true; then false; fi', 'for x in a b; do false; done', '(false; print bad)']:
     assert program(f'set -e; {command}; print unsafe\nprint unsafe', 1) == ''
 assert program('set -eo pipefail; false | true; print unsafe', 1) == ''
-assert program('set -eu; print unsafe', 1) == ''
+assert program('set -eu; unset MISSING; print "$MISSING"; print unsafe', 1) == ''
+assert program('set -eu; print safe') == 'safe\n'
+assert program('set -eX; print unsafe', 1) == ''
 assert program('set -e; ! true; false && print no; false || print ok; if false; then print no; fi; while false; do print no; done; print end') == 'ok\nend\n'
 assert program('set -o errexit; { false; print yes; } && print ok; set +e; false; print end') == 'yes\nok\nend\n'
 assert program('set -e; (exit 13); print unsafe', 13) == ''

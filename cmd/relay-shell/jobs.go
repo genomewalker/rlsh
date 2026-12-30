@@ -110,7 +110,7 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 			}
 			var f *os.File
 			var e error
-			if r.op == syntax.Hdoc || r.op == syntax.DashHdoc {
+			if r.op == syntax.Hdoc || r.op == syntax.DashHdoc || r.op == syntax.WordHdoc {
 				f, e = heredocInput(scratch.Path, r.value)
 			} else {
 				f, e = os.OpenFile(r.value, flags, 0666)

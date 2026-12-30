@@ -2,6 +2,7 @@
 
 `rlsh` starts the built-in shell and keeps a local command journal.
 Use `rlsh zsh` for interactive Zsh with the same journal.
+Use `rlsh --zsh` for your normal Zsh environment or `rlsh --zsh -f script.zsh` for a Zsh script. The native interpreter still differs on arrays, word splitting and plugins.
 The downloadable rc.3 still starts Zsh by default. Run `rlsh native` there.
 
 [Installation](https://genomewalker.github.io/rlsh/install.html) · [Manual](https://genomewalker.github.io/rlsh/) · [Releases](https://github.com/genomewalker/rlsh/releases)
@@ -46,7 +47,7 @@ Local commands work without Relay or Chitta.
 
 ## Build from source
 
-On macOS or Linux, install Go 1.24+, stable Rust and Cargo, Make, pkg-config, a C compiler and SQLite development headers. Only the compatibility prompt requires Zsh. Use a fresh checkout.
+On macOS or Linux, install Go 1.24+, stable Rust and Cargo, Make, pkg-config, a C compiler and SQLite development headers. The compatibility prompt and direct Zsh mode require Zsh. Use a fresh checkout.
 
 ```sh
 git clone https://github.com/genomewalker/rlsh.git

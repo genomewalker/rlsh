@@ -5,6 +5,27 @@ zsh=shutil.which('zsh')
 if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 cases = [
+("function", 'f() { local a=$1; print "$0 $a"; return 3; print unsafe; }; a=outer; f "two words"; print "$? $a $0 $1"'),
+("nested locals", 'x=one; g() { local x=three; print "$x"; }; f() { local x=two; g; print "$x"; }; f; print "$x"'),
+("return in loop", 'f() { for x in a b; do if [[ $x == a ]]; then return 7; fi; print wrong; done; }; f || print "$?"'),
+("raw print", 'print -n foo; print -rl -- one "two three"; print -r -- hello | cat; print -rn -- "%" > f'),
+("lazy arithmetic", 'i=0; (( 0 && ++i )); (( 1 || ++i )); (( n = 2 ? 7 : ++i )); print "$i $n"'),
+("negative arithmetic", 'i=-2; (( n = i * 5 + 2 )); print "$n"'),
+("patterns", 'name="a b.txt"; [[ $name == a*.txt && $name != "a*.txt" ]] && print hit'),
+("short tests", '[[ ( -n "$1" || -n "$(touch wrong)" ) ]] && print fine; [[ yes || -n "$(touch bad)" ]]'),
+("files test", 'print ok | cat > "a b"; ln -s "a b" link; [[ -s "a b" && -L link && -f link && -d . && link -ef "a b" ]]'),
+("arith", 'n=0; while (( n < 3 )); do (( ++n )); print "$n"; done; (( n += 4 )); print "$n"'),
+("numeric", 'x=11; [[ $x -gt 3 && $x -le 15 ]] && print good; [[ abc123 =~ ^abc[0-9]+$ ]]'),
+("arith status", 'set -e; n=0; (( n++ )) || print "$n"; (( 0 )); print unsafe'),
+("conditional error", 'set -u; unset MISSING; [[ -n "$MISSING" ]]; print unsafe'),
+("strict", 'set -euo pipefail; unset NO; print "${NO:-fallback}"; false | true; print unsafe'),
+("unbound", 'set -u; unset NO; print "$NO"; print unsafe'),
+("strict condition", 'set -u; unset NO; if print "$NO"; then print bad; fi; print unsafe'),
+("strict group", 'set -u; unset NO; (print "$NO"; print unsafe)'),
+("here string",'v="space here"; cat <<< "$v"'),
+("shift",'set -- a "x y" ""; shift; printf "<%s>\\n" "$@"'),
+("subst status",'a=$(print hi; exit 9); print "$? $a"; print "$(false)" done'),
+("pipe option",'setopt PIPE_FAIL; false | true; print "$? $pipestatus"; unsetopt pipefail; false | true'),
 ("argv",'''printf '<%s>\\n' "$0" "$@"'''),
 ("env",'''NAME="hello world" python3 -c 'import os;print(os.environ["NAME"])' '''),
 ("pipes","set -o pipefail; false | cat"),
@@ -40,5 +61,33 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-        assert out[0]==out[1], (k, out, diag)
-    print(len(cases),'Zsh comparisons passed')
+        if k == "conditional error":
+            # System Zsh can stop on the failed expansion yet report success.
+            # Native scripts always report failure on an unbound variable.
+            assert out[0]==(1,b"",{}) and out[1][1:]==(b"",{}), (k,out,diag)
+            print("Unbound conditional statuses (native, Zsh)",out[0][0],out[1][0])
+        else:
+            assert out[0]==out[1], (k, out, diag)
+    print(len(cases)-1,'native Zsh comparisons passed')
+    # Compare the direct execution mode separately. Never count these as
+    # native coverage. Use a disposable ZDOTDIR and no real user config.
+    env.update(ZDOTDIR=d)
+    Path(d,'.zshenv').write_text('export RLSH_FIXTURE=loaded\\n')
+    Path(d,'test.zsh').write_text('print -r -- "$0" "$@"\\n')
+    for args, data in [
+        ([], b'print "$RLSH_FIXTURE"\\n'),
+        (['-f'], b'print "${RLSH_FIXTURE:-clean}"\\n'),
+        (['test.zsh', '', 'a b', '$(touch injected)'], b''),
+        (['-fc', 'typeset -A x; x[k]=value; print $x[k]; print -u2 err; exit 23'], b''),
+        (['-c', 'print -rl -- "$0" "$@"', 'job', '', '*', '$(touch injected)'], b''),
+        (['-fc', 'print -rl -- *.zsh(N.); setopt extendedglob; print ${(U)1}', 'job', 'word'], b''),
+    ]:
+        def invoke(prefix):
+            p=sp.run([*prefix,*args], cwd=d, env=env, input=data, capture_output=True, timeout=10)
+            return p.returncode,p.stdout,p.stderr
+        ref=invoke([zsh])
+        assert invoke([exe,'--zsh'])==ref, args
+        if args:
+            assert invoke([exe,'zsh'])==ref, args
+        assert not Path(d,'injected').exists()
+    print('Direct Zsh mode passed')

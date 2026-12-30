@@ -108,6 +108,29 @@ back up [both state directories](#storage-and-recovery) with writers stopped.
 - `rlsh` and `rlsh native` open the built-in prompt in a terminal.
   With redirected input, both read native commands from standard input.
 - `rlsh zsh` opens interactive Zsh with the work commands.
+- `rlsh --zsh` runs Zsh with your own startup files. Arguments after
+  `--zsh` go directly to Zsh. For example, `rlsh --zsh -f script.zsh`
+  runs a script with user startup files disabled.
+- `rlsh zsh -c 'print -rl -- "$@"' job 'a b' c` also runs Zsh directly.
+
+### Choosing a shell for a script
+
+Use `rlsh -c` for native commands. Use `rlsh --zsh` when you need Zsh's
+exact parsing, expansion, options or plugins. The launcher replaces itself
+with /bin/zsh or the packaged relay-shell-zsh before opening the journal.
+It leaves stdin, the working directory and ZDOTDIR alone. This mode does
+not add rlsh prompt hooks. Native execution never retries a failed script
+in Zsh. A retry could repeat commands that have already run.
+
+For example, this script uses a Zsh associative array and a glob qualifier.
+
+    rlsh --zsh -fc 'typeset -A paths; paths[src]=cmd; print -rl -- $paths[src]/*(N/)'
+
+Native and Zsh syntax still differ. Native unquoted scalars can split into
+multiple words and ordinary assignments are exported. Quote arguments
+individually. Use direct Zsh for arrays, glob qualifiers, Zsh parameter
+flags, completion plugins or scripts relying on Zsh's variable scope.
+
 - Use `rlsh run FILE [ARG ...]` for scripts or `rlsh -c 'COMMAND'` for one command.
 - `relay-sh` starts the Flow query prompt. Use `relay-sh help` for syntax.
 - `rlsh --help` shows launcher commands. The complete guide ships inside
@@ -164,6 +187,40 @@ Combine it with `set -o pipefail` to catch failures in earlier pipeline
 stages. Use `set +e` to disable it. Unsupported set options stop the script.
 A temporary PATH assignment controls lookup for that command only.
 
+`set -euo pipefail` also stops on unbound parameters. Use
+`${name:-default}` for an optional value. An unset parameter in a native
+`[[ ... ]]` condition under `set -u` stops the script with status 1.
+Some Zsh versions stop there with status 0. The native options errexit,
+nounset and pipefail also accept `setopt` and `unsetopt`.
+
+    set -euo pipefail
+    report() {
+        local file="$1"
+        [[ -f "$file" && "$file" == *.go ]] || return 1
+        print -r -- "$file"
+    }
+    set -- go.mod cmd/relay-shell/main.go
+    shift
+    report "$1"
+
+Native shell functions run in the current shell. Use them as standalone
+foreground commands. They can change the directory and global variables.
+`local` restores scalar names on return. `set --` and `shift` change the
+current positional arguments. Use `<<< "$text"` to send a string with a
+trailing newline to a command.
+
+Native `[[ ... ]]` supports string and decimal integer comparisons, common
+file checks, glob patterns, Go regular expressions and short-circuit logic.
+`(( ... ))` evaluates integer arithmetic. A result of zero returns status 1.
+Use a prefix increment if a loop starts at zero under `set -e`.
+
+    n=0
+    while (( n < 3 )); do
+        (( ++n ))
+        print "$n"
+    done
+
+
 Use `break` to leave a loop or `continue` to start its next iteration.
 An optional count selects an enclosing loop. For example, `continue 2`
 skips to the next iteration of the outer loop in a pair of nested loops.
@@ -206,7 +263,8 @@ stage sets the default status. Use set -o pipefail to return the rightmost
 nonzero status, or zero when every stage succeeds. Use set +o pipefail
 to restore the default. This option applies to the current native shell.
 Use `print "$? $PIPESTATUS"` immediately after a pipeline to inspect its
-overall status and the space-separated stage codes. PIPESTATUS is a string.
+overall status and the space-separated stage codes. Both PIPESTATUS and
+pipestatus are strings in native mode.
 Journal entries retain individual stage statuses either way. In the native
 terminal, use Tab, Ctrl-R, Ctrl-Z, jobs, bg, fg, and Ctrl-C. Background
 jobs require the interactive prompt. Label a single foreground pipeline.

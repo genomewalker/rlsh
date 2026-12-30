@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -23,43 +24,75 @@ func (m *machine) checkFailure() {
 }
 
 func (m *machine) setOptions(args []string) error {
-	fail := errors.New("use set -e, set -o errexit or set -o pipefail (+ to disable)")
+	fail := errors.New("use set -e, -u, -o pipefail, or -- ARG ...")
 	if len(args) == 0 {
 		return fail
 	}
-	e, p := m.errexit, m.pipefail
+	e, u, p := m.errexit, m.nounset, m.pipefail
+	option := func(name string, on bool) error {
+		name = strings.ReplaceAll(strings.ToLower(name), "_", "")
+		if strings.HasPrefix(name, "no") && name != "nounset" {
+			name = strings.TrimPrefix(name, "no")
+			on = !on
+		}
+		switch name {
+		case "errexit":
+			e = on
+		case "nounset":
+			u = on
+		case "unset":
+			u = !on
+		case "pipefail":
+			p = on
+		default:
+			return fail
+		}
+		return nil
+	}
 	for len(args) > 0 {
 		flag := args[0]
 		args = args[1:]
+		if flag == "--" {
+			m.args = args
+			break
+		}
 		if len(flag) < 2 || flag[0] != '-' && flag[0] != '+' {
 			return fail
 		}
 		on := flag[0] == '-'
-		switch flag[1:] {
-		case "e":
-			e = on
-		case "eo", "o":
-			if len(args) == 0 {
-				return fail
-			}
-			if flag[1] == 'e' {
+		for i, c := range flag[1:] {
+			switch c {
+			case 'e':
 				e = on
-			}
-			switch args[0] {
-			case "errexit":
-				e = on
-			case "pipefail":
-				p = on
+			case 'u':
+				u = on
+			case 'o':
+				if i != len(flag)-2 || len(args) == 0 {
+					return fail
+				}
+				if err := option(args[0], on); err != nil {
+					return err
+				}
+				args = args[1:]
 			default:
 				return fail
 			}
-			args = args[1:]
-		default:
-			return fail
 		}
 	}
-	m.errexit, m.pipefail = e, p
+	m.errexit, m.nounset, m.pipefail = e, u, p
 	return nil
+}
+
+func (m *machine) childOptions(body *bytes.Buffer) {
+	if m.errexit && m.testDepth == 0 {
+		body.WriteString("set -e\n")
+	}
+	if m.nounset {
+		body.WriteString("set -u\n")
+	}
+	if m.pipefail {
+		body.WriteString("set -o pipefail\n")
+	}
 }
 
 // Use a fresh native process for isolated directory and environment state.
@@ -67,12 +100,7 @@ func (m *machine) setOptions(args []string) error {
 // command so line-level prompt shortcuts cannot reinterpret its words.
 func (m *machine) subshell(sub *syntax.Subshell, src string) {
 	var body bytes.Buffer
-	if m.errexit && m.testDepth == 0 {
-		body.WriteString("set -e\n")
-	}
-	if m.pipefail {
-		body.WriteString("set -o pipefail\n")
-	}
+	m.childOptions(&body)
 	body.WriteString("{\n")
 	if err := syntax.NewPrinter().Print(&body, &syntax.File{Stmts: sub.Stmts}); err != nil {
 		m.fail(err)

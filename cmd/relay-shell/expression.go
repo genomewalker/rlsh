@@ -1,0 +1,247 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"regexp"
+	"strconv"
+	"syscall"
+
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// Keep arithmetic writes subject to the same validation as scalar assignments.
+type arithmeticEnv struct {
+	wordEnv
+	shell *machine
+}
+
+func (e arithmeticEnv) Set(name string, v expand.Variable) error {
+	if !syntax.ValidName(name) || v.Kind != expand.String {
+		return fmt.Errorf("invalid arithmetic variable %q", name)
+	}
+	return e.shell.assign(name, v.Str, e.shell.types[name])
+}
+
+func (m *machine) expression(s *syntax.Stmt, cfg *expand.Config) {
+	if s.Background || len(s.Redirs) != 0 {
+		m.fail(fmt.Errorf("run expressions alone in the foreground"))
+		return
+	}
+	var ok bool
+	var err error
+	switch x := s.Cmd.(type) {
+	case *syntax.TestClause:
+		ok, err = testExpression(cfg, x.X)
+	case *syntax.ArithmCmd:
+		cfg.Env = arithmeticEnv{cfg.Env.(wordEnv), m}
+		var n int
+		n, err = arithmetic(cfg, x.X)
+		ok = n != 0
+	}
+	if err != nil {
+		m.fail(err)
+	} else if ok {
+		m.status = 0
+	} else {
+		m.status = 1
+	}
+}
+
+func testWord(cfg *expand.Config, expr syntax.TestExpr) (string, error) {
+	w, ok := expr.(*syntax.Word)
+	if !ok {
+		return "", fmt.Errorf("expected a conditional operand")
+	}
+	return expand.Literal(cfg, w)
+}
+
+// Evaluate only the selected branch. A substitution in a skipped test must
+// never run. Test operands do not undergo field splitting or pathname expansion.
+func testExpression(cfg *expand.Config, expr syntax.TestExpr) (bool, error) {
+	switch x := expr.(type) {
+	case *syntax.ParenTest:
+		return testExpression(cfg, x.X)
+	case *syntax.Word:
+		v, err := expand.Literal(cfg, x)
+		return v != "", err
+	case *syntax.UnaryTest:
+		if x.Op == syntax.TsNot {
+			v, err := testExpression(cfg, x.X)
+			return !v, err
+		}
+		v, err := testWord(cfg, x.X)
+		if err != nil {
+			return false, err
+		}
+		switch x.Op {
+		case syntax.TsNempStr:
+			return v != "", nil
+		case syntax.TsEmpStr:
+			return v == "", nil
+		case syntax.TsVarSet:
+			return cfg.Env.Get(v).Set, nil
+		case syntax.TsSmbLink:
+			f, err := os.Lstat(v)
+			return err == nil && f.Mode()&os.ModeSymlink != 0, nil
+		case syntax.TsRead, syntax.TsWrite, syntax.TsExec:
+			mode := map[syntax.UnTestOperator]uint32{syntax.TsRead: 4, syntax.TsWrite: 2, syntax.TsExec: 1}[x.Op]
+			return syscall.Access(v, mode) == nil, nil
+		case syntax.TsExists, syntax.TsRegFile, syntax.TsDirect, syntax.TsNoEmpty, syntax.TsSocket, syntax.TsNmPipe:
+			f, err := os.Stat(v)
+			if err != nil {
+				return false, nil
+			}
+			switch x.Op {
+			case syntax.TsRegFile:
+				return f.Mode().IsRegular(), nil
+			case syntax.TsDirect:
+				return f.IsDir(), nil
+			case syntax.TsNoEmpty:
+				return f.Size() > 0, nil
+			case syntax.TsSocket:
+				return f.Mode()&os.ModeSocket != 0, nil
+			case syntax.TsNmPipe:
+				return f.Mode()&os.ModeNamedPipe != 0, nil
+			}
+			return true, nil
+		}
+		return false, fmt.Errorf("unsupported test %s", x.Op)
+	case *syntax.BinaryTest:
+		op := x.Op.String()
+		if op == "&&" || op == "||" {
+			a, err := testExpression(cfg, x.X)
+			if err != nil || a == (op == "||") {
+				return a, err
+			}
+			return testExpression(cfg, x.Y)
+		}
+		a, err := testWord(cfg, x.X)
+		if err != nil {
+			return false, err
+		}
+		if op == "=" || op == "==" || op == "!=" {
+			w, ok := x.Y.(*syntax.Word)
+			if !ok {
+				return false, fmt.Errorf("expected a pattern")
+			}
+			p, err := expand.Pattern(cfg, w)
+			if err != nil {
+				return false, err
+			}
+			return caseMatch(p, a) != (op == "!="), nil
+		}
+		b, err := testWord(cfg, x.Y)
+		if err != nil {
+			return false, err
+		}
+		switch op {
+		case "<":
+			return a < b, nil
+		case ">":
+			return a > b, nil
+		case "=~":
+			return regexp.MatchString(b, a)
+		case "-nt", "-ot", "-ef":
+			f, e := os.Stat(a)
+			g, h := os.Stat(b)
+			if e != nil || h != nil {
+				return false, nil
+			}
+			if op == "-ef" {
+				return os.SameFile(f, g), nil
+			}
+			if op == "-nt" {
+				return f.ModTime().After(g.ModTime()), nil
+			}
+			return f.ModTime().Before(g.ModTime()), nil
+		case "-eq", "-ne", "-ge", "-gt", "-le", "-lt":
+			i, err := strconv.ParseInt(a, 10, 64)
+			if err != nil {
+				return false, err
+			}
+			j, err := strconv.ParseInt(b, 10, 64)
+			if err != nil {
+				return false, err
+			}
+			switch op {
+			case "-eq":
+				return i == j, nil
+			case "-ne":
+				return i != j, nil
+			case "-ge":
+				return i >= j, nil
+			case "-gt":
+				return i > j, nil
+			case "-le":
+				return i <= j, nil
+			case "-lt":
+				return i < j, nil
+			}
+		}
+		return false, fmt.Errorf("unsupported comparison %s", op)
+	}
+	return false, fmt.Errorf("unsupported conditional")
+}
+
+// Preserve short-circuiting even in assignments and nested arithmetic.
+// The expansion library evaluates both operands of logical operators.
+func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
+	literal := func(n int) *syntax.Word {
+		return &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: strconv.Itoa(n)}}}
+	}
+	switch x := expr.(type) {
+	case *syntax.ParenArithm:
+		return arithmetic(cfg, x.X)
+	case *syntax.UnaryArithm:
+		if x.Op == syntax.Inc || x.Op == syntax.Dec {
+			return expand.Arithm(cfg, x)
+		}
+		v, err := arithmetic(cfg, x.X)
+		if err != nil {
+			return 0, err
+		}
+		copy := *x
+		copy.X = literal(v)
+		return expand.Arithm(cfg, &copy)
+	case *syntax.BinaryArithm:
+		copy := *x
+		switch x.Op {
+		case syntax.Assgn, syntax.AddAssgn, syntax.SubAssgn, syntax.MulAssgn, syntax.QuoAssgn, syntax.RemAssgn, syntax.AndAssgn, syntax.OrAssgn, syntax.XorAssgn, syntax.ShlAssgn, syntax.ShrAssgn:
+			// Keep the assignment target intact.
+		default:
+			a, err := arithmetic(cfg, x.X)
+			if err != nil {
+				return 0, err
+			}
+			switch x.Op.String() {
+			case "&&":
+				if a == 0 {
+					return 0, nil
+				}
+			case "||":
+				if a != 0 {
+					return 1, nil
+				}
+			case "?":
+				branches, ok := x.Y.(*syntax.BinaryArithm)
+				if !ok {
+					return 0, fmt.Errorf("expected conditional branches")
+				}
+				if a != 0 {
+					return arithmetic(cfg, branches.X)
+				}
+				return arithmetic(cfg, branches.Y)
+			}
+			copy.X = literal(a)
+		}
+		b, err := arithmetic(cfg, x.Y)
+		if err != nil {
+			return 0, err
+		}
+		copy.Y = literal(b)
+		return expand.Arithm(cfg, &copy)
+	}
+	return expand.Arithm(cfg, expr)
+}
