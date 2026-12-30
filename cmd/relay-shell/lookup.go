@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-const nativeBuiltins = ": . alias unalias autoload unfunction emulate source eval return break continue shift setopt unsetopt set cd exit unset fg bg jobs echo print read test true false pwd export local typeset declare command builtin whence type which"
-const reservedWords = "if then elif else fi for in while until case esac do done function time { } [[ ]] !"
+const nativeBuiltins = ": . alias unalias autoload unfunction emulate source eval return break continue shift setopt unsetopt set cd exit unset fg bg jobs echo print read test true false pwd export local typeset declare integer command builtin whence type which"
+const reservedWords = "integer if then elif else fi for in while until case esac do done function time { } [[ ]] !"
 
 func listed(words, name string) bool {
 	for _, w := range strings.Fields(words) {

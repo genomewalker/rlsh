@@ -280,7 +280,7 @@ func (m *machine) self(in string, args ...string) (string, error) {
 func (m *machine) fail(e error) {
 	var unset expand.UnsetParameterError
 	var unmatched noMatch
-	if errors.As(e, &unset) || errors.As(e, &unmatched) || errors.Is(e, errMissingPair) {
+	if errors.As(e, &unset) || errors.As(e, &unmatched) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) {
 		m.interrupted = true
 	}
 	m.pipe = nil
@@ -651,9 +651,6 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			default:
 				return errors.New("use export, local or typeset")
 			}
-			if x.Variant.Value == "local" && m.frame == nil {
-				return errors.New("local can only be used in a function")
-			}
 			c.variant = x.Variant.Value
 			var flags []string
 			for _, a := range x.Args {
@@ -681,7 +678,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		local := env
 		for _, a := range assignments {
 			if a.Name != nil && c.variant != "" && (c.indexed || c.associative || a.Array != nil) {
-				if a.Index != nil || a.Append || c.export || c.variant == "export" || (!a.Naked && a.Array == nil) {
+				if c.integer || a.Index != nil || a.Append || c.export || c.variant == "export" || (!a.Naked && a.Array == nil) {
 					return errors.New("use local or typeset with -a or -A and NAME or NAME=(values)")
 				}
 				if c.associative {
@@ -725,6 +722,9 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				c.declaration = true
 				continue
 			}
+			if c.integer && a.Append {
+				return errInteger
+			}
 			if a.Name == nil || (a.Append && c.variant != "") {
 				return errors.New("use NAME=value")
 			}
@@ -740,7 +740,18 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 				v = val
 			}
-			if a.Append {
+			if c.variant == "" && m.types[a.Name.Value] == arithmeticKind {
+				n, err := integerValue(local, v)
+				if err != nil {
+					return err
+				}
+				if a.Append {
+					prev, _ := strconv.ParseInt(values.Env.Get(a.Name.Value).Str, 10, 64)
+					delta, _ := strconv.ParseInt(n, 10, 64)
+					n = strconv.FormatInt(prev+delta, 10)
+				}
+				v = n
+			} else if a.Append {
 				v = values.Env.Get(a.Name.Value).Str + v
 			}
 			if c.variant != "" {
@@ -756,7 +767,16 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		}
 		var e error
 		preceding = nil
-		if args != nil {
+		if len(args) > 0 && args[0].Lit() == "integer" {
+			// Declaration values do not undergo pathname expansion.
+			for _, arg := range args {
+				value, err := arrayLiteral(cfg, arg)
+				if err != nil {
+					return err
+				}
+				c.argv = append(c.argv, value)
+			}
+		} else if args != nil {
 			c.argv, e = arrayFields(cfg, args...)
 		}
 		if e != nil {
@@ -1042,7 +1062,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			continue
 		}
 		switch a[0] {
-		case "autoload", "unfunction", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "setopt", "unsetopt", "set", "path-unique", "bind", "cd", "exit", "unset", "goal", "resume", "again", "fg", "bg", "jobs":
+		case "autoload", "unfunction", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "setopt", "unsetopt", "set", "path-unique", "integer", "bind", "cd", "exit", "unset", "goal", "resume", "again", "fg", "bg", "jobs":
 			if !single || len(c.env) > 0 {
 				m.fail(errors.New("stateful command must run alone in foreground"))
 				return
@@ -1208,12 +1228,14 @@ func (m *machine) builtin(a []string) error {
 			}
 			return m.assign("PATH", strings.Join(out, ":"), m.types["PATH"])
 		}
+	case "integer":
+		return m.declareInteger(a[1:])
 	case "bind":
 		if len(a) != 3 {
 			return errors.New("bind NAME:TYPE VALUE")
 		}
 		k, t, _ := strings.Cut(a[1], ":")
-		if !namePattern.MatchString(k) || t == "" {
+		if !namePattern.MatchString(k) || t == "" || t == arithmeticKind {
 			return errors.New("bind NAME:TYPE VALUE")
 		}
 		return m.assign(k, a[2], t)

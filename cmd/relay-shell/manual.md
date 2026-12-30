@@ -329,6 +329,14 @@ one to external commands. A name inherited from the environment stays
 exported when reassigned. Use `unset NAME` to remove it. In a function,
 `local` and `typeset` give the function and its callees a temporary binding.
 
+Declare a decimal integer with `integer n=2`, `typeset -i n=2` or
+`local -i n=2`. Assignments such as `n='(n + 1) * 3'` use arithmetic and
+`n+=4` adds four. Use `typeset +i n` to return to string assignments.
+Expressions accept decimal operands and numeric scalar names. They cannot
+run commands, write other variables or evaluate expressions stored in those
+names. Other output bases are unsupported. The separate `bind n:int`
+command still requires a decimal value.
+
 Use `typeset -g` inside a function to update a surrounding binding.
 Use `typeset -U` to keep the first occurrence of each array element,
 including on subsequent appends. `typeset +U` allows duplicates again.

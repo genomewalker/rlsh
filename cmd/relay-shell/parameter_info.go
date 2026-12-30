@@ -79,7 +79,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 			kind, special = "array", true
 		}
 	}
-	if m != nil && m.types[name] == "int" {
+	if m != nil && (m.types[name] == "int" || m.types[name] == arithmeticKind) {
 		kind = "integer"
 	}
 	if !v.IsSet() && !(m != nil && m.pending[name]) {
@@ -107,7 +107,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	if pathPeer(name) != "" {
 		out.WriteString("-tied")
 	}
-	if m != nil && (kind == "scalar" || name == "SHLVL") {
+	if m != nil && (kind == "scalar" || kind == "integer") {
 		if st := m.varState(name); st.exported || st.pending {
 			out.WriteString("-export")
 		}

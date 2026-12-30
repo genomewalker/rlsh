@@ -227,6 +227,13 @@ have run. Use ! to invert a command's success status.</p>
 one to external commands. A name inherited from the environment stays
 exported when reassigned. Use <code>unset NAME</code> to remove it. In a function,
 <code>local</code> and <code>typeset</code> give the function and its callees a temporary binding.</p>
+<p>Declare a decimal integer with <code>integer n=2</code>, <code>typeset -i n=2</code> or
+<code>local -i n=2</code>. Assignments such as <code>n='(n + 1) * 3'</code> use arithmetic and
+<code>n+=4</code> adds four. Use <code>typeset +i n</code> to return to string assignments.
+Expressions accept decimal operands and numeric scalar names. They cannot
+run commands, write other variables or evaluate expressions stored in those
+names. Other output bases are unsupported. The separate <code>bind n:int</code>
+command still requires a decimal value.</p>
 <p>Use <code>typeset -g</code> inside a function to update a surrounding binding.
 Use <code>typeset -U</code> to keep the first occurrence of each array element,
 including on subsequent appends. <code>typeset +U</code> allows duplicates again.

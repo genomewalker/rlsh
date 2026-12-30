@@ -23,6 +23,15 @@ func (m *machine) assign(k, v, kind string) error {
 	}
 	switch kind {
 	case "", "str":
+	case arithmeticKind:
+		if pathPeer(k) != "" || k == "pipestatus" || k == "PIPESTATUS" {
+			return errInteger
+		}
+		var err error
+		v, err = integerValue(wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc}, v)
+		if err != nil {
+			return err
+		}
 	case "int":
 		if _, err := strconv.ParseInt(v, 10, 64); err != nil {
 			return errors.New("expected integer")

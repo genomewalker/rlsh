@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -227,6 +228,43 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 			}
 			continue
 		}
+		if opts.clearInteger && !opts.integer && (!scoped || isLocal) && m.types[k] == arithmeticKind {
+			delete(m.types, k)
+			if it.naked && !export {
+				continue
+			}
+		}
+		if opts.integer {
+			_, existed := m.lookupVar(k)
+			fresh := scoped && !isLocal
+			if pathPeer(k) != "" {
+				return errInteger
+			}
+			if scoped && !isLocal {
+				m.saveLocal(k)
+				if err := m.unsetVar(k); err != nil {
+					return err
+				}
+			} else if it.naked {
+				it.value, _ = m.lookupVar(k)
+			}
+			if export && it.naked && (fresh || !existed) {
+				if err := m.assign(k, "0", arithmeticKind); err != nil {
+					return err
+				}
+				m.markPending(k)
+				continue
+			}
+			if err := m.assign(k, it.value, arithmeticKind); err != nil {
+				return err
+			}
+			if export {
+				if err := m.exportVar(k); err != nil {
+					return err
+				}
+			}
+			continue
+		}
 		if v, set := m.lookupVar(k); it.naked && !export && set && (isLocal || !scoped) {
 			// zsh lists a name already declared in this scope.
 			fmt.Println(k + "=" + zshQuote(v))
@@ -283,22 +321,31 @@ func (m *machine) markUnique(name string, enabled bool) {
 	m.unique[name] = true
 }
 
-type declOptions struct{ global, unique, clearUnique, export, indexed, associative bool }
+type declOptions struct{ global, unique, clearUnique, export, indexed, associative, integer, clearInteger bool }
 
 func declFlags(variant string, flags []string) (declOptions, error) {
 	var opts declOptions
 	for _, f := range flags {
+		if f == "+i" && variant != "export" {
+			opts.clearInteger = true
+			opts.integer = false
+			continue
+		}
 		if f == "+U" && variant != "export" {
 			opts.unique = false
 			opts.clearUnique = true
 			continue
 		}
-		if variant == "export" || len(f) < 2 || f[0] != '-' || strings.Trim(f[1:], "aAxgU") != "" {
-			return opts, errors.New("use " + variant + " [-agUx] NAME[=value]")
+		if variant == "export" || len(f) < 2 || f[0] != '-' || strings.Trim(f[1:], "aAxgUi") != "" {
+			return opts, errors.New("use " + variant + " [-aAgiUx] NAME[=value]")
 		}
 		opts.global = opts.global || strings.Contains(f, "g")
 		opts.indexed = opts.indexed || strings.Contains(f, "a")
 		opts.associative = opts.associative || strings.Contains(f, "A")
+		opts.integer = opts.integer || strings.Contains(f, "i")
+		if opts.integer && (opts.indexed || opts.associative || opts.unique || opts.clearUnique || strings.Contains(f, "U")) {
+			return opts, errors.New("incompatible integer attributes")
+		}
 		if opts.indexed && opts.associative {
 			return opts, errors.New("conflicting array types")
 		}
@@ -313,16 +360,24 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 
 // Pass shell-only scalars to a native child shell.
 func (m *machine) shellVarsEnv() []string {
-	if len(m.unique) == 0 && len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 {
+	var integers []string
+	for k, t := range m.types {
+		if t == arithmeticKind {
+			integers = append(integers, k)
+		}
+	}
+	sort.Strings(integers)
+	if len(integers) == 0 && len(m.unique) == 0 && len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 {
 		return nil
 	}
 	b, err := json.Marshal(struct {
-		Assoc   map[string]map[string]string `json:"assoc,omitempty"`
-		Arrays  map[string][]string          `json:"arrays,omitempty"`
-		Vars    map[string]string            `json:"vars,omitempty"`
-		Pending []string                     `json:"pending,omitempty"`
-		Unique  []string                     `json:"unique,omitempty"`
-	}{m.assoc, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
+		Integers []string                     `json:"integers,omitempty"`
+		Assoc    map[string]map[string]string `json:"assoc,omitempty"`
+		Arrays   map[string][]string          `json:"arrays,omitempty"`
+		Vars     map[string]string            `json:"vars,omitempty"`
+		Pending  []string                     `json:"pending,omitempty"`
+		Unique   []string                     `json:"unique,omitempty"`
+	}{integers, m.assoc, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
@@ -336,11 +391,12 @@ func (m *machine) loadShellVars() {
 	}
 	_ = os.Unsetenv(shellVarsKey)
 	var in struct {
-		Unique  []string
-		Assoc   map[string]map[string]string `json:"assoc,omitempty"`
-		Arrays  map[string][]string          `json:"arrays,omitempty"`
-		Vars    map[string]string            `json:"vars"`
-		Pending []string                     `json:"pending"`
+		Integers []string
+		Unique   []string
+		Assoc    map[string]map[string]string `json:"assoc,omitempty"`
+		Arrays   map[string][]string          `json:"arrays,omitempty"`
+		Vars     map[string]string            `json:"vars"`
+		Pending  []string                     `json:"pending"`
 	}
 	if json.Unmarshal([]byte(raw), &in) != nil {
 		return
@@ -366,6 +422,16 @@ func (m *machine) loadShellVars() {
 		if namePattern.MatchString(k) {
 			if _, exported := os.LookupEnv(k); !exported {
 				m.setShell(k, v)
+			}
+		}
+	}
+	for _, k := range in.Integers {
+		if v, ok := m.lookupVar(k); ok && namePattern.MatchString(k) && pathPeer(k) == "" {
+			if n, err := strconv.ParseInt(v, 10, 64); err == nil && strconv.FormatInt(n, 10) == v {
+				if m.types == nil {
+					m.types = make(map[string]string)
+				}
+				m.types[k] = arithmeticKind
 			}
 		}
 	}
