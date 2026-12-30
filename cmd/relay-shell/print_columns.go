@@ -12,7 +12,7 @@ func assignsPrint(a []string) bool {
 		return false
 	}
 	opt, _, _ := parsePrint(a[1:])
-	return opt.dest != nil
+	return opt.dest != nil || opt.buffer
 }
 
 // Zsh pads each non-final column to a common width plus two spaces.

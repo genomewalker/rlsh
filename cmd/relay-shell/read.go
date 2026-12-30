@@ -13,6 +13,7 @@ import (
 )
 
 type readOptions struct {
+	buffer                     bool
 	raw, array, echo, echoOnly bool
 	delimiter                  string
 	fd                         int
@@ -32,6 +33,8 @@ func parseRead(args []string) (readOptions, []string, error) {
 			f := flags[0]
 			flags = flags[1:]
 			switch f {
+			case 'z':
+				o.buffer = true
 			case 'r':
 				o.raw = true
 			case 'A':
@@ -193,14 +196,18 @@ func (m *machine) readLine(cfg *expand.Config, args, assignments []string, files
 	if err != nil {
 		return err
 	}
-	if o.fd == 0 && files[0] == nil {
-		m.status = 1
-		return nil
+	var input *os.File
+	fromStack := o.buffer && !o.keys
+	if !fromStack {
+		if o.fd == 0 && files[0] == nil {
+			m.status = 1
+			return nil
+		}
+		if o.fd >= len(files) || files[o.fd] == nil {
+			return fmt.Errorf("read: bad file descriptor: %d", o.fd)
+		}
+		input = files[o.fd]
 	}
-	if o.fd >= len(files) || files[o.fd] == nil {
-		return fmt.Errorf("read: bad file descriptor: %d", o.fd)
-	}
-	input := files[o.fd]
 	ifs := " \t\n\x00"
 	if v := cfg.Env.Get("IFS"); v.IsSet() {
 		ifs = v.String()
@@ -227,11 +234,30 @@ func (m *machine) readLine(cfg *expand.Config, args, assignments []string, files
 	if byteMode {
 		o.delimiter = o.delimiter[:1]
 	}
-	line, status, err := readInput(input, o, byteMode, m.signals)
-	if err != nil {
-		return m.readError(err)
+	var line string
+	if fromStack {
+		m.status = 1
+		if n := len(m.bufferStack); n != 0 {
+			line = string(m.bufferStack[n-1])
+			m.bufferStack[n-1] = nil
+			m.bufferStack = m.bufferStack[:n-1]
+			if o.array {
+				// Array reads stop at the record delimiter and report EOF
+				// for a final unterminated record, even on the buffer stack.
+				line, m.status, err = readRecord(strings.NewReader(line), o)
+				if err != nil {
+					return m.readError(err)
+				}
+			} else if line != "" {
+				m.status = 0
+			}
+		}
+	} else {
+		line, m.status, err = readInput(input, o, byteMode, m.signals)
+		if err != nil {
+			return m.readError(err)
+		}
 	}
-	m.status = status
 	if o.keys {
 		if o.echo {
 			if _, err := fmt.Fprint(os.Stdout, line); err != nil {

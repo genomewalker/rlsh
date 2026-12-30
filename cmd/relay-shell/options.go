@@ -142,6 +142,11 @@ func (m *machine) childWithHeader(body *bytes.Buffer, start int, zero string, ar
 		raw, _ := json.Marshal(m.lastSub)
 		prelude = "@sub:" + string(raw) + "\n" + prelude
 	}
+	if len(m.bufferStack) > 0 {
+		// Encode bytes so NULs and non-UTF-8 data survive the child boundary.
+		raw, _ := json.Marshal(m.bufferStack)
+		prelude = "@buffers:" + string(raw) + "\n" + prelude
+	}
 	if len(m.styles) > 0 {
 		prelude = m.childStyles() + prelude
 	}

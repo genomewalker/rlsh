@@ -387,15 +387,15 @@ func (m *machine) storeFormatted(name, value string) error {
 	return m.setArray(key, list)
 }
 
-func (m *machine) runFormat(cmd string, args []string, out *os.File, once bool, target *string) int {
+func (m *machine) runFormat(cmd string, args []string, out *os.File, opt printOptions) int {
 	fail := func(err error) int {
 		m.reportCommandError(cmd, err)
 		return 1
 	}
 	var dest string
 	save := cmd == "printf" && len(args) > 0 && args[0] == "-v"
-	if target != nil {
-		dest, save = *target, true
+	if opt.dest != nil {
+		dest, save = *opt.dest, true
 	} else if save {
 		if len(args) < 2 {
 			return fail(fmt.Errorf("argument expected: -v"))
@@ -425,7 +425,9 @@ func (m *machine) runFormat(cmd string, args []string, out *os.File, once bool, 
 		if remaining < 0 {
 			return fail(fmt.Errorf("formatted output too large"))
 		}
-		if save {
+		if opt.buffer {
+			result.WriteString(p.out.String())
+		} else if save {
 			if array {
 				if len(elements) >= maxArraySize {
 					return fail(errIndex)
@@ -442,12 +444,14 @@ func (m *machine) runFormat(cmd string, args []string, out *os.File, once bool, 
 		if err != nil {
 			return fail(err)
 		}
-		if once || stop || p.used == 0 || p.used >= len(args) {
+		if opt.raw || stop || p.used == 0 || p.used >= len(args) {
 			break
 		}
 		args = args[p.used:]
 	}
-	if save {
+	if opt.buffer {
+		m.bufferStack = append(m.bufferStack, []byte(result.String()))
+	} else if save {
 		if array {
 			if err := m.setArray(dest, elements); err != nil {
 				return fail(err)

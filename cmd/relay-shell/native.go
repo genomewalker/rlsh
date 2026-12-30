@@ -42,6 +42,7 @@ type machine struct {
 	suppressAliases                  bool
 	extra                            optionState
 	stack                            []string
+	bufferStack                      [][]byte
 	assoc                            map[string]map[string]string
 	descriptors                      [10]*os.File
 	stdoutFailed                     bool
@@ -181,6 +182,13 @@ func native(home string, args []string) error {
 			raw, prelude, ok := strings.Cut(header, "\n")
 			if !ok || m.loadStyles(raw) != nil {
 				return errors.New("invalid child styles")
+			}
+			args[3] = prelude
+		}
+		if header, ok := strings.CutPrefix(args[3], "@buffers:"); ok {
+			raw, prelude, found := strings.Cut(header, "\n")
+			if !found || json.Unmarshal([]byte(raw), &m.bufferStack) != nil {
+				return errors.New("invalid child buffer stack")
 			}
 			args[3] = prelude
 		}
@@ -1303,8 +1311,18 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			c.argv = a
 			continue
 		}
+		if canInline && i == len(cmds)-1 && a[0] == "read" {
+			var files [10]*os.File
+			c.readFiles = &files
+			c.inline = func() {
+				if err := m.readLine(cfg, a[1:], c.env, files); err != nil {
+					m.fail(err)
+				}
+			}
+			continue
+		}
 		switch a[0] {
-		case "whence", "which", "type", "command", "alias", "unalias":
+		case "whence", "which", "type", "command", "alias", "unalias", "read":
 			if canInline && i == len(cmds)-1 {
 				c.inline = func() {
 					if a[0] == "alias" || a[0] == "unalias" {
@@ -1326,16 +1344,6 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				program.WriteString(`builtin "$0" "$@"`)
 				c.env = append(c.env, m.shellVarsEnv()...)
 				c.argv = m.childCommand(&program, start, a[0], a[1:])
-			}
-			continue
-		}
-		if canInline && i == len(cmds)-1 && a[0] == "read" {
-			var files [10]*os.File
-			c.readFiles = &files
-			c.inline = func() {
-				if err := m.readLine(cfg, a[1:], c.env, files); err != nil {
-					m.fail(err)
-				}
 			}
 			continue
 		}
