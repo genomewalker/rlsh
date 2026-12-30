@@ -11,7 +11,7 @@ import (
 
 // Keep the grammar deliberately small. The text is restored to the AST
 // before printing child programs. No expansion value becomes source.
-var flagPrefix = regexp.MustCompile("^([+]|[(]([kvULoOu@fFM]|[js](:[^:\\n()$\\x60\\\\]*:|/[^/\\n()$\\x60\\\\]*/|[.][^.\\n()$\\x60\\\\]*[.]))+[)])")
+var flagPrefix = regexp.MustCompile("^([+]|[(]([kvULoOu@fFMzQ]|[js](:[^:\\n()$\\x60\\\\]*:|/[^/\\n()$\\x60\\\\]*/|[.][^.\\n()$\\x60\\\\]*[.]))+[)])")
 
 type paramFlags struct {
 	opts        string
@@ -50,6 +50,7 @@ func parseFlags(s string) (paramFlags, string) {
 }
 
 func (f paramFlags) has(c string) bool { return strings.Contains(f.opts, c) }
+func (f paramFlags) splits() bool      { return f.split != nil || f.has("z") }
 func (f paramFlags) apply(values []string) ([]string, error) {
 	out := append([]string(nil), values...)
 	if f.join != nil {
@@ -72,6 +73,31 @@ func (f paramFlags) apply(values []string) ([]string, error) {
 		} else if f.has("L") {
 			out[i] = strings.ToLower(s)
 		}
+	}
+	if f.has("Q") || f.has("z") {
+		var fields []string
+		for _, s := range out {
+			for n := strings.Count(f.opts, "Q"); n > 0; n-- {
+				v, err := commandText(s, false, 1)
+				if err != nil {
+					return nil, err
+				}
+				if v[0] == s {
+					break
+				}
+				s = v[0]
+			}
+			if f.has("z") {
+				v, err := commandText(s, true, maxArraySize-len(fields))
+				if err != nil {
+					return nil, err
+				}
+				fields = append(fields, v...)
+			} else {
+				fields = append(fields, s)
+			}
+		}
+		out = fields
 	}
 	if f.has("u") {
 		out = uniqueValues(out)

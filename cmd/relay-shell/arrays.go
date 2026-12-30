@@ -364,7 +364,7 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		return []string{"0"}, used, true, nil
 	}
 	if flagged {
-		if quoted && !flags.has("@") && idx != "@" && name != "@" && flags.join == nil && flags.split == nil && !length && !single && !scalar && !assoc {
+		if quoted && !flags.has("@") && idx != "@" && name != "@" && flags.join == nil && !flags.splits() && !length && !single && !scalar && !assoc {
 			list = []string{strings.Join(list, " ")}
 		}
 		var err error
@@ -390,15 +390,18 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		return []string{strconv.Itoa(count)}, used, true, nil
 	}
 	if nested != nil {
-		*nested = flags.split != nil || (!scalar && !single && flags.join == nil)
-		if quoted && !flags.has("@") && idx != "@" && name != "@" && flags.split == nil {
+		*nested = flags.splits() || (!scalar && !single && flags.join == nil)
+		if quoted && !flags.has("@") && idx != "@" && name != "@" && !flags.splits() {
 			*nested = false
 		}
 	}
-	if quoted && !preserveFields && name != "@" && idx != "@" && !flags.has("@") && flags.split == nil {
+	if quoted && flags.has("z") && len(list) == 0 {
+		return []string{""}, used, true, nil
+	}
+	if quoted && !preserveFields && name != "@" && idx != "@" && !flags.has("@") && !flags.splits() {
 		return []string{strings.Join(list, " ")}, used, true, nil
 	}
-	if nested == nil && !quoted && !keepEmpty || (flags.split != nil && !flags.has("@")) {
+	if nested == nil && !quoted && !keepEmpty || (flags.splits() && !flags.has("@")) {
 		var nonempty []string
 		for _, s := range list {
 			if s != "" {

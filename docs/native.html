@@ -279,6 +279,12 @@ or <code>${(s:,:)text}</code> to split. The flags <code>(F)</code> and <code>(f)
 newlines. Defaults run only when selected. For example, <code>${(U)name:-guest}</code>
 returns <code>GUEST</code> if <code>name</code> is unset or empty. Use <code>${name:=guest}</code> to
 assign a scalar default, or <code>${name:?missing name}</code> to stop with an error.</p>
+<p>Use <code>${(z)line}</code> to split command text into words and operators, keeping
+the original quotes. Use <code>${(Q)${(z)line}}</code> to remove one layer of quoting
+from each word. With <code>line='echo "two words"'</code>, this returns two fields,
+<code>echo</code> and <code>two words</code>. The text is never executed. Native splitting
+handles common operators, quotes and balanced substitutions up to 128
+levels. Use Zsh for complete shell grammar, heredocs and advanced escapes.</p>
 <p>Use a nameless default to transform a literal or an expansion. For example,
 <code>${(U):-guest}</code> returns <code>GUEST</code> and <code>${${:-foo}#f}</code> returns <code>oo</code>.
 Filter an array with <code>${files:#*.tmp}</code> to drop matches or <code>${(M)files:#*.go}</code>

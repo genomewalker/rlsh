@@ -387,6 +387,13 @@ newlines. Defaults run only when selected. For example, `${(U)name:-guest}`
 returns `GUEST` if `name` is unset or empty. Use `${name:=guest}` to
 assign a scalar default, or `${name:?missing name}` to stop with an error.
 
+Use `${(z)line}` to split command text into words and operators, keeping
+the original quotes. Use `${(Q)${(z)line}}` to remove one layer of quoting
+from each word. With `line='echo "two words"'`, this returns two fields,
+`echo` and `two words`. The text is never executed. Native splitting
+handles common operators, quotes and balanced substitutions up to 128
+levels. Use Zsh for complete shell grammar, heredocs and advanced escapes.
+
 Use a nameless default to transform a literal or an expansion. For example,
 `${(U):-guest}` returns `GUEST` and `${${:-foo}#f}` returns `oo`.
 Filter an array with `${files:#*.tmp}` to drop matches or `${(M)files:#*.go}`
