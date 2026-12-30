@@ -69,6 +69,7 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 	// Require the corresponding parameter node before accepting the input.
 	filters := map[int]string{}
 	groups := map[int]string{}
+	searches := map[int]bool{}
 	replay := func(lang syntax.LangVariant) error {
 		buf := []byte(in.source.String())
 		for at, word := range masks {
@@ -95,7 +96,10 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 			break
 		}
 		var mask string
-		if at >= 2 && src[at-2:at] == "$"+"{" {
+		if pos, sub := searchAt(src, at); sub != "" && masks[pos] == "" {
+			at, mask = pos, sub
+			searches[at] = true
+		} else if at >= 2 && src[at-2:at] == "$"+"{" {
 			mask = nestedMask(src, at)
 			// A nameless default is an unset parameter. Mask the colon
 			// as its name and leave the operand to the normal word parser.
@@ -174,6 +178,25 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 					b.Value = b.Value[:len(b.Value)-len(q)] + q
 				}
 			case *syntax.ParamExp:
+				// Even a valid arithmetic tree like (R)*b means a search
+				// in a parameter. Use only its span in the original input.
+				if b.Index != nil {
+					start, end := b.Index.Pos(), b.Index.End()
+					i, j := int(start.Offset()), int(end.Offset())
+					src := in.source.String()
+					if i > 0 && j < len(src) && j > i && src[j] == ']' {
+						if sub := searchSubscript(src[i-1 : j+1]); sub != "" && len(sub) == j-i {
+							b.Index = &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{ValuePos: start, ValueEnd: end, Value: sub}}}
+							delete(searches, i)
+						}
+					}
+				} else if b.Short {
+					pos := int(b.Param.End().Offset()) + 1
+					if searches[pos] {
+						groups[pos] = masks[pos]
+						delete(searches, pos)
+					}
+				}
 				if flag := masks[int(b.Param.Pos().Offset())]; flag != "" && len(b.Param.Value) >= len(flag) {
 					b.Param.Value = flag + b.Param.Value[len(flag):]
 					if flag == ":" && b.Exp != nil {
@@ -204,6 +227,9 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 			}
 			return err == nil
 		})
+	}
+	if len(searches) > 0 && err == nil {
+		err = errors.New("invalid search subscript")
 	}
 	if len(filters) != 0 && err == nil {
 		err = errors.New("invalid parameter filter")

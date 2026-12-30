@@ -167,7 +167,19 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		return nil, 0, false, expand.UnsetParameterError{Node: p, Message: "unbound variable"}
 	}
 	idx := ""
-	if p.Index != nil {
+	var search string
+	if w, ok := p.Index.(*syntax.Word); ok && strings.HasPrefix(w.Lit(), "(") {
+		if sub := searchSubscript("[" + w.Lit() + "]"); sub == w.Lit() {
+			search = sub
+		}
+	} else if p.Short {
+		search = searchSubscript(suffix)
+	}
+	if search != "" {
+		if p.Short {
+			used += len(search) + 2
+		}
+	} else if p.Index != nil {
 		var err error
 		if assoc {
 			idx, err = assocKey(cfg, p.Index)
@@ -216,7 +228,7 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		if e, ok := env.(interface {
 			commandTable(string, bool) (map[string]string, bool)
 		}); ok {
-			if table, ok := e.commandTable(idx, single); ok {
+			if table, ok := e.commandTable(idx, single && search == ""); ok {
 				v.Map = table
 			}
 		}
@@ -230,6 +242,15 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 	if scalar {
 		list = []string{v.Str}
 		count = utf8.RuneCountInString(v.Str)
+	}
+	if search != "" && assoc {
+		var err error
+		list, err = searchAssoc(cfg, p, v.Map, search)
+		if err != nil {
+			return nil, 0, false, err
+		}
+		count = len(list)
+		single = false
 	}
 	if single && !assoc && strings.Contains(idx, ",") {
 		left, right, _ := strings.Cut(idx, ",")
@@ -252,7 +273,13 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 	}
 	if single {
 		value := ""
-		if assoc {
+		if search != "" {
+			var err error
+			value, set, err = searchValue(cfg, p, v, search)
+			if err != nil {
+				return nil, 0, false, err
+			}
+		} else if assoc {
 			value, set = v.Map[idx]
 		} else {
 			i, err := arrayOffset(idx, count)

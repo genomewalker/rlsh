@@ -250,6 +250,16 @@ Index arithmetic supports parentheses, integer operations and bitwise
 operators. Each intermediate result must fit a signed 32-bit integer.
 A variable used as an index must hold a number. Native arrays hold up to
 65,536 elements. Use a standalone assignment to update an element.</p>
+<p>Use <code>${files[(r)*.go]}</code> for the first matching element and
+<code>${files[(R)*.go]}</code> for the last. The corresponding <code>(i)</code> and <code>(I)</code>
+forms return a one-based index. A failed forward search returns one
+past the end and a failed backward search returns zero. A pattern can
+come from a variable, as in <code>${files[(i)$pattern]}</code>.</p>
+<p>For associative arrays, <code>(i)</code> matches keys and <code>(r)</code> matches values.
+The uppercase forms return all matches. Native lookup uses sorted key
+order, so the first of several matches may differ from Zsh. Scalar
+searches support literal substrings. Search subscripts are read-only.
+Use a variable for patterns that need shell quoting or substitutions.</p>
 <pre><code>typeset -A builds=(mac ready linux pending)
 key=linux
 builds[$key]=running
