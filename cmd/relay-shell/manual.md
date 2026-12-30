@@ -128,8 +128,8 @@ For example, this script uses a Zsh associative array and a glob qualifier.
 
 In native mode a scalar containing spaces stays one argument in ordinary
 commands. Export variables explicitly when external programs need them.
-Use direct Zsh for associative arrays, glob qualifiers, parameter flags,
-completion plugins and exact Zsh behavior on unmatched globs.
+Use direct Zsh for advanced parameter flags and glob qualifiers,
+completion plugins and exact Zsh diagnostics.
 
 - Use `rlsh run FILE [ARG ...]` for scripts or `rlsh -c 'COMMAND'` for one command.
 - `relay-sh` starts the Flow query prompt. Use `relay-sh help` for syntax.
@@ -218,7 +218,18 @@ Persistent descriptors are limited to numbers 3 through 9.
 
 Unmatched patterns stop a script by default. Use `setopt nullglob` to
 omit them, `unsetopt nomatch` to keep them literal or `unsetopt glob`
-to disable filename generation. Native mode supports simple literal
+to disable filename generation.
+
+Filter matches with a trailing qualifier. Use `.` for regular files, `/`
+for directories, `@` for symbolic links and `*` for executable files.
+`N` omits unmatched words and `D` includes hidden entries for that
+pattern. Use `^` to negate the following tests or `-` to follow links
+when checking a file type. A recursive `**/` skips directory symlinks.
+
+    print -rl -- src/**/*.go(N.)
+    print -rl -- *(D/)
+
+Native mode supports simple literal
 lists in `for x (one two) { print "$x"; }`. Use `rlsh --zsh` for full
 Zsh grammar, plugins and advanced redirections.
 `set --` and `shift` change the

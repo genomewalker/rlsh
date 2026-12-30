@@ -25,21 +25,9 @@ func nativeFields(cfg *expand.Config, words ...*syntax.Word) ([]string, error) {
 				variants = expand.Braces(part)
 			}
 			for _, v := range variants {
-				opts := *cfg
-				env, _ := cfg.Env.(wordEnv)
-				// NullGlob lets us distinguish no matches from a real file
-				// whose name happens to be the pattern itself.
-				opts.NullGlob = !env.allowUnmatched || cfg.NullGlob
-				values, err := expand.Fields(&opts, v)
+				values, err := globFields(cfg, v)
 				if err != nil {
 					return nil, err
-				}
-				if len(values) == 0 && !env.allowUnmatched && !cfg.NullGlob {
-					pattern, err := expand.Literal(&opts, v)
-					if err != nil {
-						return nil, err
-					}
-					return nil, noMatch(pattern)
 				}
 				fields = append(fields, values...)
 			}

@@ -60,10 +60,15 @@ func parseCommand(first string, next func() (string, error)) ([]*syntax.Stmt, st
 	// literal data. Keep byte positions stable for jobs, functions and
 	// diagnostics. Cap the number of reparses of a single statement.
 	masks := map[int]string{}
+	qualifiers := map[int]string{}
 	replay := func(lang syntax.LangVariant) error {
 		buf := []byte(in.source.String())
 		for at, word := range masks {
-			copy(buf[at:], strings.Repeat("_", len(word)))
+			fill := "_"
+			if qualifiers[at+len(word)] != "" {
+				fill = "."
+			}
+			copy(buf[at:], strings.Repeat(fill, len(word)))
 		}
 		in.rest = string(buf) + "\n"
 		parser = syntax.NewParser(syntax.Variant(lang))
@@ -78,14 +83,22 @@ func parseCommand(first string, next func() (string, error)) ([]*syntax.Stmt, st
 		}
 		at := int(e.Pos.Offset())
 		src := in.source.String()
-		if at < 2 || at >= len(src) || src[at-2:at] != "$"+"{" || masks[at] != "" {
+		if at < 1 || at >= len(src) || masks[at] != "" {
 			break
 		}
-		flag := flagPrefix.FindString(src[at:])
-		if flag == "" {
+		var mask string
+		if at >= 2 && src[at-2:at] == "$"+"{" {
+			mask = flagPrefix.FindString(src[at:])
+		} else if src[at] == '(' {
+			mask = qualifierAt(src, at)
+			if mask != "" {
+				qualifiers[at+len(mask)] = mask
+			}
+		}
+		if mask == "" {
 			break
 		}
-		masks[at] = flag
+		masks[at] = mask
 		err = replay(syntax.LangBash)
 	}
 	// The Korn grammar recognizes ;| as a case terminator. Replay the
@@ -101,6 +114,13 @@ func parseCommand(first string, next func() (string, error)) ([]*syntax.Stmt, st
 	for _, st := range result {
 		syntax.Walk(st, func(n syntax.Node) bool {
 			switch b := n.(type) {
+			case *syntax.Lit:
+				// A qualifier always ends its literal. Replace only the
+				// exact bytes masked on a parser error, never quoted data.
+				end := int(b.End().Offset())
+				if q := qualifiers[end]; q != "" && strings.HasSuffix(b.Value, strings.Repeat(".", len(q))) {
+					b.Value = b.Value[:len(b.Value)-len(q)] + q
+				}
 			case *syntax.ParamExp:
 				if flag := masks[int(b.Param.Pos().Offset())]; flag != "" && len(b.Param.Value) >= len(flag) {
 					b.Param.Value = flag + b.Param.Value[len(flag):]
