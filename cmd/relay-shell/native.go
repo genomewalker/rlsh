@@ -433,7 +433,7 @@ func (m *machine) reportCommandError(cmd string, e error) {
 	prefix := clean(name) + ":"
 	message := e.Error()
 	switch cmd {
-	case "dirs", "cd", "pushd", "popd", "chdir", "print", "wait", "jobs", "disown":
+	case "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "wait", "jobs", "disown":
 		prefix += cmd + ":"
 		message = strings.TrimPrefix(message, cmd+": ")
 	}
@@ -1357,6 +1357,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			return
 		}
+		if !single && canInline && i == len(cmds)-1 && a[0] == "printf" && len(c.env) == 0 {
+			c.inline = func() { m.status = m.runPrint(a, nil) }
+			continue
+		}
 		if single && len(c.env) == 0 {
 			// Zsh reports a buffered stdout failure after a builtin, without
 			// changing its exit status. It clears when stdout is reopened.
@@ -1368,7 +1372,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}()
 			}
 			switch a[0] {
-			case "print", "echo":
+			case "print", "echo", "printf":
 				m.status = m.runPrint(a, m.printContext(a))
 				return
 			case "test":
@@ -1496,7 +1500,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return
 			}
 			c.argv = append([]string{m.exe, a[0], m.goal}, a[1:]...)
-		case "print", "echo":
+		case "print", "echo", "printf":
 			c.printBuiltin = true
 			c.argv = []string{m.exe, "native", printStage, a[0]}
 			if context := m.printContext(a); context != nil {
@@ -1509,8 +1513,13 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				c.argv = append(c.argv, string(data))
 			}
 			c.argv = append(c.argv[:2], encodePrintArgs(c.argv[2:], a[1:])...)
-			// Prefix assignments do not affect these builtins.
+			// A formatting stage can resolve arithmetic operands without
+			// placing the entire shell variable map in the child's environment.
 			c.env = nil
+			if a[0] == "printf" {
+				c.env = m.formatOperands(a[1:])
+			}
+
 		}
 	}
 	if s.Background && !m.tty {

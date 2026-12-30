@@ -11,6 +11,16 @@ import (
 	"time"
 )
 
+// A pipeline started by the stdin helper re-execs the test executable.
+// Dispatch its print stages exactly as the installed shell does.
+func TestMain(t *testing.M) {
+	if os.Getenv("RLSH_HEREDOC_CHILD") == "1" && len(os.Args) >= 4 && os.Args[1] == "native" && isPrintStage(os.Args[2:]) {
+		main()
+		os.Exit(0)
+	}
+	os.Exit(t.Run())
+}
+
 // Run the native stdin reader in a subprocess so a blocked redirect is
 // bounded and malformed input cannot consume the test runner's stdin.
 func TestHeredoc(t *testing.T) {

@@ -52,7 +52,7 @@ func TestCompletionCommands(t *testing.T) {
 	checkCompletion(t, m, "print hi | test-l", 6, "ink")
 	checkCompletion(t, m, "print '|test-com", 10)
 	checkCompletion(t, m, "print hi && test-com", 8, "plete")
-	checkCompletion(t, m, "prin", 4, "t")
+	checkCompletion(t, m, "prin", 4, "t", "tf")
 	checkCompletion(t, m, "print hi | work  bri", 3, "ef")
 	checkCompletion(t, m, "agent sta", 3, "tus")
 

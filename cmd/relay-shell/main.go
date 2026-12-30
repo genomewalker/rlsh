@@ -209,7 +209,7 @@ func run(args []string) error {
 	}
 	// A print pipeline stage has no persistent state. In particular, changing
 	// HOME in a script must not create a new state directory for each print.
-	if len(args) >= 3 && args[0] == "native" && (args[1] == printStage || args[1] == promptStage) && (args[2] == "print" || args[2] == "echo") {
+	if len(args) > 0 && args[0] == "native" && isPrintStage(args[1:]) {
 		return native("", args[1:])
 	}
 	if len(args) > 0 && (args[0] == "--zsh" || args[0] == "zsh" && len(args) > 1) {

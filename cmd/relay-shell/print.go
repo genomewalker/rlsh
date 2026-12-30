@@ -19,7 +19,7 @@ const printStage = "--print-stage"
 const binaryPrintStage = "--binary-print-stage"
 
 func isPrintStage(args []string) bool {
-	return len(args) >= 2 && (args[0] == printStage || args[0] == promptStage || args[0] == binaryPrintStage) && (args[1] == "print" || args[1] == "echo")
+	return len(args) >= 2 && (args[0] == printStage || args[0] == promptStage || args[0] == binaryPrintStage) && (args[1] == "print" || args[1] == "echo" || args[1] == "printf")
 }
 
 // exec cannot carry NUL bytes. Keep the stage and command name visible,
@@ -58,6 +58,7 @@ func decodePrintArgs(args []string) error {
 }
 
 type printOptions struct {
+	format                                              *string
 	raw, noEnd, lines, nul, bindkey, prompt, explicitFD bool
 	context                                             *promptContext
 	fd                                                  int
@@ -92,6 +93,16 @@ func parsePrint(args []string) (printOptions, []string, error) {
 				opt.lines = true
 			case 'N':
 				opt.nul = true
+			case 'f':
+				value := flag[i+1:]
+				if value == "" {
+					if len(args) == 0 {
+						return opt, nil, fmt.Errorf("argument expected: -f")
+					}
+					value, args = args[0], args[1:]
+				}
+				opt.format = &value
+				i = len(flag)
 			case 'u':
 				opt.explicitFD = true
 				value := flag[i+1:]
@@ -152,6 +163,9 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 	name, args := argv[0], argv[1:]
 	var opt printOptions
 	var err error
+	if name == "printf" {
+		return m.runFormat(name, args, os.Stdout)
+	}
 	if name == "echo" {
 		opt, args = parseEcho(args)
 	} else {
@@ -183,6 +197,9 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 		}
 	}
 	if err == nil {
+		if opt.format != nil {
+			return m.runFormat(name, append([]string{*opt.format}, args...), out)
+		}
 		opt.context = context
 		text := printText(args, opt, name == "echo")
 		if out == nil {
@@ -252,10 +269,23 @@ func printEscapes(out *strings.Builder, value string, echo, bindkey bool) bool {
 
 // A (p) separator accepts print escapes but neither ^X notation nor
 // print's stop-output instruction. In a separator, \c means literal c.
-func decodeEscapes(out interface {
+type printEscapeMode int
+
+const (
+	ordinaryEscapes printEscapeMode = iota
+	formatLiteral
+	formatArgument
+)
+
+type escapeWriter interface {
 	WriteByte(byte) error
 	WriteRune(rune) (int, error)
-}, value string, echo, bindkey, separator bool) bool {
+}
+
+func decodeEscapes(out escapeWriter, value string, echo, bindkey, separator bool) bool {
+	return decodePrintBytes(out, value, echo, bindkey, separator, ordinaryEscapes)
+}
+func decodePrintBytes(out escapeWriter, value string, echo, bindkey, separator bool, mode printEscapeMode) bool {
 	var meta, control bool
 	for len(value) != 0 {
 		c := value[0]
@@ -308,6 +338,12 @@ func decodeEscapes(out interface {
 			case '0', '1', '2', '3', '4', '5', '6', '7':
 				var n rune
 				switch {
+				case mode == formatArgument && c == '0' && strings.HasPrefix(value, "x"):
+					n, value = printDigits(value[1:], 16, 2)
+					c = byte(n)
+				case mode == formatLiteral:
+					n, value = printDigits(escape, 8, 3)
+					c = byte(n)
 				case echo && c != '0':
 					out.WriteByte('\\')
 				case echo:
