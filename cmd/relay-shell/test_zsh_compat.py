@@ -5,6 +5,48 @@ zsh=shutil.which('zsh')
 if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 cases = [
+("alias -c read timing", "alias hi='print hello'\nhi world || print skipped"),
+('lookup 00', "alias hi='print hello'\nhi world"),
+('lookup 01', 'alias hi=print; hi world || print skipped'),
+('lookup 02', "alias hi='print hello'\nalias hi; alias -L hi; unalias hi; alias hi || print gone"),
+('lookup 03', "alias hi='print hello' short=print\nalias hi short; whence hi short"),
+('lookup 04', "alias hi='print hello'\nwhence -w hi print cat missing77; print $?"),
+('lookup 05', "alias hi='print hello'\nprint $(command -v hi); hi ok | cat; whence -w hi | cat"),
+('lookup 06', "alias hi='print hello'\n'hi' world || print skipped; \\hi || print skipped; n=hi; $n || print skipped"),
+('lookup 07', "alias hi='print hello'\nf(){ hi world; }\nunalias hi\nf"),
+('lookup 08', "alias hi='print hello'\nsetopt noaliases\nhi world || print skipped\nsetopt aliases\nhi world"),
+('lookup 09', "alias hi='print hello'\n(hi sub); print $(hi cmd)"),
+('lookup 10', "alias hi='print hello'\nalias other='hi second'\nother third"),
+('lookup 11', "alias echo='echo prefix'\necho here"),
+('lookup 12', "alias hi='print hello'\nunalias hi; hi here"),
+('lookup 13', "alias hi='print hello'\neval 'hi here'"),
+('lookup 14', 'alias hi=\'print "$x"\'\nx=\'$(touch marker)\'; hi \'$(touch marker)\''),
+('lookup 15', "alias hi='print old'\nprint 'hi yes' >plug; source ./plug"),
+('lookup 16', "alias hi='print ok'\nfpath=(.); print 'hi test' >plugin; autoload -z plugin; plugin"),
+('lookup 17', "alias echo='print wrong'\nfpath=(.); print 'echo correct' >plugin; autoload -Uz plugin; plugin"),
+('lookup 18', 'command -v cat; command -v print; command -v missing77 || print absent'),
+('lookup 19', 'type print echo cat; whence -p cat; whence -p print || print absent'),
+('lookup 20', 'which print cat; whence -w if echo true false print'),
+('lookup 21', 'autoload hello; command -v hello; whence -w hello; type hello'),
+('lookup 22', 'f(){ print yes; }; command -v f; whence -w f; f'),
+('lookup 23', 'echo(){ print func; }; echo; builtin echo real; command echo external'),
+('lookup 24', 'cat(){ print func; }; cat; command cat /dev/null; print $?'),
+('lookup 25', 'whence -w missing_xyz; command -v cat >/dev/null && print yes'),
+('lookup 26', "alias hi='print hello'\ncommand -V hi; which hi; whence -v hi"),
+('lookup 27', 'alias hi=print\nwhence -w hi >out; cat out; alias hi | cat'),
+('lookup 28', "alias hi='print hi'\nunalias -a\nhi || print gone"),
+('lookup 29', "alias hi='print hi'\ncommand -v hi >/dev/null && hi"),
+('lookup 30', "alias hi='print hello'\nhi 'a b' '*' '$(touch marker)'"),
+('lookup 31', "alias hi='print hello'\nfor x in a b; do hi $x; done"),
+('lookup 32', 'alias x=y y=x\nx || print cycle'),
+('lookup 33', 'alias a1=print\nalias a2=\'a1 "two words"\'\na2 ok'),
+('lookup 34', "alias hi='print hello'\nalias hi='print new'\nhi"),
+('lookup 35', "alias hi='print hello'\nwhence -w hi | cat; print $(whence -w hi)"),
+('lookup 36', "alias hi='print hello'\n(unalias hi; whence -w hi); whence -w hi"),
+('lookup 37', 'alias hi=print\nif command -v hi >/dev/null; then hi found; fi'),
+('lookup 38', "alias hi='print hello'\nhi | read x; print $x"),
+('lookup 39', "alias hi=print\nhi $(printf '%s' test)"),
+
 ('startup 00', 'f(){ emulate -L zsh; setopt nullglob; print $options[nullglob] bad*.aaa; }; f; print $options[nullglob]'),
 ('startup 01', 'setopt localoptions; [[ -o localoptions ]] && print on'),
 ('startup 02', 'print $options[glob] $options[nomatch]'),
@@ -309,7 +351,13 @@ with tempfile.TemporaryDirectory() as d:
         out=[]
         for argv in ([exe,'-c'],[zsh,'-f','-c']):
             with tempfile.TemporaryDirectory(dir=d) as cwd:
-                p=sp.run([*argv,s,'job','two words','','$(echo injected)'],env=env,cwd=cwd,timeout=10,capture_output=True)
+                invocation=[*argv,s,'job']
+                if k.startswith("lookup "):
+                    # File input expands aliases as lines are read. Zsh -c
+                    # reads the whole program before it runs definitions.
+                    Path(cwd,'job').write_text(s+'\n')
+                    invocation=[*argv[:-1],'./job']
+                p=sp.run([*invocation,'two words','','$(echo injected)'],env=env,cwd=cwd,timeout=10,capture_output=True)
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]

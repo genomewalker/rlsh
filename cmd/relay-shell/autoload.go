@@ -127,6 +127,11 @@ func (m *machine) loadFunction(name string) error {
 		if m.procedures == nil {
 			m.procedures = map[string]*syntax.Stmt{}
 		}
+		if !m.lazy[name] {
+			if err := m.expandAliases([]*syntax.Stmt{body}); err != nil {
+				return err
+			}
+		}
 		m.procedures[name] = body
 		return nil
 	}

@@ -126,5 +126,9 @@ func (m *machine) subshell(sub *syntax.Subshell, src string) {
 // function declarations must not overwrite the incoming status.
 func (m *machine) childCommand(body *bytes.Buffer, start int, zero string, args []string) []string {
 	text := body.String()
-	return append([]string{m.exe, "native", "--child", strconv.Itoa(m.shellPID), strconv.Itoa(m.status), text[:start], "-c", text[start:], zero}, args...)
+	prelude := text[:start]
+	if len(m.aliasText) > 0 {
+		prelude = "@aliases:" + m.childAliases() + "\n" + prelude
+	}
+	return append([]string{m.exe, "native", "--child", strconv.Itoa(m.shellPID), strconv.Itoa(m.status), prelude, "-c", text[start:], zero}, args...)
 }

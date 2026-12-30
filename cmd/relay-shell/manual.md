@@ -842,7 +842,22 @@ For pipelines where every stage matters, start the program with
     conda activate bioinfo
     mamba deactivate
 
-Native aliases prepend literal arguments once. Set MAMBA_EXE and
+The space-separated aliases above prepend literal arguments once.
+For Zsh syntax, use a simple command as the replacement.
+
+    alias ll='ls -lh'
+    whence -w ll
+    ll
+    unalias ll
+
+Script and profile files expand these aliases as each command is read.
+A single `-c` program uses the aliases available at its start. Quote a
+command name to skip expansion. Global and suffix aliases and compound
+replacement commands are unsupported. Use `command -v`, `type`, `which`
+or `whence` for lookup. Use `command NAME` to run an executable or
+`builtin NAME` to bypass a function with the same name.
+
+Set MAMBA_EXE and
 MAMBA_ROOT_PREFIX to absolute paths for native activation. Switching uses
 the installed Micromamba Bash hook and trusted environment scripts. Only
 exported variable changes carry back. Use activation alone in the foreground.

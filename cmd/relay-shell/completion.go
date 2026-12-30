@@ -49,6 +49,18 @@ func (m *machine) complete(line []rune, pos int) ([][]rune, int) {
 		for _, name := range strings.Fields(promptCommands) {
 			add(name)
 		}
+		for _, name := range strings.Fields(nativeBuiltins) {
+			add(name)
+		}
+		for name := range m.aliasText {
+			add(name)
+		}
+		for name := range m.lazy {
+			add(name)
+		}
+		for name := range m.procedures {
+			add(name)
+		}
 		for name := range m.aliases {
 			add(name)
 		}

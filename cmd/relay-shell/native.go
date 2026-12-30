@@ -3,9 +3,11 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -23,6 +25,10 @@ import (
 // The native evaluator owns process creation, terminal control and the journal.
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
+	aliasText                        map[string]string
+	preparsed                        bool
+	commandAliases                   map[string]string
+	commandText                      bool
 	lazy                             map[string]bool
 	suppressAliases                  bool
 	extra                            optionState
@@ -96,6 +102,14 @@ func native(root string, args []string) error {
 			return err
 		}
 		m.shellPID = pid
+		m.preparsed = true
+		if len(args) >= 7 && args[4] == "-c" && strings.HasPrefix(args[3], "@aliases:") {
+			raw, prelude, ok := strings.Cut(args[3][9:], "\n")
+			if !ok || json.Unmarshal([]byte(raw), &m.aliasText) != nil {
+				return errors.New("invalid child aliases")
+			}
+			args[3] = prelude
+		}
 		if err := m.program(args[3], false); err != nil {
 			return err
 		}
@@ -120,6 +134,8 @@ func native(root string, args []string) error {
 	}
 	switch {
 	case len(args) >= 2 && args[0] == "-c":
+		m.commandText = true
+		m.commandAliases = maps.Clone(m.aliasText)
 		if len(args) > 2 {
 			m.zero, m.args = args[2], args[3:]
 		}
@@ -314,6 +330,15 @@ func (m *machine) line(src string, next func() (string, error)) error {
 			return err
 		}
 		src = full
+		if !m.preparsed || m.textDepth > 0 {
+			reader := m
+			if m.commandText && m.textDepth == 0 {
+				reader = &machine{aliasText: m.commandAliases, extra: m.extra}
+			}
+			if err := reader.expandAliases(stmts); err != nil {
+				return err
+			}
+		}
 		if label != "" && (len(stmts) != 1 || stmts[0].Background || strings.Contains(src, "\n")) {
 			return errors.New("record one single-line foreground command or pipeline")
 		}
@@ -841,6 +866,57 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			a = append(append([]string{}, prefix...), a[1:]...)
 			c.argv = a
 		}
+		forceBuiltin := false
+		if a[0] == "builtin" {
+			a = a[1:]
+			if len(a) > 0 && a[0] == "--" {
+				a = a[1:]
+			}
+			if len(a) == 0 || !listed(nativeBuiltins, a[0]) {
+				m.fail(errors.New("no such builtin"))
+				return
+			}
+			c.argv = a
+			forceBuiltin = true
+		}
+		if a[0] == "command" && (len(a) < 2 || a[1] != "-v" && a[1] != "-V") {
+			a = a[1:]
+			if len(a) > 0 && a[0] == "--" {
+				a = a[1:]
+			}
+			if len(a) == 0 {
+				m.status = 0
+				return
+			}
+			c.argv = a
+			continue
+		}
+		switch a[0] {
+		case "whence", "which", "type", "command", "alias", "unalias":
+			if canInline && i == len(cmds)-1 {
+				c.inline = func() {
+					if a[0] == "alias" || a[0] == "unalias" {
+						m.status = 0
+						if err := m.aliasCommand(a); err != nil {
+							m.fail(err)
+						}
+					} else {
+						m.status = m.whence(a)
+					}
+				}
+			} else {
+				var program bytes.Buffer
+				if err := m.childOptions(&program); err != nil {
+					m.fail(err)
+					return
+				}
+				start := program.Len()
+				program.WriteString(`builtin "$0" "$@"`)
+				c.env = append(c.env, m.shellVarsEnv()...)
+				c.argv = m.childCommand(&program, start, a[0], a[1:])
+			}
+			continue
+		}
 		if canInline && i == len(cmds)-1 && len(c.env) == 0 && a[0] == "read" {
 			c.inline = func() {
 				if err := m.readLine(cfg, a[1:]); err != nil {
@@ -849,13 +925,13 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			continue
 		}
-		if _, lazy := m.lazy[a[0]]; lazy && m.procedures[a[0]] == nil && (single || canInline && i == len(cmds)-1) {
+		if _, lazy := m.lazy[a[0]]; !forceBuiltin && lazy && m.procedures[a[0]] == nil && (single || canInline && i == len(cmds)-1) {
 			if err := m.loadFunction(a[0]); err != nil {
 				m.fail(err)
 				return
 			}
 		}
-		if _, lazy := m.lazy[a[0]]; lazy || m.procedures[a[0]] != nil {
+		if _, lazy := m.lazy[a[0]]; !forceBuiltin && (lazy || m.procedures[a[0]] != nil) {
 			body := m.procedures[a[0]]
 			if canInline && !single && i == len(cmds)-1 && len(c.env) == 0 {
 				c.inline = func() { m.callFunction(body, a, src) }
@@ -882,7 +958,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			m.callFunction(body, a, src)
 			return
 		}
-		if f, ok := m.functions[a[0]]; ok {
+		if f, ok := m.functions[a[0]]; ok && !forceBuiltin {
 			if len(f.params) != len(a)-1 {
 				m.fail(errors.New("wrong number of arguments"))
 				return
@@ -970,7 +1046,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			continue
 		}
 		switch a[0] {
-		case "autoload", "unfunction", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "setopt", "unsetopt", "set", "path-unique", "alias", "bind", "cd", "exit", "unset", "goal", "resume", "again", "fg", "bg", "jobs":
+		case "autoload", "unfunction", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "setopt", "unsetopt", "set", "path-unique", "bind", "cd", "exit", "unset", "goal", "resume", "again", "fg", "bg", "jobs":
 			if !single || len(c.env) > 0 {
 				m.fail(errors.New("stateful command must run alone in foreground"))
 				return
@@ -1136,14 +1212,6 @@ func (m *machine) builtin(a []string) error {
 			}
 			return m.assign("PATH", strings.Join(out, ":"), m.types["PATH"])
 		}
-	case "alias":
-		if len(a) < 3 || !namePattern.MatchString(a[1]) || a[2] == "" {
-			return errors.New("use alias NAME COMMAND [ARG ...]")
-		}
-		if m.aliases == nil {
-			m.aliases = map[string][]string{}
-		}
-		m.aliases[a[1]] = a[2:]
 	case "bind":
 		if len(a) != 3 {
 			return errors.New("bind NAME:TYPE VALUE")

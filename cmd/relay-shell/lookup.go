@@ -1,0 +1,146 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+const nativeBuiltins = ": . alias unalias autoload unfunction emulate source eval return break continue shift setopt unsetopt set cd exit unset fg bg jobs echo print read test true false pwd export local typeset declare command builtin whence type which"
+const reservedWords = "if then elif else fi for in while until case esac do done function time { } [[ ]] !"
+
+func listed(words, name string) bool {
+	for _, w := range strings.Fields(words) {
+		if w == name {
+			return true
+		}
+	}
+	return false
+}
+
+type resolution struct{ kind, value string }
+
+func (m *machine) resolveName(name string, pathOnly, all bool) []resolution {
+	var found []resolution
+	add := func(kind, value string) { found = append(found, resolution{kind, value}) }
+	if !pathOnly {
+		if v, ok := m.aliasValue(name); ok {
+			add("alias", v)
+		}
+		if listed(reservedWords, name) {
+			add("reserved", name)
+		}
+		_, lazy := m.lazy[name]
+		_, native := m.functions[name]
+		if lazy || native || m.procedures[name] != nil {
+			add("function", name)
+		}
+		if listed(nativeBuiltins, name) {
+			add("builtin", name)
+		}
+		if len(found) > 0 && !all {
+			return found[:1]
+		}
+	}
+	if all && !strings.Contains(name, "/") {
+		for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+			if !filepath.IsAbs(dir) {
+				continue
+			}
+			if path, err := exec.LookPath(dir + "/" + name); err == nil {
+				add("command", path)
+			}
+		}
+	} else if path, err := commandPath(command{argv: []string{name}}); err == nil {
+		add("command", path)
+	}
+	return found
+}
+
+func (m *machine) whence(a []string) int {
+	mode := map[string]byte{"type": 'v', "which": 'c', "command": 'C'}[a[0]]
+	pathOnly, all := false, false
+	args := a[1:]
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		flag := args[0]
+		args = args[1:]
+		if flag == "--" || flag == "-" {
+			break
+		}
+		for _, ch := range flag[1:] {
+			switch ch {
+			case 'p':
+				pathOnly = true
+			case 'a':
+				all = true
+			case 'w', 'c':
+				mode = byte(ch)
+			case 'v':
+				if a[0] != "command" {
+					mode = 'v'
+				}
+			case 'V':
+				mode = 'v'
+			default:
+				fmt.Fprintf(os.Stderr, "rlsh: %s: invalid option %c\n", a[0], ch)
+				return 1
+			}
+		}
+	}
+	rc := 0
+	for _, name := range args {
+		matches := m.resolveName(name, pathOnly, all)
+		if len(matches) == 0 {
+			rc = 1
+			if mode == 'w' {
+				fmt.Println(name + ": none")
+			} else if mode == 'v' || mode == 'c' {
+				fmt.Println(name + " not found")
+			}
+		}
+		for _, r := range matches {
+			switch mode {
+			case 'w':
+				fmt.Println(name + ": " + r.kind)
+			case 'v':
+				desc := r.value
+				switch r.kind {
+				case "alias":
+					desc = "an alias for " + r.value
+				case "function":
+					desc = "a shell function from " + m.zero
+					if _, ok := m.lazy[name]; ok && m.procedures[name] == nil {
+						desc = "an autoload shell function"
+					}
+				case "builtin":
+					desc = "a shell builtin"
+				case "reserved":
+					desc = "a reserved word"
+				}
+				fmt.Println(name + " is " + desc)
+			case 'c':
+				switch r.kind {
+				case "alias":
+					fmt.Println(name + ": aliased to " + r.value)
+				case "builtin":
+					fmt.Println(name + ": shell built-in command")
+				case "reserved":
+					fmt.Println(name + ": shell reserved word")
+				default:
+					fmt.Println(r.value)
+				}
+			case 'C':
+				if r.kind == "alias" {
+					fmt.Println("alias " + name + "=" + zshQuote(r.value))
+				} else {
+					fmt.Println(r.value)
+				}
+			default:
+				fmt.Println(r.value)
+			}
+		}
+	}
+	return rc
+}

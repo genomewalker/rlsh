@@ -91,7 +91,20 @@ alias mamba micromamba
 conda activate bioinfo
 mamba deactivate
 </code></pre>
-<p>Native aliases prepend literal arguments once. Set MAMBA_EXE and
+<p>The space-separated aliases above prepend literal arguments once.
+For Zsh syntax, use a simple command as the replacement.</p>
+<pre><code>alias ll='ls -lh'
+whence -w ll
+ll
+unalias ll
+</code></pre>
+<p>Script and profile files expand these aliases as each command is read.
+A single <code>-c</code> program uses the aliases available at its start. Quote a
+command name to skip expansion. Global and suffix aliases and compound
+replacement commands are unsupported. Use <code>command -v</code>, <code>type</code>, <code>which</code>
+or <code>whence</code> for lookup. Use <code>command NAME</code> to run an executable or
+<code>builtin NAME</code> to bypass a function with the same name.</p>
+<p>Set MAMBA_EXE and
 MAMBA_ROOT_PREFIX to absolute paths for native activation. Switching uses
 the installed Micromamba Bash hook and trusted environment scripts. Only
 exported variable changes carry back. Use activation alone in the foreground.</p>
