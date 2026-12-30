@@ -33,6 +33,11 @@ func parseModifiers(s string, braced bool) ([]parameterModifier, int) {
 		if all {
 			j++
 		}
+		if j < len(s) && s[j] == '&' {
+			mods = append(mods, parameterModifier{kind: '&', all: all})
+			i = j + 1
+			continue
+		}
 		if j+1 >= len(s) || s[j] != 's' {
 			break
 		}
@@ -41,7 +46,7 @@ func parseModifiers(s string, braced bool) ([]parameterModifier, int) {
 			break
 		}
 		j += 2
-		field := func(match string, last bool) (string, bool) {
+		field := func(last bool) (string, bool) {
 			var out strings.Builder
 			for j < len(s) {
 				c := s[j]
@@ -50,24 +55,22 @@ func parseModifiers(s string, braced bool) ([]parameterModifier, int) {
 				case c == sep:
 					return out.String(), true
 				case c == '\\' && j < len(s):
+					if last {
+						out.WriteByte('\\')
+					}
 					out.WriteByte(s[j])
 					j++
-				case last && c == '&':
-					if out.Len()+len(match) > 1<<20 {
-						return "", false
-					}
-					out.WriteString(match)
 				default:
 					out.WriteByte(c)
 				}
 			}
 			return out.String(), last
 		}
-		from, ok := field("", false)
-		if !ok || from == "" {
+		from, ok := field(false)
+		if !ok {
 			break
 		}
-		to, ok := field(from, true)
+		to, ok := field(true)
 		if !ok {
 			break
 		}
@@ -102,11 +105,61 @@ func pathModifiers(p *syntax.ParamExp, suffix string) ([]parameterModifier, int)
 	return mods, 0
 }
 
+var errNoSub = errors.New("no previous substitution")
+
+// Resolve history once for each expansion, even for an empty array.
+// Subshells inherit a snapshot. Values are literal data, never shell input.
+func resolveSubstitutions(mods []parameterModifier, shell *machine) error {
+	var last [2]string
+	if shell != nil {
+		last = shell.lastSub
+	}
+	for i := range mods {
+		m := &mods[i]
+		switch m.kind {
+		case '&':
+			if last[0] != "" {
+				m.kind, m.from, m.to = 's', last[0], last[1]
+			}
+		case 's':
+			if m.from == "" {
+				m.from = last[0]
+			}
+			if m.from == "" {
+				return errNoSub
+			}
+			var out strings.Builder
+			for j := 0; j < len(m.to); j++ {
+				switch {
+				case m.to[j] == '\\' && j+1 < len(m.to):
+					j++
+					out.WriteByte(m.to[j])
+				case m.to[j] == '&':
+					out.WriteString(m.from)
+				default:
+					out.WriteByte(m.to[j])
+				}
+				if out.Len() > 1<<20 {
+					return errors.New("substitution result too large")
+				}
+			}
+			m.to = out.String()
+			last = [2]string{m.from, m.to}
+		}
+	}
+	if shell != nil {
+		shell.lastSub = last
+	}
+	return nil
+}
+
 func (m parameterModifier) apply(s string) (string, error) {
 	if len(s) > 16<<20 {
 		return "", errors.New("modifier result too large")
 	}
 	switch m.kind {
+	case '&':
+		return s, nil
 	case 'Q':
 		v, err := commandText(s, false, 1)
 		if err != nil {

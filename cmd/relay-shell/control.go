@@ -278,8 +278,19 @@ func parseInput(first string, next func() (string, error), short bool) ([]*synta
 
 // Syntax errors and foreground interrupts abort script input. An invalid or unfinished block must
 // never fall through to execution of individual body lines.
-func (m *machine) runLines(next func() (string, error), profile bool) error {
+func (m *machine) runLines(read func() (string, error), profile bool) error {
+	saved := m.sourceBase
+	defer func() { m.sourceBase = saved }()
+	lines := 0
+	next := func() (string, error) {
+		line, err := read()
+		if err == nil {
+			lines++
+		}
+		return line, err
+	}
 	for !m.done && !m.interrupted && !m.returning() && m.jump.target == 0 {
+		m.sourceBase = lines
 		line, err := next()
 		if err == io.EOF {
 			return nil

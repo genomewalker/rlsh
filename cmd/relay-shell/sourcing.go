@@ -90,6 +90,9 @@ func (m *machine) runBuiltinText(argv []string) error {
 			return nil
 		}
 		text = string(data)
+		source := m.sourceName
+		m.sourceName = name
+		defer func() { m.sourceName = source }()
 		previous, zero := m.source, m.zero
 		m.source, m.zero = &sourceFrame{caller: m.frame}, name
 		defer func() { m.source, m.zero = previous, zero }()

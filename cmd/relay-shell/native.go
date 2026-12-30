@@ -25,6 +25,9 @@ import (
 // The native evaluator owns process creation, terminal control and the journal.
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
+	lastSub                          [2]string
+	sourceName                       string
+	sourceBase, sourceLine           int
 	styles                           []styleRule
 	aliasText                        map[string]string
 	preparsed                        bool
@@ -119,6 +122,13 @@ func native(root string, args []string) error {
 			}
 			args[3] = prelude
 		}
+		if header, ok := strings.CutPrefix(args[3], "@sub:"); ok {
+			raw, prelude, ok := strings.Cut(header, "\n")
+			if !ok || json.Unmarshal([]byte(raw), &m.lastSub) != nil || m.lastSub[0] == "" {
+				return errors.New("invalid child substitution")
+			}
+			args[3] = prelude
+		}
 		if err := m.program(args[3], false); err != nil {
 			return err
 		}
@@ -161,6 +171,7 @@ func native(root string, args []string) error {
 			return err
 		}
 		m.zero, m.args = args[1], args[2:]
+		m.sourceName = args[1]
 		if err := m.program(string(b), false); err != nil {
 			return err
 		}
@@ -289,11 +300,19 @@ func (m *machine) fail(e error) {
 	var unset expand.UnsetParameterError
 	var missing missingCommand
 	var unmatched noMatch
-	if errors.As(e, &unset) || errors.As(e, &unmatched) || errors.As(e, &missing) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) {
+	if errors.As(e, &unset) || errors.As(e, &unmatched) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) {
 		m.interrupted = true
 	}
 	m.pipe = nil
-	fmt.Fprintln(os.Stderr, "rlsh:", clean(e.Error()))
+	name := m.sourceName
+	if name == "" {
+		name = "rlsh"
+	}
+	prefix := clean(name) + ":"
+	if m.sourceLine > 0 && !m.tty {
+		prefix += strconv.Itoa(m.sourceLine) + ":"
+	}
+	fmt.Fprintln(os.Stderr, prefix, clean(e.Error()))
 	m.status = 1
 	m.checkFailure()
 }
@@ -410,6 +429,9 @@ type wordEnv struct {
 
 func (e wordEnv) Get(name string) expand.Variable {
 	var value string
+	if name == "LINENO" && e.machine != nil {
+		return expand.Variable{Set: true, Kind: expand.String, Str: strconv.Itoa(e.machine.sourceLine)}
+	}
 	if scalar := pathScalar(name); scalar != "" {
 		if _, ok := e.arrays[name]; !ok {
 			if v := e.Get(scalar); v.Set {
@@ -489,6 +511,9 @@ func (e wordEnv) Each(f func(string, expand.Variable) bool) {
 }
 
 func (m *machine) eval(s *syntax.Stmt, src string) {
+	previous := m.sourceLine
+	m.sourceLine = m.sourceBase + int(s.Pos().Line())
+	defer func() { m.sourceLine = previous }()
 	if s.Negated {
 		positive := *s
 		positive.Negated = false

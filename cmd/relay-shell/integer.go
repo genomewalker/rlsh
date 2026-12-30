@@ -109,7 +109,9 @@ func integerOperands(env wordEnv, expr syntax.ArithmExpr, depth int) bool {
 	case *syntax.UnaryArithm:
 		return x.Op != syntax.Inc && x.Op != syntax.Dec && check(x.X)
 	case *syntax.BinaryArithm:
-		if joined := signedRadix(x); joined != nil {
+		if joined, err := signedRadix(x); err != nil {
+			return false
+		} else if joined != nil {
 			return check(joined)
 		}
 		switch x.Op.String() {
@@ -200,9 +202,9 @@ func numberLiteral(raw string, warn bool) (int, int, error) {
 	if err != nil || base == 0 {
 		return 0, 0, err
 	}
-	// A bare 0x or 0b sets the output base and contributes zero.
+	// A bare base prefix sets the output base and contributes zero.
 	// An adjacent +/- is a binary operator here, unlike the sign in 16#-ff.
-	if !strings.Contains(raw, "#") && strings.Trim(digits, "_") == "" {
+	if strings.Trim(digits, "_") == "" {
 		return 0, base, nil
 	}
 	negative := strings.HasPrefix(digits, "-")
@@ -285,10 +287,11 @@ func literalDigits(raw string, base int, negative, warn bool) (int, error) {
 // The parser sees the sign in 16#-ff as a binary operator. Join only
 // literal digits immediately following the sign. Neither side may expand a parameter or run
 // a substitution to produce digits. Keep the original loop tree intact.
-func signedRadix(op *syntax.BinaryArithm) syntax.ArithmExpr {
+func signedRadix(op *syntax.BinaryArithm) (syntax.ArithmExpr, error) {
+	var invalid error
 	sign := op.Op.String()
 	if sign != "+" && sign != "-" {
-		return nil
+		return nil, nil
 	}
 	// Preserve operator precedence on each side of the merged literal.
 	// For example, 1 + 2 * 16#-ff / 3 must divide the product.
@@ -338,11 +341,15 @@ func signedRadix(op *syntax.BinaryArithm) syntax.ArithmExpr {
 		}
 		b, ok := y.(*syntax.Word)
 		if !ok || b.Pos().Offset() != op.OpPos.Offset()+1 || b.Lit() == "" {
+			// A sign after a bare radix belongs to the literal. Never
+			// turn an invalid suffix into an arithmetic side effect.
+			invalid = errInteger
 			return nil
 		}
 		return &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: a.Lit() + sign + b.Lit()}}}
 	}
-	return join(op.X, op.Y, 0)
+	v := join(op.X, op.Y, 0)
+	return v, invalid
 }
 
 func decimalBaseArg(s string) bool {

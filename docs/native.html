@@ -278,7 +278,7 @@ Use <code>typeset -i 16 n=255</code> to print <code>16#FF</code>. Bases 2 throug
 <code>-i BASE</code> and <code>-iBASE</code>. Without a specified base, an explicit literal such
 as <code>0xff</code>, <code>0b11</code> or <code>8#17</code> sets the output base for later assignments.
 Ordinary leading zeroes stay decimal. A sign can follow the base marker,
-as in <code>16#-ff</code>. Bare <code>0x</code> and <code>0b</code> select hexadecimal and binary zero.
+as in <code>16#-ff</code>. Bare <code>0x</code>, <code>0b</code> and <code>16#</code> select zero in the specified base.
 A following sign is an operator, so <code>0x-10</code> subtracts decimal ten.
 When the magnitude exceeds the signed integer range,
 literal input warns and keeps the longest prefix that fits. Computed
@@ -393,7 +393,9 @@ two single quotes.</p>
 to replace every match. Use <code>&amp;</code> in the replacement for the matched text.
 For example, with <code>p=src/src</code>, <code>${p:gs|src|lib|}</code> yields <code>lib/lib</code>.
 Replacement text is data. Command-like operands can produce different
-diagnostics in Zsh. Reusing an earlier substitution is unsupported.</p>
+diagnostics in Zsh. Use <code>:&amp;</code> or <code>:g&amp;</code> to repeat the previous substitution
+once or globally. Use <code>:s//new/</code> to reuse just the search text. A function
+shares this history with its caller. A subshell gets its own copy.</p>
 <p>Use <code>:u</code> for uppercase and <code>:l</code> for lowercase. These modifiers also work
 after array subscripts. For example, with <code>files=(logs/build.out src/main.go)</code>,
 <code>"$files[1]:t:r"</code> gives <code>build</code>. Use <code>"$files[@]:t"</code> to get each filename

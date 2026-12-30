@@ -194,7 +194,7 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 	assoc := v.Kind == expand.Associative
 	scalar := !assoc && v.Kind != expand.Indexed
 	transform := p.Repl != nil || removesPattern(p.Exp)
-	if scalar && !transform && filter == "" && !inner && nested == nil && !(ordered && !p.Excl && p.Names == 0 && p.Slice == nil) && !flagged && !hasDefault && len(mods) == 0 && p.Index == nil && !strings.HasPrefix(suffix, "[") && !(length && used > 0) {
+	if scalar && name != "LINENO" && !transform && filter == "" && !inner && nested == nil && !(ordered && !p.Excl && p.Names == 0 && p.Slice == nil) && !flagged && !hasDefault && len(mods) == 0 && p.Index == nil && !strings.HasPrefix(suffix, "[") && !(length && used > 0) {
 		return nil, 0, false, nil
 	}
 	if !v.IsSet() && !flags.has("+") && cfg.NoUnset && p.Exp == nil {
@@ -432,6 +432,10 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		}
 	}
 	if len(mods) > 0 {
+		context, _ := cfg.Env.(wordEnv)
+		if err := resolveSubstitutions(mods, context.machine); err != nil {
+			return nil, 0, false, err
+		}
 		// In quotes, apply modifiers to the joined value except when
 		// the subscript or flags explicitly preserve separate fields.
 		if quoted && !length && !preserveFields && name != "@" && idx != "@" && !flags.has("@") && !flags.splits() {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"strconv"
 
@@ -127,6 +128,10 @@ func (m *machine) subshell(sub *syntax.Subshell, src string) {
 func (m *machine) childCommand(body *bytes.Buffer, start int, zero string, args []string) []string {
 	text := body.String()
 	prelude := text[:start]
+	if m.lastSub[0] != "" {
+		raw, _ := json.Marshal(m.lastSub)
+		prelude = "@sub:" + string(raw) + "\n" + prelude
+	}
 	if len(m.styles) > 0 {
 		prelude = m.childStyles() + prelude
 	}

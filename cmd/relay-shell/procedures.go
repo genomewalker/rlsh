@@ -51,7 +51,10 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string) {
 	m.args, m.zero = argv[1:], argv[0]
 	savedAliases := m.suppressAliases
 	m.suppressAliases = m.lazy[argv[0]]
+	source, base := m.sourceName, m.sourceBase
+	m.sourceName, m.sourceBase = argv[0], -int(body.Pos().Line())
 	m.eval(body, src)
+	m.sourceName, m.sourceBase = source, base
 	m.suppressAliases = savedAliases
 	m.restoreLocals(m.frame.locals)
 	m.stack = m.stack[1:]

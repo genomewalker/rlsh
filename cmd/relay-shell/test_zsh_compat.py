@@ -5,6 +5,37 @@ zsh=shutil.which('zsh')
 if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 cases = [
+('substitution history radix and source line 00', 'f(){\n print *.not_here\n}; f'),
+('substitution history radix and source line 01', 'print $(( 16# ))'),
+('substitution history radix and source line 02', 'print $(( 2# ))'),
+('substitution history radix and source line 03', 'print $(( 16#_ ))'),
+('substitution history radix and source line 04', 'v=aaaxa; print -r -- ${v:&}'),
+('substitution history radix and source line 05', 'v=aaaxa; print -r -- ${v:s/a/b/} ${v:&} ${v:g&}'),
+('substitution history radix and source line 06', 'v=aaaxa; print -r -- ${v:s/a/b/} ${v:s//_/}'),
+('substitution history radix and source line 07', 'v=aaaxa; print -r -- ${v:s/a/b/} ${v:s//<&>/}'),
+('substitution history radix and source line 08', 'v=aaaxa; print -r -- ${v:s/a/b/:&}'),
+('substitution history radix and source line 09', 'v=aaaxa; print -r -- ${v:s/a/b/:s//c/}'),
+('substitution history radix and source line 10', 'v=aaaxa; print -r -- ${v:s/a/b/}; print ${v:&}'),
+('substitution history radix and source line 11', 'v=aaaxa; print -r -- ${v:s/y/b/} ${v:&}'),
+('substitution history radix and source line 12', 'v=aaaxa; print -r -- ${v:s/a/b/}; print $(print ${v:&})'),
+('substitution history radix and source line 13', 'v=aaaxa; print -r -- ${v:s/a/b/}; f(){ print ${v:&}; }; f'),
+('substitution history radix and source line 14', 'v=aaaxa; print -r -- ${v:s/a/b/}; a=(aaxa aa); print -l ${a:&}'),
+('substitution history radix and source line 15', 'integer n=16#; print $n'),
+('substitution history radix and source line 16', 'integer n=2#; print $n'),
+('substitution history radix and source line 17', 'print $((16# +10))'),
+('substitution history radix and source line 18', 'print $((16#*2))'),
+('substitution history radix and source line 19', 'print $((16#-ff + 1))'),
+('substitution history radix and source line 20', 'print $((16#_ + 2))'),
+('substitution history radix and source line 21', 'integer n=16#_; print $n'),
+('substitution history radix and source line 22', 'print $LINENO\nprint $LINENO\nf(){ print $LINENO; }; f'),
+('substitution history radix and source line 23', 'f(){\n print $LINENO\n print $LINENO\n}; f'),
+('substitution history radix and source line 24', 'f(){ print *.nosuch; }; f'),
+('substitution history radix and source line 25', 'v=aaa; print "${v:gs/a/b/}" "${v:&}" "${v:g&}"'),
+('substitution history radix and source line 26', 'v=aaa; print "${v:s/a/b/}" "${v:s//z/}" "${v:&}"'),
+('substitution history radix and source line 27', 'v=aaa; print "${v:s/a/b/}" "$v:&" "$v:g&"'),
+('substitution history radix and source line 28', 'v=aaa; a=(); print ${a:s/a/b/} "${v:&}"'),
+('substitution history radix and source line 29', 'v=aaa; print "${v:s/a/b/}"; (print "${v:&}"; print "${v:s/a/y/}"); print "${v:&}"'),
+('substitution history radix and source line 30', 'v=aaa; print "${v:s/a/b/}"; f(){ print "${v:s/a/x/}"; }; f; print "${v:&}"'),
 ('substitution boundary 00', 's=1; foo=1; a=(foo); i=1; v=foo; print -r -- "$v:s//$(touch BAD)/"'),
 ('substitution boundary 01', 's=1; foo=1; a=(foo); i=1; v=foo; print -r -- "$v:s/$(touch BAD)"'),
 ('substitution boundary 02', 's=1; foo=1; a=(foo); i=1; v=foo; print -r -- "${v:s/foo/$(touch BAD)/g}"'),
@@ -1754,7 +1785,17 @@ with tempfile.TemporaryDirectory() as d:
         with tempfile.TemporaryDirectory(dir=d) as cwd:
             p=sp.run([exe,'-fc',script],env=env,cwd=cwd,timeout=10,capture_output=True)
             assert not Path(cwd,'BAD').exists(), (expr,p)
-            assert p.returncode != 0 or p.stdout == b'$(touch BAD)\n', (expr,p)
+            if expr == "$v:s/foo/bar/:gs//$(touch BAD)/":
+                # Reuse the search for foo. The first replacement removed it.
+                assert p.returncode == 0 and p.stdout == b'bar\n', (expr,p)
+            else:
+                assert p.returncode != 0 or p.stdout == b'$(touch BAD)\n', (expr,p)
+    with tempfile.TemporaryDirectory(dir=d) as cwd:
+        script='v=foo; print -r -- "${v:s/foo/$(touch BAD)/}" "${v:&}" "$(print -r -- ${v:&})"'
+        p=sp.run([exe,'-fc',script],env=env,cwd=cwd,timeout=10,capture_output=True)
+        assert not Path(cwd,'BAD').exists() and p.returncode==0 and p.stdout==b'$(touch BAD) $(touch BAD) $(touch BAD)\n',p
+        p=sp.run([exe,'-fc','true\n\nprint *.absent'],env=env,cwd=cwd,timeout=10,capture_output=True)
+        assert p.returncode==1 and p.stderr==b'rlsh:3: no matches found: *.absent\n',p
     for k,s in cases:
         out=[]
         for argv in ([exe,'-c'],[zsh,'-f','-c']):

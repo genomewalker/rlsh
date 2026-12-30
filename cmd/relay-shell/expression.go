@@ -296,7 +296,9 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 		copy.X = literal(v)
 		return expand.Arithm(cfg, &copy)
 	case *syntax.BinaryArithm:
-		if joined := signedRadix(x); joined != nil {
+		if joined, err := signedRadix(x); err != nil {
+			return 0, err
+		} else if joined != nil {
 			return arithmetic(cfg, joined)
 		}
 		copy := *x
