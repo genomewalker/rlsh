@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -118,7 +119,7 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 			outputs = append(outputs, files[i][1])
 		}
 		for _, r := range c.redirects {
-			if r.fd > 2 && c.inline != nil {
+			if r.fd > 2 && c.inline != nil && c.readFiles == nil {
 				m.fail(errors.New("extra descriptors require an external command"))
 				return 2
 			}
@@ -193,8 +194,13 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 			// Only a foreground tail runs here. Close our copies of every
 			// writer before reading, so the final reader can observe EOF.
 			fds := files[i]
+			retained := fds[:3]
+			if c.readFiles != nil {
+				*c.readFiles = fds
+				retained = fds[:]
+			}
 			for _, h := range handles {
-				if h != nil && h != fds[0] && h != fds[1] && h != fds[2] {
+				if h != nil && !slices.Contains(retained, h) {
 					h.Close()
 				}
 			}

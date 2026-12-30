@@ -25,6 +25,8 @@ type readOptions struct {
 	raw, array, echo, echoOnly bool
 	delimiter                  string
 	fd                         int
+	explicitFD, keys, silent   bool
+	count                      int
 }
 
 func parseRead(args []string) (readOptions, []string, error) {
@@ -46,6 +48,26 @@ func parseRead(args []string) (readOptions, []string, error) {
 			case 'e', 'E':
 				o.echo = true
 				o.echoOnly = f == 'e'
+			case 's':
+				o.silent = true
+			case 'k':
+				o.keys, o.count = true, 1
+				value := flags
+				if value == "" && len(args) > 0 {
+					value = args[0]
+				}
+				if value != "" && value[0] >= '0' && value[0] <= '9' {
+					count, err := strconv.Atoi(value)
+					if err != nil {
+						return o, nil, fmt.Errorf("read: number expected after -k: %s", value)
+					}
+					o.count = count
+					if flags == "" {
+						args = args[1:]
+					} else {
+						flags = ""
+					}
+				}
 			case 'd', 'u':
 				value := flags
 				flags = ""
@@ -66,7 +88,7 @@ func parseRead(args []string) (readOptions, []string, error) {
 					if err != nil || fd < 0 {
 						return o, nil, fmt.Errorf("read: invalid descriptor: %s", value)
 					}
-					o.fd = fd
+					o.fd, o.explicitFD = fd, true
 				}
 			default:
 				return o, nil, fmt.Errorf("read: bad option: -%c", f)
@@ -79,6 +101,12 @@ func parseRead(args []string) (readOptions, []string, error) {
 		} else {
 			args = []string{"REPLY"}
 		}
+	}
+	if o.silent && !o.keys {
+		return o, nil, fmt.Errorf("read: -s requires -k in native mode")
+	}
+	if o.keys {
+		args = args[:1]
 	}
 	if o.array && len(args) > 1 {
 		return o, nil, fmt.Errorf("read: only one array argument allowed")
@@ -172,27 +200,15 @@ func readFields(line, ifs string, raw, byteMode bool, limit int) []string {
 	return append(fields, last)
 }
 
-func (m *machine) readLine(cfg *expand.Config, args, assignments []string) error {
+func (m *machine) readLine(cfg *expand.Config, args, assignments []string, files [10]*os.File) error {
 	o, names, err := parseRead(args)
 	if err != nil {
 		return err
 	}
-	input := os.Stdin
-	switch o.fd {
-	case 0:
-	case 1:
-		input = os.Stdout
-	case 2:
-		input = os.Stderr
-	default:
-		if o.fd >= len(m.descriptors) {
-			return fmt.Errorf("read: bad file descriptor: %d", o.fd)
-		}
-		input = m.descriptors[o.fd]
-	}
-	if input == nil {
+	if o.fd >= len(files) || files[o.fd] == nil {
 		return fmt.Errorf("read: bad file descriptor: %d", o.fd)
 	}
+	input := files[o.fd]
 	ifs := " \t\n\x00"
 	if v := cfg.Env.Get("IFS"); v.IsSet() {
 		ifs = v.String()
@@ -215,6 +231,9 @@ func (m *machine) readLine(cfg *expand.Config, args, assignments []string) error
 			byteMode = value == "C" || value == "POSIX"
 			break
 		}
+	}
+	if o.keys {
+		return m.readKeys(input, o, names[0], byteMode)
 	}
 	if byteMode {
 		o.delimiter = o.delimiter[:1]

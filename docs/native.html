@@ -242,6 +242,11 @@ an array or omit the name for <code>reply</code> (array) or <code>REPLY</code> (
 Use <code>-d</code> to choose a delimiter, <code>-d ''</code> for NUL, and <code>-u</code> to select
 an open descriptor. <code>-e</code> prints fields and <code>-E</code> prints and assigns them.
 A partial record at EOF is assigned with status 1.</p>
+<p>Use <code>read -k</code> for one key from the controlling terminal or <code>read -k2</code> for
+two. Add <code>-s</code> to suppress terminal echo in this mode. To consume characters
+from a pipe or file instead, specify the descriptor, as in <code>read -u0 -k2</code>.
+This leaves the descriptor's terminal settings unchanged. Fixed-length reads
+keep whitespace and backslashes and assign partial input with status 1.</p>
 <pre><code>IFS=: read -rA fields &lt;&lt;&lt; 'one::three'
 print -r -- "$fields[3]"
 </code></pre>

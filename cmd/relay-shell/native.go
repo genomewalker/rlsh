@@ -431,6 +431,7 @@ func (m *machine) line(src string, next func() (string, error)) error {
 
 type command struct {
 	inline      func()
+	readFiles   *[10]*os.File
 	argv, env   []string
 	declaration bool
 	redirects   []redir
@@ -973,14 +974,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			var value string
 			if r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc {
-				if fd != 0 {
+				if fd != 0 && !(fd >= 3 && len(c.argv) > 0 && c.argv[0] == "read") {
 					return errors.New("here-documents require stdin")
 				}
 				value, e = heredocBody(cfg, r, src)
 			} else {
 				value, e = arrayLiteral(cfg, r.Word)
 				if r.Op == syntax.WordHdoc {
-					if fd != 0 {
+					if fd != 0 && !(fd >= 3 && len(c.argv) > 0 && c.argv[0] == "read") {
 						return errors.New("here-strings require stdin")
 					}
 					value += "\n"
@@ -1120,8 +1121,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			continue
 		}
 		if canInline && i == len(cmds)-1 && a[0] == "read" {
+			var files [10]*os.File
+			c.readFiles = &files
 			c.inline = func() {
-				if err := m.readLine(cfg, a[1:], c.env); err != nil {
+				if err := m.readLine(cfg, a[1:], c.env, files); err != nil {
 					m.fail(err)
 				}
 			}
