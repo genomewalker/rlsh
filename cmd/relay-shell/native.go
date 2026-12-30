@@ -370,10 +370,16 @@ func (m *machine) failCommand(cmd string, e error) {
 	var unset expand.UnsetParameterError
 	var missing missingCommand
 	var unmatched noMatch
-	if errors.As(e, &unset) || errors.As(e, &unmatched) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) {
+	if errors.As(e, &unset) || errors.As(e, &unmatched) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) {
 		m.interrupted = true
 	}
 	m.pipe = nil
+	m.reportCommandError(cmd, e)
+	m.status = 1
+	m.checkFailure()
+}
+
+func (m *machine) reportCommandError(cmd string, e error) {
 	name := m.sourceName
 	if name == "" {
 		name = "rlsh"
@@ -389,8 +395,7 @@ func (m *machine) failCommand(cmd string, e error) {
 		prefix += strconv.Itoa(m.sourceLine) + ":"
 	}
 	fmt.Fprintln(os.Stderr, prefix, clean(message))
-	m.status = 1
-	m.checkFailure()
+
 }
 func (m *machine) line(src string, next func() (string, error)) error {
 	m.interrupted = false
@@ -743,7 +748,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		}
 		if b, ok := st.Cmd.(*syntax.BinaryCmd); ok && b.Op == syntax.Pipe {
 			if e := add(b.X); e != nil {
-				return e
+				// Expansion fails in the producer's process in Zsh. Keep its
+				// slot and status without retrying any evaluated substitutions.
+				var unmatched noMatch
+				if !errors.Is(e, errCharacterRange) && !errors.As(e, &unmatched) {
+					return e
+				}
+				m.reportCommandError("", e)
+				cmds = append(cmds, command{argv: []string{m.exe, "native", "-fc", "false"}})
 			}
 			return add(b.Y)
 		}

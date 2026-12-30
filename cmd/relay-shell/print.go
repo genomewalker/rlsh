@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
@@ -187,7 +188,10 @@ func printEscapes(out *strings.Builder, value string, echo, bindkey bool) bool {
 
 // A (p) separator accepts print escapes but neither ^X notation nor
 // print's stop-output instruction. In a separator, \c means literal c.
-func decodeEscapes(out *strings.Builder, value string, echo, bindkey, separator bool) bool {
+func decodeEscapes(out interface {
+	WriteByte(byte) error
+	WriteRune(rune) (int, error)
+}, value string, echo, bindkey, separator bool) bool {
 	var meta, control bool
 	for len(value) != 0 {
 		c := value[0]
@@ -317,19 +321,50 @@ func normalizeDollarQuote(s string) string {
 	if !strings.Contains(s, "\\") {
 		return s
 	}
-	var raw, encoded strings.Builder
-	decodeEscapes(&raw, s, false, false, true)
-	v := raw.String()
-	for i := 0; i < len(v); i++ {
-		c := v[i]
-		if c >= ' ' && c < 127 && c != '\'' && c != '\\' {
-			encoded.WriteByte(c)
-			continue
-		}
-		encoded.WriteByte('\\')
-		encoded.WriteByte('0' + c>>6)
-		encoded.WriteByte('0' + (c>>3)&7)
-		encoded.WriteByte('0' + c&7)
-	}
+	var encoded dollarQuoteWriter
+	decodeEscapes(&encoded, s, false, false, true)
 	return encoded.String()
+}
+
+type dollarQuoteWriter struct{ strings.Builder }
+
+func (w *dollarQuoteWriter) WriteByte(c byte) error {
+	if c >= ' ' && c < 127 && c != '\'' && c != '\\' {
+		return w.Builder.WriteByte(c)
+	}
+	w.Builder.WriteByte('\\')
+	w.Builder.WriteByte('0' + c>>6)
+	w.Builder.WriteByte('0' + (c>>3)&7)
+	return w.Builder.WriteByte('0' + c&7)
+}
+
+// Leave non-ASCII Unicode escapes distinct from literal bytes. The locale
+// can change between parsing and expansion, including across function calls.
+func (w *dollarQuoteWriter) WriteRune(r rune) (int, error) {
+	if uint32(r) < 128 {
+		return 1, w.WriteByte(byte(r))
+	}
+	return fmt.Fprintf(&w.Builder, "\\U%08x", uint32(r))
+}
+
+// Zsh emits the original extended UTF-8 byte sequence even for surrogate
+// values and numbers above U+10FFFF. Keep those bytes in the quoted word.
+type unicodeQuote struct{ strings.Builder }
+
+func (w *unicodeQuote) WriteRune(r rune) (int, error) {
+	if utf8.ValidRune(r) {
+		return w.Builder.WriteRune(r)
+	}
+	n := uint32(r)
+	size := 3
+	for size < 6 && n >= 1<<(5*size+1) {
+		size++
+	}
+	var b [6]byte
+	for i := size - 1; i > 0; i-- {
+		b[i] = 0x80 | byte(n&63)
+		n >>= 6
+	}
+	b[0] = byte(0xff<<(8-size)) | byte(n)
+	return w.Write(b[:size])
 }

@@ -445,13 +445,7 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 			}
 		}
 		if flags.quoteStyle == '+' {
-			flags.byteMode = true
-			for _, key := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
-				if value := cfg.Env.Get(key).String(); value != "" {
-					flags.byteMode = value == "C" || value == "POSIX"
-					break
-				}
-			}
+			flags.byteMode = byteLocale(cfg.Env)
 		}
 		list, err = flags.apply(list)
 		if err != nil {
@@ -512,6 +506,17 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 	return list, used, true, nil
 }
 
+func byteLocale(env expand.Environ) bool {
+	for _, key := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+		if value := env.Get(key).String(); value != "" {
+			return value == "C" || value == "POSIX"
+		}
+	}
+	return true
+}
+
+var errCharacterRange = errors.New("character not in range")
+
 func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*syntax.Word, error) {
 	// arrayWords runs before the ordinary scalar pass. Snapshot plain
 	// references in lexical order when a later default or arithmetic expansion can write a scalar.
@@ -549,6 +554,15 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 		visit = func(in []syntax.WordPart, quoted bool) error {
 			for i := 0; i < len(in); i++ {
 				part := in[i]
+				if q, ok := part.(*syntax.SglQuoted); ok && q.Dollar && strings.Contains(q.Value, "\\U") {
+					if byteLocale(cfg.Env) {
+						return errCharacterRange
+					}
+					var value unicodeQuote
+					decodeEscapes(&value, q.Value, false, false, true)
+					part = &syntax.SglQuoted{Value: value.String()}
+					changed = true
+				}
 				if lit, ok := part.(*syntax.Lit); ok && !quoted && i == 0 && strings.HasPrefix(lit.Value, "~") {
 					if env, ok := cfg.Env.(wordEnv); ok && env.machine != nil {
 						dir, suffix, matched, err := env.machine.stackPrefix(lit.Value)

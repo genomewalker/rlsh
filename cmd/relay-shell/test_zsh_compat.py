@@ -5,6 +5,54 @@ zsh=shutil.which('zsh')
 if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 cases = [
+('dollar quote C 2', "print -rl -- $'\\u' $'\\u0' $'\\u41' $'\\u3bb' $'\\u2039' $'\\U' $'\\U1' $'\\U0001F3B9' $'\\uabcZ'"),
+('dollar quote C 6', 'a=($\'\\0\' $\'\\x2\' $\'\\u3bb\'); print -rl -- "${a[@]}" '),
+('dollar quote C 16', 'for x in $\'\\1\' $\'\\x2\' $\'\\u3bb\'; do print -r -- "$x"; done'),
+('dollar quote C expansion 0', "print -r -- $'\\u80'"),
+('dollar quote C expansion 1', "print -r -- $'\\u7F' $'\\x80' $'\\377' $'\\\\u1234' $'λ'"),
+('dollar quote UTF-8 expansion 1', "print -r -- $'\\u7F' $'\\x80' $'\\377' $'\\\\u1234' $'λ'"),
+('dollar quote C expansion 2', "print before; print -r -- $'\\u3bb'; print after"),
+('dollar quote UTF-8 expansion 2', "print before; print -r -- $'\\u3bb'; print after"),
+('dollar quote C expansion 3', "false && print $'\\u3bb'; print after"),
+('dollar quote C expansion 4', "x=y; print -r -- ${x:-$'\\u3bb'}"),
+('dollar quote C expansion 5', "print -r -- ${undef:-$'\\u3bb'}; print after"),
+('dollar quote UTF-8 expansion 5', "print -r -- ${undef:-$'\\u3bb'}; print after"),
+('dollar quote C expansion 6', "x=$'\\u3bb'; print after"),
+('dollar quote UTF-8 expansion 6', "x=$'\\u3bb'; print after"),
+('dollar quote C expansion 7', "a=($'\\u03bb'); print after"),
+('dollar quote UTF-8 expansion 7', "a=($'\\u03bb'); print after"),
+('dollar quote C expansion 8', "for x in $'\\u03bb'; do print ok; done; print after"),
+('dollar quote UTF-8 expansion 8', "for x in $'\\u03bb'; do print ok; done; print after"),
+('dollar quote C expansion 9', "LC_ALL=en_US.UTF-8; print -r -- $'\\u3bb'; LC_ALL=C; print -r -- $'\\u3bb'; print after"),
+('dollar quote UTF-8 expansion 9', "LC_ALL=en_US.UTF-8; print -r -- $'\\u3bb'; LC_ALL=C; print -r -- $'\\u3bb'; print after"),
+('dollar quote C expansion 10', "print -r -- $'\\U0001F3B9'"),
+('dollar quote C expansion 11', "print -r -- $'\\U00110000'"),
+('dollar quote UTF-8 expansion 11', "print -r -- $'\\U00110000'"),
+('dollar quote C expansion 12', "print -r -- $'\\ud800'"),
+('dollar quote UTF-8 expansion 12', "print -r -- $'\\ud800'"),
+('dollar quote C expansion 13', "print -r -- $'\\Uffffffff'"),
+('dollar quote UTF-8 expansion 13', "print -r -- $'\\Uffffffff'"),
+('dollar quote C expansion 14', "print -r -- $'\\U000000ff'"),
+('dollar quote UTF-8 expansion 14', "print -r -- $'\\U000000ff'"),
+('dollar quote C expansion 15', "[[ $'\\u3bb' = a ]] || print no; print after"),
+('dollar quote UTF-8 expansion 15', "[[ $'\\u3bb' = a ]] || print no; print after"),
+('dollar quote C expansion 16', "f(){ print -r -- $'\\u3bb'; }; print ok"),
+('dollar quote C expansion 17', "print -r -- $'\\u00a3' | cat; print after"),
+('dollar quote UTF-8 expansion 17', "print -r -- $'\\u00a3' | cat; print after"),
+('dollar quote C expansion 18', "print -r -- $'\\U0000FFFF'"),
+('dollar quote UTF-8 expansion 18', "print -r -- $'\\U0000FFFF'"),
+('dollar quote C expansion 19', "print $'\\u3bb' | cat; print -r -- $? $pipestatus"),
+('dollar quote C expansion 20', "print ok | print $'\\u3bb'; print after"),
+('dollar quote C expansion 21', "print $'\\u3bb' >bad | cat; print -r -- $? $pipestatus; test ! -f bad"),
+('dollar quote UTF-8 expansion 21', "print $'\\u3bb' >bad | cat; print -r -- $? $pipestatus; test ! -f bad"),
+('dollar quote C expansion 22', 'print *.nosuchstuff | cat; print -r -- $? $pipestatus'),
+('dollar quote C expansion 23', 'setopt pipefail; print *.nosuchstuff | cat; print -r -- $? $pipestatus'),
+('dollar quote C expansion 24', 'print ok | print *.nosuchstuff | cat; print -r -- $? $pipestatus'),
+('dollar quote C expansion 25', 'print ok | print *.nosuchstuff; print after'),
+('dollar quote C expansion 26', "print $'\\u3bb' | print $'\\u3bb' | cat; print -r -- $? $pipestatus"),
+('dollar quote C expansion 27', "print $'\\u3bb\\077\\000\\\\U000000ff'"),
+('dollar quote UTF-8 expansion 27', "print $'\\u3bb\\077\\000\\\\U000000ff'"),
+('dollar quote C expansion 28', "f(){ print -r -- $'\\u3bb'; }; LC_ALL=en_US.UTF-8; f; LC_ALL=C; f; print after"),
 ('dollar quote 0', "print -rl -- $'\\0' $'\\1' $'\\7' $'\\00' $'\\07' $'\\77' $'\\000' $'\\377' $'\\777' $'\\400' $'\\78' $'\\8' $'\\9' $'\\0123' $'\\08'"),
 ('dollar quote 1', "print -rl -- $'\\x' $'\\x0' $'\\x1' $'\\xf' $'\\xF' $'\\x00' $'\\x00z' $'\\x41' $'\\xff' $'\\xfg' $'\\xyz'"),
 ('dollar quote UTF-8 2', "print -rl -- $'\\u' $'\\u0' $'\\u41' $'\\u3bb' $'\\u2039' $'\\U' $'\\U1' $'\\U0001F3B9' $'\\uabcZ'"),
@@ -2638,6 +2686,11 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
+                if k.startswith("dollar quote ") and " expansion " in k:
+                    if argv[0]==exe:
+                        quote_stderr=p.stderr
+                    else:
+                        assert quote_stderr==p.stderr.replace(b"zsh:",b"rlsh:"),(k,quote_stderr,p.stderr)
                 if k.startswith("radix limits "):
                     if argv[0]==exe:
                         warnings=p.stderr.count(b"number truncated after")
