@@ -64,7 +64,7 @@ article{padding-top:28px}
 <body id="top">
 <header><div><a href="index.html">rlsh manual</a><a href="guide.html">Examples</a><a href="work.html">Commands</a><a href="https://github.com/genomewalker/rlsh">GitHub</a><input type="search" aria-label="Search the manual" placeholder="Search the manual"></div></header>
 <div id="results" hidden></div>
-<main class="layout"><nav><strong>Manual</strong><a href="index.html">rlsh</a><a href="install.html">Installation</a><a href="guide.html">Comparing JSON snapshots</a><a href="modes.html">Choose a shell</a><strong>Shell reference</strong><a href="work.html">Goals and attempts</a><a href="flow.html">Flow queries</a><a href="native.html" aria-current="page">Native scripts</a><a class="sub" href="#variables-arrays-and-paths">Variables, arrays and paths</a><a class="sub" href="#pipeline-status">Pipeline status</a><a href="daily.html">Interactive Zsh</a><a href="startup.html">Profiles and short runs</a><strong>Remote work</strong><a href="timeline.html">Goal history in Relay</a><a href="jobs.html">Recover a job</a><a href="remote.html">SSH and adapters</a><a href="handoff.html">Chitta handoffs</a><a href="agents.html">Supervise an agent</a><strong>Local state</strong><a href="plan.html">Bounded automation</a><a href="storage.html">Storage and recovery</a><a href="scratch.html">Scratch files</a></nav><article><h1 id="native-shell-on-macos-and-linux">Native shell on macOS and Linux</h1>
+<main class="layout"><nav><strong>Manual</strong><a href="index.html">rlsh</a><a href="install.html">Installation</a><a href="guide.html">Comparing JSON snapshots</a><a href="modes.html">Choose a shell</a><strong>Shell reference</strong><a href="work.html">Goals and attempts</a><a href="flow.html">Flow queries</a><a href="native.html" aria-current="page">Native scripts</a><a class="sub" href="#shell-hooks">Shell hooks</a><a class="sub" href="#option-processing">Option processing</a><a class="sub" href="#variables-arrays-and-paths">Variables, arrays and paths</a><a class="sub" href="#pipeline-status">Pipeline status</a><a href="daily.html">Interactive Zsh</a><a href="startup.html">Profiles and short runs</a><strong>Remote work</strong><a href="timeline.html">Goal history in Relay</a><a href="jobs.html">Recover a job</a><a href="remote.html">SSH and adapters</a><a href="handoff.html">Chitta handoffs</a><a href="agents.html">Supervise an agent</a><strong>Local state</strong><a href="plan.html">Bounded automation</a><a href="storage.html">Storage and recovery</a><a href="scratch.html">Scratch files</a></nav><article><h1 id="native-shell-on-macos-and-linux">Native shell on macOS and Linux</h1>
 <p>Start with <code>rlsh</code> or <code>rlsh native</code>. Use <code>rlsh -c 'print hello | wc -c'</code> or
 <code>rlsh run FILE</code> for scripts. These modes parse commands and run processes
 directly. Use <code>rlsh zsh</code> for Zsh-specific syntax and plugins.</p>
@@ -127,6 +127,23 @@ Use simple variable names for destinations. Test with <code>-t</code>, <code>-T<
 <code>-m</code>. Inspect definitions with <code>-g</code> or <code>-L</code> and remove them with <code>-d</code>.
 Only use <code>-e</code> with trusted shell code. It runs on lookup and sets
 <code>reply</code>. Contexts use native pattern syntax.</p>
+<h2 id="shell-hooks">Shell hooks</h2>
+<p>Register a function by name to run it after a successful directory change.</p>
+<pre><code>report_dir() { print -r -- "$PWD"; }
+chpwd_functions=(report_dir)
+cd /
+cd -q -
+</code></pre>
+<p>The second change skips callbacks. In scripts, <code>cd -</code> changes directories
+silently. A function named <code>chpwd</code> runs before the functions in
+<code>chpwd_functions</code>. Each sees the previous command status. Entries name
+shell functions, so an entry like <code>print hello</code> does not run a command.</p>
+<p>The same convention applies to <code>zshexit</code> on normal shell exit and to
+<code>precmd</code> and <code>preexec</code> in the interactive shell. Use <code>precmd</code> before the
+prompt and <code>preexec</code> before a parsed command. Native <code>preexec</code> passes the
+command text in all three arguments. Zsh can supply different abbreviated
+and expanded forms.</p>
+<h2 id="option-processing">Option processing</h2>
 <p>Use <code>getopts</code> to read grouped short options. Each function starts with
 <code>OPTIND</code> at 1 and restores the caller's position when it returns.</p>
 <pre><code>report() {

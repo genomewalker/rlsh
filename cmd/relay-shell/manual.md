@@ -214,6 +214,28 @@ Use simple variable names for destinations. Test with `-t`, `-T` or
 Only use `-e` with trusted shell code. It runs on lookup and sets
 `reply`. Contexts use native pattern syntax.
 
+### Shell hooks
+
+Register a function by name to run it after a successful directory change.
+
+    report_dir() { print -r -- "$PWD"; }
+    chpwd_functions=(report_dir)
+    cd /
+    cd -q -
+
+The second change skips callbacks. In scripts, `cd -` changes directories
+silently. A function named `chpwd` runs before the functions in
+`chpwd_functions`. Each sees the previous command status. Entries name
+shell functions, so an entry like `print hello` does not run a command.
+
+The same convention applies to `zshexit` on normal shell exit and to
+`precmd` and `preexec` in the interactive shell. Use `precmd` before the
+prompt and `preexec` before a parsed command. Native `preexec` passes the
+command text in all three arguments. Zsh can supply different abbreviated
+and expanded forms.
+
+### Option processing
+
 Use `getopts` to read grouped short options. Each function starts with
 `OPTIND` at 1 and restores the caller's position when it returns.
 

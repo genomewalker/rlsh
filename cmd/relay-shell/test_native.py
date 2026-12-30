@@ -26,8 +26,11 @@ assert program('export X=1; f(){ local X=2; env | grep -c "^X="; print in $X; };
 assert program('g(){ print g $v; v=changed; }; f(){ local v=inner; g; print f $v; }; v=outer; f; print $v') == 'g inner\nf changed\nouter\n'
 assert program('f(){ local v=1; unset v; print "[${v-unset}]"; v=2; local -x L=5; env | grep "^L="; typeset -x T=9; typeset Y=3; }; v=0; f; print $v "[${L-unset}]" "[${T-unset}]" "[${Y-unset}]"') == '[unset]\nL=5\n0 [unset] [9] [unset]\n'
 assert program("x='a b'; typeset x; export Z; print \"[${Z-unset}]\"; Z=4; env | grep '^Z='") == "x='a b'\n[]\nZ=4\n"
-assert program('cd /; cd ./missing-rlsh-dir || cd -; print "$PWD $OLDPWD"') == os.getcwd()+'\n'+os.getcwd()+' /\n'
+assert program('cd /; cd ./missing-rlsh-dir || cd -; print "$PWD $OLDPWD"') == os.getcwd()+' /\n'
 program('unset OLDPWD; cd -',1)
+assert program('chpwd(){ print unexpected; }; cd ./missing-rlsh-dir',1) == ''
+assert program('chpwd_functions=("touch injected" /bin/ls); cd .') == ''
+assert not Path('injected').exists()
 # Failure handling is part of the contract for noninteractive agent commands.
 for command in ['false', 'true && false', 'false || false', '{ false; print bad; }',
                 'if true; then false; fi', 'for x in a b; do false; done', '(false; print bad)']:
@@ -227,7 +230,13 @@ time.sleep(.35)
 send('\x03')
 read(rb'rlsh [^\n]+ !130 > ')
 line('print OK',rb'\nOK')
+line('precmd(){ print "prompt-status=$?"; }',rb'\nprompt-status=0')
+line('preexec(){ print -r -- "exec:$#:$1"; }',rb'\nprompt-status=0')
+line('false',rb'\nexec:3:false\nprompt-status=1')
+line('print "$?"',rb'\nexec:3:print "\$\?"\n1\nprompt-status=0')
+line('zshexit(){ print "exit-status=$?"; }',rb'\nprompt-status=0')
 send('exit 0\r')
+read(rb'\nexit-status=0\n')
 while select.select([fd],[],[],5)[0]:
     try:
         if not os.read(fd,4096): break

@@ -197,6 +197,12 @@ func native(root string, args []string) error {
 	default:
 		return errors.New("use rlsh native, rlsh -c 'program' or rlsh run FILE")
 	}
+	// Internal pipeline, substitution and subshell helpers share the
+	// parent's definitions but must not run its exit callbacks.
+	if !m.preparsed && (m.done || !m.interrupted) {
+		m.done, m.interrupted = false, false
+		m.runHooks("zshexit")
+	}
 	if m.status != 0 {
 		return exitStatus(m.status)
 	}
@@ -236,6 +242,11 @@ func (m *machine) interactive(root string) error {
 	defer ed.Close()
 	for !m.done {
 		m.reap()
+		m.interrupted = false
+		m.runHooks("precmd")
+		if m.done {
+			break
+		}
 		cwd, _ := os.Getwd()
 		badge := ""
 		if env := os.Getenv("CONDA_DEFAULT_ENV"); env != "" {
@@ -375,6 +386,12 @@ func (m *machine) line(src string, next func() (string, error)) error {
 		}
 		if label != "" && (len(stmts) != 1 || stmts[0].Background || strings.Contains(src, "\n")) {
 			return errors.New("record one single-line foreground command or pipeline")
+		}
+		if m.tty && m.textDepth == 0 && m.frame == nil && len(stmts) > 0 {
+			m.runHooks("preexec", src, src, src)
+			if m.done || m.interrupted {
+				return nil
+			}
 		}
 		m.statements(stmts, src)
 	}
@@ -1166,7 +1183,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				m.fail(errors.New("stateful command must run alone in foreground"))
 				return
 			}
-			if e := m.builtin(a); e != nil {
+			if e := m.builtin(a, env.pipeline); e != nil {
 				m.fail(e)
 			}
 			return
@@ -1191,7 +1208,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	m.status = m.spawn(cmds, s.Background, src, scratch)
 	scratch = nil
 }
-func (m *machine) builtin(a []string) error {
+func (m *machine) builtin(a, previousPipe []string) error {
 	prev := m.status
 	m.status = 0
 	switch a[0] {
@@ -1214,7 +1231,7 @@ func (m *machine) builtin(a []string) error {
 			prev = n
 		}
 		m.done = true
-		m.status = prev
+		m.status, m.pipe = prev, previousPipe
 	case "zstyle":
 		if err := m.zstyle(a[1:]); err != nil {
 			return fmt.Errorf("zstyle: %w", err)
@@ -1285,6 +1302,13 @@ func (m *machine) builtin(a []string) error {
 			return err
 		}
 	case "cd":
+		quiet := len(a) > 1 && a[1] == "-q"
+		if quiet || len(a) > 1 && a[1] == "--" {
+			a = a[1:]
+		}
+		if quiet && len(a) > 1 && a[1] == "--" {
+			a = a[1:]
+		}
 		if len(a) > 2 {
 			return errors.New("cd [directory|-]")
 		}
@@ -1320,8 +1344,15 @@ func (m *machine) builtin(a []string) error {
 		if err = os.Setenv("PWD", now); err != nil {
 			return err
 		}
-		if back {
+		if back && m.tty && !quiet {
 			_, err = fmt.Println(now)
+		}
+		if !quiet {
+			m.status, m.pipe = prev, previousPipe
+			m.runHooks("chpwd")
+			if !m.done && !m.interrupted {
+				m.status, m.pipe = 0, nil
+			}
 		}
 		return err
 	case "path-unique":
