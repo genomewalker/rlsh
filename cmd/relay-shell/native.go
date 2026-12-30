@@ -177,6 +177,11 @@ func native(home string, args []string) error {
 		if len(args) > 2 {
 			m.zero, m.args = args[2], args[3:]
 		}
+		if strings.Contains(strings.TrimSuffix(args[1], "\n"), "\n") {
+			if err := checkCommandString(args[1]); err != nil {
+				return err
+			}
+		}
 		if err := m.program(args[1], false); err != nil {
 			return err
 		}
@@ -222,6 +227,44 @@ func native(home string, args []string) error {
 	}
 	return nil
 }
+
+// Zsh parses -c as a unit. Check multiline strings before running any
+// command, including an early exit. Files, stdin and interactive input
+// still execute incrementally. Never expand or execute during this pass.
+func checkCommandString(src string) error {
+	n := 0
+	next := func() (string, error) {
+		if src == "" {
+			return "", io.EOF
+		}
+		var line string
+		line, src, _ = strings.Cut(src, "\n")
+		n++
+		return strings.TrimSuffix(line, "\r"), nil
+	}
+	for src != "" {
+		line, _ := next()
+		line = strings.TrimLeft(line, " \t\r")
+		if line == "" || line[0] == '#' || strings.HasPrefix(line, "fn ") {
+			continue
+		}
+		// Journal labels prefix a shell command. Comma commands are
+		// literal arguments to relay-sh, outside the shell grammar.
+		if line[0] == ':' && len(line) > 1 && valid.MatchString(line[1:2]) {
+			if i := strings.IndexAny(line, " \t"); i > 1 {
+				line = strings.TrimSpace(line[i:])
+			}
+		}
+		if strings.HasPrefix(line, ",") {
+			continue
+		}
+		if _, _, err := parseCommand(line, next); err != nil {
+			return fmt.Errorf("line %d: %w", n, err)
+		}
+	}
+	return nil
+}
+
 func (m *machine) program(src string, profile bool) error {
 	n := 0
 	err := m.runLines(func() (string, error) {

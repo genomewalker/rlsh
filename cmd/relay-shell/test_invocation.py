@@ -37,4 +37,21 @@ with tempfile.TemporaryDirectory() as d:
     for argv in (["-c"], ["-o"], ["-fxc", "touch marker"], ["-sc", "touch marker"]):
         assert run([exe, *argv]).returncode != 0, argv
     assert not Path(d, "marker").exists()
+    # A late syntax error in -c must prevent earlier side effects.
+    for broken in ["print 'bad", 'print "bad', 'if true; then', "exit 0\nprint 'bad"]:
+        src = """touch marker
+print "${x:-can't}"
+""" + broken
+        for shell in [shutil.which("zsh") or "zsh", exe]:
+            got = run([shell, "-fc", src])
+            assert got.returncode == 1 and not got.stdout, got
+            assert not Path(d, "marker").exists(), got
+    for mode in ["stdin", "file"]:
+        src = "touch streamed; print before\nprint 'bad\n"
+        script.write_text(src)
+        for shell in [shutil.which("zsh") or "zsh", exe]:
+            got = run([shell, "-f"], src) if mode == "stdin" else run([shell, "-f", str(script)])
+            assert got.returncode == 1 and got.stdout == "before\n", got
+            assert Path(d, "streamed").is_file(), got
+            Path(d, "streamed").unlink()
 print("Invocation, script arguments, shebang and invalid options passed")
