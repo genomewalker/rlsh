@@ -426,6 +426,14 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 			list = []string{strings.Join(list, " ")}
 		}
 		var err error
+		if flags.has("%") {
+			env, _ := cfg.Env.(wordEnv)
+			flags.prompt = env.machine.promptContext()
+			flags.prompt.Status = env.status
+			if strings.Count(flags.opts, "%") == 1 {
+				flags.prompt.Percent, flags.prompt.Bang = true, false
+			}
+		}
 		list, err = flags.apply(list)
 		if err != nil {
 			return nil, 0, false, err

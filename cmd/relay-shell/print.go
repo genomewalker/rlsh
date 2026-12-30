@@ -15,8 +15,9 @@ import (
 const printStage = "--print-stage"
 
 type printOptions struct {
-	raw, noEnd, lines, nul, bindkey bool
-	fd                              int
+	raw, noEnd, lines, nul, bindkey, prompt bool
+	context                                 *promptContext
+	fd                                      int
 }
 
 func parsePrint(args []string) (printOptions, []string, error) {
@@ -38,6 +39,8 @@ func parsePrint(args []string) (printOptions, []string, error) {
 				opt.raw = true
 			case 'R':
 				opt.raw, bsdEcho = true, true
+			case 'P':
+				opt.prompt = true
 			case 'b':
 				opt.bindkey = true
 			case 'n':
@@ -101,7 +104,7 @@ func parseEcho(args []string) (printOptions, []string) {
 	return opt, args
 }
 
-func runPrint(argv []string) int {
+func runPrint(argv []string, context *promptContext) int {
 	name, args := argv[0], argv[1:]
 	var opt printOptions
 	var err error
@@ -129,6 +132,7 @@ func runPrint(argv []string) int {
 		}
 	}
 	if err == nil {
+		opt.context = context
 		text := printText(args, opt, name == "echo")
 		_, err = io.WriteString(out, text)
 	}
@@ -152,7 +156,18 @@ func printText(args []string, opt printOptions, echo bool) string {
 		if i > 0 {
 			text.WriteByte(sep)
 		}
-		if opt.raw {
+		if opt.prompt && opt.context != nil {
+			more := true
+			if !opt.raw {
+				var decoded strings.Builder
+				more = printEscapes(&decoded, arg, echo, opt.bindkey)
+				arg = decoded.String()
+			}
+			text.WriteString(opt.context.render(arg))
+			if !more {
+				return text.String()
+			}
+		} else if opt.raw {
 			text.WriteString(arg)
 		} else if !printEscapes(&text, arg, echo, opt.bindkey) {
 			return text.String()

@@ -435,6 +435,16 @@ scalar names. They cannot run commands, write other variables or evaluate
 expressions stored in those names. The separate `bind n:int`
 command still requires a decimal value.
 
+Use `print -P` to expand prompt escapes. For example, after a command,
+`print -P '%(?.ok.failed with status %?) in %~'` shows its result and
+the current directory. For a parameter, `print -r -- ${(%)message}`
+expands percent escapes. The double flag `${(%%)message}` and `print -P`
+respect `promptpercent` and `promptbang`. Prompt text stays data.
+These forms support common paths, status tests, colors and date formats.
+Shell and host names reflect rlsh and the local host. Terminal attributes,
+history, width tests and truncation can differ from Zsh. The interactive
+editor still uses its own prompt.
+
 Inspect a binding with `typeset -p name` or list matching bindings with
 `typeset -mp '*_functions'`. Quote the pattern to keep it intact.
 Inspection leaves the binding in its original scope. The listing covers

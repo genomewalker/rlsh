@@ -321,6 +321,15 @@ integer results still wrap. Assignment expressions can use numeric
 scalar names. They cannot run commands, write other variables or evaluate
 expressions stored in those names. The separate <code>bind n:int</code>
 command still requires a decimal value.</p>
+<p>Use <code>print -P</code> to expand prompt escapes. For example, after a command,
+<code>print -P '%(?.ok.failed with status %?) in %~'</code> shows its result and
+the current directory. For a parameter, <code>print -r -- ${(%)message}</code>
+expands percent escapes. The double flag <code>${(%%)message}</code> and <code>print -P</code>
+respect <code>promptpercent</code> and <code>promptbang</code>. Prompt text stays data.
+These forms support common paths, status tests, colors and date formats.
+Shell and host names reflect rlsh and the local host. Terminal attributes,
+history, width tests and truncation can differ from Zsh. The interactive
+editor still uses its own prompt.</p>
 <p>Inspect a binding with <code>typeset -p name</code> or list matching bindings with
 <code>typeset -mp '*_functions'</code>. Quote the pattern to keep it intact.
 Inspection leaves the binding in its original scope. The listing covers

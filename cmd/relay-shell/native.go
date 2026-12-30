@@ -72,8 +72,15 @@ type exitStatus int
 func (e exitStatus) Error() string { return fmt.Sprintf("exit %d", e) }
 
 func native(root string, args []string) error {
-	if len(args) >= 2 && args[0] == printStage && (args[1] == "print" || args[1] == "echo") {
-		if status := runPrint(args[1:]); status != 0 {
+	if len(args) >= 2 && (args[0] == printStage || args[0] == promptStage) && (args[1] == "print" || args[1] == "echo") {
+		var context *promptContext
+		if args[0] == promptStage {
+			if len(args) < 3 || json.Unmarshal([]byte(args[2]), &context) != nil {
+				return exitStatus(2)
+			}
+			args = append(args[:2], args[3:]...)
+		}
+		if status := runPrint(args[1:], context); status != 0 {
 			return exitStatus(status)
 		}
 		return nil
@@ -1166,7 +1173,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		if single && len(c.env) == 0 {
 			switch a[0] {
 			case "print", "echo":
-				m.status = runPrint(a)
+				m.status = runPrint(a, m.printContext(a))
 				return
 			case "test":
 				if len(a) == 3 && (a[1] == "-n" || a[1] == "-z") {
@@ -1249,7 +1256,17 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			c.argv = append([]string{m.exe, a[0], m.goal}, a[1:]...)
 		case "print", "echo":
-			c.argv = append([]string{m.exe, "native", printStage}, a...)
+			c.argv = []string{m.exe, "native", printStage, a[0]}
+			if context := m.printContext(a); context != nil {
+				data, err := json.Marshal(context)
+				if err != nil {
+					m.fail(err)
+					return
+				}
+				c.argv[2] = promptStage
+				c.argv = append(c.argv, string(data))
+			}
+			c.argv = append(c.argv, a[1:]...)
 			// Prefix assignments do not affect these builtins.
 			c.env = nil
 		}
@@ -1386,6 +1403,19 @@ func (m *machine) builtin(a, previousPipe []string) error {
 		now, err := os.Getwd()
 		if err != nil {
 			return errors.Join(err, os.Chdir(old))
+		}
+		// Keep the logical spelling after cd through a symlink, but only
+		// if the normalized path actually names the directory we entered.
+		logical := filepath.Clean(dir)
+		if !filepath.IsAbs(dir) {
+			logical = filepath.Join(old, dir)
+		}
+		if logical != now {
+			if here, e := os.Stat("."); e == nil {
+				if dst, e := os.Stat(logical); e == nil && os.SameFile(here, dst) {
+					now = logical
+				}
+			}
 		}
 		if err = os.Setenv("OLDPWD", old); err != nil {
 			return err
