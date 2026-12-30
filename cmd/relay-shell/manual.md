@@ -314,7 +314,11 @@ trailing newline to a command.
 Native `[[ ... ]]` supports string and decimal integer comparisons, common
 file checks, glob patterns, Go regular expressions and short-circuit logic.
 In `case` and on the right of `[[ ... == ... ]]`, array subscripts select
-values before pattern matching. Wildcards in those values are literal.
+values before pattern matching. Wildcards in those values are literal
+by default. Use `${~p}` to treat a parameter as a pattern. For example,
+after `p='*.go'`, `[[ main.go == ${~p} ]]` matches and `print -rl -- ${~p}`
+lists matching files. The forms `"${~p}"` and `${~~p}` keep the wildcard
+literal. The same switch works in array filters such as `${files:#${~p}}`.
 For example, `[[ $file == "$paths[1]"/* ]]` matches a child path even
 when the directory name contains brackets.
 `(( ... ))` evaluates integer arithmetic. A result of zero returns status 1.

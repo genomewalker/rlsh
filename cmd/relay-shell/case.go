@@ -60,29 +60,10 @@ func (m *machine) caseClause(c *syntax.CaseClause, cfg *expand.Config, src strin
 func matchWord(cfg *expand.Config, w *syntax.Word, subject string) (bool, error) {
 	// Expand parameter subscripts before interpreting pattern syntax. A
 	// pattern is a single operand, even when an array yields many words.
-	words, err := arrayWords(cfg, false, w)
+	w, err := patternOperand(cfg, w)
 	if err != nil {
 		return false, err
 	}
-	var parts []syntax.WordPart
-	for i, word := range words {
-		if i > 0 {
-			parts = append(parts, &syntax.SglQuoted{Value: " "})
-		}
-		for _, part := range word.Parts {
-			// Only operators in the source are active by default.
-			switch part.(type) {
-			case *syntax.ParamExp, *syntax.CmdSubst:
-				value, err := expand.Document(cfg, &syntax.Word{Parts: []syntax.WordPart{part}})
-				if err != nil {
-					return false, err
-				}
-				part = &syntax.SglQuoted{Value: value}
-			}
-			parts = append(parts, part)
-		}
-	}
-	w = &syntax.Word{Parts: parts}
 	env, _ := cfg.Env.(wordEnv)
 	if expr, active, err := zPattern(cfg, w, env.opts.extendedGlob, true); active {
 		if err != nil {
@@ -99,6 +80,55 @@ func matchWord(cfg *expand.Config, w *syntax.Word, subject string) (bool, error)
 		return false, err
 	}
 	return caseMatch(pat, subject), nil
+}
+
+func patternOperand(cfg *expand.Config, w *syntax.Word) (*syntax.Word, error) {
+	words, err := arrayWords(cfg, false, w)
+	if err != nil {
+		return nil, err
+	}
+	var parts []syntax.WordPart
+	for i, word := range words {
+		if i > 0 {
+			parts = append(parts, &syntax.SglQuoted{Value: " "})
+		}
+		for _, part := range word.Parts {
+			// Only operators in the source are active by default.
+			switch part.(type) {
+			case *syntax.ParamExp, *syntax.CmdSubst:
+				value, err := expand.Document(cfg, &syntax.Word{Parts: []syntax.WordPart{part}})
+				if err != nil {
+					return nil, err
+				}
+				part = &syntax.SglQuoted{Value: value}
+			}
+			parts = append(parts, part)
+		}
+	}
+	return &syntax.Word{Parts: parts}, nil
+}
+
+// Keep braces in parameter data out of brace expansion. Leave
+// pattern characters and their escapes for the glob matcher alone.
+func appendPatternValue(parts []syntax.WordPart, value string) []syntax.WordPart {
+	start := 0
+	quote := func(end int) {
+		if end > start {
+			parts = append(parts, &syntax.Lit{Value: value[start:end]})
+		}
+		parts = append(parts, &syntax.SglQuoted{Value: value[end : end+1]})
+		start = end + 1
+	}
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '{', '}', '$', 96:
+			quote(i)
+		}
+	}
+	if start < len(value) {
+		parts = append(parts, &syntax.Lit{Value: value[start:]})
+	}
+	return parts
 }
 
 // A pattern that is not a valid glob, such as a lone "[", matches itself.

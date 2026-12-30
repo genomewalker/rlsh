@@ -147,6 +147,10 @@ func filterElements(cfg *expand.Config, p *syntax.ParamExp, list []string, op st
 		env, _ := cfg.Env.(wordEnv)
 		var pattern string
 		if w := p.Exp.Word; w != nil {
+			w, err := patternOperand(cfg, w)
+			if err != nil {
+				return nil, err
+			}
 			s, active, err := zPattern(cfg, w, env.opts.extendedGlob, true)
 			if err != nil {
 				return nil, err

@@ -216,7 +216,11 @@ trailing newline to a command.</p>
 <p>Native <code>[[ ... ]]</code> supports string and decimal integer comparisons, common
 file checks, glob patterns, Go regular expressions and short-circuit logic.
 In <code>case</code> and on the right of <code>[[ ... == ... ]]</code>, array subscripts select
-values before pattern matching. Wildcards in those values are literal.
+values before pattern matching. Wildcards in those values are literal
+by default. Use <code>${~p}</code> to treat a parameter as a pattern. For example,
+after <code>p='*.go'</code>, <code>[[ main.go == ${~p} ]]</code> matches and <code>print -rl -- ${~p}</code>
+lists matching files. The forms <code>"${~p}"</code> and <code>${~~p}</code> keep the wildcard
+literal. The same switch works in array filters such as <code>${files:#${~p}}</code>.
 For example, <code>[[ $file == "$paths[1]"/* ]]</code> matches a child path even
 when the directory name contains brackets.
 <code>(( ... ))</code> evaluates integer arithmetic. A result of zero returns status 1.

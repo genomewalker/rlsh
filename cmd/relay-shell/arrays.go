@@ -571,11 +571,22 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 					}
 					if handled {
 						changed = true
+						flags, _ := parseFlags(p.Param.Value)
 						for j, v := range values {
 							if j > 0 {
 								flush()
 							}
-							parts = append(parts, &syntax.SglQuoted{Value: v})
+							if !quoted && flags.has("~") {
+								if env, ok := cfg.Env.(wordEnv); ok && len(parts) == 0 && !env.opts.noEquals && strings.HasPrefix(v, "=") && len(v) > 1 {
+									v, err = lookupEquals(v, env.opts)
+									if err != nil {
+										return err
+									}
+								}
+								parts = appendPatternValue(parts, v)
+							} else {
+								parts = append(parts, &syntax.SglQuoted{Value: v})
+							}
 						}
 						if n == 0 {
 							continue

@@ -11,7 +11,7 @@ import (
 
 // Keep the grammar deliberately small. The text is restored to the AST
 // before printing child programs. No expansion value becomes source.
-var flagPrefix = regexp.MustCompile("^([+]|[(]([kvULoOu@fFMzQtP]|[js](:[^:\\n()$\\x60\\\\]*:|/[^/\\n()$\\x60\\\\]*/|[.][^.\\n()$\\x60\\\\]*[.]))+[)])")
+var flagPrefix = regexp.MustCompile("^([+]|[(]([kvULoOu@fFMzQtP]|[js](:[^:\\n()$\\x60\\\\]*:|/[^/\\n()$\\x60\\\\]*/|[.][^.\\n()$\\x60\\\\]*[.]))+[)])~*|^~+")
 
 type paramFlags struct {
 	opts        string
@@ -25,7 +25,7 @@ func parseFlags(s string) (paramFlags, string) {
 		return f, s[1:]
 	}
 	if !strings.HasPrefix(s, "(") {
-		return f, s
+		return globFlag(f, s)
 	}
 	raw, name, _ := strings.Cut(s[1:], ")")
 	for len(raw) > 0 {
@@ -46,7 +46,16 @@ func parseFlags(s string) (paramFlags, string) {
 			f.opts += string(c)
 		}
 	}
-	return f, name
+	return globFlag(f, name)
+}
+
+// Only unquoted, explicitly enabled values contribute pattern syntax.
+func globFlag(f paramFlags, name string) (paramFlags, string) {
+	base := strings.TrimLeft(name, "~")
+	if (len(name)-len(base))%2 != 0 {
+		f.opts += "~"
+	}
+	return f, base
 }
 
 func (f paramFlags) has(c string) bool { return strings.Contains(f.opts, c) }
