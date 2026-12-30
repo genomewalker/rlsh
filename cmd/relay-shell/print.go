@@ -156,7 +156,11 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 		_, err = io.WriteString(out, text)
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "%s: %s\n", name, err)
+		if opt.explicitFD && strings.HasPrefix(err.Error(), "bad file number:") {
+			m.reportCommandError(name, err)
+		} else {
+			fmt.Fprintf(os.Stderr, "%s: %s\n", name, err)
+		}
 		return 1
 	}
 	return 0

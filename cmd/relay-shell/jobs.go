@@ -63,6 +63,10 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 	j := &job{scratch: scratch, pipefail: m.pipefail, pending: map[int]int{}, desc: clean(src), codes: make([]int, len(cmds))}
 	var handles []*os.File
 	var files [][10]*os.File
+	var stages map[int]*redirectLaunch
+	if bg && !m.tty {
+		stages = make(map[int]*redirectLaunch)
+	}
 	pipeReaders := make([]*os.File, len(cmds))
 	// Join copies after closeAll releases our pipe ends. A failed
 	// destination must be visible even when the producer itself succeeded.
@@ -116,156 +120,25 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 		}
 	}
 	for i, c := range cmds {
-		// In scripts the implicit pipeline is the first redirect. Freeze a
-		// combined stream before a duplication takes a snapshot of its fd.
-		script := !m.tty
-		multios := script && !m.extra.noMultios
-		var inputs, outputs [10][]*os.File
-		var closedMulti [10]bool
-		if multios && i > 0 {
-			inputs[0] = []*os.File{files[i][0]}
-		}
-		if multios && i+1 < len(cmds) {
-			outputs[1] = []*os.File{files[i][1]}
-		}
-		input := func(fd int, f *os.File) {
-			files[i][fd] = f
-			outputs[fd] = nil
-			if multios {
-				inputs[fd] = append(inputs[fd], f)
+		if bg && !m.tty && len(c.redirects) > 0 && !c.persist && c.inline == nil {
+			if j.codes[i] != 0 {
+				c.argv = []string{m.exe, "native", "-fc", "exit " + strconv.Itoa(j.codes[i])}
+				j.codes[i] = 0
 			}
-		}
-		output := func(fd int, f *os.File) {
-			files[i][fd] = f
-			inputs[fd] = nil
-			if multios {
-				outputs[fd] = append(outputs[fd], f)
-			}
-		}
-		flush := func(fd int) error {
-			group := &outputs[fd]
-			reading := len(inputs[fd]) > 1
-			if reading {
-				group = &inputs[fd]
-			}
-			if len(*group) < 2 {
-				return nil
-			}
-			end, done, err := joinRedirects(*group, reading)
+			stage, err := m.redirectStage(c, files[i], i > 0, i+1 < len(cmds), scratch.Path, &handles, &copies)
 			if err != nil {
-				return err
-			}
-			handles = append(handles, end)
-			*group = []*os.File{end}
-			files[i][fd] = end
-			copies = append(copies, done)
-			return nil
-		}
-		failStage := func(err error) {
-			if files[i][2] == os.Stderr || i == len(cmds)-1 && (c.inline != nil || c.printBuiltin || c.persist) {
-				m.reportCommandError("", err)
-			}
-			j.codes[i] = 1
-		}
-		mismatch := func(fd int, reading bool) bool {
-			if reading && len(outputs[fd]) != 0 || !reading && len(inputs[fd]) != 0 {
-				failStage(fmt.Errorf("file mode mismatch on fd %d", fd))
-				return true
-			}
-			return false
-		}
-	redirects:
-		for _, r := range c.redirects {
-			flags := os.O_RDONLY
-			switch r.op {
-			case syntax.DplOut, syntax.DplIn:
-				if r.value == "-" {
-					files[i][r.fd] = nil
-					closedMulti[r.fd] = len(inputs[r.fd]) > 1
-					inputs[r.fd], outputs[r.fd] = nil, nil
-					continue
-				}
-				n, e := strconv.Atoi(r.value)
-				if e == nil && n >= 0 && (n >= len(files[i]) || files[i][n] == nil) {
-					// A failed duplication belongs to this stage. In scripts
-					// other stages can still run and observe EOF or SIGPIPE.
-					err := fmt.Errorf("%d: bad file descriptor", n)
-					if m.tty {
-						m.fail(err)
-						return 1
-					}
-					failStage(err)
-					break redirects
-				}
-				if e != nil || n < 0 {
-					m.fail(errors.New("use 2>&1 or 1>&2"))
-					return 2
-				}
-				if mismatch(r.fd, r.op == syntax.DplIn) {
-					break redirects
-				}
-				if r.op == syntax.DplIn && n == r.fd && len(inputs[n]) > 0 {
-					continue
-				}
-				if err := flush(n); err != nil {
-					m.fail(err)
-					return 1
-				}
-				if r.op == syntax.DplOut {
-					output(r.fd, files[i][n])
-				} else {
-					input(r.fd, files[i][n])
-				}
-				continue
-			case syntax.RdrInOut:
-				flags = os.O_RDWR | os.O_CREATE
-			case syntax.RdrOut, syntax.ClbOut, syntax.RdrAll:
-				flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
-			case syntax.AppOut, syntax.AppAll:
-				flags = os.O_WRONLY | os.O_CREATE | os.O_APPEND
-			}
-			var f *os.File
-			var e error
-			if r.op == syntax.Hdoc || r.op == syntax.DashHdoc || r.op == syntax.WordHdoc {
-				f, e = heredocInput(scratch.Path, r.value)
-			} else {
-				f, e = os.OpenFile(r.value, flags, 0666)
-			}
-			if e != nil {
-				var pathErr *os.PathError
-				if script && errors.As(e, &pathErr) && pathErr.Op == "open" {
-					failStage(fmt.Errorf("%v: %s", pathErr.Err, pathErr.Path))
-					break redirects
-				}
-				m.fail(e)
-				return 1
-			}
-			handles = append(handles, f)
-			if mismatch(r.fd, flags&os.O_WRONLY == 0) {
-				break redirects
-			}
-			switch r.op {
-			case syntax.RdrOut, syntax.ClbOut, syntax.AppOut:
-				output(r.fd, f)
-			case syntax.RdrAll, syntax.AppAll:
-				output(1, f)
-				output(2, f)
-			default:
-				if closedMulti[r.fd] {
-					failStage(fmt.Errorf("multio failed for fd %d: bad file descriptor", r.fd))
-					break redirects
-				}
-				input(r.fd, f)
-			}
-		}
-		if j.codes[i] != 0 {
-			continue
-		}
-		for fd := range files[i] {
-			if err := flush(fd); err != nil {
 				m.fail(err)
 				return 1
 			}
+			stages[i] = stage
+			continue
+		}
+		code := m.prepareRedirects(c, &files[i], i > 0, i+1 < len(cmds), scratch.Path, &handles, &copies, nil)
+		if code != 0 {
+			if code != redirectStageFailed {
+				return code
+			}
+			j.codes[i] = 1
 		}
 	}
 	if len(cmds) == 1 && cmds[0].persist {
@@ -325,6 +198,9 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 		for len(fds) > 3 && fds[len(fds)-1] == nil {
 			fds = fds[:len(fds)-1]
 		}
+		if stage := stages[i]; stage != nil {
+			c.argv, fds = stage.argv, stage.files
+		}
 		attr := &os.ProcAttr{Files: fds, Env: env}
 		if m.tty {
 			attr.Sys = &syscall.SysProcAttr{Setpgid: true, Pgid: j.group, Foreground: !bg && i == 0, Ctty: 0}
@@ -379,12 +255,184 @@ func (m *machine) spawn(cmds []command, bg bool, src string, scratch *housekeepi
 	return m.foreground(j)
 }
 
+// A script can still run the other pipeline stages after a failed open.
+const redirectStageFailed = -1
+
+func (m *machine) prepareRedirects(c command, files *[10]*os.File, pipeIn, pipeOut bool, dir string, handles *[]*os.File, copies *[]<-chan error, child *redirectChild) int {
+	failed := false
+	// In scripts the implicit pipeline is the first redirect. Freeze a
+	// combined stream before a duplication takes a snapshot of its fd.
+	script := !m.tty
+	multios := script && !m.extra.noMultios
+	var inputs, outputs [10][]*os.File
+	var closedMulti [10]bool
+	if multios && pipeIn {
+		inputs[0] = []*os.File{files[0]}
+	}
+	if multios && pipeOut {
+		outputs[1] = []*os.File{files[1]}
+	}
+	input := func(fd int, f *os.File) {
+		files[fd] = f
+		outputs[fd] = nil
+		if multios {
+			inputs[fd] = append(inputs[fd], f)
+		}
+	}
+	output := func(fd int, f *os.File) {
+		files[fd] = f
+		inputs[fd] = nil
+		if multios {
+			outputs[fd] = append(outputs[fd], f)
+		}
+	}
+	flush := func(fd int) error {
+		group := &outputs[fd]
+		reading := len(inputs[fd]) > 1
+		if reading {
+			group = &inputs[fd]
+		}
+		if len(*group) < 2 {
+			return nil
+		}
+		end, done, err := joinRedirects(*group, reading, child)
+		if err != nil {
+			return err
+		}
+		*handles = append(*handles, end)
+		*group = []*os.File{end}
+		files[fd] = end
+		if done != nil {
+			*copies = append(*copies, done)
+		}
+		return nil
+	}
+	failStage := func(err error) {
+		if files[2] == os.Stderr || !pipeOut && (c.inline != nil || c.printBuiltin || c.persist) {
+			m.reportCommandError("", err)
+		}
+		failed = true
+	}
+	mismatch := func(fd int, reading bool) bool {
+		if reading && len(outputs[fd]) != 0 || !reading && len(inputs[fd]) != 0 {
+			failStage(fmt.Errorf("file mode mismatch on fd %d", fd))
+			return true
+		}
+		return false
+	}
+redirects:
+	for _, r := range c.redirects {
+		flags := os.O_RDONLY
+		switch r.op {
+		case syntax.DplOut, syntax.DplIn:
+			if r.value == "-" {
+				files[r.fd] = nil
+				closedMulti[r.fd] = len(inputs[r.fd]) > 1
+				inputs[r.fd], outputs[r.fd] = nil, nil
+				continue
+			}
+			n, e := strconv.Atoi(r.value)
+			if e == nil && n >= 0 && (n >= len(files) || files[n] == nil) {
+				// A failed duplication belongs to this stage. In scripts
+				// other stages can still run and observe EOF or SIGPIPE.
+				err := fmt.Errorf("%d: bad file descriptor", n)
+				if m.tty {
+					m.fail(err)
+					return 1
+				}
+				failStage(err)
+				break redirects
+			}
+			if e != nil || n < 0 {
+				m.fail(errors.New("use 2>&1 or 1>&2"))
+				return 2
+			}
+			if mismatch(r.fd, r.op == syntax.DplIn) {
+				break redirects
+			}
+			if r.op == syntax.DplIn && n == r.fd && len(inputs[n]) > 0 {
+				continue
+			}
+			if err := flush(n); err != nil {
+				m.fail(err)
+				return 1
+			}
+			if r.op == syntax.DplOut {
+				output(r.fd, files[n])
+			} else {
+				input(r.fd, files[n])
+			}
+			continue
+		case syntax.RdrInOut:
+			flags = os.O_RDWR | os.O_CREATE
+		case syntax.RdrOut, syntax.ClbOut, syntax.RdrAll:
+			flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+		case syntax.AppOut, syntax.AppAll:
+			flags = os.O_WRONLY | os.O_CREATE | os.O_APPEND
+		}
+		var f *os.File
+		var e error
+		if r.op == syntax.Hdoc || r.op == syntax.DashHdoc || r.op == syntax.WordHdoc {
+			if child != nil {
+				f, e = child.document(r.value)
+			} else {
+				f, e = heredocInput(dir, r.value)
+			}
+		} else {
+			f, e = os.OpenFile(r.value, flags, 0666)
+		}
+		if e != nil {
+			var pathErr *os.PathError
+			if script && errors.As(e, &pathErr) && pathErr.Op == "open" {
+				failStage(fmt.Errorf("%v: %s", pathErr.Err, pathErr.Path))
+				break redirects
+			}
+			m.fail(e)
+			return 1
+		}
+		*handles = append(*handles, f)
+		if mismatch(r.fd, flags&os.O_WRONLY == 0) {
+			break redirects
+		}
+		switch r.op {
+		case syntax.RdrOut, syntax.ClbOut, syntax.AppOut:
+			output(r.fd, f)
+		case syntax.RdrAll, syntax.AppAll:
+			output(1, f)
+			output(2, f)
+		default:
+			if closedMulti[r.fd] {
+				failStage(fmt.Errorf("multio failed for fd %d: bad file descriptor", r.fd))
+				break redirects
+			}
+			input(r.fd, f)
+		}
+	}
+	if failed {
+		if script && child == nil {
+			return redirectStageFailed
+		}
+		return 1
+	}
+	for fd := range files {
+		if err := flush(fd); err != nil {
+			m.fail(err)
+			return 1
+		}
+	}
+
+	return 0
+}
+
 // Each copier owns independent handles. The parent's originals must close
 // before the foreground job waits for EOF, even for an inline reader.
-func joinRedirects(group []*os.File, reading bool) (*os.File, <-chan error, error) {
+func joinRedirects(group []*os.File, reading bool, child *redirectChild) (*os.File, <-chan error, error) {
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		return nil, nil, err
+	}
+	if child != nil {
+		return child.join(group, reading, reader, writer)
 	}
 	var files []*os.File
 	for _, f := range group {

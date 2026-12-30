@@ -197,6 +197,14 @@ Only :label lines enter the journal. Ordinary history is separate. Omit secrets.
 func stateDir(home string) string { return filepath.Join(home, ".local", "state", "relay-shell") }
 
 func run(args []string) error {
+	if len(args) >= 2 && args[0] == "native" {
+		switch args[1] {
+		case "--redirect-stage":
+			return runRedirectStage(args[2:])
+		case "--redirect-copy":
+			return runRedirectCopy(args[2:])
+		}
+	}
 	// A print pipeline stage has no persistent state. In particular, changing
 	// HOME in a script must not create a new state directory for each print.
 	if len(args) >= 3 && args[0] == "native" && (args[1] == printStage || args[1] == promptStage) && (args[2] == "print" || args[2] == "echo") {

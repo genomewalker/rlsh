@@ -75,6 +75,24 @@ type exitStatus int
 
 func (e exitStatus) Error() string { return fmt.Sprintf("exit %d", e) }
 
+func (m *machine) runPrintStage(args []string) error {
+	var context *promptContext
+	if args[0] == promptStage {
+		if len(args) < 3 || json.Unmarshal([]byte(args[2]), &context) != nil {
+			return exitStatus(2)
+		}
+		args = append(args[:2], args[3:]...)
+	}
+	status := m.runPrint(args[1:], context)
+	if m.stdoutFailed && os.Stdout == nil {
+		m.reportCommandError("", errors.New("write error: bad file descriptor"))
+	}
+	if status != 0 {
+		return exitStatus(status)
+	}
+	return nil
+}
+
 func native(home string, args []string) error {
 	m := &machine{stateHome: home, zero: "rlsh", args: []string{}, jobs: make(map[int]*job)}
 	in, out, errOut := os.Stdin, os.Stdout, os.Stderr
@@ -82,17 +100,7 @@ func native(home string, args []string) error {
 	m.inheritDescriptors()
 	defer m.closeDescriptors()
 	if len(args) >= 2 && (args[0] == printStage || args[0] == promptStage) && (args[1] == "print" || args[1] == "echo") {
-		var context *promptContext
-		if args[0] == promptStage {
-			if len(args) < 3 || json.Unmarshal([]byte(args[2]), &context) != nil {
-				return exitStatus(2)
-			}
-			args = append(args[:2], args[3:]...)
-		}
-		if status := m.runPrint(args[1:], context); status != 0 {
-			return exitStatus(status)
-		}
-		return nil
+		return m.runPrintStage(args)
 	}
 	// Launchers can change directory without updating the inherited PWD.
 	// The expander uses PWD as its base for relative glob patterns.
