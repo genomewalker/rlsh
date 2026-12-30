@@ -321,6 +321,11 @@ integer results still wrap. Assignment expressions can use numeric
 scalar names. They cannot run commands, write other variables or evaluate
 expressions stored in those names. The separate <code>bind n:int</code>
 command still requires a decimal value.</p>
+<p>Inspect a binding with <code>typeset -p name</code> or list matching bindings with
+<code>typeset -mp '*_functions'</code>. Quote the pattern to keep it intact.
+Inspection leaves the binding in its original scope. The listing covers
+ordinary scalars, integers, arrays and associative arrays. Ordering may
+differ for hash collisions, large parameter tables and associative keys.</p>
 <p>Use <code>typeset -g</code> inside a function to update a surrounding binding.
 Use <code>typeset -U</code> to keep the first occurrence of each array element,
 including on subsequent appends. <code>typeset +U</code> allows duplicates again.

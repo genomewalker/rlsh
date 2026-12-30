@@ -699,6 +699,22 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		var args []*syntax.Word
 		var assignments []*syntax.Assign
 
+		childStage := func() error {
+			bare := *st
+			bare.Background = false
+			bare.Redirs = nil
+			var body bytes.Buffer
+			if err := m.childOptions(&body); err != nil {
+				return err
+			}
+			start := body.Len()
+			if err := syntax.NewPrinter().Print(&body, &bare); err != nil {
+				return err
+			}
+			c.argv = m.childCommand(&body, start, m.zero, m.args)
+			c.env = m.shellVarsEnv()
+			return nil
+		}
 		switch x := st.Cmd.(type) {
 		case *syntax.Block, *syntax.Subshell, *syntax.IfClause, *syntax.ForClause, *syntax.WhileClause, *syntax.CaseClause:
 			bare := *st
@@ -706,16 +722,9 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			if st == last && canInline {
 				c.inline = func() { m.eval(&bare, src) }
 			} else {
-				var body bytes.Buffer
-				if err := m.childOptions(&body); err != nil {
+				if err := childStage(); err != nil {
 					return err
 				}
-				start := body.Len()
-				if err := syntax.NewPrinter().Print(&body, &bare); err != nil {
-					return err
-				}
-				c.argv = m.childCommand(&body, start, m.zero, m.args)
-				c.env = m.shellVarsEnv()
 			}
 		case *syntax.CallExpr:
 			args = x.Args
@@ -726,24 +735,64 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			default:
 				return errors.New("use export, local or typeset")
 			}
+			if st != last || !canInline {
+				if err := childStage(); err != nil {
+					return err
+				}
+				break
+			}
 			c.variant = x.Variant.Value
 			var flags []string
+			query := declQuery{variant: c.variant}
+			printing, endFlags := false, false
 			for _, a := range x.Args {
 				if a.Name == nil && a.Naked && a.Value != nil {
-					f, e := expand.Literal(cfg, a.Value)
-					if e != nil {
-						return e
+					f, err := arrayLiteral(cfg, a.Value)
+					if err != nil {
+						return err
 					}
-					// Expanded declaration operands can be names. Never
-					// interpret their contents as assignments or subscripts.
-					if namePattern.MatchString(f) {
-						assignments = append(assignments, &syntax.Assign{Naked: true, Name: &syntax.Lit{Value: f}})
+					if !endFlags && f == "--" {
+						endFlags = true
 						continue
 					}
-					flags = append(flags, f)
+					if !endFlags && len(f) > 1 && (f[0] == '-' || f[0] == '+') {
+						flags = append(flags, f)
+						printing = printing || strings.ContainsRune(f, 'p')
+						continue
+					}
+					if printing {
+						query.names = append(query.names, f)
+						endFlags = true
+					} else if namePattern.MatchString(f) {
+						// Never reparse expanded names as assignments or subscripts.
+						assignments = append(assignments, &syntax.Assign{Naked: true, Name: &syntax.Lit{Value: f}})
+					} else {
+						flags = append(flags, f)
+					}
 					continue
 				}
-				assignments = append(assignments, a)
+				if printing {
+					if a.Name == nil || a.Index != nil {
+						return errors.New("expected a variable name")
+					}
+					query.names = append(query.names, a.Name.Value)
+					endFlags = true
+				} else {
+					assignments = append(assignments, a)
+				}
+			}
+			if printing {
+				if len(assignments) > 0 {
+					return errors.New("place -p before variable names")
+				}
+				for _, f := range flags {
+					if strings.Trim(f[1:], "pmgaAixU") != "" {
+						return errors.New("unsupported declaration flag")
+					}
+					query.match = query.match || strings.ContainsRune(f, 'm')
+				}
+				c.inline = func() { m.status = m.printDeclarations(query) }
+				break
 			}
 			var e error
 			if c.declOptions, e = declFlags(c.variant, flags); e != nil {

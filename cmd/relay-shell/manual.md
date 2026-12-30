@@ -435,6 +435,12 @@ scalar names. They cannot run commands, write other variables or evaluate
 expressions stored in those names. The separate `bind n:int`
 command still requires a decimal value.
 
+Inspect a binding with `typeset -p name` or list matching bindings with
+`typeset -mp '*_functions'`. Quote the pattern to keep it intact.
+Inspection leaves the binding in its original scope. The listing covers
+ordinary scalars, integers, arrays and associative arrays. Ordering may
+differ for hash collisions, large parameter tables and associative keys.
+
 Use `typeset -g` inside a function to update a surrounding binding.
 Use `typeset -U` to keep the first occurrence of each array element,
 including on subsequent appends. `typeset +U` allows duplicates again.

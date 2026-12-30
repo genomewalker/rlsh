@@ -1,0 +1,159 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Keep inspection distinct from declaration. In particular, typeset -p
+// inside a function must not introduce a local binding.
+type declQuery struct {
+	variant string
+	names   []string
+	match   bool
+}
+
+// Clean Zsh 5.9 lists parameters in hash bucket order. Its usual
+// parameter table has 151 buckets before resizing. Break ties deterministically as Go
+// maps do not retain insertion order.
+func parameterBucket(s string) uint32 {
+	var h uint32
+	for i := 0; i < len(s); i++ {
+		h = h*33 + uint32(s[i])
+	}
+	return h % 151
+}
+
+func (m *machine) declarationNames() []string {
+	set := map[string]bool{}
+	for k := range m.arrays {
+		set[k] = true
+	}
+	for k := range m.assoc {
+		set[k] = true
+	}
+	for k := range m.vars {
+		set[k] = true
+	}
+	for k := range m.pending {
+		set[k] = true
+	}
+	for _, entry := range os.Environ() {
+		k, _, _ := strings.Cut(entry, "=")
+		if namePattern.MatchString(k) && k != shellVarsKey {
+			set[k] = true
+		}
+	}
+	names := sortedKeys(set)
+	sort.SliceStable(names, func(i, j int) bool { return parameterBucket(names[i]) < parameterBucket(names[j]) })
+	return names
+}
+
+func (m *machine) printDeclarations(q declQuery) int {
+	names := q.names
+	if len(names) == 0 {
+		names = m.declarationNames()
+	} else if q.match {
+		all := m.declarationNames()
+		names = nil
+		for _, pat := range q.names {
+			matcher, err := compileZPattern(pat, m.options().extendedGlob)
+			if err != nil {
+				m.fail(err)
+				return 1
+			}
+			for _, k := range all {
+				if matcher.matches(k) {
+					names = append(names, k)
+				}
+			}
+		}
+	}
+	status := 0
+	for _, k := range names {
+		st := m.varState(k)
+		if !namePattern.MatchString(k) || (!st.indexed && st.assoc == nil && !st.set && !st.pending) {
+			source := m.sourceName
+			if source == "" {
+				source = "rlsh"
+			}
+			prefix := clean(source) + ":" + q.variant + ":"
+			if m.sourceLine > 0 && !m.tty {
+				prefix += strconv.Itoa(m.sourceLine) + ":"
+			}
+			fmt.Fprintln(os.Stderr, prefix, "no such variable:", clean(k))
+			status = 1
+			continue
+		}
+		fmt.Println(m.formatDeclaration(k, st))
+	}
+	return status
+}
+
+func declarationQuote(v string) string {
+	if strings.IndexFunc(v, func(r rune) bool { return r < 32 || r == 127 }) >= 0 {
+		return quoteParameter(v, 4)
+	}
+	if v != "" && !strings.ContainsAny(v, " \"#$&'()*;<>?[\\]^`{|}~=") {
+		return v
+	}
+	return quoteParameter(v, 2)
+}
+
+func (m *machine) formatDeclaration(k string, st varState) string {
+	_, local := m.frameLocal(k)
+	prefix, flags := "typeset", ""
+	if (st.exported || st.pending) && !local {
+		prefix = "export"
+	} else if m.frame != nil && !local {
+		prefix += " -g"
+	}
+	var value string
+	switch {
+	case st.indexed:
+		flags = "a"
+		words := make([]string, len(st.array))
+		for i, s := range st.array {
+			words[i] = declarationQuote(s)
+		}
+		value = "( " + strings.Join(words, " ") + " )"
+	case st.assoc != nil:
+		flags = "A"
+		keys := make([]string, 0, len(st.assoc))
+		for key := range st.assoc {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		var b strings.Builder
+		b.WriteString("( ")
+		for _, key := range keys {
+			fmt.Fprintf(&b, "[%s]=%s ", declarationQuote(key), declarationQuote(st.assoc[key]))
+		}
+		b.WriteByte(')')
+		value = b.String()
+	case isIntegerKind(m.types[k]):
+		flags = "i"
+		if base := integerBase(m.types[k]); base != 0 {
+			flags += strconv.Itoa(base)
+		}
+		value = declarationQuote(st.value)
+		if n, err := integerNumber(st.value); err == nil {
+			value = strconv.Itoa(n)
+		}
+	default:
+		value = declarationQuote(st.value)
+	}
+	if m.unique[k] {
+		flags += "U"
+	}
+	if st.exported && local {
+		flags += "x"
+	}
+	if flags != "" {
+		prefix += " -" + flags
+	}
+	return prefix + " " + k + "=" + value
+}

@@ -267,7 +267,7 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 		}
 		if v, set := m.lookupVar(k); it.naked && !export && set && (isLocal || !scoped) {
 			// zsh lists a name already declared in this scope.
-			fmt.Println(k + "=" + zshQuote(v))
+			fmt.Println(k + "=" + declarationQuote(v))
 			continue
 		}
 		if scoped && !isLocal {
@@ -490,7 +490,7 @@ func (m *machine) frameLocal(k string) (savedLocal, bool) {
 	return v, ok
 }
 
-// zshQuote matches the quoting typeset uses when it lists a scalar.
+// zshQuote quotes a value for alias listings.
 func zshQuote(v string) string {
 	if v != "" && strings.Trim(v, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_./:,+-@%=") == "" {
 		return v
