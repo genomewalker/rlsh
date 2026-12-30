@@ -108,5 +108,5 @@ func (m *machine) subshell(sub *syntax.Subshell, src string) {
 	}
 	body.WriteString("\n}")
 	argv := append([]string{m.exe, "-c", body.String(), m.zero}, m.args...)
-	m.status = m.spawn([]command{{argv: argv}}, false, src, nil)
+	m.status = m.spawn([]command{{argv: argv, env: m.shellVarsEnv()}}, false, src, nil)
 }

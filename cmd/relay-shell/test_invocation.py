@@ -1,6 +1,7 @@
 """Exercise the actual executable, including its operating system shebang path."""
 from pathlib import Path
 import os
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -29,7 +30,7 @@ with tempfile.TemporaryDirectory() as d:
     ]
     for argv, data in checks:
         got = run([exe, *argv], data)
-        ref = run(["/bin/zsh", "-f", *argv], data)
+        ref = run([shutil.which("zsh") or "zsh", "-f", *argv], data)
         assert (got.returncode, got.stdout) == (ref.returncode, ref.stdout), (got, ref)
     actual = run([str(script), *args])
     assert actual.returncode == 0 and actual.stdout == ref.stdout, actual

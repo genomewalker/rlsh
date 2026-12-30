@@ -19,7 +19,13 @@ print "$(print success)"
 assert not Path("injected").exists()
 program("bind x:bool maybe", 1)
 program("bind x:json '{'", 1)
-assert program('X=before; export X; print "<$X>"; export A=ok B=$A; print "$B"; X=next Y=$X; print "$Y"; export X=; print "<$X>"') == '<before>\nok\nnext\n<>\n'
+assert program('X=before; export X; print "<$X>"; export A=ok B=$A; print "<$B>"; X=next Y=$X; print "$Y"; export X=; print "<$X>"') == '<before>\n<>\nnext\n<>\n'
+# Shell-only scalars versus exported environment, export, unset and dynamic locals (as /bin/zsh -f).
+assert program('x=1; env | grep -c "^x="; print $x $(print $x); (print sub $x); export x; env | grep "^x="; unset x; print "[${x-unset}]"') == '0\n1 1\nsub 1\nx=1\n[unset]\n'
+assert program('export X=1; f(){ local X=2; env | grep -c "^X="; print in $X; }; f; print out $X; env | grep "^X="') == '0\nin 2\nout 1\nX=1\n'
+assert program('g(){ print g $v; v=changed; }; f(){ local v=inner; g; print f $v; }; v=outer; f; print $v') == 'g inner\nf changed\nouter\n'
+assert program('f(){ local v=1; unset v; print "[${v-unset}]"; v=2; local -x L=5; env | grep "^L="; typeset -x T=9; typeset Y=3; }; v=0; f; print $v "[${L-unset}]" "[${T-unset}]" "[${Y-unset}]"') == '[unset]\nL=5\n0 [unset] [9] [unset]\n'
+assert program("x='a b'; typeset x; export Z; print \"[${Z-unset}]\"; Z=4; env | grep '^Z='") == "x='a b'\n[]\nZ=4\n"
 assert program('cd /; cd ./missing-rlsh-dir || cd -; print "$PWD $OLDPWD"') == os.getcwd()+'\n'+os.getcwd()+' /\n'
 program('unset OLDPWD; cd -',1)
 # Failure handling is part of the contract for noninteractive agent commands.

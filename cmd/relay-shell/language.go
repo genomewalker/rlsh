@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"mvdan.cc/sh/v3/syntax"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -39,7 +38,7 @@ func (m *machine) assign(k, v, kind string) error {
 	default:
 		return errors.New("types: int bool str json")
 	}
-	if e := os.Setenv(k, v); e != nil {
+	if e := m.setVar(k, v); e != nil {
 		return e
 	}
 	if m.types == nil {

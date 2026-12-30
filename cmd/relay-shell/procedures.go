@@ -3,14 +3,14 @@ package main
 import (
 	"fmt"
 	"mvdan.cc/sh/v3/syntax"
-	"os"
 	"strconv"
 	"strings"
 )
 
 type savedLocal struct {
-	value, kind string
-	set, typed  bool
+	state varState
+	kind  string
+	typed bool
 }
 
 type callFrame struct {
@@ -47,11 +47,7 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string) {
 	m.args, m.zero = argv[1:], argv[0]
 	m.eval(body, src)
 	for k, old := range m.frame.locals {
-		if old.set {
-			_ = os.Setenv(k, old.value)
-		} else {
-			_ = os.Unsetenv(k)
-		}
+		m.restoreVar(k, old.state)
 		if old.typed {
 			m.types[k] = old.kind
 		} else {
@@ -65,9 +61,8 @@ func (m *machine) saveLocal(k string) {
 	if _, saved := m.frame.locals[k]; saved {
 		return
 	}
-	v, set := os.LookupEnv(k)
 	kind, typed := m.types[k]
-	m.frame.locals[k] = savedLocal{v, kind, set, typed}
+	m.frame.locals[k] = savedLocal{m.varState(k), kind, typed}
 	delete(m.types, k)
 }
 

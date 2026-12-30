@@ -31,6 +31,8 @@ type machine struct {
 	aliases                  map[string][]string
 	functions                map[string]function
 	types                    map[string]string
+	vars                     map[string]string
+	pending                  map[string]bool
 	exe, goal, draft, runRef string
 	status                   int
 	interrupted              bool
@@ -68,6 +70,7 @@ func native(root string, args []string) error {
 		return e
 	}
 	m := &machine{exe: exe, zero: "rlsh", args: []string{}, jobs: make(map[int]*job)}
+	m.loadShellVars()
 	args, e = m.invocation(args)
 	if e != nil {
 		return e
@@ -301,6 +304,10 @@ type command struct {
 	argv, env   []string
 	declaration bool
 	redirects   []redir
+	// Native declaration builtins: export, local, typeset and declare.
+	variant string
+	export  bool
+	decls   []declItem
 }
 type redir struct {
 	fd    int
@@ -317,6 +324,7 @@ type wordEnv struct {
 	assigned []string
 	zero     string
 	args     []string
+	shell    map[string]string
 }
 
 func (e wordEnv) Get(name string) expand.Variable {
@@ -354,7 +362,10 @@ func (e wordEnv) Get(name string) expand.Variable {
 		if list, ok := e.arrays[name]; ok {
 			return expand.Variable{Set: true, Kind: expand.Indexed, List: list}
 		}
-		v, ok := os.LookupEnv(name)
+		v, ok := e.shell[name]
+		if !ok {
+			v, ok = os.LookupEnv(name)
+		}
 		if !ok {
 			return expand.Variable{}
 		}
@@ -368,7 +379,11 @@ func shellString(value string) expand.Variable {
 }
 
 func (e wordEnv) Each(f func(string, expand.Variable) bool) {
-	pairs := append(os.Environ(), e.assigned...)
+	pairs := os.Environ()
+	for k, v := range e.shell {
+		pairs = append(pairs, k+"="+v)
+	}
+	pairs = append(pairs, e.assigned...)
 	for _, k := range []string{"?", "$", "PIPESTATUS"} {
 		pairs = append(pairs, k+"="+e.Get(k).Str)
 	}
@@ -426,7 +441,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			return
 		}
 	}
-	env := wordEnv{arrays: m.arrays, status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args}
+	if m.vars == nil {
+		m.vars = map[string]string{}
+	}
+	env := wordEnv{arrays: m.arrays, status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args, shell: m.vars}
 	m.pipe = nil
 	cfg := &expand.Config{Env: env, ReadDir2: os.ReadDir, NoUnset: m.nounset}
 	subStatus := 0
@@ -440,6 +458,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			buf.WriteByte('\n')
 		}
 		c := exec.Command(m.exe, append([]string{"-c", buf.String(), m.zero}, m.args...)...)
+		c.Env = append(os.Environ(), m.shellVarsEnv()...)
 		c.Stdout = w
 		c.Stderr = os.Stderr
 		err := c.Run()
@@ -509,11 +528,32 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			args = x.Args
 			assignments = x.Assigns
 		case *syntax.DeclClause:
-			if x.Variant.Value != "export" && (x.Variant.Value != "local" || m.frame == nil) {
-				return errors.New("use export or declare local variables in a function")
+			switch x.Variant.Value {
+			case "export", "local", "typeset", "declare":
+			default:
+				return errors.New("use export, local or typeset")
 			}
-			assignments = x.Args
-			c.declaration = len(x.Args) > 0
+			if x.Variant.Value == "local" && m.frame == nil {
+				return errors.New("local can only be used in a function")
+			}
+			c.variant = x.Variant.Value
+			var flags []string
+			for _, a := range x.Args {
+				if a.Name == nil && a.Naked && a.Value != nil {
+					f, e := expand.Literal(cfg, a.Value)
+					if e != nil {
+						return e
+					}
+					flags = append(flags, f)
+					continue
+				}
+				assignments = append(assignments, a)
+			}
+			var e error
+			if c.export, e = declFlags(c.variant, flags); e != nil {
+				return e
+			}
+			c.declaration = len(assignments) > 0
 		default:
 			return errors.New("unsupported native statement, use rlsh zsh for compatibility")
 		}
@@ -538,8 +578,8 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return errors.New("use NAME=value")
 			}
 			v := ""
-			if decl, ok := st.Cmd.(*syntax.DeclClause); a.Naked && ok && decl.Variant.Value == "export" {
-				// Variables in rlsh are already exported.
+			if c.variant != "" && a.Naked {
+				c.decls = append(c.decls, declItem{name: a.Name.Value, naked: true})
 				continue
 			}
 			if a.Value != nil {
@@ -549,9 +589,15 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 				v = val
 			}
+			if c.variant != "" {
+				c.decls = append(c.decls, declItem{name: a.Name.Value, value: v})
+			}
 			c.env = append(c.env, a.Name.Value+"="+v)
-			local.assigned = append(env.assigned, c.env...)
-			values.Env = local
+			if c.variant == "" {
+				// Declaration arguments all expand before any is assigned.
+				local.assigned = append(env.assigned, c.env...)
+				values.Env = local
+			}
 		}
 		var e error
 		c.argv, e = arrayFields(cfg, args...)
@@ -618,16 +664,20 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					return
 				}
 			}
+			if c.variant != "" {
+				if err := m.declare(c.variant, c.export, c.decls); err != nil {
+					m.fail(err)
+					return
+				}
+				m.status = subStatus
+				return
+			}
 			for _, v := range c.env {
 				k, val, _ := strings.Cut(v, "=")
-				if decl, ok := s.Cmd.(*syntax.DeclClause); ok && decl.Variant.Value == "local" {
-					m.saveLocal(k)
-				}
 				if err := m.assign(k, val, m.types[k]); err != nil {
 					m.fail(err)
 					return
 				}
-				delete(m.arrays, k)
 			}
 			m.status = subStatus
 			return
@@ -649,6 +699,8 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				m.fail(errors.New("wrong number of arguments"))
 				return
 			}
+			// Native stages see shell-only scalars; parameters are exported.
+			c.env = append(c.env, m.shellVarsEnv()...)
 			for i, k := range f.params {
 				c.env = append(c.env, k+"="+a[i+1])
 			}
@@ -894,8 +946,7 @@ func (m *machine) builtin(a []string) error {
 	case "unset":
 		for _, v := range a[1:] {
 			delete(m.types, v)
-			delete(m.arrays, v)
-			if e := os.Unsetenv(v); e != nil {
+			if e := m.unsetVar(v); e != nil {
 				return e
 			}
 		}

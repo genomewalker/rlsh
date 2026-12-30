@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -60,7 +59,7 @@ func (m *machine) setArray(name string, list []string) error {
 	if m.types[name] != "" || name == "pipestatus" || name == "PIPESTATUS" {
 		return fmt.Errorf("cannot assign array to %s", name)
 	}
-	if err := os.Unsetenv(name); err != nil {
+	if err := m.unsetVar(name); err != nil {
 		return err
 	}
 	if m.arrays == nil {
