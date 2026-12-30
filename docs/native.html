@@ -64,7 +64,7 @@ article{padding-top:28px}
 <body id="top">
 <header><div><a href="index.html">rlsh manual</a><a href="guide.html">Examples</a><a href="work.html">Commands</a><a href="https://github.com/genomewalker/rlsh">GitHub</a><input type="search" aria-label="Search the manual" placeholder="Search the manual"></div></header>
 <div id="results" hidden></div>
-<main class="layout"><nav><strong>Manual</strong><a href="index.html">rlsh</a><a href="install.html">Installation</a><a href="guide.html">Comparing JSON snapshots</a><a href="modes.html">Choose a shell</a><strong>Shell reference</strong><a href="work.html">Goals and attempts</a><a href="flow.html">Flow queries</a><a href="native.html" aria-current="page">Native scripts</a><a href="daily.html">Interactive Zsh</a><a href="startup.html">Profiles and short runs</a><strong>Remote work</strong><a href="timeline.html">Goal history in Relay</a><a href="jobs.html">Recover a job</a><a href="remote.html">SSH and adapters</a><a href="handoff.html">Chitta handoffs</a><a href="agents.html">Supervise an agent</a><strong>Local state</strong><a href="plan.html">Bounded automation</a><a href="storage.html">Storage and recovery</a><a href="scratch.html">Scratch files</a></nav><article><h1 id="native-shell-on-macos-and-linux">Native shell on macOS and Linux</h1>
+<main class="layout"><nav><strong>Manual</strong><a href="index.html">rlsh</a><a href="install.html">Installation</a><a href="guide.html">Comparing JSON snapshots</a><a href="modes.html">Choose a shell</a><strong>Shell reference</strong><a href="work.html">Goals and attempts</a><a href="flow.html">Flow queries</a><a href="native.html" aria-current="page">Native scripts</a><a class="sub" href="#variables-arrays-and-paths">Variables, arrays and paths</a><a class="sub" href="#pipeline-status">Pipeline status</a><a href="daily.html">Interactive Zsh</a><a href="startup.html">Profiles and short runs</a><strong>Remote work</strong><a href="timeline.html">Goal history in Relay</a><a href="jobs.html">Recover a job</a><a href="remote.html">SSH and adapters</a><a href="handoff.html">Chitta handoffs</a><a href="agents.html">Supervise an agent</a><strong>Local state</strong><a href="plan.html">Bounded automation</a><a href="storage.html">Storage and recovery</a><a href="scratch.html">Scratch files</a></nav><article><h1 id="native-shell-on-macos-and-linux">Native shell on macOS and Linux</h1>
 <p>Start with <code>rlsh</code> or <code>rlsh native</code>. Use <code>rlsh -c 'print hello | wc -c'</code> or
 <code>rlsh run FILE</code> for scripts. These modes parse commands and run processes
 directly. Use <code>rlsh zsh</code> for Zsh-specific syntax and plugins.</p>
@@ -88,9 +88,9 @@ Fallthrough is unsupported.</p>
 esac
 </code></pre>
 <p>Group commands in braces to share the current directory and variables.
-Parentheses start a fresh native process with the exported environment,
-arguments and pipeline options. Aliases, functions and the selected goal
-stay in the parent.</p>
+Parentheses run a copy of the native shell. Shell variables, indexed
+arrays and ordinary shell function definitions are available inside.
+Changes stay in the child. Aliases and the selected goal stay in the parent.</p>
 <pre><code>(cd tools &amp;&amp; git status) || { print "check failed"; exit 1; }
 </code></pre>
 <p>Use a quoted here-document delimiter to pass literal code through stdin.
@@ -119,9 +119,12 @@ set -- go.mod cmd/relay-shell/main.go
 shift
 report "$1"
 </code></pre>
-<p>Native shell functions run in the current shell. Use them as standalone
-foreground commands. They can change the directory and global variables.
-<code>local</code> restores scalar names on return. <code>set --</code> and <code>shift</code> change the
+<p>A standalone foreground function runs in the current shell. It can change
+directories and global variables. Use <code>local</code> for names that should revert
+when the function returns. Functions in a foreground pipeline run in separate
+processes, including the last stage. A final function cannot update the
+parent as it can in Zsh. Put redirects inside a standalone function.
+<code>set --</code> and <code>shift</code> change the
 current positional arguments. Use <code>&lt;&lt;&lt; "$text"</code> to send a string with a
 trailing newline to a command.</p>
 <p>Native <code>[[ ... ]]</code> supports string and decimal integer comparisons, common
@@ -160,21 +163,43 @@ done
 first argument. A for loop without an in list uses the positional arguments.
 Syntax errors stop script input. Earlier complete commands may already
 have run. Use ! to invert a command's success status.</p>
-<p>Assignments are exported. Types
-are int, bool, str and json. Unset a name to change its type. A function
-runs in a separate native process with parameters passed as data. It
-inherits exported values, without the caller's functions or selected goal.
-Use ordinary quotes, globbing, $(...), pipes, &amp;&amp;, || and redirection.
-Native cd - prints
-and returns to the previous directory. Bare export NAME retains its value.
-Assignments on one line expand from left to right. In a pipeline the last
-stage sets the default status. Use set -o pipefail to return the rightmost
-nonzero status, or zero when every stage succeeds. Use set +o pipefail
-to restore the default. This option applies to the current native shell.
-Use <code>print "$? $PIPESTATUS"</code> immediately after a pipeline to inspect its
-overall status and the space-separated stage codes. Both PIPESTATUS and
-pipestatus are strings in native mode.
-Journal entries retain individual stage statuses either way. In the native
+<h2 id="variables-arrays-and-paths">Variables, arrays and paths</h2>
+<p>Ordinary assignments create shell variables. Use <code>export NAME</code> to pass
+one to external commands. A name inherited from the environment stays
+exported when reassigned. Use <code>unset NAME</code> to remove it. In a function,
+<code>local</code> and <code>typeset</code> give the function and its callees a temporary binding.</p>
+<pre><code>files=(go.mod "build notes.txt")
+files+=(cmd/relay-shell/main.go)
+print -r -- "$files[2]"
+print -r -- "$files[-1]"
+print -rl -- "${files[@]}"
+</code></pre>
+<p>Indexes start at one. Use negative indexes to count from the end. Use
+<code>$#files</code> for the element count. A scalar subscript selects a character.
+Use simple decimal or variable indexes. Native arrays hold up to 65,536
+elements. Use a standalone assignment to update an element. Ranges and
+associative arrays need Zsh.</p>
+<pre><code>file=logs/build.out
+print -r -- "${file:h}" "${file:t}" "${file:r}" "${file:e}"
+</code></pre>
+<p>This prints <code>logs build.out logs/build out</code>. The modifiers select the
+directory, filename, path without the last extension and extension.
+Use <code>print -r -- "$value"</code> to preserve backslashes and leading dashes.
+Use <code>print -rl -- "$@"</code> to print one argument per line.</p>
+<p>Use <code>source ./settings.rlsh</code> or <code>. ./settings.rlsh</code> to run a trusted file
+in the current shell. Use <code>return</code> to leave the sourced file. <code>eval</code>
+executes text as code. Pass untrusted values as arguments instead.</p>
+<p>The separate <code>bind</code> command supports int, bool, str and json. Unset a
+name to change its type. The single-line <code>fn</code> form runs in a separate
+native process and passes parameters as data.</p>
+<h2 id="pipeline-status">Pipeline status</h2>
+<p>The last stage sets the default status. Use <code>set -o pipefail</code> to return
+the rightmost nonzero status, or zero when every stage succeeds. Use
+<code>set +o pipefail</code> to restore the default. Immediately after a pipeline,
+<code>print -r -- "$? $pipestatus"</code> shows the overall status and stage codes.
+Use <code>$pipestatus[1]</code> for the first stage. Native mode also accepts
+<code>PIPESTATUS</code>.</p>
+<p>Journal entries retain individual stage statuses either way. In the native
 terminal, use Tab, Ctrl-R, Ctrl-Z, jobs, bg, fg, and Ctrl-C. Background
 jobs require the interactive prompt. Label a single foreground pipeline.
 Tab completes commands from PATH, including after a pipe, and quotes

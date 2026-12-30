@@ -84,10 +84,10 @@ in Zsh. A retry could repeat commands that have already run.</p>
 <p>For example, this script uses a Zsh associative array and a glob qualifier.</p>
 <pre><code>rlsh --zsh -fc 'typeset -A paths; paths[src]=cmd; print -rl -- $paths[src]/*(N/)'
 </code></pre>
-<p>Native and Zsh syntax still differ. Native unquoted scalars can split into
-multiple words and ordinary assignments are exported. Quote arguments
-individually. Use direct Zsh for arrays, glob qualifiers, Zsh parameter
-flags, completion plugins or scripts relying on Zsh's variable scope.</p>
+<p>In native mode a scalar containing spaces stays one argument in ordinary
+commands. Export variables explicitly when external programs need them.
+Use direct Zsh for associative arrays, glob qualifiers, parameter flags,
+completion plugins and exact Zsh behavior on unmatched globs.</p>
 <ul>
 <li>Use <code>rlsh run FILE [ARG ...]</code> for scripts or <code>rlsh -c 'COMMAND'</code> for one command.</li>
 <li><code>relay-sh</code> starts the Flow query prompt. Use <code>relay-sh help</code> for syntax.</li>

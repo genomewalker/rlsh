@@ -126,10 +126,10 @@ For example, this script uses a Zsh associative array and a glob qualifier.
 
     rlsh --zsh -fc 'typeset -A paths; paths[src]=cmd; print -rl -- $paths[src]/*(N/)'
 
-Native and Zsh syntax still differ. Native unquoted scalars can split into
-multiple words and ordinary assignments are exported. Quote arguments
-individually. Use direct Zsh for arrays, glob qualifiers, Zsh parameter
-flags, completion plugins or scripts relying on Zsh's variable scope.
+In native mode a scalar containing spaces stays one argument in ordinary
+commands. Export variables explicitly when external programs need them.
+Use direct Zsh for associative arrays, glob qualifiers, parameter flags,
+completion plugins and exact Zsh behavior on unmatched globs.
 
 - Use `rlsh run FILE [ARG ...]` for scripts or `rlsh -c 'COMMAND'` for one command.
 - `relay-sh` starts the Flow query prompt. Use `relay-sh help` for syntax.
@@ -168,9 +168,9 @@ Fallthrough is unsupported.
     esac
 
 Group commands in braces to share the current directory and variables.
-Parentheses start a fresh native process with the exported environment,
-arguments and pipeline options. Aliases, functions and the selected goal
-stay in the parent.
+Parentheses run a copy of the native shell. Shell variables, indexed
+arrays and ordinary shell function definitions are available inside.
+Changes stay in the child. Aliases and the selected goal stay in the parent.
 
     (cd tools && git status) || { print "check failed"; exit 1; }
 
@@ -203,9 +203,12 @@ nounset and pipefail also accept `setopt` and `unsetopt`.
     shift
     report "$1"
 
-Native shell functions run in the current shell. Use them as standalone
-foreground commands. They can change the directory and global variables.
-`local` restores scalar names on return. `set --` and `shift` change the
+A standalone foreground function runs in the current shell. It can change
+directories and global variables. Use `local` for names that should revert
+when the function returns. Functions in a foreground pipeline run in separate
+processes, including the last stage. A final function cannot update the
+parent as it can in Zsh. Put redirects inside a standalone function.
+`set --` and `shift` change the
 current positional arguments. Use `<<< "$text"` to send a string with a
 trailing newline to a command.
 
@@ -251,20 +254,50 @@ first argument. A for loop without an in list uses the positional arguments.
 Syntax errors stop script input. Earlier complete commands may already
 have run. Use ! to invert a command's success status.
 
-Assignments are exported. Types
-are int, bool, str and json. Unset a name to change its type. A function
-runs in a separate native process with parameters passed as data. It
-inherits exported values, without the caller's functions or selected goal.
-Use ordinary quotes, globbing, $(...), pipes, &&, || and redirection.
-Native cd - prints
-and returns to the previous directory. Bare export NAME retains its value.
-Assignments on one line expand from left to right. In a pipeline the last
-stage sets the default status. Use set -o pipefail to return the rightmost
-nonzero status, or zero when every stage succeeds. Use set +o pipefail
-to restore the default. This option applies to the current native shell.
-Use `print "$? $PIPESTATUS"` immediately after a pipeline to inspect its
-overall status and the space-separated stage codes. Both PIPESTATUS and
-pipestatus are strings in native mode.
+### Variables, arrays and paths
+
+Ordinary assignments create shell variables. Use `export NAME` to pass
+one to external commands. A name inherited from the environment stays
+exported when reassigned. Use `unset NAME` to remove it. In a function,
+`local` and `typeset` give the function and its callees a temporary binding.
+
+    files=(go.mod "build notes.txt")
+    files+=(cmd/relay-shell/main.go)
+    print -r -- "$files[2]"
+    print -r -- "$files[-1]"
+    print -rl -- "${files[@]}"
+
+Indexes start at one. Use negative indexes to count from the end. Use
+`$#files` for the element count. A scalar subscript selects a character.
+Use simple decimal or variable indexes. Native arrays hold up to 65,536
+elements. Use a standalone assignment to update an element. Ranges and
+associative arrays need Zsh.
+
+    file=logs/build.out
+    print -r -- "${file:h}" "${file:t}" "${file:r}" "${file:e}"
+
+This prints `logs build.out logs/build out`. The modifiers select the
+directory, filename, path without the last extension and extension.
+Use `print -r -- "$value"` to preserve backslashes and leading dashes.
+Use `print -rl -- "$@"` to print one argument per line.
+
+Use `source ./settings.rlsh` or `. ./settings.rlsh` to run a trusted file
+in the current shell. Use `return` to leave the sourced file. `eval`
+executes text as code. Pass untrusted values as arguments instead.
+
+The separate `bind` command supports int, bool, str and json. Unset a
+name to change its type. The single-line `fn` form runs in a separate
+native process and passes parameters as data.
+
+### Pipeline status
+
+The last stage sets the default status. Use `set -o pipefail` to return
+the rightmost nonzero status, or zero when every stage succeeds. Use
+`set +o pipefail` to restore the default. Immediately after a pipeline,
+`print -r -- "$? $pipestatus"` shows the overall status and stage codes.
+Use `$pipestatus[1]` for the first stage. Native mode also accepts
+`PIPESTATUS`.
+
 Journal entries retain individual stage statuses either way. In the native
 terminal, use Tab, Ctrl-R, Ctrl-Z, jobs, bg, fg, and Ctrl-C. Background
 jobs require the interactive prompt. Label a single foreground pipeline.
@@ -705,6 +738,12 @@ files. For a native script, use rlsh --profile -c 'll' or rlsh --profile run FIL
 Plain `-c`, `run` and piped input inherit the parent environment and skip both files.
 `rlsh -lc PROGRAM` is shorthand for `rlsh --profile -c PROGRAM`. It loads
 the native profile only. It does not start a system login shell.
+
+Use `rlsh ./check.rlsh arg` to run a script by path or `rlsh -- FILE`
+to mark an explicit filename. An executable script can start with
+`#!/usr/bin/env rlsh`. Use `rlsh -s -- arg` to read a script from stdin
+with arguments. For example, `rlsh -euc 'print -r -- "$1"' job value`
+enables errexit and nounset.
 
 For agent tasks, pass the executable and arguments separately. Keep variable
 data out of the program text. The first argument after the program sets

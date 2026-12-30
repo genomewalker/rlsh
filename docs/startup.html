@@ -73,6 +73,11 @@ files. For a native script, use rlsh --profile -c 'll' or rlsh --profile run FIL
 Plain <code>-c</code>, <code>run</code> and piped input inherit the parent environment and skip both files.
 <code>rlsh -lc PROGRAM</code> is shorthand for <code>rlsh --profile -c PROGRAM</code>. It loads
 the native profile only. It does not start a system login shell.</p>
+<p>Use <code>rlsh ./check.rlsh arg</code> to run a script by path or <code>rlsh -- FILE</code>
+to mark an explicit filename. An executable script can start with
+<code>#!/usr/bin/env rlsh</code>. Use <code>rlsh -s -- arg</code> to read a script from stdin
+with arguments. For example, <code>rlsh -euc 'print -r -- "$1"' job value</code>
+enables errexit and nounset.</p>
 <p>For agent tasks, pass the executable and arguments separately. Keep variable
 data out of the program text. The first argument after the program sets
 <code>$0</code>, and the next sets <code>$1</code>. For example, this prints one path with spaces.</p>
