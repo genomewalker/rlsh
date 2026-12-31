@@ -4316,6 +4316,12 @@ for setup in ('x=" a   b  "', 'x=""', 'x="   "', 'x="one two"', 'x=("a b" "" " c
             cmd = opt + setup + '; ' + ('' if expr.startswith('v=') else 'set -- ') + expr + '; print -r -- $#; printf "<%s>" "$@"'
             cases.append((f"parameter split {len(cases)}", cmd))
 
+for setup in ('a=(A B)', 'a=()', 'a=("" hi "")', 'a=("A B" c)', 'a=""', 'a="ok"'):
+    for expr in ('p${^a}q', '"p${^a}q"', 'p${^^a}q', 'p${a}q', 'p${^a}${b}q', 'p${a}${^b}q', 'p${^a}${^b}q', 'p${^a}${^^b}q', 'p${^^a}${b}q', '"p${^a[@]}q"', '${^a}', 'p${^a}$((++i))q', 'p${^a}"${b[@]}"q', 'p${(U)^a}q', 'p${^=a}q'):
+        for opt in ('', 'setopt rcexpandparam; '):
+            cmd = opt + setup + '; b=(x y); set -- ' + expr + '; print -r -- $# $i; printf "<%s>" "$@"'
+            cases.append((f"rc expansion {len(cases)}", cmd))
+
 for index, (params, specs) in enumerate([
     ("-abc -a -- -a", "a b c"),
     ("-abx -c", "a b c"),
@@ -4439,7 +4445,7 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

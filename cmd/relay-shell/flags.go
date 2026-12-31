@@ -16,9 +16,10 @@ import (
 const separatorEscape = `\\[a-zA-Z0-9\\]`
 const separatorArg = `:(?:[^:\n()$\x60\\]|` + separatorEscape + `)*:|/(?:[^/\n()$\x60\\]|` + separatorEscape + `)*/|[.](?:[^.\n()$\x60\\]|` + separatorEscape + `)*[.]`
 
-var flagPrefix = regexp.MustCompile(`^([+]|[(](q[+-]|[bkvULCoOu@fFMzQqtP%inawWp-]|[js](` + separatorArg + `))+[)])[~=]*|^[~=]+`)
+var flagPrefix = regexp.MustCompile(`^([+]|[(](q[+-]|[bkvULCoOu@fFMzQqtP%inawWp-]|[js](` + separatorArg + `))+[)])[~=^]*|^[~=^]+`)
 
 type paramFlags struct {
+	rc, noRC            bool
 	prompt              *promptContext
 	opts                string
 	quoteStyle          byte
@@ -96,10 +97,13 @@ func parseFlags(s string) (paramFlags, string) {
 // Prefix switches apply after parenthesized flags. Doubling a switch
 // disables it for this expansion even if its shell option is enabled.
 func expansionFlags(f paramFlags, name string) (paramFlags, string) {
-	base := strings.TrimLeft(name, "~=")
+	base := strings.TrimLeft(name, "~=^")
 	prefix := name[:len(name)-len(base)]
 	if strings.Count(prefix, "~")%2 != 0 {
 		f.opts += "~"
+	}
+	if n := strings.Count(prefix, "^"); n != 0 {
+		f.rc, f.noRC = n%2 != 0, n%2 == 0
 	}
 	if n := strings.Count(prefix, "="); n != 0 {
 		if n%2 != 0 {

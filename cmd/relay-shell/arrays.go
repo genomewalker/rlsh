@@ -123,6 +123,8 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 }
 
 type paramContext struct {
+	array  bool
+	rc     bool
 	fields bool
 	// Unquoted IFS whitespace separates adjoining text without adding
 	// an empty argument. Hard separators must retain their empty fields.
@@ -559,6 +561,13 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	if quoted && !preserveFields && name != "@" && idx != "@" && !flags.has("@") && !flags.splits() {
 		return []string{strings.Join(list, sep)}, used, true, nil
 	}
+	e, _ := env.(wordEnv)
+	c.rc = c.fields && (flags.rc || e.opts.rcExpandParam && !flags.noRC) &&
+		(flags.splits() || !scalar && !single && flags.join == nil)
+	c.array = c.fields && nested == nil && !quoted && !scalar && !single && flags.join == nil && !flags.splits()
+	if c.rc || c.array {
+		return list, used, true, nil
+	}
 	if flags.forceSplit && flags.split == nil {
 		return list, used, true, nil
 	}
@@ -612,11 +621,28 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 		start := len(out)
 		changed := false
 		var parts []syntax.WordPart
+		var prefixes [][]syntax.WordPart
+		// Bound total copied word parts as well as result cardinality.
+		remaining := 16 * maxArraySize
+		// Distribute each RC array over the current word only. Keep the
+		// suffix shared until a field boundary so side effects run once.
 		flush := func() {
-			if len(parts) > 0 {
-				out = append(out, &syntax.Word{Parts: parts})
-				parts = nil
+			if prefixes == nil {
+				if len(parts) != 0 {
+					out = append(out, &syntax.Word{Parts: parts})
+				}
+			} else {
+				for _, prefix := range prefixes {
+					remaining -= len(parts)
+					if remaining < 0 {
+						break
+					}
+					if len(prefix)+len(parts) != 0 {
+						out = append(out, &syntax.Word{Parts: append(prefix, parts...)})
+					}
+				}
 			}
+			prefixes, parts = nil, nil
 		}
 		var visit func([]syntax.WordPart, bool) error
 		visit = func(in []syntax.WordPart, quoted bool) error {
@@ -714,11 +740,24 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 					if handled {
 						changed = true
 						flags, _ := parseFlags(p.Param.Value)
+						if context.rc && prefixes == nil {
+							prefixes = [][]syntax.WordPart{nil}
+						}
+						var variants [][]syntax.WordPart
+						if context.rc {
+							if len(values) > 0 && len(prefixes) > maxArraySize/len(values) {
+								return errors.New("array too large")
+							}
+							variants = make([][]syntax.WordPart, 0, len(values))
+						}
+						base := parts
 						for j, v := range values {
-							if j > 0 {
+							if context.rc {
+								parts = nil
+							} else if j > 0 {
 								flush()
 							}
-							if !quoted && v == "" && (j == 0 && context.softStart || j == len(values)-1 && context.softEnd) {
+							if !quoted && v == "" && !context.rc && (context.array || j == 0 && context.softStart || j == len(values)-1 && context.softEnd) {
 								continue
 							}
 							if !quoted && flags.has("~") {
@@ -729,9 +768,28 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 									}
 								}
 								parts = appendPatternValue(parts, v)
-							} else {
+							} else if !context.rc || quoted || v != "" {
 								parts = append(parts, &syntax.SglQuoted{Value: v})
 							}
+							if context.rc {
+								variants = append(variants, parts)
+							}
+						}
+						if context.rc {
+							nextPrefixes := make([][]syntax.WordPart, 0, len(prefixes)*len(variants))
+							for _, prefix := range prefixes {
+								for _, variant := range variants {
+									remaining -= len(prefix) + len(base) + len(variant) + 1
+									if remaining < 0 {
+										return errors.New("array too large")
+									}
+									row := make([]syntax.WordPart, 0, len(prefix)+len(base)+len(variant))
+									row = append(row, prefix...)
+									row = append(row, base...)
+									nextPrefixes = append(nextPrefixes, append(row, variant...))
+								}
+							}
+							prefixes, parts = nextPrefixes, nil
 						}
 						if n == 0 {
 							continue
@@ -757,6 +815,9 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 		}
 		if changed {
 			flush()
+			if remaining < 0 {
+				return nil, errors.New("array too large")
+			}
 		} else {
 			out = append(out[:start], w)
 		}
