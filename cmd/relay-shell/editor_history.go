@@ -71,3 +71,58 @@ func (h *historyCursor) move(line []rune, delta int) ([]rune, bool) {
 	}
 	return []rune(h.lines[h.at]), true
 }
+
+func historyAction(name string) bool {
+	switch name {
+	case "up-history", "down-history", "up-line-or-history", "down-line-or-history",
+		"vi-up-line-or-history", "vi-down-line-or-history", "beginning-of-history",
+		"end-of-history", "beginning-of-buffer-or-history", "end-of-buffer-or-history":
+		return true
+	}
+	return false
+}
+
+func (e *lineEdit) navigate(m *machine, name string, count int) {
+	b := m.editor
+	h := &b.nav
+	if strings.HasSuffix(name, "-line-or-history") {
+		if count == 0 {
+			return
+		}
+		if b.noLineHistory {
+			m.status = 1
+			return
+		}
+	}
+	// Without vared -h, Zsh still permits explicit history widgets.
+	// The current command is absent and ordinary line motion stays local.
+	if b.noLineHistory && h.lines == nil {
+		h.lines = editorHistory{}
+		events := m.events.events
+		for _, event := range events[max(0, len(events)-m.historySize()):] {
+			h.lines.add(event.text)
+		}
+		h.at = len(h.lines)
+	}
+	// Out-of-range movement succeeds without changing the cursor.
+	// Limit before negating so even the minimum integer is safe.
+	limit := len(h.lines) + 1
+	delta := max(-limit, min(count, limit))
+	switch name {
+	case "up-history", "up-line-or-history", "vi-up-line-or-history":
+		delta = -delta
+	case "beginning-of-history", "beginning-of-buffer-or-history":
+		delta = -h.at
+	case "end-of-history", "end-of-buffer-or-history":
+		delta = len(h.lines) - h.at
+	}
+	if updated, ok := h.move(e.line, delta); ok {
+		e.line, e.pos = updated, len(updated)
+		if strings.HasPrefix(name, "vi-") {
+			e.pos = 0
+			for e.pos < len(updated) && updated[e.pos] == ' ' {
+				e.pos++
+			}
+		}
+	}
+}

@@ -36,12 +36,14 @@ func (m *machine) addTimedEvent(line string, at time.Time, duration int) {
 	m.trimEvents()
 }
 
-func (m *machine) trimEvents() {
+func (m *machine) historySize() int {
 	s, _ := m.lookupVar("HISTSIZE")
 	n, _ := strconv.Atoi(s)
-	if n < 1 {
-		n = 1
-	}
+	return max(n, 1)
+}
+
+func (m *machine) trimEvents() {
+	n := m.historySize()
 	h := &m.events
 	if skip := len(h.events) - n; skip > 0 {
 		clear(h.events[:skip])

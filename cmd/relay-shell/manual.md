@@ -578,6 +578,12 @@ during the call. Use `-K keymap` to set the temporary `KEYMAP` value,
 and deletion use this count. For example, `zle backward-char -n 2`
 moves up to two characters left.
 
+Use `zle up-history -n 2` to recall the second most recent command
+or `zle down-history` to move forward. The count is independent of
+the line length. A move past either end leaves the line unchanged.
+Use `zle beginning-of-history` for the oldest available command
+and `zle end-of-history` to recover the draft.
+
 The registry lists Zsh 5.9 names even when Readline has no matching
 action. Use explicit Zsh for completion widgets (`zle -C`), file
 descriptor handlers and custom vi command maps.
@@ -585,9 +591,11 @@ descriptor handlers and custom vi command maps.
 Use `vared -p 'Title> ' title` to edit a parameter at the prompt.
 Press Enter to store the edit or Ctrl-C to keep the original value.
 Ctrl-D on an empty line offers completion. With `-e` it returns
-status 1 and leaves the parameter unchanged. History navigation
-starts empty. Use `-h` to recall printable, single-line commands,
-including the current command.
+status 1 and leaves the parameter unchanged. By default, Up and Down stay on
+the parameter. Explicit history widgets such as `up-history` can
+recall earlier commands. Use `-h` to let Up and Down recall
+printable, single-line commands too. The current command then
+counts toward `HISTSIZE`.
 The editor does not save parameter edits to command history.
 
 Use `-c` to create a scalar, `-ca` for an indexed array and `-cA`

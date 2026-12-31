@@ -145,9 +145,15 @@ func (m *machine) vared(args []string) error {
 	defer b.editor.ResetHistory()
 	outer := b.history
 	b.history = nil
-	defer func() { b.history = outer }()
+	b.noLineHistory = !flags['h']
+	defer func() { b.history = outer; b.noLineHistory = false }()
 	if flags['h'] {
-		for _, event := range m.events.events {
+		// The current command counts toward HISTSIZE during vared -h.
+		events := m.events.events
+		if b.current != "" && len(events) >= m.historySize() {
+			events = events[len(events)-m.historySize()+1:]
+		}
+		for _, event := range events {
 			b.recall(event.text)
 		}
 		b.recall(b.current)

@@ -19,20 +19,21 @@ type lineEdit struct {
 	next rune
 }
 type widgetBridge struct {
-	input     *editorInput
-	scratch   *readline.Config
-	history   editorHistory
-	nav       historyCursor
-	current   string
-	draft     string
-	cursor    syncatomic.Int64
-	initial   syncatomic.Pointer[lineEdit]
-	listEmpty syncatomic.Bool
-	empty     syncatomic.Bool
-	settled   syncatomic.Pointer[chan struct{}]
-	editor    *readline.Instance
-	requests  chan *lineEdit
-	replies   chan struct{}
+	input         *editorInput
+	scratch       *readline.Config
+	history       editorHistory
+	nav           historyCursor
+	noLineHistory bool
+	current       string
+	draft         string
+	cursor        syncatomic.Int64
+	initial       syncatomic.Pointer[lineEdit]
+	listEmpty     syncatomic.Bool
+	empty         syncatomic.Bool
+	settled       syncatomic.Pointer[chan struct{}]
+	editor        *readline.Instance
+	requests      chan *lineEdit
+	replies       chan struct{}
 }
 
 // Readline's terminal pauses after Ctrl-D until the operation explicitly
@@ -74,7 +75,7 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 		case readline.CharBckSearch, readline.CharFwdSearch:
 			b.nav.search = true
 		case readline.CharPrev, readline.CharNext:
-			if !b.nav.search && !b.editor.Operation.IsInCompleteSelectMode() && !b.editor.Operation.IsEnableVimMode() {
+			if !b.noLineHistory && !b.nav.search && !b.editor.Operation.IsInCompleteSelectMode() && !b.editor.Operation.IsEnableVimMode() {
 				step = -1
 				if c == readline.CharNext {
 					step = 1
@@ -390,12 +391,17 @@ func (e *lineEdit) action(m *machine, args []string) error {
 		m.callWidget(w.Function, args)
 		return nil
 	}
-	// Bound cursor arithmetic by the line length, even for large counts.
 	count := 1
 	if value, ok := m.lookupVar("NUMERIC"); ok {
-		n, _ := strconv.Atoi(value)
-		count = max(-len(e.line), min(len(e.line), n))
+		count, _ = strconv.Atoi(value)
 	}
+	if historyAction(w.Builtin) {
+		e.navigate(m, w.Builtin, count)
+		e.sync(m)
+		return nil
+	}
+	// Bound character movement separately from history counts.
+	count = max(-len(e.line), min(len(e.line), count))
 	switch w.Builtin {
 	case "accept-line":
 		e.next = readline.CharEnter

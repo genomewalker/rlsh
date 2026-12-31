@@ -32,6 +32,7 @@ type keyNode struct {
 	binding  keyBinding
 	bound    bool
 	function string
+	dispatch bool
 }
 
 func (n *keyNode) add(key string, v keyBinding) *keyNode {
@@ -98,8 +99,9 @@ func (r *editorInput) configure(keys *keyMaps, widgets widgetChanges) bool {
 				for k, v := range t.Changes {
 					if !v.Macro {
 						w, _ := widgets.lookup(v.Widget)
-						if !vi && w.Function != "" && w.Completion == "" {
-							root.add(keyBytes(k), v).function = w.Function
+						if !vi && (w.Function != "" && w.Completion == "" || historyAction(w.Builtin)) {
+							n := root.add(keyBytes(k), v)
+							n.function, n.dispatch = w.Function, true
 							continue
 						}
 						v.Widget = w.Builtin
@@ -130,10 +132,10 @@ func (r *editorInput) translate(root *keyNode, c byte) string {
 	seq := []byte{c}
 	used := 0
 	var binding keyBinding
-	var function string
+	var matched *keyNode
 	for n := root.next[c]; n != nil; n = n.next[c] {
 		if n.bound {
-			binding, used, function = n.binding, len(seq), n.function
+			binding, used, matched = n.binding, len(seq), n
 		}
 		if len(n.next) == 0 || r.pending == "" && r.raw.Buffered() == 0 && !r.ready() {
 			break
@@ -153,8 +155,8 @@ func (r *editorInput) translate(root *keyNode, c byte) string {
 		return string(seq[:1])
 	}
 	r.pending = string(seq[used:]) + r.pending
-	if function != "" {
-		r.widget.Store(&widgetKey{binding.Widget, function, string(seq[:used])})
+	if matched.dispatch {
+		r.widget.Store(&widgetKey{binding.Widget, matched.function, string(seq[:used])})
 		return "\x04"
 	}
 	if binding.Macro {

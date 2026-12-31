@@ -437,15 +437,22 @@ during the call. Use <code>-K keymap</code> to set the temporary <code>KEYMAP</c
 <code>-n count</code> to set <code>NUMERIC</code> or <code>-N</code> to clear it. Character movement
 and deletion use this count. For example, <code>zle backward-char -n 2</code>
 moves up to two characters left.</p>
+<p>Use <code>zle up-history -n 2</code> to recall the second most recent command
+or <code>zle down-history</code> to move forward. The count is independent of
+the line length. A move past either end leaves the line unchanged.
+Use <code>zle beginning-of-history</code> for the oldest available command
+and <code>zle end-of-history</code> to recover the draft.</p>
 <p>The registry lists Zsh 5.9 names even when Readline has no matching
 action. Use explicit Zsh for completion widgets (<code>zle -C</code>), file
 descriptor handlers and custom vi command maps.</p>
 <p>Use <code>vared -p 'Title&gt; ' title</code> to edit a parameter at the prompt.
 Press Enter to store the edit or Ctrl-C to keep the original value.
 Ctrl-D on an empty line offers completion. With <code>-e</code> it returns
-status 1 and leaves the parameter unchanged. History navigation
-starts empty. Use <code>-h</code> to recall printable, single-line commands,
-including the current command.
+status 1 and leaves the parameter unchanged. By default, Up and Down stay on
+the parameter. Explicit history widgets such as <code>up-history</code> can
+recall earlier commands. Use <code>-h</code> to let Up and Down recall
+printable, single-line commands too. The current command then
+counts toward <code>HISTSIZE</code>.
 The editor does not save parameter edits to command history.</p>
 <p>Use <code>-c</code> to create a scalar, <code>-ca</code> for an indexed array and <code>-cA</code>
 for an associative array. Array edits use <code>IFS</code> separators. Within

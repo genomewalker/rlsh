@@ -48,6 +48,52 @@ cases = [
     ("a=(a b)", "a", " $(touch\\ bad)"),
 ]
 
+history_widget = ("f(){ %s; print -r -- $? $CURSOR >>trace; }; "
+                  "zle -N navigate f; bindkey '^Xh' navigate; a=x")
+cases.extend((history_widget % action, opts+" a", keys) for opts, keys, action in [
+    ("", "\x18h", "zle up-history"),
+    ("-h", "\x18h", "zle up-history"),
+    ("-h", "\x18h", "zle up-line-or-history -n 3"),
+    ("-h", "\x18h", "zle down-history"),
+    ("-h", "\x18h", "zle down-line-or-history -n -2"),
+    ("-h", "\x18h", "zle up-history -n 9999"),
+    ("-h", "\x18h", "zle up-line-or-history -n 9999"),
+    ("-h", "\x18h", "zle up-history; zle down-history -n 2"),
+    ("-h", "\x18h", "zle up-history; zle down-history"),
+    ("-h", "\x18h", "zle up-history; LBUFFER+=edit; zle down-history; zle up-history"),
+    ("-h", "\x02\x18h", "zle up-history -n 0"),
+    ("-h", "\x02\x18h", "zle up-line-or-history -n 0"),
+    ("-h", "\x15\x18h", "zle up-history -n 2"),
+    ("-h", "\x18h\x0e", "zle up-history"),
+    ("-h", "\x10\x18h", "zle down-line-or-history"),
+    ("", "\x18h", "zle up-line-or-history"),
+    ("", "\x18h", "zle up-history; zle down-history"),
+    ("", "\x18h", "zle up-history; zle up-history"),
+    ("", "\x18h", "zle up-history; zle down-line-or-history"),
+    ("", "\x18h", "zle up-history -n 2"),
+    ("", "\x18h", "zle beginning-of-history"),
+    ("-h", "\x18h", "zle beginning-of-history"),
+    ("-h", "\x18h", "zle up-history; zle end-of-history"),
+    ("-h", "\x02\x18h", "zle down-history"),
+    ("-h", "\x02\x18h", "zle down-line-or-history"),
+    ("-h", "\x02\x18h", "zle up-history -n 9999"),
+    ("-h", "\x02\x18h", "zle end-of-history"),
+    ("-h", "\x02\x18h", "zle up-history -n -2"),
+    ("-h", "\x18h", "zle vi-up-line-or-history"),
+    ("-h", "\x18h", "zle vi-up-line-or-history; zle vi-down-line-or-history"),
+    ("-h", "\x18h", "zle up-history; zle beginning-of-buffer-or-history"),
+    ("-h", "\x18h", "zle up-history; zle end-of-buffer-or-history"),
+    ("-h", "\x18h", "zle beginning-of-history; zle up-history"),
+])
+
+cases.extend(("bindkey '^Xj' "+name+"; a=draft", opts+" a", keys) for name, opts, keys in [
+    ("up-history", "", "\x18j"),
+    ("up-line-or-history", "", "\x18j"),
+    ("beginning-of-history", "-h", "\x18j"),
+    ("end-of-history", "-h", "\x10\x18j"),
+    ("up-history", "-h", "\x18j\x10\x0e"),
+])
+
 widget = ("helper(){ print -r -- inner $WIDGET $WIDGETFUNC ${NUMERIC-none} $KEYMAP $CONTEXT ${#KEYS} $# \"$@\" >>trace; "
           "LBUFFER+=left; zle backward-char; return 7; }; "
           "outer(){ print -r -- before $WIDGET $WIDGETFUNC ${NUMERIC-none} $KEYMAP $CONTEXT ${#KEYS} >>trace; "
@@ -106,7 +152,7 @@ def run(shell):
             for setup, target, edit in cases:
                 # Compare recalled commands literally, independent of how
                 # typeset quotes adjacent apostrophes or exclamation marks.
-                output = 'print -r -- "$a"' if edit.startswith(("\x10", "\x1b")) else "typeset -p a"
+                output = 'print -r -- "$a"' if edit.startswith(("\x10", "\x1b")) or "\x18h" in edit or "\x18j" in edit else "typeset -p a"
                 command = f"unset a IFS; {setup or ':'}; vared -p ED''IT {target}; {output} >out\r"
                 os.write(fd, command.encode())
                 until(b"EDIT")
@@ -116,7 +162,7 @@ def run(shell):
                     os.kill(pid, signal.SIGWINCH)
                 until(prompt)
                 trace = Path(home, "trace")
-                if edit == "\x18g":
+                if edit == "\x18g" or "\x18h" in edit:
                     assert trace.is_file(), setup
                 results.append((Path(home, "out").read_bytes(),
                                 trace.read_bytes() if trace.exists() else None))
