@@ -113,6 +113,11 @@ func (m *machine) setVar(k, v string) error {
 	if err := m.checkWritable(k); err != nil {
 		return err
 	}
+	if m.editing != nil && !m.localParameter(k) {
+		if ok, err := m.editing.assign(m, k, v); ok {
+			return err
+		}
+	}
 	if k == "argv" {
 		m.args = []string{v}
 		return nil

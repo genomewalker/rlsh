@@ -107,6 +107,7 @@ type machine struct {
 	done, tty, pipefail              bool
 	freezeTTY                        bool
 	widgets                          widgetChanges
+	editing                          *lineEdit
 	keys                             *keyMaps
 	disabledBuiltins                 map[string]bool
 	disabledFunctions                map[string]bool
@@ -670,6 +671,7 @@ func (m *machine) interactive(root string) error {
 	cfg := &readline.Config{HistoryFile: filepath.Join(root, "native-history"), HistoryLimit: 5000, DisableAutoSaveHistory: true, AutoComplete: m, InterruptPrompt: "^C"}
 	keys := newEditorInput()
 	cfg.Stdin = keys
+	bridge := keys.attach(cfg)
 	// A newly allocated PTY may have no window size yet. Readline's
 	// backspace loop needs positive width to advance across lines.
 	cfg.FuncGetWidth = func() int {
@@ -684,6 +686,7 @@ func (m *machine) interactive(root string) error {
 		return e
 	}
 	defer ed.Close()
+	bridge.editor = ed
 	for !m.done {
 		events.finish(m.status)
 		m.reap()
@@ -711,12 +714,9 @@ func (m *machine) interactive(root string) error {
 			host, _ := os.Hostname()
 			fmt.Print(directoryEvent(host, cwd), "\x1b]133;A;cl=line\a")
 		}
-		var line string
-		var err error
-		if draft == "" {
-			line, err = ed.Readline()
-		} else {
-			line, err = ed.ReadlineWithDefault(draft)
+		line, err := m.readEditor(bridge, draft, "start")
+		if m.done {
+			break
 		}
 		if err == readline.ErrInterrupt {
 			m.status = 130
@@ -742,7 +742,7 @@ func (m *machine) interactive(root string) error {
 			if events != nil {
 				fmt.Print("\x1b]133;P;k=s\a")
 			}
-			return ed.Readline()
+			return m.readEditor(bridge, "", "cont")
 		})
 		if m.freezeTTY {
 			if attrErr == nil {

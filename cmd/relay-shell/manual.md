@@ -537,11 +537,28 @@ Use `zle -A .backward-char left` and `bindkey '^Xb' left` to bind
 an alias of a supported editor action. The dotted name refers to the
 original built-in. Inspect definitions with `zle -lL` or
 `print $widgets[left]` and remove an alias with `zle -D left`.
-The widget registry also records function and completion definitions
-from `zle -N` and `zle -C`. The list from `zle -la` includes the Zsh
-5.9 names even when Readline has no matching action. Use explicit Zsh
-to run widget functions, completion widgets, file descriptor handlers
-or custom vi command maps.
+
+In the main Emacs keymap, bind a shell function to edit a single
+line. For example, press Ctrl-X followed by 'p' to insert the current
+directory as a quoted word at the cursor.
+
+~~~zsh
+insert_dir() { LBUFFER+=${(q)PWD}; }
+zle -N insert_dir
+bindkey '^Xp' insert_dir
+~~~
+
+Change `BUFFER`, `LBUFFER`, `RBUFFER` or `CURSOR` inside a widget.
+The cursor counts characters from zero. Assigning `LBUFFER` moves
+it to the end of the new prefix. Inspect `WIDGET`, `WIDGETFUNC`,
+`KEYS`, `KEYMAP` and `CONTEXT` during the call. Use `zle accept-line`
+to submit the result or `zle send-break` to cancel. Ordinary control
+characters and newlines in assignments are rejected. The terminal
+stays in editor mode, so use functions that do not read terminal input.
+
+The registry lists Zsh 5.9 names even when Readline has no matching
+action. Use explicit Zsh for completion widgets (`zle -C`), nested
+user widgets, file descriptor handlers and custom vi command maps.
 
 Set `PROMPT` (also `PS1` or `prompt`) to customize the native prompt.
 Use `PROMPT2` or `PS2` for continuation lines. For example, put
@@ -550,7 +567,7 @@ The editor expands these single-line templates after prompt hooks.
 It allows generated colors and text styles, filters other terminal
 controls and leaves command substitutions literal. Setting an empty
 template hides that prompt. Use explicit Zsh for multiline prompts,
-right prompts and widgets.
+right prompts and prompt widgets.
 
 Use `print -P` to expand prompt escapes. For example, after a command,
 `print -P '%(?.ok.failed with status %?) in %~'` shows its result and
@@ -794,7 +811,7 @@ The native registry covers `zsh/main`, `zsh/rlimits`, `zsh/termcap`,
 `zsh/terminfo` and the implemented
 features of `zsh/parameter` and `zsh/zutil`. The entries for `zsh/zle`
 and `zsh/complete` track dependencies only. No shared objects are loaded.
-Use explicit Zsh mode for external modules and Zsh editor widgets.
+Use explicit Zsh mode for external modules and the full Zsh line editor.
 
 Use `ulimit -a` to see soft resource limits and `ulimit -Ha` for ceilings.
 For example, `ulimit -n 128` sets the open file limit for the shell and

@@ -51,6 +51,34 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert b'133;C\aABC\r' in check(b'print AC\x18bB\r', ok)
                 check(b"zle -A .backward-char left; bindkey '^Xb' left\r", ok)
                 assert b'133;C\aDEF\r' in check(b'print DF\x18bE\r', ok)
+                check(b"f(){ seen=$?:$WIDGET:$WIDGETFUNC:$KEYMAP:$CURSOR:$RBUFFER; LBUFFER+=B; }; zle -N demo f; bindkey '^Xf' demo\r", ok)
+                check(b"export BUFFER=outer; CURSOR=old; false\r", [C,b'133;D;1',cwd,A,B])
+                data = check(b'print AC\x02\x18f$?\r', ok)
+                assert b'133;C\aAB1C\r' in data, data[-350:]
+                data = check(b'print $seen $BUFFER $CURSOR\r', ok)
+                assert b'133;C\a1:demo:f:main:7:C outer old\r' in data, data[-350:]
+                data = check('print éC\x02\x18f\x18f\x04!\r'.encode(), ok)
+                assert '133;C\aéBB!\r'.encode() in data, data[-350:]
+                check(b'print skip\x18f\x03', [cwd,A,B])
+                check(b"m(){ (( CURSOR -= 1 )); LBUFFER+=X; }; zle -N demo m\r", ok)
+                data = check(b'print AZ\x18f\r', ok)
+                assert b'133;C\aAXZ\r' in data, data[-350:]
+                check(b"insert_dir() { LBUFFER+=${(q)PWD}; }; zle -N demo insert_dir\r", ok)
+                data = check(b'print -r -- \x18f\r', ok)
+                assert b'133;C\a'+os.getcwdb()+b'\r' in data, data[-350:]
+                check(b"cd 'a %20?#'\r", [C,b'133;D;0',cwd+b'/a%20%2520%3F%23',A,B])
+                data = check(b'print -r -- \x18f\r', [C,b'133;D;0',cwd+b'/a%20%2520%3F%23',A,B])
+                assert b'133;C\a'+os.getcwdb()+b'/a %20?#\r' in data, data[-350:]
+                check(b'cd ..\r', ok)
+                check(b"shadow(){ local BUFFER=hidden; LBUFFER+=X; }; zle -N demo shadow\r", ok)
+                data = check(b'print A\x18f\r', ok)
+                assert b'133;C\aAX\r' in data, data[-350:]
+                check(b"h(){ zle send-break; }; zle -N demo h\r", ok)
+                check(b'print skip\x18f', [cwd,A,B])
+                check(b"g(){ zle && BUFFER='print done'; CURSOR=999; zle backward-char; RBUFFER='E'; zle accept-line; }; zle -N demo g\r", ok)
+                data = check(b'$(touch widget-bad)\x18f', ok)
+                assert b'133;C\adonE\r' in data and not Path('widget-bad').exists(), data[-350:]
+                check(b"zle -D demo; unset BUFFER CURSOR\r", ok)
                 check(b"zle -D left\r", ok)
                 assert b'133;C\aDFE\r' in check(b'print DF\x18bE\r', ok)
                 check(b"bindkey -r '^Xq'; bindkey -s '^Xl' '^Xl'\r", ok)

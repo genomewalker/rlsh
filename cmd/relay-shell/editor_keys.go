@@ -28,12 +28,13 @@ var editorActions = map[string]string{
 }
 
 type keyNode struct {
-	next    map[byte]*keyNode
-	binding keyBinding
-	bound   bool
+	next     map[byte]*keyNode
+	binding  keyBinding
+	bound    bool
+	function string
 }
 
-func (n *keyNode) add(key string, v keyBinding) {
+func (n *keyNode) add(key string, v keyBinding) *keyNode {
 	for i := 0; i < len(key); i++ {
 		c := key[i]
 		if n.next == nil {
@@ -45,6 +46,7 @@ func (n *keyNode) add(key string, v keyBinding) {
 		n = n.next[c]
 	}
 	n.binding, n.bound = v, true
+	return n
 }
 
 type editorInput struct {
@@ -54,6 +56,8 @@ type editorInput struct {
 	pending, output string
 	expansions      int
 	ready           func() bool
+	widget          syncatomic.Pointer[widgetKey]
+	resume          syncatomic.Int32
 }
 
 func newEditorInput() *editorInput {
@@ -94,6 +98,10 @@ func (r *editorInput) configure(keys *keyMaps, widgets widgetChanges) bool {
 				for k, v := range t.Changes {
 					if !v.Macro {
 						w, _ := widgets.lookup(v.Widget)
+						if !vi && w.Function != "" && w.Completion == "" {
+							root.add(keyBytes(k), v).function = w.Function
+							continue
+						}
 						v.Widget = w.Builtin
 					}
 					root.add(keyBytes(k), v)
@@ -122,9 +130,10 @@ func (r *editorInput) translate(root *keyNode, c byte) string {
 	seq := []byte{c}
 	used := 0
 	var binding keyBinding
+	var function string
 	for n := root.next[c]; n != nil; n = n.next[c] {
 		if n.bound {
-			binding, used = n.binding, len(seq)
+			binding, used, function = n.binding, len(seq), n.function
 		}
 		if len(n.next) == 0 || r.pending == "" && r.raw.Buffered() == 0 && !r.ready() {
 			break
@@ -144,6 +153,10 @@ func (r *editorInput) translate(root *keyNode, c byte) string {
 		return string(seq[:1])
 	}
 	r.pending = string(seq[used:]) + r.pending
+	if function != "" {
+		r.widget.Store(&widgetKey{binding.Widget, function, string(seq[:used])})
+		return "\x04"
+	}
 	if binding.Macro {
 		// Macros are input, so they can invoke other bindings. Stop cycles
 		// and amplification without discarding unrelated buffered tty input.
@@ -165,6 +178,14 @@ func (r *editorInput) translate(root *keyNode, c byte) string {
 func (r *editorInput) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
+	}
+	// Discard a marker consumed inside a terminal escape sequence.
+	if len(r.output) == 0 {
+		r.widget.Store(nil)
+		if c := r.resume.Swap(0); c != 0 {
+			p[0] = byte(c)
+			return 1, nil
+		}
 	}
 	for len(r.output) == 0 {
 		c, err := r.take()
