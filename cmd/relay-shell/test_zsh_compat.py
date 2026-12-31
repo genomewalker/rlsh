@@ -7648,6 +7648,11 @@ for group in ('a; a','a\na; a','a\n\n\na'):
     for stage in ('{ %s; } | cat','(%s) | cat','for i in 1; do %s; done | cat','if true; then %s; fi | cat'):
         for tail in ('b', '(b)', 'b | cat'):
             trace_cases.append('a(){ '+show+'; }\nb(){\n :\n '+(stage%group)+'\n}; '+tail)
+for group in ('c(){ a; }; c','\nc(){\n :\n a\n}\nc'):
+    for op in ("eval '%s'", "eval \"eval '%s'\""):
+        for tail in ('b', '(b)', 'b | cat'):
+            trace_cases.append('a(){ '+show+'; }\nb(){\n :\n '+(op%group)+'\n}; '+tail)
+    trace_cases.append("a(){ "+show+"; }; eval '"+group+"'; c")
 cases.extend((f'function trace {i}', prog) for i,prog in enumerate(trace_cases))
 source_info='print -r -- "<${functions_source[$f]-M}>" "<${functions_source[bar]-M}>" "${+functions_source[$f]}" "${(ok)functions_source}"'
 for mode in ('-Uz', '-r', '-R', '+X', '-k'):

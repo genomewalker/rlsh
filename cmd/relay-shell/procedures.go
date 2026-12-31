@@ -66,7 +66,12 @@ func (m *machine) declareFunction(f *syntax.FuncDecl, s *syntax.Stmt) {
 		delete(m.lazy, f.Name.Value)
 	}
 	m.procedures[f.Name.Value] = f.Body
-	_, line, _ := m.traceCaller()
+	// An eval frame starts at its caller's line. Definitions count from
+	// that base, even though eval calls on the first line share its location.
+	line := m.sourceLine
+	if frames := m.trace.Frames; len(frames) != 0 {
+		line += frames[len(frames)-1].Line
+	}
 	origin := functionOrigin{File: m.definitionFile, Line: line}
 	m.recordLines(&origin, f.Body, m.stmtLine(s))
 	m.setFunctionFile(f.Name.Value, origin)
