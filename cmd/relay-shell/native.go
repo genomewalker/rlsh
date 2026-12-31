@@ -25,6 +25,7 @@ import (
 // The native evaluator owns process creation, terminal control and the journal.
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
+	replaced                         bool
 	exitAfterError                   bool
 	exitTrap                         *string
 	functionPipes                    []*processPipe
@@ -288,7 +289,7 @@ func native(home string, args []string) error {
 	// Internal pipeline, substitution and subshell helpers share the
 	// parent's definitions but must not run its exit callbacks.
 	m.runExitTrap(m.exitTrap)
-	if !m.preparsed && (m.done || !m.interrupted) {
+	if !m.replaced && !m.preparsed && (m.done || !m.interrupted) {
 		m.done, m.interrupted = false, false
 		m.runHooks("zshexit")
 	}
@@ -464,6 +465,10 @@ func (m *machine) failCommand(cmd string, e error) {
 }
 
 func (m *machine) reportCommandError(cmd string, e error) {
+	m.writeCommandError(os.Stderr, cmd, e)
+}
+
+func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 	name := m.sourceName
 	if name == "" {
 		name = "rlsh"
@@ -491,7 +496,7 @@ func (m *machine) reportCommandError(cmd string, e error) {
 	if m.sourceLine > 0 && !m.tty {
 		prefix += strconv.Itoa(m.sourceLine) + ":"
 	}
-	fmt.Fprintln(os.Stderr, prefix, clean(message))
+	fmt.Fprintln(out, prefix, clean(message))
 
 }
 func (m *machine) line(src string, next func() (string, error)) error {
@@ -592,6 +597,9 @@ func (m *machine) line(src string, next func() (string, error)) error {
 }
 
 type command struct {
+	replace      bool
+	execOpts     *execOptions
+	execName     string
 	processPipes []*processPipe
 	jobText      string
 	printBuiltin bool
@@ -1416,6 +1424,34 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return
 			}
 		}
+		for a[0] == "exec" || len(a) > 1 && a[0] == "builtin" && a[1] == "exec" {
+			if a[0] == "builtin" {
+				a = a[1:]
+			}
+			opts, words, err := parseExec(a[1:])
+			if err != nil {
+				m.fail(err)
+				m.interrupted = true
+				return
+			}
+			if len(words) == 0 {
+				if len(c.redirects) == 0 || len(cmds) > 1 || s.Background {
+					a = []string{":"}
+					c.argv = a
+				} else {
+					a = []string{"exec"}
+					c.argv = a
+				}
+				break
+			}
+			a, c.argv = words, words
+			c.execOpts = &opts
+			c.execName = a[0]
+			c.replace = !s.Background && i == len(cmds)-1
+		}
+		if single && c.replace {
+			defer m.finishExec()
+		}
 		if len(a) == 1 && a[0] == "exec" && len(c.redirects) > 0 && len(cmds) == 1 && !s.Background && len(c.env) == 0 {
 			// Use the same ordered redirect plan as ordinary commands.
 			// Install it only once every redirect has succeeded.
@@ -1456,6 +1492,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return
 			}
 			c.argv = a
+			c.execName = a[0]
 			continue
 		}
 		if canInline && i == len(cmds)-1 && a[0] == "read" {
@@ -1751,6 +1788,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		bare.Background, bare.Coprocess = false, false
 		if syntax.NewPrinter().Print(&desc, &bare) == nil {
 			src = desc.String()
+		}
+	}
+	// Only the target program receives exec options. Internal builtin
+	// stages need their own argv and the shell environment.
+	for i := range cmds {
+		c := &cmds[i]
+		if c.execOpts != nil && c.argv[0] != c.execName {
+			c.execOpts = nil
 		}
 	}
 	processPipes = nil // spawn owns pipe cleanup, including background jobs

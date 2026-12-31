@@ -49,7 +49,7 @@ func (m *machine) trap(args []string) int {
 // Restore the status that triggered cleanup unless the action explicitly
 // exits or returns. Never re-enter an action registered during cleanup.
 func (m *machine) runExitTrap(action *string) {
-	if action == nil || *action == "" || m.interrupted && !m.exitAfterError {
+	if m.replaced || action == nil || *action == "" || m.interrupted && !m.exitAfterError {
 		return
 	}
 	status, pipe := m.status, m.pipe

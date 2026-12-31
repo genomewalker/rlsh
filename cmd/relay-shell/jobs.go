@@ -103,20 +103,28 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 		stages = make(map[int]*redirectLaunch)
 	}
 	pipeReaders := make([]*os.File, len(cmds))
+	var replaceErr error
 	for i, c := range cmds {
 		if c.inline == nil && !c.persist {
 			path, e := commandPath(c)
 			if e != nil {
-				if !bg || m.tty || !errors.Is(e, exec.ErrNotFound) || m.exe == "" {
+				if c.replace {
+					replaceErr = e
+				} else if !bg || m.tty || !errors.Is(e, exec.ErrNotFound) || m.exe == "" {
 					if errors.Is(e, exec.ErrNotFound) {
 						e = fmt.Errorf("command not found: %s", c.argv[0])
 					}
 					m.fail(e)
 					return 127
+				} else {
+					m.reportCommandError("", fmt.Errorf("command not found: %s", c.argv[0]))
+					j.codes[i] = 127
 				}
-				m.reportCommandError("", fmt.Errorf("command not found: %s", c.argv[0]))
-				j.codes[i] = 127
 			} else {
+				if c.execOpts != nil {
+					cmds[i].execName = c.execOpts.programName(c.argv[0])
+					cmds[i].argv = append([]string(nil), c.argv...)
+				}
 				cmds[i].argv[0] = path
 			}
 		}
@@ -140,6 +148,7 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 			if j.codes[i] != 0 {
 				c.argv = []string{m.exe, "native", "-fc", "exit " + strconv.Itoa(j.codes[i])}
 				j.codes[i] = 0
+				c.execOpts = nil
 			}
 			stage, err := m.redirectStage(c, files[i], i > 0, i+1 < len(cmds), scratch.Path, &handles, &copies)
 			if err != nil {
@@ -181,6 +190,18 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 			// status. Never launch the original command after a failed open.
 			c.argv = []string{m.exe, "native", "-fc", "exit " + strconv.Itoa(j.codes[i])}
 		}
+		if c.replace {
+			if len(cmds) > 1 || len(c.redirects) > 0 {
+				defer m.finishExec()
+			}
+			if replaceErr != nil {
+				j.codes[i] = m.execFailure(files[i][2], c.argv[0], replaceErr)
+				if i == 0 {
+					return j.codes[i]
+				}
+				break
+			}
+		}
 		if c.inline != nil {
 			// Only a foreground tail runs here. Close our copies of every
 			// writer before reading, so the final reader can observe EOF.
@@ -199,7 +220,20 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 			j.codes[i] = m.status
 			break
 		}
-		env := scratch.Env(os.Environ())
+		// A standalone exec replaces the process and inherits the shell's
+		// environment. Do not pass an expansion-only temporary directory
+		// that will disappear at replacement. Keep supervision when a
+		// redirect, active job or journal entry still needs the shell.
+		direct := c.replace && c.execOpts != nil && !c.printBuiltin && len(cmds) == 1 &&
+			!m.tty && m.runRef == "" && m.frame == nil && m.textDepth == 0 &&
+			len(m.background.active) == 0 && len(m.jobs) == 0 && len(m.streamCopies) == 0 &&
+			len(handles) == 0 && len(copies) == 0 && len(m.functionPipes) == 0 &&
+			len(c.redirects) == 0 && programStreams(files[i]) &&
+			!usesScratch(c, scratch.Path)
+		env := os.Environ()
+		if !direct {
+			env = scratch.Env(env)
+		}
 		for _, v := range c.env {
 			k, _, _ := strings.Cut(v, "=")
 			for n := 0; n < len(env); n++ {
@@ -223,7 +257,18 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 		if m.tty {
 			attr.Sys = &syscall.SysProcAttr{Setpgid: true, Pgid: j.group, Foreground: !bg && i == 0, Ctty: 0}
 		}
-		p, e := os.StartProcess(c.argv[0], c.argv, attr)
+		program := c.argv[0]
+		if c.execOpts != nil && stages[i] == nil && j.codes[i] == 0 {
+			if c.execOpts.clear {
+				attr.Env = []string{}
+			}
+			c.argv[0] = c.execName
+			if direct {
+				scratch.Finish()
+				return m.execFailure(files[i][2], program, syscall.Exec(program, c.argv, attr.Env))
+			}
+		}
+		p, e := os.StartProcess(program, c.argv, attr)
 		if e != nil {
 			closeAll()
 			for pid := range j.pending {

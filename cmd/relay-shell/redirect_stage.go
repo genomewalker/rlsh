@@ -67,6 +67,12 @@ func (m *machine) redirectStage(c command, files [10]*os.File, in, out bool, dir
 	if c.printBuiltin {
 		mask |= 1 << 13
 	}
+	if c.execOpts != nil {
+		mask |= 1 << 15
+		if c.execOpts.clear {
+			mask |= 1 << 16
+		}
+	}
 	stage := &redirectLaunch{
 		argv:  []string{m.exe, "native", "--redirect-stage", strconv.Itoa(mask), m.sourceName, strconv.Itoa(m.sourceLine), strconv.Itoa(len(c.redirects))},
 		files: withProcessPipes(append(files[:], writer), m.functionPipes, c.processPipes),
@@ -85,6 +91,9 @@ func (m *machine) redirectStage(c command, files [10]*os.File, in, out bool, dir
 			stage.files = append(stage.files, f)
 		}
 		stage.argv = append(stage.argv, strconv.Itoa(r.fd), strconv.Itoa(int(r.op)), v)
+	}
+	if c.execOpts != nil {
+		stage.argv = append(stage.argv, c.execName)
 	}
 	stage.argv = append(stage.argv, c.argv...)
 	return stage, nil
@@ -114,7 +123,7 @@ func runRedirectStage(args []string) error {
 	line, e2 := strconv.Atoi(args[2])
 	count, e3 := strconv.Atoi(args[3])
 	docBase, e4 := strconv.Atoi(args[4])
-	if e4 != nil || docBase <= completionFD || docBase > 1<<30 || e1 != nil || e2 != nil || e3 != nil || mask < 0 || mask >= 1<<15 || count < 1 || count > (len(args)-6)/3 {
+	if e4 != nil || docBase <= completionFD || docBase > 1<<30 || e1 != nil || e2 != nil || e3 != nil || mask < 0 || mask >= 1<<17 || count < 1 || count > (len(args)-6)/3 {
 		return badStage
 	}
 	m := machine{sourceName: args[1], sourceLine: line}
@@ -145,6 +154,19 @@ func runRedirectStage(args []string) error {
 		}
 		c.redirects = append(c.redirects, r)
 		args = args[3:]
+	}
+	env := os.Environ()
+	var name string
+	if mask&(1<<15) != 0 {
+		if len(args) < 2 || mask&(1<<13) != 0 {
+			return badStage
+		}
+		name, args = args[0], args[1:]
+		if mask&(1<<16) != 0 {
+			env = []string{}
+		}
+	} else if mask&(1<<16) != 0 {
+		return badStage
 	}
 	if !strings.ContainsRune(args[0], '/') {
 		return badStage
@@ -200,7 +222,11 @@ func runRedirectStage(args []string) error {
 			return err
 		}
 	}
-	if err := syscall.Exec(args[0], args, os.Environ()); err != nil {
+	program := args[0]
+	if mask&(1<<15) != 0 {
+		args[0] = name
+	}
+	if err := syscall.Exec(program, args, env); err != nil {
 		fmt.Fprintln(os.Stderr, "rlsh:", clean(err.Error()))
 		return exitStatus(126)
 	}
