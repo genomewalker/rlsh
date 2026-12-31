@@ -157,6 +157,7 @@ func native(home string, args []string) error {
 		}
 		m.arrays["dirstack"] = []string{}
 	}
+	var stageBuiltin []string
 	m.shellPID = os.Getpid()
 	if len(args) >= 6 && args[0] == "--child" && args[4] == "-c" {
 		pid, err := strconv.Atoi(args[1])
@@ -169,6 +170,18 @@ func native(home string, args []string) error {
 		}
 		m.shellPID = pid
 		m.preparsed = true
+		// The first n arguments after $0 are the already-expanded builtin
+		// words. Leave the caller's positional parameters for eval/source.
+		if header, ok := strings.CutPrefix(args[3], "@builtin:"); ok {
+			raw, prelude, found := strings.Cut(header, "\n")
+			n, err := strconv.Atoi(raw)
+			if !found || err != nil || n <= 0 || n > len(args)-7 {
+				return errors.New("invalid child builtin")
+			}
+			stageBuiltin = args[7 : 7+n : 7+n]
+			args = append(args[:7:7], args[7+n:]...)
+			args[3] = prelude
+		}
 		if header, ok := strings.CutPrefix(args[3], "@job:"); ok {
 			raw, prelude, found := strings.Cut(header, "\n")
 			if !found || json.Unmarshal([]byte(raw), &m.background.subshell) != nil || m.background.subshell == nil {
@@ -237,6 +250,13 @@ func native(home string, args []string) error {
 		if len(args) > 2 {
 			m.zero, m.args = args[2], args[3:]
 		}
+		if stageBuiltin != nil {
+			m.sourceLine = 1
+			if err := m.builtin(stageBuiltin, m.pipe); err != nil {
+				m.failCommand(stageBuiltin[0], err)
+			}
+			break
+		}
 		if strings.Contains(strings.TrimSuffix(args[1], "\n"), "\n") {
 			if err := checkCommandString(args[1]); err != nil {
 				return err
@@ -288,7 +308,11 @@ func native(home string, args []string) error {
 	}
 	// Internal pipeline, substitution and subshell helpers share the
 	// parent's definitions but must not run its exit callbacks.
-	m.runExitTrap(m.exitTrap)
+	// A builtin in an isolated stage returns directly to the pipeline.
+	// Only explicit shell termination fires its newly installed EXIT trap.
+	if stageBuiltin == nil || m.done {
+		m.runExitTrap(m.exitTrap)
+	}
 	if !m.replaced && !m.preparsed && (m.done || !m.interrupted) {
 		m.done, m.interrupted = false, false
 		m.runHooks("zshexit")
@@ -1582,24 +1606,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			start := program.Len()
 			program.WriteString(`"$0" "$@"`)
-			// Snapshot the converted exports and corresponding raw values
-			// together, before unwinding the parent for the next stage.
-			ready := false
-			m.withCommandPrefix(prefix, c.integerBases, true, func() {
-				c.env = nil
-				for _, pair := range prefix {
-					k, _, _ := strings.Cut(pair, "=")
-					if scalar := pathScalar(k); scalar != "" {
-						k = scalar
-					}
-					if v, ok := os.LookupEnv(k); ok {
-						c.env = append(c.env, k+"="+v)
-					}
-				}
-				c.env = append(c.env, m.shellVarsEnv()...)
-				ready = true
-			})
-			if !ready {
+			if !m.snapshotPrefix(c, true) {
 				return
 			}
 			c.argv = m.childCommand(&program, start, a[0], a[1:])
@@ -1747,8 +1754,20 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			fallthrough
 		case "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "exit":
 			if !canInline || i != len(cmds)-1 {
-				m.fail(errors.New("stateful command must run alone in foreground"))
-				return
+				var program bytes.Buffer
+				if err := m.childOptions(&program); err != nil {
+					m.fail(err)
+					return
+				}
+				if !m.snapshotPrefix(c, false) {
+					return
+				}
+				// Pass words as data. Reprinting the statement here would
+				// repeat substitutions and could change quoting.
+				header := "@builtin:" + strconv.Itoa(len(a)) + "\n"
+				words := append(a[:len(a):len(a)], m.args...)
+				c.argv = m.childWithHeader(&program, program.Len(), m.zero, words, header)
+				continue
 			}
 			prefix := c.env
 			c.env = nil
@@ -1846,6 +1865,29 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	m.status = m.spawn(cmds, s.Background, s.Coprocess, src, scratch)
 	scratch = nil
 }
+
+func (m *machine) snapshotPrefix(c *command, export bool) bool {
+	prefix := c.env
+	// Snapshot the converted exports and corresponding raw values
+	// together, before unwinding the parent for the next stage.
+	ready := false
+	m.withCommandPrefix(prefix, c.integerBases, export, func() {
+		c.env = nil
+		for _, pair := range prefix {
+			k, _, _ := strings.Cut(pair, "=")
+			if scalar := pathScalar(k); scalar != "" {
+				k = scalar
+			}
+			if v, ok := os.LookupEnv(k); ok {
+				c.env = append(c.env, k+"="+v)
+			}
+		}
+		c.env = append(c.env, m.shellVarsEnv()...)
+		ready = true
+	})
+	return ready
+}
+
 func (m *machine) builtin(a, previousPipe []string) error {
 	prev := m.status
 	m.status = 0
