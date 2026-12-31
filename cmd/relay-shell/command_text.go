@@ -36,6 +36,14 @@ func textOperator(s string) string {
 }
 
 func commandText(s string, split bool, limit int) ([]string, error) {
+	return scanCommandText(s, split, limit, "")
+}
+
+func scanCommandText(s string, split bool, limit int, opts string) ([]string, error) {
+	keepComments := strings.Contains(opts, "c")
+	comments := keepComments || strings.Contains(opts, "C")
+	omitNewlines := strings.Contains(opts, "n")
+	lineStart := 0
 	var words []string
 	var word strings.Builder
 	var groups []textGroup
@@ -147,15 +155,29 @@ func commandText(s string, split bool, limit int) ([]string, error) {
 				continue
 			}
 			if top.end == 0 && word.Len() == 0 && !strings.HasPrefix(s[i:], "((") &&
-				(len(words) == 0 || strings.ContainsAny(words[len(words)-1], ";|&")) {
+				(len(words) == lineStart || strings.ContainsAny(words[len(words)-1], ";|&")) {
 				words = append(words, "(")
 				continue
 			}
 			groups = append(groups, textGroup{')', top.opaque})
 		}
 		if split && len(groups) == 0 {
-			if c == ' ' || c == '\t' {
+			// A comment starts only where a new word could begin. Keep
+			// the newline for the operator scanner, even for discarded text.
+			if comments && c == '#' && word.Len() == 0 {
+				comment, _, _ := strings.Cut(s[i:], "\n")
+				if keepComments {
+					words = append(words, comment)
+				}
+				i += len(comment) - 1
+				continue
+			}
+			if c == ' ' || c == '\t' || omitNewlines && c == '\n' {
 				flush()
+				// Z:n: suppresses the semicolon token but still starts a command.
+				if c == '\n' {
+					lineStart = len(words)
+				}
 				continue
 			}
 			if c == ')' {

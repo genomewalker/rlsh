@@ -24,19 +24,23 @@ const padArg = `[lr](?::` + padWidth + `:|/` + padWidth + `/|[.]` + padWidth + `
 const occurrenceExpr = `[a-zA-Z0-9_$ +*/%~<>-]*`
 const occurrenceArg = `I(?::` + occurrenceExpr + `:|/[a-zA-Z0-9_$ +*%~<>-]*/|[.]` + occurrenceExpr + `[.]|[+][a-zA-Z0-9_$ */%~<>-]*[+]|[|]` + occurrenceExpr + `[|])`
 
-var flagPrefix = regexp.MustCompile(`^([+]|[(](q[+-]|` + padArg + `|` + occurrenceArg + `|[bkvVULCoOu@fFMRBENSzQqtP%inawWp-]|[js](` + separatorArg + `))+[)])[~=^]*|^[~=^]+`)
+const escapeArg = `g(?:[:][oce]*[:]|[/][oce]*[/]|[|][oce]*[|]|[.][oce]*[.]|[[][oce]*[]])`
+const textArg = `Z(?:[:][cCn]*[:]|[/][cCn]*[/]|[|][cCn]*[|]|[.][cCn]*[.]|[[][cCn]*[]])`
+
+var flagPrefix = regexp.MustCompile(`^([+]|[(](q[+-]|` + padArg + `|` + occurrenceArg + `|` + escapeArg + `|` + textArg + `|[bkvVULCoOu@fFMRBENSzQqtP%inawWp-]|[js](` + separatorArg + `))+[)])[~=^]*|^[~=^]+`)
 
 type paramFlags struct {
-	occurrence          int
-	occurrenceExprs     []string
-	left, right         *paddingFlag
-	rc, noRC            bool
-	prompt              *promptContext
-	opts                string
-	quoteStyle          byte
-	byteMode            bool
-	forceSplit, noSplit bool
-	join, split         *string
+	occurrence           int
+	occurrenceExprs      []string
+	left, right          *paddingFlag
+	rc, noRC             bool
+	prompt               *promptContext
+	opts                 string
+	quoteStyle           byte
+	escapeOpts, textOpts string
+	byteMode             bool
+	forceSplit, noSplit  bool
+	join, split          *string
 }
 
 // Zsh evaluates every I flag, even when another I overrides it or
@@ -94,6 +98,30 @@ func parseFlags(s string) (paramFlags, string) {
 				f.quoteStyle = 'b'
 			}
 			f.opts += "b"
+		case 'z':
+			f.textOpts = ""
+			f.opts += "z"
+		case 'g', 'Z':
+			if len(raw) < 2 {
+				return paramFlags{}, s
+			}
+			end := raw[:1]
+			switch end {
+			case "[":
+				end = "]"
+			}
+			arg, rest, ok := strings.Cut(raw[1:], end)
+			if !ok {
+				return paramFlags{}, s
+			}
+			raw = rest
+			if c == 'g' {
+				f.opts += "g"
+				f.escapeOpts += arg
+			} else if arg != "" {
+				f.opts += "z"
+				f.textOpts += arg
+			}
 		case 'I':
 			if len(raw) < 2 {
 				return paramFlags{}, s
@@ -206,9 +234,17 @@ func (f paramFlags) apply(values []string) ([]string, error) {
 	if level > 4 || f.quoteStyle == '!' || f.quoteStyle != 0 && level > 1 {
 		return nil, errors.New("invalid quoting flags")
 	}
-	if net < 0 || f.has("z") {
-		var fields []string
-		for _, s := range out {
+	if f.has("g") {
+		for i, s := range out {
+			decoded, err := parameterEscapes(s, f.escapeOpts, f.byteMode)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = decoded
+		}
+	}
+	if net < 0 {
+		for i, s := range out {
 			for n := -net; n > 0; n-- {
 				v, err := commandText(s, false, 1)
 				if err != nil {
@@ -219,17 +255,8 @@ func (f paramFlags) apply(values []string) ([]string, error) {
 				}
 				s = v[0]
 			}
-			if f.has("z") {
-				v, err := commandText(s, true, maxArraySize-len(fields))
-				if err != nil {
-					return nil, err
-				}
-				fields = append(fields, v...)
-			} else {
-				fields = append(fields, s)
-			}
+			out[i] = s
 		}
-		out = fields
 	}
 	if net > 0 {
 		for i, s := range out {
@@ -247,6 +274,18 @@ func (f paramFlags) apply(values []string) ([]string, error) {
 		for i, s := range out {
 			out[i] = visibleParameter(s, f.byteMode)
 		}
+	}
+	// Tokenization sees the result of quoting and visibility conversion.
+	if f.has("z") {
+		var fields []string
+		for _, s := range out {
+			v, err := scanCommandText(s, true, maxArraySize-len(fields), f.textOpts)
+			if err != nil {
+				return nil, err
+			}
+			fields = append(fields, v...)
+		}
+		out = fields
 	}
 	if f.has("u") {
 		out = uniqueValues(out)

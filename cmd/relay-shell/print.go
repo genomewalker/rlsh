@@ -393,6 +393,8 @@ const (
 	ordinaryEscapes printEscapeMode = iota
 	formatLiteral
 	formatArgument
+	parameterDefaultOctal
+	parameterShortOctal
 )
 
 type escapeWriter interface {
@@ -403,7 +405,35 @@ type escapeWriter interface {
 func decodeEscapes(out escapeWriter, value string, echo, bindkey, separator bool) bool {
 	return decodePrintBytes(out, value, echo, bindkey, separator, ordinaryEscapes)
 }
+
+// The (g) flag selects octal width, caret controls and extended
+// escapes independently. It never uses print's output terminator.
+type parameterEscapeWriter struct {
+	unicodeQuote
+	byteMode bool
+}
+
+func (w *parameterEscapeWriter) WriteRune(r rune) (int, error) {
+	if w.byteMode && uint32(r) >= 128 {
+		return 0, errCharacterRange
+	}
+	return w.unicodeQuote.WriteRune(r)
+}
+
+func parameterEscapes(s, opts string, byteMode bool) (string, error) {
+	w := parameterEscapeWriter{byteMode: byteMode}
+	mode := parameterDefaultOctal
+	if strings.Contains(opts, "o") {
+		mode = parameterShortOctal
+	}
+	if !decodePrintBytes(&w, s, !strings.Contains(opts, "e"), strings.Contains(opts, "c"), true, mode) {
+		return "", errCharacterRange
+	}
+	return w.String(), nil
+}
+
 func decodePrintBytes(out escapeWriter, value string, echo, bindkey, separator bool, mode printEscapeMode) bool {
+	parameter := mode == parameterDefaultOctal || mode == parameterShortOctal
 	var meta, control bool
 	for len(value) != 0 {
 		c := value[0]
@@ -417,6 +447,9 @@ func decodePrintBytes(out escapeWriter, value string, echo, bindkey, separator b
 			case 'b':
 				c = '\b'
 			case 'c':
+				if parameter && echo {
+					out.WriteByte('\\')
+				}
 				if !bindkey && !separator {
 					return false
 				}
@@ -461,12 +494,12 @@ func decodePrintBytes(out escapeWriter, value string, echo, bindkey, separator b
 				case mode == formatArgument && c == '0' && strings.HasPrefix(value, "x"):
 					n, value = printDigits(value[1:], 16, 2)
 					c = byte(n)
-				case mode == formatLiteral:
+				case mode == formatLiteral || mode == parameterShortOctal:
 					n, value = printDigits(escape, 8, 3)
 					c = byte(n)
-				case echo && c != '0':
+				case (echo || mode == parameterDefaultOctal) && c != '0':
 					out.WriteByte('\\')
-				case echo:
+				case echo || mode == parameterDefaultOctal:
 					n, value = printDigits(value, 8, 3)
 					c = byte(n)
 				default:
@@ -486,7 +519,11 @@ func decodePrintBytes(out escapeWriter, value string, echo, bindkey, separator b
 					out.WriteByte('\\')
 				}
 			}
-		} else if bindkey && c == '^' && len(value) != 0 {
+		} else if bindkey && c == '^' && len(value) != 0 && (!parameter || !control) {
+			if parameter {
+				control = true
+				continue
+			}
 			c, value = printControl(value[0]), value[1:]
 		}
 		if control {
