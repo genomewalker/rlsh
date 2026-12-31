@@ -13,7 +13,7 @@ var moduleFeatures = map[string][]string{
 	"zsh/main":      nil,
 	"zsh/termcap":   {"b:echotc", "p:termcap"},
 	"zsh/terminfo":  {"b:echoti", "p:terminfo"},
-	"zsh/zle":       nil,
+	"zsh/zle":       {"b:bindkey"},
 	"zsh/complete":  nil,
 	"zsh/rlimits":   {"b:limit", "b:ulimit", "b:unlimit"},
 	"zsh/zutil":     {"b:zformat", "b:zparseopts", "b:zstyle"},
@@ -97,6 +97,9 @@ func (m *machine) unloadModule(mod string) error {
 		if name, ok := strings.CutPrefix(feature, "b:"); ok {
 			delete(m.disabledBuiltins, name)
 		}
+	}
+	if mod == "zsh/zle" {
+		m.keys = nil
 	}
 	if mod == "zsh/zutil" {
 		m.styles = nil

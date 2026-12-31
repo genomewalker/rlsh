@@ -106,6 +106,7 @@ type machine struct {
 	args                             []string
 	done, tty, pipefail              bool
 	freezeTTY                        bool
+	keys                             *keyMaps
 	disabledBuiltins                 map[string]bool
 	disabledFunctions                map[string]bool
 	disabledReserved                 map[string]bool
@@ -666,6 +667,16 @@ func (m *machine) interactive(root string) error {
 	defer signal.Stop(sig)
 	m.signals = sig
 	cfg := &readline.Config{HistoryFile: filepath.Join(root, "native-history"), HistoryLimit: 5000, DisableAutoSaveHistory: true, AutoComplete: m, InterruptPrompt: "^C"}
+	keys := newEditorInput()
+	cfg.Stdin = keys
+	// A newly allocated PTY may have no window size yet. Readline's
+	// backspace loop needs positive width to advance across lines.
+	cfg.FuncGetWidth = func() int {
+		if w := readline.GetScreenWidth(); w > 0 {
+			return w
+		}
+		return 80
+	}
 	events := configureEvents(cfg)
 	ed, e := readline.NewEx(cfg)
 	if e != nil {
@@ -691,6 +702,7 @@ func (m *machine) interactive(root string) error {
 		if m.status != 0 {
 			badge += fmt.Sprintf(" !%d", m.status)
 		}
+		ed.SetVimMode(keys.configure(m.keys))
 		ed.SetPrompt(m.editorPrompt("PS1", "rlsh "+clean(filepath.Base(cwd))+badge+" > "))
 		draft := m.draft
 		m.draft = ""
@@ -829,7 +841,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 		}
 	} else {
 		switch cmd {
-		case "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zmodload", "fc", "history", "r", "echoti", "echotc", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "ulimit", "limit", "unlimit", "setopt", "unsetopt":
+		case "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zmodload", "fc", "history", "r", "echoti", "echotc", "bindkey", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "ulimit", "limit", "unlimit", "setopt", "unsetopt":
 			prefix += cmd + ":"
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -2291,7 +2303,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "fc", "history", "r", "echoti", "echotc", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
+		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "fc", "history", "r", "echoti", "echotc", "bindkey", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
 			if !canInline || i != len(cmds)-1 {
 				var program bytes.Buffer
 				if err := m.childOptions(&program); err != nil {
@@ -2500,6 +2512,8 @@ func (m *machine) builtin(a, previousPipe []string) error {
 		m.status = m.zmodload(a[1:])
 	case "echoti", "echotc":
 		return m.echoTerminal(a[0] == "echotc", a[1:])
+	case "bindkey":
+		return m.bindkey(a[1:])
 	case "zformat":
 		return m.zformat(a[1:])
 	case "zstyle":

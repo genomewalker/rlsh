@@ -45,6 +45,16 @@ with tempfile.TemporaryDirectory() as tmp:
                 check(b"cd 'a %20?#'\r", [C,b'133;D;0',cwd+b'/a%20%2520%3F%23',A,B])
                 check(b"cd ../bad*\r", [C,b'133;D;0',A,B])
                 check(b'cd ..\r', [C,b'133;D;0',cwd,A,B])
+                ok = [C,b'133;D;0',cwd,A,B]
+                check(b"bindkey '^Xb' backward-char; bindkey -s '^Xq' 'print MACRO^M'\r", ok)
+                assert b'133;C\aMACRO\r' in check(b'\x18q', ok)
+                assert b'133;C\aABC\r' in check(b'print AC\x18bB\r', ok)
+                check(b"bindkey -r '^Xq'; bindkey -s '^Xl' '^Xl'\r", ok)
+                assert b'133;C\aYES\r' in check(b'print Y\x18qES\r', ok)
+                check(b'print NEVER\x18l', [cwd,A,B])
+                check(b"bindkey -d; bindkey -v\r", ok)
+                assert b'133;C\aAB\r' in check(b'print ACB\x1bhxi\r', ok)
+                check(b"bindkey -e\r", ok)
                 data = check(b"PROMPT='%F{red}test:%?%f $(touch badcmd)> '; PS2='more> '; false\r",
                              [C,b'133;D;1',cwd,A,B])
                 assert b'\x1b[31mtest:1\x1b[39m $(touch badcmd)> '+end in data, data[-250:]

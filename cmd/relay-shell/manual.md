@@ -520,6 +520,21 @@ scalar names. They cannot run commands, write other variables or evaluate
 expressions stored in those names. The separate `bind n:int`
 command still requires a decimal value.
 
+Use `bindkey` in your native profile to configure the line editor.
+For example, `bindkey '^Xb' backward-char` moves left on Ctrl-X then b.
+The macro `bindkey -s '^Xg' 'git status'` inserts text. Adding `^M`
+to the macro accepts the line. Use `bindkey -r '^Xg'` to unbind it
+or `bindkey -d` to reset the keymaps. Select basic vi editing with
+`bindkey -v` and switch back with `bindkey -e`.
+
+Keymap listings describe the Zsh 5.9 tables and your changes. The native
+editor uses Readline defaults plus explicit main-map bindings for
+cursor movement, deletion, history, completion, search and macros.
+It waits up to 400 ms for a longer binding. Ctrl-C remains available
+to cancel input. Custom widget names can be stored but do nothing
+in the editor. Use explicit Zsh for full ZLE actions, custom widgets
+and vi command-map customization.
+
 Set `PROMPT` (also `PS1` or `prompt`) to customize the native prompt.
 Use `PROMPT2` or `PS2` for continuation lines. For example, put
 `PROMPT='%F{green}%1~%f %(?.ok.!%?) > '` in your native profile.

@@ -389,6 +389,19 @@ integer results still wrap. Assignment expressions can use numeric
 scalar names. They cannot run commands, write other variables or evaluate
 expressions stored in those names. The separate <code>bind n:int</code>
 command still requires a decimal value.</p>
+<p>Use <code>bindkey</code> in your native profile to configure the line editor.
+For example, <code>bindkey '^Xb' backward-char</code> moves left on Ctrl-X then b.
+The macro <code>bindkey -s '^Xg' 'git status'</code> inserts text. Adding <code>^M</code>
+to the macro accepts the line. Use <code>bindkey -r '^Xg'</code> to unbind it
+or <code>bindkey -d</code> to reset the keymaps. Select basic vi editing with
+<code>bindkey -v</code> and switch back with <code>bindkey -e</code>.</p>
+<p>Keymap listings describe the Zsh 5.9 tables and your changes. The native
+editor uses Readline defaults plus explicit main-map bindings for
+cursor movement, deletion, history, completion, search and macros.
+It waits up to 400 ms for a longer binding. Ctrl-C remains available
+to cancel input. Custom widget names can be stored but do nothing
+in the editor. Use explicit Zsh for full ZLE actions, custom widgets
+and vi command-map customization.</p>
 <p>Set <code>PROMPT</code> (also <code>PS1</code> or <code>prompt</code>) to customize the native prompt.
 Use <code>PROMPT2</code> or <code>PS2</code> for continuation lines. For example, put
 <code>PROMPT='%F{green}%1~%f %(?.ok.!%?) &gt; '</code> in your native profile.
