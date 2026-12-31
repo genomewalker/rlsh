@@ -2,11 +2,14 @@ package main
 
 import (
 	"mvdan.cc/sh/v3/expand"
+	"strings"
 	"testing"
 )
 
 func TestOccurrenceArithmetic(t *testing.T) {
-	for _, raw := range []string{"(I:$(touch marker):)x", "(I:`id`:)x", "(I:n=2:)x", "(I:a[1]:)x"} {
+	for _, raw := range []string{"(I:$(touch marker):)x", "(I:`id`:)x", "(I:n=2:)x", "(I:a[1]:)x",
+		"(I:${n=2}:)x", "(l:${n:-4}:)x", "(l:($((2))):)x", "(l:(3:)x", "(r:1)2:)x",
+		"(I:" + strings.Repeat("(", 65) + "1" + strings.Repeat(")", 65) + ":)x"} {
 		if flagPrefix(raw) != "" {
 			t.Fatalf("accepted unsafe flag %q", raw)
 		}

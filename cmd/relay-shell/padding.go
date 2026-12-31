@@ -24,7 +24,7 @@ func parsePadding(raw string, decode bool) (*paddingFlag, string) {
 		return nil, raw
 	}
 	delim := raw[:1]
-	valid := widthText
+	valid := numericFlagText
 	for i, dst := range []*string{&p.expr, &p.repeat, &p.once} {
 		if !strings.HasPrefix(raw, delim) {
 			break
@@ -116,7 +116,7 @@ func (m padMeasure) cut(s string, n int) (string, string) {
 }
 
 func (p *paddingFlag) prepare(cfg *expand.Config, sep string, m padMeasure) (int, error) {
-	if p == nil || p.expr == "" {
+	if p == nil || strings.TrimSpace(p.expr) == "" {
 		return 0, nil
 	}
 	expr, err := syntax.NewParser().Arithmetic(strings.NewReader(p.expr))

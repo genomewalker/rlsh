@@ -6,6 +6,19 @@ if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 cases = [
+('numeric flag 0', 'n=2; x=aaaaaaaaaa; v=ab; print -rl -- "<${(I:${n}:)x/a/X}>" "<${(l:${n}:)v}>" "<${(r[${n}])v}>"'),
+('numeric flag 4', 'n=2; x=aaaaaaaaaa; v=ab; print -rl -- "<${(I:(n+1)*2:)x/a/X}>" "<${(l:(n+1)*2:)v}>" "<${(r[(n+1)*2])v}>"'),
+('numeric flag 5', 'n=2; x=aaaaaaaaaa; v=ab; print -rl -- "<${(I:(n+1)*(n-1):)x/a/X}>" "<${(l:(n+1)*(n-1):)v}>" "<${(r[(n+1)*(n-1)])v}>"'),
+('numeric flag 7', 'n=2; x=aaaaaaaaaa; v=ab; print -rl -- "<${(I:(8>>1)+1:)x/a/X}>" "<${(l:(8>>1)+1:)v}>" "<${(r[(8>>1)+1])v}>"'),
+('numeric flag 10', 'n=2; x=aaaaaaaaaa; v=ab; print -rl -- "<${(I:1|2:)x/a/X}>" "<${(l:1|2:)v}>" "<${(r[1|2])v}>"'),
+('numeric flag 11', 'n=2; x=aaaaaaaaaa; v=ab; print -rl -- "<${(I:3&2:)x/a/X}>" "<${(l:3&2:)v}>" "<${(r[3&2])v}>"'),
+('numeric flag 12', 'n=2; x=aaaaaaaaaa; v=ab; print -rl -- "<${(I:1^3:)x/a/X}>" "<${(l:1^3:)v}>" "<${(r[1^3])v}>"'),
+('numeric flag 13', 'n=2; x=aaaaaaaaaa; v=ab; print -rl -- "<${(I:!0:)x/a/X}>" "<${(l:!0:)v}>" "<${(r[!0])v}>"'),
+('numeric flag 15', 'n=2; x=aaaaaaaaaa; v=ab; print -rl -- "<${(I:(${n}+1):)x/a/X}>" "<${(l:(${n}+1):)v}>" "<${(r[(${n}+1)])v}>"'),
+('numeric flag 17', 'n=2; x=aaaaaaaaaa; v=ab; print -rl -- "<${(I:${#v}+1:)x/a/X}>" "<${(l:${#v}+1:)v}>" "<${(r[${#v}+1])v}>"'),
+('numeric flag 21', 'n=2; x=aaaaaaaaaa; v=ab; print -rl -- "<${(I:16#A:)x/a/X}>" "<${(l:16#A:)v}>" "<${(r[16#A])v}>"'),
+('numeric flag 22', 'n=2; x=aaaaaaaaaa; v=ab; print -rl -- "<${(I:2#101:)x/a/X}>" "<${(l:2#101:)v}>" "<${(r[2#101])v}>"'),
+('numeric flag 25', 'n=2; x=aaaaaaaaaa; v=ab; print -rl -- "<${(I:   :)x/a/X}>" "<${(l:   :)v}>" "<${(r[   ])v}>"'),
 ('variable flag 0', 'a=(a b c); sep=,; print -r -- "${(pj|$sep|)a}" "${(j:$sep:)a}" "${(pj:${sep}:)a}" "${(pj:$sep-:)a}"'),
 ('variable flag 1', 'x=a,b,c; sep=,; print -rl -- "${(@ps:$sep:)x}" "${(@s:$sep:)x}"'),
 ('variable flag 2', 'x=abc; n=7; print -r -- "${(l:$n:)x}" "${(r:${n}+1:)x}" "${(l:12/2:)x}"'),

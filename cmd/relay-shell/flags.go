@@ -14,11 +14,12 @@ import (
 // Separators permit simple references and literal text. Accept escapes, but
 // never consume a delimiter or the start of an expansion as an escape.
 var (
-	separatorText  = regexp.MustCompile(`^(?:[^\n()$\x60\\]|\$(?:[a-zA-Z0-9_]+|\{[a-zA-Z0-9_]+\}|[$?*#@!-])|\\[a-zA-Z0-9\\])*\$?$`)
-	widthText      = regexp.MustCompile(`^(?:[a-zA-Z0-9_ +*/%~-]|\$(?:[a-zA-Z0-9_]+|\{[a-zA-Z0-9_]+\}))*$`)
-	occurrenceText = regexp.MustCompile(`^[a-zA-Z0-9_$ +*/%~<>-]*$`)
-	escapeText     = regexp.MustCompile(`^[oce]*$`)
-	tokenText      = regexp.MustCompile(`^[cCn]*$`)
+	separatorText = regexp.MustCompile(`^(?:[^\n()$\x60\\]|\$(?:[a-zA-Z0-9_]+|\{[a-zA-Z0-9_]+\}|[$?*#@!-])|\\[a-zA-Z0-9\\])*\$?$`)
+	// Widths and match numbers use the same read-only arithmetic subset.
+	// Permit only simple parameters, never substitutions or assignments.
+	numericFlagText = regexp.MustCompile(`^(?:[a-zA-Z0-9_ +*/%~<>()&|^!-]|[0-9]+#[a-zA-Z0-9_]+|\$(?:[a-zA-Z0-9_]+|\{#?[a-zA-Z0-9_]+\}))*$`)
+	escapeText      = regexp.MustCompile(`^[oce]*$`)
+	tokenText       = regexp.MustCompile(`^[cCn]*$`)
 )
 
 // Brackets close with their partner. Other delimiters close with
@@ -40,6 +41,23 @@ func flagArgument(raw string, valid *regexp.Regexp) (string, string, bool) {
 	if !ok || !valid.MatchString(arg) {
 		return "", raw, false
 	}
+	if valid == numericFlagText {
+		depth := 0
+		for _, c := range arg {
+			switch c {
+			case '(':
+				depth++
+			case ')':
+				depth--
+			}
+			if depth < 0 || depth > 64 {
+				return "", raw, false
+			}
+		}
+		if depth != 0 {
+			return "", raw, false
+		}
+	}
 	return arg, rest, true
 }
 
@@ -60,7 +78,7 @@ func flagPrefix(s string) string {
 			case 'j', 's':
 				valid = separatorText
 			case 'I':
-				valid = occurrenceText
+				valid = numericFlagText
 			case 'g':
 				valid = escapeText
 			case 'Z':
@@ -192,7 +210,7 @@ func parseFlags(s string) (paramFlags, string) {
 			if len(raw) < 2 {
 				return paramFlags{}, s
 			}
-			arg, rest, ok := flagArgument(raw, occurrenceText)
+			arg, rest, ok := flagArgument(raw, numericFlagText)
 			if !ok {
 				return paramFlags{}, s
 			}

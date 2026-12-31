@@ -81,6 +81,10 @@ func indexNumber(cfg *expand.Config, expr syntax.ArithmExpr, depth int) (int64, 
 			n = -a
 		case "~":
 			n = ^a
+		case "!":
+			if a == 0 {
+				n = 1
+			}
 		default:
 			return 0, errIndex
 		}
