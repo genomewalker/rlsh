@@ -35,8 +35,25 @@ func (m *machine) profile() error {
 	if err != nil {
 		return err
 	}
+	// Only preserve a launcher directory already first at process entry.
+	// RELAY_SHIMS on its own must never add a directory to PATH.
+	shims := os.Getenv("RELAY_SHIMS")
+	first, _, _ := strings.Cut(os.Getenv("PATH"), ":")
 	if err := m.program(string(b), true); err != nil {
 		return fmt.Errorf("init.rlsh %w", err)
+	}
+	if shims != first || !filepath.IsAbs(shims) || os.Getenv("RELAY_SHIMS") != shims {
+		return nil
+	}
+	dirs := strings.Split(os.Getenv("PATH"), ":")
+	if dirs[0] != shims {
+		for i, dir := range dirs {
+			if dir == shims {
+				copy(dirs[1:i+1], dirs[:i])
+				dirs[0] = shims
+				return m.setVar("PATH", strings.Join(dirs, ":"))
+			}
+		}
 	}
 	return nil
 }

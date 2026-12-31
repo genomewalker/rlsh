@@ -1363,6 +1363,11 @@ Plain `-c`, `run` and piped input inherit the parent environment and skip both f
 and sets the shell's `login` option. Use `-flc` to set it without loading the
 profile. Neither invocation reads system Zsh login files.
 
+When Relay starts the native shell with its absolute launcher directory
+(`RELAY_SHIMS`) first in `PATH`, the shell restores that priority after
+`init.rlsh`. To opt out, unset `RELAY_SHIMS` or remove the directory from
+`PATH` in the profile.
+
 Use `exit` or `bye` to leave the shell. The `logout` builtin requires the
 `login` option. An optional status argument is an arithmetic expression.
 Functions and EXIT traps see the signed result. The parent process receives

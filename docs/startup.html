@@ -74,6 +74,10 @@ Plain <code>-c</code>, <code>run</code> and piped input inherit the parent envir
 <code>rlsh -lc PROGRAM</code> loads the same native profile as <code>rlsh --profile -c PROGRAM</code>
 and sets the shell's <code>login</code> option. Use <code>-flc</code> to set it without loading the
 profile. Neither invocation reads system Zsh login files.</p>
+<p>When Relay starts the native shell with its absolute launcher directory
+(<code>RELAY_SHIMS</code>) first in <code>PATH</code>, the shell restores that priority after
+<code>init.rlsh</code>. To opt out, unset <code>RELAY_SHIMS</code> or remove the directory from
+<code>PATH</code> in the profile.</p>
 <p>Use <code>exit</code> or <code>bye</code> to leave the shell. The <code>logout</code> builtin requires the
 <code>login</code> option. An optional status argument is an arithmetic expression.
 Functions and EXIT traps see the signed result. The parent process receives

@@ -36,6 +36,29 @@ EOF
     assert check(['--profile','-c','print "$CONDA_PREFIX"']) == b'before\n'
     assert check(['-lc','print "$MAMBA_EXE"'],0) == (env.get('MAMBA_EXE','')+'\n').encode()
     del env['RLSH_NO_PROFILE']
+    # Relay starts with its launchers first. A normal profile prepends
+    # personal tools, and may already have looked one up in that order.
+    tools, shims = home / "tools", home / "relay shims"
+    for folder in (tools, shims):
+        folder.mkdir()
+        tool = folder / "launcher"
+        tool.write_text("#!/bin/sh\necho " + folder.name + "\n")
+        tool.chmod(0o700)
+    original = env.copy()
+    inherited = f"{shims}:/bin:/usr/bin"
+    env.update(PATH=inherited, RELAY_SHIMS=str(shims))
+    cfg.write_text('export PATH="$HOME/tools:$PATH"\ncommand -v launcher >/dev/null\n')
+    assert check(['-lc', 'command -v launcher; launcher; print -r -- "$PATH"']) == (
+        f"{shims}/launcher\nrelay shims\n{shims}:{tools}:/bin:/usr/bin\n").encode()
+    assert check(['-c', 'print -r -- "$PATH"']) == (inherited+'\n').encode()
+    env['PATH'] = f"/bin:{shims}"
+    assert check(['-lc','launcher']) == b"tools\n"
+    env['PATH'] = inherited
+    cfg.write_text('export PATH="$HOME/tools:/bin"\n')
+    assert check(['-lc','launcher']) == b"tools\n"
+    cfg.write_text('unset RELAY_SHIMS\nexport PATH="$HOME/tools:$PATH"\n')
+    assert check(['-lc','launcher']) == b"tools\n"
+    env = original
     cfg.chmod(0o666)
     check(['--profile','-c','true'],1)
     assert check(['cap','sh','-c','echo first; echo last >&2; exit 23'],23) == b'first\nlast\n'
