@@ -157,19 +157,24 @@ func native(home string, args []string) error {
 		}
 	}
 	m.loadShellVars(child)
+	// SHLVL remains a decimal integer even while unset or local.
+	if m.types == nil {
+		m.types = make(map[string]string)
+	}
+	m.types["SHLVL"] = integerKind(10)
 	// Native children inherit the parent's shell variables, including
 	// deliberately unset redirection defaults.
 	if !child {
 		// Only a new shell increments SHLVL. Native child processes
 		// implement subshells, which retain the parent's level.
-		level, _ := strconv.Atoi(os.Getenv("SHLVL"))
+		level := inheritedShellLevel(os.Getenv("SHLVL"))
 		if err := os.Setenv("SHLVL", strconv.Itoa(level+1)); err != nil {
 			return err
 		}
-		if _, ok := os.LookupEnv("OLDPWD"); !ok {
-			if err := os.Setenv("OLDPWD", dir); err != nil {
-				return err
-			}
+		// A fresh Zsh initializes both directory parameters from cwd.
+		// Subshells retain the parent's previous directory.
+		if err := os.Setenv("OLDPWD", dir); err != nil {
+			return err
 		}
 		// The system Zsh 5.9 on macOS resets MODULE_PATH even if it
 		// was exported by the caller. This is parameter compatibility

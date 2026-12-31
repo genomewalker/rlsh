@@ -285,6 +285,9 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 
 func (m *machine) declareItem(variant string, opts declOptions, it declItem, scoped, isLocal bool) error {
 	k, export := it.name, opts.export
+	if k == "SHLVL" && (scoped && !isLocal || !it.naked || opts.integer) {
+		opts.integer, opts.base = true, 10
+	}
 	// Declarations without a value have the export attribute but no
 	// environment entry until their first assignment.
 	autoPending := false

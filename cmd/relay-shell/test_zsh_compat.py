@@ -4894,6 +4894,28 @@ cases.extend(("inherited locals "+str(i), src) for i,src in enumerate([
     "f(){ local -x Foo148=hi; (env | grep -E '^(RLSH_SHELL_VARS|Foo148)='); }; f",
     'f(){ local x=local; (g(){ local -i x=3; print $parameters[x]; }; g; print $parameters[x] $x); }; f',
 ]))
+cases.extend(("shell level "+str(i), src) for i,src in enumerate([
+    'print -r -- $SHLVL $parameters[SHLVL] $parameters[OLDPWD]; [[ "$OLDPWD" == "$PWD" && "$PWD" == "$(pwd -P)" ]] && print correct-directory || exit 77',
+    'SHLVL=2+2; print $SHLVL',
+    'SHLVL+=3; print $SHLVL',
+    'unset SHLVL; print $+SHLVL $parameters[SHLVL]; SHLVL=3; print $parameters[SHLVL]',
+    'print $+OLDPWD $+PWD $parameters[PWD] $parameters[OLDPWD]',
+    'SHLVL=16#f; print $SHLVL',
+    'SHLVL=010; print $SHLVL',
+    'SHLVL=7; SHLVL+=3; print $SHLVL; (SHLVL+=4; print $SHLVL); print $SHLVL',
+    'f(){ local SHLVL; print $SHLVL $parameters[SHLVL]; SHLVL+=3; print $SHLVL; }; f',
+    'f(){ local SHLVL=6; unset SHLVL; SHLVL=2+2; print $SHLVL $parameters[SHLVL]; }; f; print $parameters[SHLVL]',
+    'unset SHLVL; print "$+SHLVL:${(t)SHLVL}:$+parameters[SHLVL]"; (SHLVL=2+2; print $parameters[SHLVL] $SHLVL); SHLVL=2; print $parameters[SHLVL]',
+    'SHLVL=6; f(){ local SHLVL=3+2; print "$(print $SHLVL $parameters[SHLVL])"; }; f; print $SHLVL',
+    'SHLVL=0x10; print $SHLVL; SHLVL+=1; print $SHLVL',
+    "SHLVL=3; export SHLVL=2+2; print $SHLVL; env | grep '^SHLVL='",
+    "SHLVL=7; unset SHLVL; print $+SHLVL; SHLVL=5; env | grep '^SHLVL='",
+    'SHLVL=9; (( SHLVL++ )); print $SHLVL',
+    'print -- "$(print $SHLVL)"; print $SHLVL',
+    'SHLVL=4; f(){ local -x SHLVL=10; SHLVL+=3; print $SHLVL $parameters[SHLVL]; }; f; print $SHLVL',
+    'SHLVL=5; (unset SHLVL; print $+SHLVL); print $SHLVL',
+    'SHLVL=2; readonly SHLVL; (SHLVL=4) 2>/dev/null; print $? $SHLVL',
+]))
 cases.extend(("parameter table "+str(i), src) for i,src in enumerate([
     'print -r -- "${(t)parameters}:$parameters[parameters]:$+parameters"',
     'a=abc; b=(a b); typeset -i c; print -r -- "$parameters[a]:$parameters[b]:$parameters[c]"',
@@ -6012,6 +6034,8 @@ with tempfile.TemporaryDirectory() as d:
                     invocation=[*argv[:-1],'./job']
                 # Unicode handling depends on the active locale.
                 run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith(('dollar quote UTF-8 ', 'scalar write UTF-8 ', 'case locale UTF-8 ')) else env
+                if k == 'shell level 0':
+                    run_env = dict(env, PWD='/etc', OLDPWD='/tmp')
                 if k.startswith(("cdpath ", "tied declaration ")):
                     run_env = dict(env)
                     run_env.pop("CDPATH", None)

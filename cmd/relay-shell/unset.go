@@ -130,11 +130,21 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 				continue
 			}
 			delete(m.ties, k)
-			delete(m.types, k)
+			// Unsetting SHLVL hides its value but preserves its special
+			// integer and export attributes for a subsequent assignment.
+			levelExport := false
+			if k == "SHLVL" {
+				state := m.varState(k)
+				levelExport = state.exported || state.pending
+			} else {
+				delete(m.types, k)
+			}
 			delete(m.unique, k)
 			delete(m.caseFlags, k)
 			if err := m.unsetVar(k); err != nil {
 				rc = fail("%v", err)
+			} else if levelExport {
+				m.markPending(k)
 			}
 		}
 	}

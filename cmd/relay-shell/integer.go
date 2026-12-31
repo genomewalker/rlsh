@@ -48,6 +48,67 @@ func formatInteger(n, base int) string {
 	return sign + strconv.Itoa(base) + "#" + strings.ToUpper(digits)
 }
 
+// Zsh imports SHLVL as a signed numeric prefix, with C-style octal
+// and binary and hexadecimal prefixes. Ignore any trailing expression.
+// A signed overflow drops the final digit. Stop at the preceding
+// prefix if another digit makes the unsigned accumulator decrease.
+func inheritedShellLevel(raw string) int {
+	s := strings.TrimLeft(raw, " \t\n\v\f\r")
+	negative := strings.HasPrefix(s, "-")
+	if negative || strings.HasPrefix(s, "+") {
+		s = s[1:]
+	}
+	base := 10
+	if strings.HasPrefix(s, "0") {
+		base = 8
+		if len(s) > 1 {
+			switch s[1] {
+			case 'b', 'B':
+				base, s = 2, s[2:]
+			case 'x', 'X':
+				base, s = 16, s[2:]
+			}
+		}
+	}
+	limit := ^uint(0) >> 1
+	if negative {
+		limit++
+	}
+	var n uint
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		var digit int
+		switch {
+		case c == '_' && i > 0:
+			continue
+		case c >= '0' && c <= '9':
+			digit = int(c - '0')
+		case c >= 'a' && c <= 'f':
+			digit = int(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			digit = int(c-'A') + 10
+		default:
+			digit = base
+		}
+		if digit >= base {
+			break
+		}
+		next := n*uint(base) + uint(digit)
+		if next < n {
+			limit = ^uint(0)
+			break
+		}
+		n = next
+	}
+	if n > limit {
+		n /= uint(base)
+	}
+	if negative {
+		return -int(n)
+	}
+	return int(n)
+}
+
 // Only parse a number here. Never evaluate expressions stored in variables.
 func integerNumber(raw string) (int, error) {
 	if len(raw) > 0 && (raw[0] >= '0' && raw[0] <= '9' || raw[0] == '-' || raw[0] == '+') {
