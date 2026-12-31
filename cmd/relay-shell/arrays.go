@@ -46,7 +46,13 @@ func (m *machine) setArray(name string, list []string) error {
 	return nil
 }
 
-func arrayAssignment(cfg *expand.Config, a *syntax.Assign) ([]string, error) {
+type badDirectIndex string
+
+func (idx badDirectIndex) Error() string {
+	return "bad subscript for direct array assignment: " + string(idx)
+}
+
+func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string, error) {
 	prev := cfg.Env.Get(a.Name.Value)
 	var list []string
 	if a.Append || a.Index != nil {
@@ -60,22 +66,60 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign) ([]string, error) {
 		if a.Index != nil {
 			return nil, errors.New("nested arrays unsupported")
 		}
+		// A direct subscript makes the whole list positional, even
+		// inside +=(). Retain the old slots but start writing at one.
+		cursor := len(list)
 		for _, elem := range a.Array.Elems {
-			if elem.Value == nil || elem.Index != nil {
-				return nil, errors.New("expected array values")
+			if elem.Index != nil {
+				cursor = 0
+				break
 			}
-			words, err := arrayWords(cfg, true, elem.Value)
-			if err != nil {
-				return nil, err
+		}
+		for _, elem := range a.Array.Elems {
+			var fields []string
+			if elem.Index != nil {
+				n, err := indexNumber(cfg, elem.Index, 0)
+				if err != nil || n > maxArraySize {
+					return nil, badDirectIndex("invalid or oversized array index")
+				}
+				if n < 1 {
+					// Keep source spelling for arithmetic expressions without
+					// evaluating the subscript twice.
+					text := strconv.FormatInt(n, 10)
+					i, j := int(elem.Index.Pos().Offset()), int(elem.Index.End().Offset())
+					if i > 0 && j > i && j < len(src) && src[i-1] == '[' && src[j] == ']' && !strings.Contains(src[i:j], "$") {
+						text = src[i:j]
+					}
+					return nil, badDirectIndex(text)
+				}
+				cursor = int(n) - 1
+				value, err := assignmentLiteral(cfg, elem.Value)
+				if err != nil {
+					return nil, err
+				}
+				fields = []string{value}
+			} else {
+				if elem.Value == nil {
+					return nil, errors.New("expected array values")
+				}
+				words, err := arrayWords(cfg, true, elem.Value)
+				if err != nil {
+					return nil, err
+				}
+				fields, err = expandFieldWords(cfg, true, words...)
+				if err != nil {
+					return nil, err
+				}
 			}
-			fields, err := expandFieldWords(cfg, true, words...)
-			if err != nil {
-				return nil, err
-			}
-			if len(fields) > maxArraySize-len(list) {
+			if len(fields) > maxArraySize-cursor {
 				return nil, errors.New("array too large")
 			}
-			list = append(list, fields...)
+			end := cursor + len(fields)
+			if end > len(list) {
+				list = append(list, make([]string, end-len(list))...)
+			}
+			copy(list[cursor:end], fields)
+			cursor = end
 		}
 		return list, nil
 	}

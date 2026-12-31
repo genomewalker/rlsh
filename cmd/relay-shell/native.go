@@ -431,7 +431,8 @@ func (m *machine) failCommand(cmd string, e error) {
 	var unset expand.UnsetParameterError
 	var missing missingCommand
 	var unmatched noMatch
-	if errors.As(e, &unset) || errors.As(e, &unmatched) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) {
+	var direct badDirectIndex
+	if errors.As(e, &direct) || errors.As(e, &unset) || errors.As(e, &unmatched) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) {
 		m.interrupted = true
 	}
 	m.pipe = nil
@@ -1056,7 +1057,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				var list []string
 				if a.Array != nil {
 					var err error
-					list, err = arrayAssignment(&values, a)
+					list, err = arrayAssignment(&values, a, src)
 					if err != nil {
 						return err
 					}
@@ -1078,7 +1079,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					c.declaration = true
 					continue
 				}
-				list, err := arrayAssignment(&values, a)
+				list, err := arrayAssignment(&values, a, src)
 				if err != nil {
 					return err
 				}

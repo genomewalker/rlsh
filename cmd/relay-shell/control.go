@@ -325,6 +325,32 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				if err == nil {
 					b.Parts, err = joinShortModifiers(b.Parts, in.source.String())
 				}
+			case *syntax.ArrayExpr:
+				// The Bash parser consumes a word after "[i]= " as
+				// the RHS. In Zsh that space starts a separate item.
+				src := in.source.String()
+				var elems []*syntax.ArrayElem
+				for j, elem := range b.Elems {
+					if elem.Index != nil && elem.Value != nil {
+						end := int(elem.Index.End().Offset())
+						next := int(elem.Value.Pos().Offset())
+						if end+2 < next && next <= len(src) && strings.HasPrefix(src[end:], "]=") && strings.ContainsAny(src[end+2:next], " \t\n") {
+							if elems == nil {
+								elems = append(make([]*syntax.ArrayElem, 0, len(b.Elems)+1), b.Elems[:j]...)
+							}
+							value := elem.Value
+							elem.Value = nil
+							elems = append(elems, elem)
+							elem = &syntax.ArrayElem{Value: value}
+						}
+					}
+					if elems != nil {
+						elems = append(elems, elem)
+					}
+				}
+				if elems != nil {
+					b.Elems = elems
+				}
 			case *syntax.ArrayElem:
 				if b.Value != nil && len(b.Value.Parts) > 0 {
 					pos := int(b.Value.Pos().Offset())
