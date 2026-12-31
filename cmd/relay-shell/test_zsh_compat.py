@@ -5730,6 +5730,29 @@ lookup_checks += ['whence -x', 'whence -x 4x fn', 'whence -x3a fn', 'whence -x 2
 for source in lookup_checks:
     check_context(['-fc',lookup_setup+source+'; print rc=$?', 'job'])
 
+# Include relative targets, a symlinked parent, PATH hits and loops.
+link_checks = [cmd+' -'+flags for cmd in ('whence','type','which')
+               for flags in ('s','S','Ss','sS','as','aS','ps','pS','ws','wS')]
+link_checks += ['whence -vs','whence -vS','whence -cs','whence -cS']
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()
+    (root/'real').mkdir()
+    tool = root/'real/probe'
+    tool.write_text('#!/bin/sh\nexit 0\n')
+    tool.chmod(0o755)
+    for name,target in [('dir','real'),('sub','dir/probe'),('top','./sub'),
+                        ('real/back','../top'),('absolute',tool),('broken','absent'),
+                        ('cycle','cycle')]:
+        (root/name).symlink_to(target)
+    for op in link_checks:
+        code = op+' top sub absolute ./top dir/probe "$HOME/dir/back" "$HOME/./real/probe" /bin/sh print broken cycle; print rc=$?'
+        results=[]
+        for shell in (zsh,exe):
+            r=sp.run([shell,'-fc',code,'job'],cwd=root,input=b'',capture_output=True,timeout=5,
+                     env=dict(HOME=str(root),PATH=str(root)+':/bin:/usr/bin',LC_ALL='C'))
+            results.append((r.returncode,r.stdout,r.stderr))
+        assert results[0]==results[1],(op,results)
+
 with tempfile.TemporaryDirectory() as d:
     env=dict(os.environ, HOME=d,LC_ALL="C",PWD=d,GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',RLSH_NO_PROFILE="1")
     # Replacement operands must never run as separate commands. Check

@@ -105,6 +105,67 @@ func commandOptions(words []string) (args []string, mode byte, system bool) {
 	return
 }
 
+// Display external command links only. Never feed a display path back
+// into execution. -S preserves the spelling of each link target, even
+// when it contains . or .., then resolves the remaining path components.
+func describeLinks(path string, chain bool) string {
+	if !filepath.IsAbs(path) {
+		return path
+	}
+	if !chain {
+		if final, err := filepath.EvalSymlinks(path); err == nil {
+			return path + " -> " + final
+		}
+		return path
+	}
+	var out strings.Builder
+	out.WriteString(path)
+	pending := path[1:]
+	dir := "/"
+	hops := 0
+	for pending != "" {
+		part, rest, more := strings.Cut(pending, "/")
+		pending = rest
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			dir = filepath.Dir(dir)
+			continue
+		}
+		next := filepath.Join(dir, part)
+		info, err := os.Lstat(next)
+		if err != nil {
+			break
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			dir = next
+			continue
+		}
+		if hops >= 64 {
+			break
+		}
+		hops++
+		target, err := os.Readlink(next)
+		if err != nil {
+			break
+		}
+		if !filepath.IsAbs(target) {
+			target = strings.TrimSuffix(dir, "/") + "/" + target
+		}
+		if more {
+			target += "/" + rest
+		}
+		if len(target) > 64<<10 {
+			break
+		}
+		out.WriteString(" -> ")
+		out.WriteString(target)
+		pending, dir = target[1:], "/"
+	}
+	return out.String()
+}
+
 func (m *machine) whence(a []string) int {
 	mode := map[string]byte{"type": 'v', "which": 'c', "command": 'C'}[a[0]]
 	pathOnly, all, functions := false, false, false
@@ -113,12 +174,13 @@ func (m *machine) whence(a []string) int {
 	if a[0] == "command" {
 		args, mode, system = commandOptions(args)
 	}
+	links, chain := false, false
 	width := -1
 	fail := func(format string, values ...any) int {
 		m.reportCommandError(a[0], fmt.Errorf(format, values...))
 		return 1
 	}
-	flags := map[string]string{"whence": "acfvpwx", "type": "afpw", "which": "apwx"}[a[0]]
+	flags := map[string]string{"whence": "acfvpwxsS", "type": "afpwsS", "which": "apwxsS"}[a[0]]
 	for a[0] != "command" && len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		flag := args[0]
 		args = args[1:]
@@ -132,6 +194,9 @@ func (m *machine) whence(a []string) int {
 			switch ch {
 			case 'p':
 				pathOnly = true
+			case 's', 'S':
+				links = true
+				chain = chain || ch == 'S'
 			case 'f':
 				functions = true
 			case 'a':
@@ -198,6 +263,9 @@ func (m *machine) whence(a []string) int {
 		}
 		for _, r := range matches {
 			seen = true
+			if links && mode != 'w' && r.kind == "command" {
+				r.value = describeLinks(r.value, chain)
+			}
 			if r.kind == "function" && (mode == 'c' || functions) {
 				m.showFunctionWidth(name, width)
 				continue
