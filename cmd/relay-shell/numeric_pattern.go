@@ -4,12 +4,51 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
 )
 
 var numericPattern = regexp.MustCompile("^<([0-9]*)-([0-9]*)>")
 
-// Bash's parser interprets < as redirection. Recover only literal ranges
-// where the parser expects a conditional or case pattern.
+// Bash can successfully parse "print <-> file" as two redirects,
+// truncating file. Replay only at an actual input redirection token.
+func maskNumericRedirects(stmts []*syntax.Stmt, src string, masks, groups map[int]string) bool {
+	changed := false
+	for _, st := range stmts {
+		syntax.Walk(st, func(n syntax.Node) bool {
+			if r, ok := n.(*syntax.Redirect); ok && r.Op == syntax.RdrIn {
+				at := int(r.OpPos.Offset())
+				if at < len(src) && masks[at] == "" {
+					if token := numericPattern.FindString(src[at:]); token != "" {
+						masks[at], groups[at] = token, token
+						changed = true
+					}
+				}
+			}
+			return true
+		})
+	}
+	return changed
+}
+
+func numericRangeStart(src string, end int) int {
+	if end < 2 || src[end] != '>' {
+		return -1
+	}
+	start := strings.LastIndexByte(src[:end], '<')
+	if start < 0 || numericPattern.FindString(src[start:end+1]) != src[start:end+1] {
+		return -1
+	}
+	i := start
+	for i > 0 && src[i-1] == '\\' {
+		i--
+	}
+	if (start-i)%2 != 0 || i > 0 && src[i-1] == '<' {
+		return -1
+	}
+	return start
+}
+
 func numericPatternAt(src string, at int, problem string) (int, string) {
 	switch problem {
 	case "= must be followed by a word", "== must be followed by a word", "!= must be followed by a word":
@@ -19,7 +58,14 @@ func numericPatternAt(src string, at int, problem string) (int, string) {
 		}
 		at += len(op)
 		at += len(src[at:]) - len(strings.TrimLeft(src[at:], " \t\n"))
-	case "case patterns must consist of words", "case patterns must be separated with |", "expected &&, || or ]] after complex expr":
+	case "> must be followed by a word", ">> must be followed by a word":
+		start := numericRangeStart(src, at)
+		if start < 0 {
+			return at, ""
+		}
+		at = start
+	case "word list can only contain words", "array element values must be words",
+		"case patterns must consist of words", "case patterns must be separated with |", "expected &&, || or ]] after complex expr":
 	default:
 		return at, ""
 	}

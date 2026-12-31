@@ -21,8 +21,8 @@ const qualifierSyntax = "\\((?:#q|(?:#q)?(?:[ND./@*^-]|[oO][nmLacN]|\\[-?[0-9]{1
 var qualifierPrefix = regexp.MustCompile("^" + qualifierSyntax)
 var qualifierSuffix = regexp.MustCompile(qualifierSyntax + "$")
 
-func qualifierAt(src string, at int) string {
-	if at == 0 || strings.ContainsRune(" \t\n;|&(<>{", rune(src[at-1])) {
+func qualifierAt(src string, at int, afterRange bool) string {
+	if at == 0 || !afterRange && strings.ContainsRune(" \t\n;|&(<>{", rune(src[at-1])) {
 		return ""
 	}
 	q := qualifierPrefix.FindString(src[at:])
@@ -308,7 +308,7 @@ func walkGlob(cfg *expand.Config, expr string, dots, zsh, extended, raw bool) ([
 		}
 		// With CASE_PATHS, only components containing a pattern are folded.
 		literal := !fold || env.opts.casePaths || part == "" || part == "." || part == ".."
-		if literal && !(zsh && strings.ContainsAny(part, "(^#~")) && !pattern.HasMeta(part, 0) && !strings.Contains(part, "\\") {
+		if literal && !(zsh && (strings.ContainsAny(part, "(^#~") || hasNumericPattern(part))) && !pattern.HasMeta(part, 0) && !strings.Contains(part, "\\") {
 			for j := range dirs {
 				dirs[j] += part
 				if more {

@@ -142,7 +142,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		}
 		for at, word := range masks {
 			fill := "_"
-			if qualifiers[at+len(word)] != "" {
+			if qualifiers[at+len(word)] != "" || strings.HasPrefix(groups[at], "<") {
 				fill = "."
 			}
 			copy(buf[at:], strings.Repeat(fill, len(word)))
@@ -153,6 +153,10 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	}
 
 	for attempts := 0; attempts < 128; attempts++ {
+		if err == nil && strings.Contains(in.source.String(), "<") && maskNumericRedirects(result, in.source.String(), masks, groups) {
+			err = replay(syntax.LangBash)
+			continue
+		}
 		if err == nil && strings.Contains(in.source.String(), "=") && maskPositionals(result, in.source.String(), positions) {
 			err = replay(syntax.LangBash)
 			continue
@@ -415,7 +419,8 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				}
 			}
 		} else if src[at] == '(' {
-			mask = qualifierAt(src, at)
+			start := numericRangeStart(src, at-1)
+			mask = qualifierAt(src, at, start >= 0 && groups[start] != "")
 			if mask != "" {
 				qualifiers[at+len(mask)] = mask
 			}
@@ -486,6 +491,12 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 					}
 				}
 			case *syntax.Redirect:
+				// A last replay at the parser limit or the alternate grammar
+				// must never let a range through as a destructive redirect.
+				at := int(b.OpPos.Offset())
+				if src := in.source.String(); b.Op == syntax.RdrIn && at < len(src) && numericPattern.MatchString(src[at:]) {
+					err = errors.New("unresolved numeric glob")
+				}
 				if b.Op == syntax.ClbOut {
 					delete(clobber, int(b.OpPos.Offset())+1)
 				}
@@ -557,7 +568,12 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			case *syntax.Lit:
 				for pos, g := range groups {
 					i := pos - int(b.Pos().Offset())
-					if i >= 0 && i+len(g) <= len(b.Value) && b.Value[i:i+len(g)] == strings.Repeat("_", len(g)) {
+					fill := "_"
+					if strings.HasPrefix(g, "<") {
+						// An underscore would extend a preceding $name.
+						fill = "."
+					}
+					if i >= 0 && i+len(g) <= len(b.Value) && b.Value[i:i+len(g)] == strings.Repeat(fill, len(g)) {
 						b.Value = b.Value[:i] + g + b.Value[i+len(g):]
 					}
 				}
