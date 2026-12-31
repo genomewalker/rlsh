@@ -803,9 +803,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		if strings.ContainsAny(flags.opts, "oOin-") {
 			flags.collate = shellLocale(env, "LC_COLLATE")
 		}
-		if flags.quoteStyle == '+' || strings.ContainsAny(flags.opts, "ULCqVgDi") {
-			flags.byteMode = bytes
-		}
+		flags.byteMode = bytes
 		if flags.forceSplit && flags.split == nil && !length && (ifs != "" || len(list) == 1) {
 			value, err := flags.joinFields(list, sep)
 			if err != nil {

@@ -6,6 +6,14 @@ if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 cases = [
+('byte split 0', 'LC_ALL=C; a=(\'é\' \'猫x\'); IFS=:; set -- "${(s::)a}"; print -r -- $#; print -rl -- "$@"'),
+('byte split 1', 'LC_ALL=C; a=(\'é\' \'猫x\'); IFS=:; set -- "${(@s::)a}"; print -r -- $#; print -rl -- "$@"'),
+('byte split 2', 'LC_ALL=C; a=(\'é\' \'猫x\'); IFS=:; set -- "${(s::V)a}"; print -r -- $#; print -rl -- "$@"'),
+('byte split 3', 'LC_ALL=C; a=(\'é\' \'猫x\'); IFS=:; set -- "${(@s::l:3::+:)a}"; print -r -- $#; print -rl -- "$@"'),
+('byte split 4', 'LC_ALL=en_US.UTF-8; a=(\'é\' \'猫x\'); IFS=:; set -- "${(s::)a}"; print -r -- $#; print -rl -- "$@"'),
+('byte split 5', 'LC_ALL=en_US.UTF-8; a=(\'é\' \'猫x\'); IFS=:; set -- "${(@s::)a}"; print -r -- $#; print -rl -- "$@"'),
+('byte split 6', 'LC_ALL=en_US.UTF-8; a=(\'é\' \'猫x\'); IFS=:; set -- "${(s::V)a}"; print -r -- $#; print -rl -- "$@"'),
+('byte split 7', 'LC_ALL=en_US.UTF-8; a=(\'é\' \'猫x\'); IFS=:; set -- "${(@s::l:3::+:)a}"; print -r -- $#; print -rl -- "$@"'),
 ('array split 0', 'a=(\'\' \'x,y\' \'\' z \'\'); IFS=:; print -rl -- "<${(s:,:)a}>" "<${(@s:,:)a}>" "<${(s:,:)a[@]}>"'),
 ('array split 1', "a=('' 'x,y' '' z ''); IFS=:; print -rl -- PRE${(s:,:)a}POST PRE${(@s:,:)a}POST"),
 ('array split 2', 'a=(\'\' \'x,y\' \'\' z \'\'); IFS=:; print -rl -- "<${(s:,:l:4::x:)a}>" "<${(f)a}>" "<${(z)a}>"'),
@@ -8383,6 +8391,12 @@ with tempfile.TemporaryDirectory() as d:
         assert not Path(cwd,'BAD').exists() and p.returncode==0 and p.stdout==b'$(touch BAD) $(touch BAD) $(touch BAD)\n',p
         p=sp.run([exe,'-fc','true\n\nprint *.absent'],env=env,cwd=cwd,timeout=10,capture_output=True)
         assert p.returncode==1 and p.stderr==b'rlsh:3: no matches found: *.absent\n',p
+    # Keep a split overflow fatal even when a later command would succeed.
+    for count in (65536, 65537):
+        script='x='+'x'*count+'; set -- "${(@s::)x}"; print $#'
+        p=sp.run([exe,'-fc',script],env=dict(env,LC_ALL='C'),cwd=d,timeout=10,capture_output=True)
+        expected=(0,b"65536\n",b"") if count==65536 else (1,b"",b"rlsh:1: too many split fields\n")
+        assert (p.returncode,p.stdout,p.stderr)==expected,(count,p.returncode,p.stdout[:80],p.stderr[:80])
     for script,expected in [("popd",b"rlsh:popd:1: directory stack empty\n"),("print ~5; print unreachable",b"rlsh:1: not enough directory stack entries.\n")]:
         p=sp.run([exe,'-fc',script],env=env,cwd=d,timeout=10,capture_output=True)
         assert (p.returncode,p.stdout,p.stderr)==(1,b'',expected),p

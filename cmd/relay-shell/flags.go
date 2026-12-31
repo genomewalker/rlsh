@@ -329,6 +329,8 @@ func (f paramFlags) quoteLevel() (int, error) {
 	return level, nil
 }
 
+var errSplitLimit = errors.New("too many split fields")
+
 func (f paramFlags) apply(values []string) ([]string, error) {
 	out := append([]string(nil), values...)
 	if f.join != nil {
@@ -341,9 +343,20 @@ func (f paramFlags) apply(values []string) ([]string, error) {
 	if f.split != nil {
 		var parts []string
 		for _, s := range out {
-			fields := strings.SplitN(s, *f.split, maxArraySize+1)
+			// In the C locale an empty separator selects individual
+			// bytes, including bytes within a valid UTF-8 sequence.
+			if *f.split == "" && f.byteMode {
+				if len(s) > maxArraySize-len(parts) {
+					return nil, errSplitLimit
+				}
+				for i := 0; i < len(s); i++ {
+					parts = append(parts, s[i:i+1])
+				}
+				continue
+			}
+			fields := strings.SplitN(s, *f.split, maxArraySize-len(parts)+1)
 			if len(fields) > maxArraySize-len(parts) {
-				return nil, errors.New("too many split fields")
+				return nil, errSplitLimit
 			}
 			parts = append(parts, fields...)
 		}
