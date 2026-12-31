@@ -791,7 +791,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 		}
 	} else {
 		switch cmd {
-		case "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
+		case "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "setopt", "unsetopt":
 			prefix += cmd + ":"
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -2221,8 +2221,8 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "hash", "unhash", "rehash", "wait", "jobs", "disown", "trap", "cd", "chdir", "pushd", "popd":
-			if (a[0] == "trap" || a[0] == "wait" || a[0] == "jobs" || a[0] == "disown") && (!canInline || i != len(cmds)-1) {
+		case "hash", "unhash", "rehash", "wait", "jobs", "disown", "kill", "trap", "cd", "chdir", "pushd", "popd":
+			if (a[0] == "trap" || a[0] == "wait" || a[0] == "jobs" || a[0] == "disown" || a[0] == "kill") && (!canInline || i != len(cmds)-1) {
 				line := m.sourceLine
 				if m.tty {
 					line = 0
@@ -2544,6 +2544,8 @@ func (m *machine) builtin(a, previousPipe []string) error {
 			return e
 		}
 		m.draft = ":" + a[1] + " " + clean(s)
+	case "kill":
+		m.status = m.kill(a[1:])
 	case "disown":
 		m.status = m.disown(a[1:])
 	case "wait":

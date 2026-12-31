@@ -2,8 +2,13 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"os/signal"
 	"slices"
 	"strconv"
+	"sync"
+	"syscall"
+	"time"
 )
 
 // Script children share the caller's process group. Never put them into
@@ -27,6 +32,8 @@ type scriptJobs struct {
 type childStatus struct{ pid, code int }
 
 type scriptJob struct {
+	mu         sync.Mutex // serializes signals with reaping and removal from pending
+	child      *job
 	pid, order int
 	stages     []jobStage
 	dir        string
@@ -49,7 +56,7 @@ func (b *scriptJobs) start(j *job, copies []<-chan error, detached bool) {
 	}
 	b.take(j.lastPID) // a PID may have been reused
 	b.serial++
-	a := &scriptJob{order: b.serial, stages: j.stages, dir: j.dir, pid: j.lastPID, desc: j.desc, done: make(chan struct{})}
+	a := &scriptJob{child: j, order: b.serial, stages: j.stages, dir: j.dir, pid: j.lastPID, desc: j.desc, done: make(chan struct{})}
 	if detached {
 		j.group = 0
 	} else {
@@ -59,7 +66,7 @@ func (b *scriptJobs) start(j *job, copies []<-chan error, detached bool) {
 	// Reap while the script runs, even if it never explicitly calls wait.
 	go func() {
 		defer close(a.done)
-		err := j.wait(true)
+		err := a.waitChildren()
 		code := j.codes[len(j.codes)-1]
 		if err != nil {
 			code = 1
@@ -71,6 +78,62 @@ func (b *scriptJobs) start(j *job, copies []<-chan error, detached bool) {
 		}
 		a.result = childStatus{j.lastPID, code}
 	}()
+}
+
+// A blocking wait4 would either hold the signal lock indefinitely or
+// release the PID to the kernel before we could remove it under the lock.
+// Subscribe before scanning so exits during startup cannot be missed.
+func (a *scriptJob) waitChildren() error {
+	changed := make(chan os.Signal, 1)
+	signal.Notify(changed, syscall.SIGCHLD)
+	defer signal.Stop(changed)
+	// The runtime may drop signals under load.
+	retry := time.NewTicker(time.Second)
+	defer retry.Stop()
+	for {
+		a.mu.Lock()
+		err := a.child.pollChildren()
+		done := len(a.child.pending) == 0
+		if err != nil {
+			clear(a.child.pending)
+		}
+		a.mu.Unlock()
+		if err != nil || done {
+			if done {
+				a.child.scratch.Finish()
+				a.child.scratch = nil
+			}
+			return err
+		}
+		select {
+		case <-changed:
+		case <-retry.C:
+		}
+	}
+}
+
+func (j *job) pollChildren() error {
+	for pid, i := range j.pending {
+		var status syscall.WaitStatus
+		for {
+			got, err := syscall.Wait4(pid, &status, syscall.WNOHANG, nil)
+			if err == syscall.EINTR {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if got > 0 {
+				j.codes[i] = status.ExitStatus()
+				if status.Signaled() {
+					j.codes[i] = 128 + int(status.Signal())
+				}
+				delete(j.pending, pid)
+			}
+			break
+		}
+	}
+	return nil
 }
 
 func (b *scriptJobs) finish(id int) int {

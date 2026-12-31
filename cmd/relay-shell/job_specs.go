@@ -106,7 +106,7 @@ func jobWords(args []*syntax.Word) []*syntax.Word {
 		return args
 	}
 	switch args[0].Lit() {
-	case "jobs", "wait", "disown", "fg", "bg":
+	case "jobs", "wait", "disown", "kill", "fg", "bg":
 	default:
 		return args
 	}
@@ -138,7 +138,7 @@ func jobWords(args []*syntax.Word) []*syntax.Word {
 // A producer or background builtin has no access to the caller's
 // process handles. Pass already expanded operands through verbatim.
 func runJobStage(args []string) error {
-	if len(args) < 3 || (args[2] != "trap" && args[2] != "jobs" && args[2] != "wait" && args[2] != "disown") {
+	if len(args) < 3 || (args[2] != "trap" && args[2] != "jobs" && args[2] != "wait" && args[2] != "disown" && args[2] != "kill") {
 		return fmt.Errorf("invalid job stage")
 	}
 	line, err := strconv.Atoi(args[1])

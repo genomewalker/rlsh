@@ -722,7 +722,11 @@ starting another job. It identifies the last process in that pipeline.
 
 Use `wait` without arguments to join all background jobs. Native scripts
 retain up to 4,096 completed statuses for later PID waits. Use `jobs`
-to list running jobs. Terminal job control via `fg` and `bg` requires
+to list running jobs. Use `kill -0 %1` to check a job, `kill -TERM %1` to
+signal it and `wait %1` to collect its status. Script job selectors target
+the remaining stages of the pipeline. Terminal job selectors target its
+process group. Use `kill -l` for names and `kill -l 143` to decode a status.
+Terminal job control via `fg` and `bg` requires
 the interactive prompt. Label a single foreground pipeline.
 Tab completes commands from PATH, including after a pipe, and quotes
 spaces in file names. Type a leading dot to include hidden files.
