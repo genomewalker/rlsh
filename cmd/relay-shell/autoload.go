@@ -83,7 +83,7 @@ func (m *machine) restoreAutoloads(in map[string]childAutoload) {
 }
 
 func (m *machine) autoload(argv []string) error {
-	var eager, unalias, resolve, require bool
+	var eager, unalias, resolve, require, self bool
 	var mode string
 	for len(argv) > 0 && (strings.HasPrefix(argv[0], "-") || argv[0] == "+X") {
 		flag := argv[0]
@@ -97,6 +97,10 @@ func (m *machine) autoload(argv []string) error {
 		}
 		for _, f := range flag[1:] {
 			switch f {
+			case 'X':
+				self = true
+			case 'u':
+			// Explicitly request an undefined function, the default here.
 			case 'U':
 				unalias = true
 			case 'k', 'z':
@@ -112,8 +116,18 @@ func (m *machine) autoload(argv []string) error {
 			}
 		}
 	}
+	if self {
+		if len(argv) > 1 {
+			return fmt.Errorf("autoload: -X: too many arguments")
+		}
+		if m.frame == nil {
+			m.interrupted = true
+		}
+		return fmt.Errorf("autoload: bad autoload")
+	}
 	if len(argv) == 0 {
-		return fmt.Errorf("autoload: expected a function name")
+		m.listAutoloads(true, unalias, mode != "", false)
+		return nil
 	}
 	for _, name := range argv {
 		if !functionName.MatchString(name) {
@@ -125,13 +139,19 @@ func (m *machine) autoload(argv []string) error {
 	}
 	var first error
 	for _, name := range argv {
-		if m.procedures[name] != nil {
-			continue
-		}
 		spec := m.lazy[name]
 		spec.unalias = spec.unalias || unalias
 		if mode != "" {
 			spec.mode = mode
+		}
+		if m.procedures[name] != nil {
+			if eager {
+				m.status = 1
+			}
+			if mode != "" || unalias {
+				m.lazy[name] = spec
+			}
+			continue
 		}
 		if resolve && !eager && spec.dir == "" {
 			dir, err := m.functionDir(name)

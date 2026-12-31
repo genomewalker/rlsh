@@ -135,8 +135,26 @@ func (m *machine) copyFunction(from, to string) int {
 	return 0
 }
 
+// With no names, Zsh lists functions matching any requested attribute.
+// -k and -z test the same attribute (an explicit loading style).
+func (m *machine) listAutoloads(undefined, unalias, style, brief bool) {
+	for _, name := range m.functionNames() {
+		spec, ok := m.lazy[name]
+		if !ok || !(undefined && m.procedures[name] == nil || unalias && spec.unalias || style && spec.mode != "") {
+			continue
+		}
+		if brief {
+			fmt.Println(name)
+		} else {
+			m.showFunction(name)
+		}
+	}
+}
+
 func (m *machine) functionCommand(cmd string, args []string) int {
 	remove := cmd == "unfunction"
+	var undefined, unalias, clearAlias bool
+	var style string
 	match, brief, copyDef := false, false, false
 	fail := func(format string, a ...any) int { m.reportCommandError(cmd, fmt.Errorf(format, a...)); return 1 }
 	for len(args) > 0 && (strings.HasPrefix(args[0], "-") || strings.HasPrefix(args[0], "+")) {
@@ -148,6 +166,15 @@ func (m *machine) functionCommand(cmd string, args []string) int {
 		}
 		for _, ch := range flag[1:] {
 			switch {
+			case !remove && ch == 'u' && flag[0] == '-':
+				undefined = true
+			case !remove && ch == 'U':
+				unalias, clearAlias = flag[0] == '-', flag[0] == '+'
+			case !remove && (ch == 'k' || ch == 'z') && flag[0] == '-':
+				if style != "" && style != string(ch) {
+					return fail("invalid option(s)")
+				}
+				style = string(ch)
 			case ch == 'm':
 				match = true
 			case !remove && ch == 'c' && cmd == "functions":
@@ -160,6 +187,10 @@ func (m *machine) functionCommand(cmd string, args []string) int {
 			}
 		}
 	}
+	attrs := undefined || unalias || clearAlias || style != ""
+	if copyDef && attrs {
+		return fail("invalid option(s)")
+	}
 	if copyDef {
 		if len(args) != 2 {
 			return fail("-c: requires two arguments")
@@ -169,6 +200,10 @@ func (m *machine) functionCommand(cmd string, args []string) int {
 	if len(args) == 0 {
 		if remove {
 			return fail("not enough arguments")
+		}
+		if attrs {
+			m.listAutoloads(undefined, unalias || clearAlias, style != "", brief || clearAlias)
+			return 0
 		}
 		args = m.functionNames()
 	} else if match {
@@ -190,6 +225,18 @@ func (m *machine) functionCommand(cmd string, args []string) int {
 		}
 		args = names
 	}
+	if len(args) > 0 && (undefined || unalias) {
+		flags := "-" + style
+		if unalias {
+			flags += "U"
+		}
+		if err := m.autoload(append([]string{flags, "--"}, args...)); err != nil {
+			return fail("%s", err)
+		}
+		if !clearAlias {
+			return 0
+		}
+	}
 	rc := 0
 	for _, name := range args {
 		_, lazy := m.lazy[name]
@@ -206,6 +253,18 @@ func (m *machine) functionCommand(cmd string, args []string) int {
 		}
 		if remove {
 			m.removeFunction(name)
+		} else if attrs {
+			spec := m.lazy[name]
+			if clearAlias {
+				spec.unalias = false
+			}
+			if style != "" {
+				spec.mode = style
+			}
+			if m.lazy == nil {
+				m.lazy = map[string]autoloadSpec{}
+			}
+			m.lazy[name] = spec
 		} else if brief {
 			fmt.Println(name)
 		} else if !m.showFunction(name) {

@@ -7587,6 +7587,11 @@ for mode in ('-Uk', '-Uk +X'):
         for tail in ('functions -c foo bar; bar a; foo b', 'foo a | cat; foo b', '(foo a); foo b', 'foo a; print "foo(){ print fixed; }" >foo; foo b'):
             cases.append((f'autoload mode {len(cases)}', f"fpath=(.); print -r -- '{init}' >foo; autoload {mode} foo; "+tail))
     cases.append((f'autoload mode {len(cases)}', f"fpath=(.); print 'print first' >foo; autoload {mode} foo; functions -c foo bar; functions foo; (foo; bar); bar; foo"))
+for command in ('functions -u','functions -U','functions +U','functions -k','functions -z','functions -Uz','functions -uk','typeset -fu','typeset -fU','autoload','autoload -U','autoload -k','autoload +X','autoload -Uz','autoload -X'):
+    for names in ('',' a',' b',' c',' e',' a b c e'):
+        cases.append((f'autoload mode {len(cases)}', 'fpath=(); a(){ :; }; autoload b; autoload -Uz c; autoload -k d; '+command+names+'; print rc:$?; functions -u; functions -U; functions -k; functions +U'))
+for command in ('functions -u','functions -Uz','functions -Uk','typeset -fu','typeset -fU'):
+    cases.append((f'autoload mode {len(cases)}', "fpath=(.); print 'foo(){ print defined:$1; }' >foo; "+command+" foo; functions foo; foo a"))
 for mode in ('-rUz', '-RUz'):
     for tail in ('foo', '(foo); foo', 'foo | cat', 'print "$(foo)"', 'cd two; foo', 'print "print updated" >one/foo; foo', 'rm one/foo; foo || print failed', 'unfunction foo; autoload -Uz foo; foo'):
         cases.append((f'autoload path {len(cases)}', f"mkdir one two; print 'print one' >one/foo; print 'print two' >two/foo; fpath=(one); autoload {mode} foo; fpath=(two); "+tail))
