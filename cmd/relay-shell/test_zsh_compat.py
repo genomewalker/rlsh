@@ -4857,6 +4857,17 @@ conditions = [
     'n -eq 2', '1+2 -ge n+1', 'n+1 -lt 4', '16#f -eq 15',
     'missing -eq 0', '-c /dev/null', '-b /dev/null', '-t 1', '-t 1+2',
 ]
+conditions += [
+    '1.5 -gt 1', '1.5 -lt 1.99', '1.25*2 -eq 2.5', '4/3 -lt 1.25',
+    '9007199254740993 -gt 9007199254740992', '1.0/0 -gt 3',
+    '1/0 -eq 1', '1/0 -ne 0', '1 -eq 1/0', '0 -eq 1/0', '! 1/0 -eq 1',
+    '1/0 -eq 1/0', '1%0 -le 3', '1+ -eq 2', '2 -eq 1+', '2 -eq 3x',
+    '1 -eq .', '1 -eq "("', '! -t 1/0', '1/0 -eq 1 && $(print side >bad)',
+    '1/0 -eq 1 && x == x*', '1/0 -eq 1 && x == "x"', '1/0 -eq 1 && x == x',
+    '1/0 -eq 1 && x == $(print run >bad)', '1/0 -eq 1 && -n "$empty"',
+    '1/0 -eq 1 && -o bogus', '1/0 -eq 1 && -t 1/0', '1.2e-2 -gt 0.01',
+    'x || 1/0 -eq 1', '"" && 1/0 -eq 1',
+]
 conditions += ['-v '+v for v in ('a[1]', 'a[2]', 'a[3]', 'a[-1]', 'a[*]', 'a[@]', 'RANDOM', 'status')]
 conditions += ['-o '+v for v in ('interactive', 'i', 'm', 's', 'f', 'nomatch', 'no_nomatch', 'NO_INTERACTIVE', 'shinstdin')]
 conditions += ['-'+op+' .' for op in 'bcgGkOu']

@@ -90,6 +90,12 @@ func testWord(cfg *expand.Config, expr syntax.TestExpr) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("expected a conditional operand")
 	}
+	// A math error stops further expansion, including command substitutions.
+	if cfg.Env.(wordEnv).machine.interrupted {
+		var raw strings.Builder
+		err := syntax.NewPrinter().Print(&raw, w)
+		return raw.String(), err
+	}
 	return arrayLiteral(cfg, w)
 }
 
@@ -179,7 +185,9 @@ func testOption(env wordEnv, name string) (bool, error) {
 		return !neg, nil
 	}
 	err := unknownTestOption(name)
-	env.machine.reportCommandError("", err)
+	if !env.machine.interrupted {
+		env.machine.reportCommandError("", err)
+	}
 	return false, err
 }
 
@@ -189,7 +197,7 @@ func testTerm(cfg *expand.Config, expr syntax.TestExpr) (bool, error) {
 	case *syntax.ParenTest:
 		return testExpression(cfg, x.X)
 	case *syntax.Word:
-		v, err := arrayLiteral(cfg, x)
+		v, err := testWord(cfg, x)
 		return v != "", err
 	case *syntax.UnaryTest:
 		v, err := testWord(cfg, x.X)
@@ -199,10 +207,15 @@ func testTerm(cfg *expand.Config, expr syntax.TestExpr) (bool, error) {
 		if x.Op == syntax.TsOptSet {
 			return testOption(env, v)
 		}
+		if env.machine.interrupted && x.Op.String() == "-t" {
+			return false, nil
+		}
 		p := testParser{env: env}
 		pass := p.unary(x.Op.String(), v)
 		if p.fatal {
+			env.machine.reportCommandError("", p.err)
 			env.machine.interrupted = true
+			return false, nil
 		}
 		return pass, p.err
 	case *syntax.BinaryTest:
@@ -215,6 +228,12 @@ func testTerm(cfg *expand.Config, expr syntax.TestExpr) (bool, error) {
 			w, ok := x.Y.(*syntax.Word)
 			if !ok {
 				return false, fmt.Errorf("expected a pattern")
+			}
+			if env.machine.interrupted {
+				// With expansion interrupted, only a literal RHS can
+				// match. Never evaluate substitutions or compile a glob.
+				literal, ok := interruptedLiteral(w.Parts)
+				return (ok && a == literal) != (op == "!="), nil
 			}
 			match, err := matchWord(cfg, w, a)
 			if err != nil {
@@ -236,20 +255,89 @@ func testTerm(cfg *expand.Config, expr syntax.TestExpr) (bool, error) {
 		case "-nt", "-ot", "-ef":
 			return testFiles(a, op, b), nil
 		case "-eq", "-ne", "-ge", "-gt", "-le", "-lt":
-			i, _, err := integerValue(env, a)
+			i, err := testNumber(env, a)
 			if err != nil {
 				return false, err
 			}
-			j, _, err := integerValue(env, b)
+			j, err := testNumber(env, b)
 			if err != nil {
 				return false, err
 			}
-			return compareIntegers(i, op, j), nil
+			if i.real || j.real {
+				return compareNumbers(i.number(), op, j.number()), nil
+			}
+			return compareNumbers(i.i, op, j.i), nil
 		}
 		return false, fmt.Errorf("unsupported comparison %s", op)
 	}
 	return false, fmt.Errorf("unsupported conditional")
 }
+
+func interruptedLiteral(parts []syntax.WordPart) (string, bool) {
+	var b strings.Builder
+	for _, part := range parts {
+		switch x := part.(type) {
+		case *syntax.Lit:
+			if strings.ContainsAny(x.Value, "*?[") {
+				return "", false
+			}
+			b.WriteString(x.Value)
+		case *syntax.SglQuoted:
+			b.WriteString(x.Value)
+		case *syntax.DblQuoted:
+			for _, q := range x.Parts {
+				lit, ok := q.(*syntax.Lit)
+				if !ok {
+					return "", false
+				}
+				b.WriteString(lit.Value)
+			}
+		default:
+			return "", false
+		}
+	}
+	return b.String(), true
+}
+
+// Keep integer comparisons exact. The bounded printf evaluator also
+// handles real operands without evaluating expressions stored in variables.
+func testNumber(env wordEnv, raw string) (formatValue, error) {
+	m := env.machine
+	if m.interrupted {
+		return formatValue{}, nil
+	}
+	n, _, err := integerValue(env, raw)
+	if err == nil {
+		return formatValue{i: n}, nil
+	}
+	s := strings.Trim(raw, " \t")
+	if len(s) > 4096 {
+		return formatValue{}, err
+	}
+	if err == errInteger {
+		// The arithmetic parser splits the sign in a decimal exponent.
+		if strings.ContainsAny(s, "eE") {
+			if f, e := strconv.ParseFloat(s, 64); e == nil {
+				return formatValue{f: f, real: true}, nil
+			}
+		}
+		if f, e := m.formatExpression(s); e == nil {
+			return formatValue{f: f, real: true}, nil
+		}
+	}
+	// Zsh reports one diagnostic and stops the script, but the
+	// comparison (including negation) still sets the exit status.
+	if strings.Contains(err.Error(), "division by zero") || simpleMathError.MatchString(s) {
+		if diagnostic := testMathError(s, err); diagnostic != nil {
+			m.reportCommandError("", diagnostic)
+			m.interrupted = true
+			return formatValue{}, nil
+		}
+	}
+	return formatValue{}, err
+}
+
+var simpleMathError = regexp.MustCompile(`^(?:[.(]|[0-9]+(?:[+*/%^-]|[a-zA-Z_][a-zA-Z_0-9]*))$`)
 
 func arithmeticWrite(node syntax.Node) bool {
 	switch x := node.(type) {

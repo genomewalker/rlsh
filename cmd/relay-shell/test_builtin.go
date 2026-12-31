@@ -157,6 +157,26 @@ func (p *testParser) atom(eval bool, depth int) bool {
 	return false
 }
 
+// Diagnose common arithmetic errors without treating arbitrary input as code.
+func testMathError(v string, err error) error {
+	rest := strings.TrimLeft(v, "0123456789")
+	switch {
+	case v == ".":
+		return errors.New("bad floating point constant")
+	case v == "(":
+		return errors.New("bad math expression: ')' expected")
+	case strings.HasPrefix(v, ")"):
+		return fmt.Errorf("bad math expression: operand expected at %c%s'", 96, v)
+	case v != "" && strings.ContainsAny(v[len(v)-1:], "+-*/%!&|^~"):
+		return errors.New("bad math expression: operand expected at end of string")
+	case strings.Contains(err.Error(), "division by zero"):
+		return errors.New("division by zero")
+	case rest != "" && rest != v && rest[0] != '.':
+		return fmt.Errorf("bad math expression: operator expected at %c%s'", 96, rest)
+	}
+	return nil
+}
+
 func (p *testParser) unary(op, v string) bool {
 	switch op {
 	case "-n":
@@ -168,21 +188,7 @@ func (p *testParser) unary(op, v string) bool {
 	case "-t":
 		fd, _, err := integerValue(p.env, v)
 		if err != nil {
-			rest := strings.TrimLeft(v, "0123456789")
-			switch {
-			case v == ".":
-				p.err = errors.New("bad floating point constant")
-			case v == "(":
-				p.err = errors.New("bad math expression: ')' expected")
-			case strings.HasPrefix(v, ")"):
-				p.err = fmt.Errorf("bad math expression: operand expected at %c%s'", 96, v)
-			case v != "" && strings.ContainsAny(v[len(v)-1:], "+-*/%!&|^~"):
-				p.err = errors.New("bad math expression: operand expected at end of string")
-			case strings.Contains(err.Error(), "division by zero"):
-				p.err = errors.New("division by zero")
-			case rest != "" && rest != v && rest[0] != '.':
-				p.err = fmt.Errorf("bad math expression: operator expected at %c%s'", 96, rest)
-			}
+			p.err = testMathError(v, err)
 			if p.err != nil {
 				p.cmd = ""
 				p.fatal = true
@@ -333,10 +339,10 @@ func (p *testParser) binary(a, op, b string) bool {
 		p.err = err
 		return false
 	}
-	return compareIntegers(i, op, j)
+	return compareNumbers(i, op, j)
 }
 
-func compareIntegers(i int, op string, j int) bool {
+func compareNumbers[T int | float64](i T, op string, j T) bool {
 	switch op {
 	case "-eq":
 		return i == j
