@@ -25,6 +25,8 @@ import (
 // The native evaluator owns process creation, terminal control and the journal.
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
+	exitAfterError                   bool
+	exitTrap                         *string
 	functionPipes                    []*processPipe
 	stateHome                        string
 	optPosition, optOffset           int
@@ -285,6 +287,7 @@ func native(home string, args []string) error {
 	}
 	// Internal pipeline, substitution and subshell helpers share the
 	// parent's definitions but must not run its exit callbacks.
+	m.runExitTrap(m.exitTrap)
 	if !m.preparsed && (m.done || !m.interrupted) {
 		m.done, m.interrupted = false, false
 		m.runHooks("zshexit")
@@ -444,6 +447,16 @@ func (m *machine) failCommand(cmd string, e error) {
 	if errors.As(e, &ro) || errors.As(e, &decl) || errors.As(e, &direct) || errors.As(e, &sub) || errors.As(e, &unset) || errors.As(e, &unmatched) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) {
 		m.interrupted = true
 	}
+	// An explicit error expansion requests shell exit. An implicit
+	// nounset failure aborts evaluation without running EXIT.
+	if errors.As(e, &unset) && unset.Node != nil {
+		if exp := unset.Node.Exp; exp != nil && (exp.Op == syntax.ErrorUnset || exp.Op == syntax.ErrorUnsetOrNull) {
+			m.exitAfterError = true
+		} else if unset.Message == "unbound variable" {
+			unset.Message = "parameter not set"
+			e = unset
+		}
+	}
 	m.pipe = nil
 	m.reportCommandError(cmd, e)
 	m.status = 1
@@ -470,7 +483,7 @@ func (m *machine) reportCommandError(cmd string, e error) {
 		}
 	} else {
 		switch cmd {
-		case "unset", "functions", "unfunction", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
+		case "trap", "unset", "functions", "unfunction", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
 			prefix += cmd + ":"
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -482,6 +495,7 @@ func (m *machine) reportCommandError(cmd string, e error) {
 
 }
 func (m *machine) line(src string, next func() (string, error)) error {
+	m.exitAfterError = false
 	m.interrupted = false
 	src = strings.TrimLeft(src, " \t\r")
 	if src == "" || src[0] == '#' {
@@ -1650,8 +1664,8 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "wait", "jobs", "disown", "cd", "chdir", "pushd", "popd":
-			if (a[0] == "wait" || a[0] == "jobs" || a[0] == "disown") && (!canInline || i != len(cmds)-1) {
+		case "wait", "jobs", "disown", "trap", "cd", "chdir", "pushd", "popd":
+			if (a[0] == "trap" || a[0] == "wait" || a[0] == "jobs" || a[0] == "disown") && (!canInline || i != len(cmds)-1) {
 				line := m.sourceLine
 				if m.tty {
 					line = 0
@@ -1747,6 +1761,8 @@ func (m *machine) builtin(a, previousPipe []string) error {
 	prev := m.status
 	m.status = 0
 	switch a[0] {
+	case "trap":
+		m.status = m.trap(a[1:])
 	case "source", ".", "eval":
 		m.status = prev
 		return m.runBuiltinText(a)

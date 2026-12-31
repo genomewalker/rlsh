@@ -63,6 +63,8 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string) {
 	m.suppressAliases = m.lazy[argv[0]]
 	source, base := m.sourceName, m.sourceBase
 	m.sourceName, m.sourceBase = argv[0], -int(body.Pos().Line())
+	outerTrap := m.exitTrap
+	m.exitTrap = nil
 	m.eval(body, src)
 	m.sourceName, m.sourceBase = source, base
 	m.suppressAliases = savedAliases
@@ -74,6 +76,14 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string) {
 		m.extra.localOptions = savedOpts.localOptions
 	}
 	m.frame, m.args, m.zero = prev, args, zero
+	localTrap := m.exitTrap
+	m.exitTrap = outerTrap
+	m.runExitTrap(localTrap)
+	// A fatal interruption unwinds the remaining frames without
+	// executing their EXIT actions.
+	if m.interrupted {
+		m.exitAfterError = false
+	}
 }
 
 func (m *machine) restoreLocals(locals map[string]savedLocal) {
@@ -107,15 +117,18 @@ func (m *machine) saveLocal(k string) {
 
 func (m *machine) returnFrom(argv []string, status int) error {
 	target := m.returnTarget()
+	if target == nil && !m.tty {
+		target = &m.done
+	}
 	if target == nil || len(argv) > 2 {
 		return fmt.Errorf("use return [status] inside a function or sourced file")
 	}
 	if len(argv) == 2 {
 		n, err := strconv.Atoi(argv[1])
-		if err != nil || n < 0 || n > 255 {
+		if err != nil {
 			return fmt.Errorf("invalid return status")
 		}
-		status = n
+		status = n & 255
 	}
 	m.status = status
 	*target = true

@@ -108,6 +108,9 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 			path, e := commandPath(c)
 			if e != nil {
 				if !bg || m.tty || !errors.Is(e, exec.ErrNotFound) || m.exe == "" {
+					if errors.Is(e, exec.ErrNotFound) {
+						e = fmt.Errorf("command not found: %s", c.argv[0])
+					}
 					m.fail(e)
 					return 127
 				}
