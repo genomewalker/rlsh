@@ -1,5 +1,5 @@
 """Focused native runtime and terminal regression tests. Pass a staged executable."""
-import errno, json, os, pty, re, select, subprocess, sys, tempfile, time
+import errno, json, os, pty, re, select, subprocess, sys, tempfile, termios, time
 from pathlib import Path
 binary = os.path.abspath(sys.argv[1])
 temp = tempfile.TemporaryDirectory()
@@ -171,7 +171,7 @@ stream = subprocess.run([binary],input=b'bind n:int 7\nprint "$n"\nexit 19\n',ca
 assert (stream.stdout,stream.stderr,stream.returncode)==(b'7\n',b'',19),stream
 pid,fd=pty.fork()
 if pid==0:
-    import fcntl, termios, struct
+    import fcntl, struct
     fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH',24,120,0,0))
     os.execv(binary,[binary])
 def read(pattern):
@@ -190,6 +190,16 @@ def read(pattern):
 def send(s):
     time.sleep(.12)  # let readline re-enter raw mode after painting the prompt
     os.write(fd,s.encode())
+def send_read(s, *, silent=False, keys=False):
+    # The preceding print can finish before read has configured the slave.
+    # Check the actual mode before supplying input, even on a busy host.
+    mask = termios.ECHO | termios.ICANON
+    expected = (0 if silent else termios.ECHO) | (0 if keys else termios.ICANON)
+    deadline = time.monotonic()+7
+    while (actual := termios.tcgetattr(fd)[3] & mask) != expected:
+        assert time.monotonic() < deadline, ('read mode', actual, expected)
+        time.sleep(.01)
+    os.write(fd,s.encode())
 def line(s,pattern):
     send(s+'\r')
     return read(pattern+rb'.*?\nrlsh [^\n]+ > ')
@@ -205,27 +215,27 @@ tty0,tty1,tty2,tty3 = [open('tty'+str(i),'rb').read() for i in range(4)]
 assert tty0 and tty1 and tty0 != tty1 and tty0 == tty2 and tty1 == tty3, (tty0,tty1,tty2,tty3)
 send('print QUIET; read -rs x; print "length:${#x}"\r')
 read(rb'\nQUIET\n')
-send('quiet-value\r')
+send_read('quiet-value\r', silent=True)
 data=read(rb'length:11\nrlsh [^\n]+ > ')
 assert b'quiet-value' not in data, data
 send('print QUIETEOF; read -s; print "end:$?"\r')
 read(rb'\nQUIETEOF\n')
-send('\x04')
+send_read('\x04', silent=True)
 read(rb'end:1\nrlsh [^\n]+ > ')
 send('print QUIETSTOP; read -s; touch wrong\r')
 read(rb'\nQUIETSTOP\n')
-send('\x03')
+send_read('\x03', silent=True)
 read(rb'rlsh [^\n]+ !130 > ')
 assert not Path("wrong").exists()
 line('print "$? QUIET-RESET"',rb'\n130 QUIET-RESET')
 send('print KEYS; read -sk2 x <<< ignored; print "got:$x"\r')
 read(rb'\nKEYS\n')
-send('xy')
+send_read('xy', silent=True, keys=True)
 data=read(rb'got:xy\nrlsh [^\n]+ > ')
 assert data.count(b'xy') == 1, data
 send('print CANCEL; read -k; touch wrong\r')
 read(rb'\nCANCEL\n')
-send('\x03')
+send_read('\x03', keys=True)
 read(rb'rlsh [^\n]+ !130 > ')
 assert not Path("wrong").exists()
 line('print "$? KEYS-RESET"',rb'\n130 KEYS-RESET')
