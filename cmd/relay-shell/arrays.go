@@ -70,6 +70,8 @@ func appendEntry(elem *syntax.ArrayElem, src string) bool {
 	return end < len(src) && strings.HasPrefix(src[end:], "]+=")
 }
 
+var errArrayAssignmentIndex = errors.New("invalid array assignment index")
+
 func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string, error) {
 	prev := cfg.Env.Get(a.Name.Value)
 	var list []string
@@ -160,7 +162,7 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string
 	}
 	i, err := arrayOffset(idx, len(list))
 	if err != nil || i < 0 {
-		return nil, errors.New("invalid array assignment index")
+		return nil, errArrayAssignmentIndex
 	}
 	if i >= len(list) {
 		list = append(list, make([]string, i+1-len(list))...)

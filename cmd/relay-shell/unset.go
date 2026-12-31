@@ -119,6 +119,14 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 			m.args = nil
 			continue
 		}
+		if m.aliasParameter(name) {
+			if m.aliasParams[name] == aliasUnloaded {
+				m.markAliasParameter(name, aliasRemoved)
+			} else {
+				m.markAliasParameter(name, aliasDetached)
+			}
+			continue
+		}
 		// Removing the parameter does not remove the directory hash.
 		if name == "nameddirs" && m.assoc[name] != nil {
 			m.detachedDirs = m.assoc[name]
@@ -166,6 +174,9 @@ func (m *machine) unsetElement(cfg *expand.Config, name, sub string) error {
 	if table := m.assoc[name]; table != nil {
 		delete(table, sub)
 		return nil
+	}
+	if m.aliasParameter(name) {
+		return m.unsetAliasEntry(name, sub)
 	}
 	if name == "commands" {
 		m.hashes().forget(sub)

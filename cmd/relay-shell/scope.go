@@ -382,6 +382,15 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 		} else if m.assoc[k] != nil && it.naked {
 			return nil
 		}
+		if m.aliasParameter(k) {
+			if m.aliasParams[k] == aliasUnloaded {
+				return declarationError{variant, k + ": can't change type of autoloaded parameter"}
+			}
+			if !it.naked {
+				m.writeAliasParameter(k, it.assoc, false, false)
+			}
+			return nil
+		}
 		if err := m.setAssoc(k, it.assoc); err != nil {
 			return err
 		}

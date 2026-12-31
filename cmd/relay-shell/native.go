@@ -44,6 +44,7 @@ type machine struct {
 	aliasText                        map[string]string
 	preparsed                        bool
 	commandAliases                   aliasSnapshot
+	aliasParams                      map[string]aliasParamState
 	globalAliases, suffixAliases     map[string]string
 	commandText, stdinScript         bool
 	lazy, lazyZ                      map[string]bool
@@ -1036,6 +1037,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	var arrayName string
 	var arrayValues []string
 	var pairs map[string]string
+	var aliasIndexed, aliasAppend bool
 	last := s
 	for {
 		b, ok := last.Cmd.(*syntax.BinaryCmd)
@@ -1367,6 +1369,9 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				c.decls = append(c.decls, declItem{name: a.Name.Value, indexed: true, list: list, naked: a.Naked})
 				continue
 			}
+			if a.Name != nil && m.aliasParameter(a.Name.Value) && a.Index == nil && a.Array == nil && len(args) == 0 {
+				return declarationError{"", a.Name.Value + ": attempt to set slice of associative array"}
+			}
 			if a.Name != nil && (a.Index != nil || a.Array != nil || a.Append && (values.Env.Get(a.Name.Value).Kind == expand.Indexed || values.Env.Get(a.Name.Value).Kind == expand.Associative)) {
 				if _, ok := st.Cmd.(*syntax.CallExpr); !ok || st != s || len(args) != 0 || len(assignments) != 1 || st.Background || len(st.Redirs) != 0 {
 					return errors.New("use a standalone array assignment")
@@ -1381,9 +1386,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 						continue
 					}
 				}
-				if values.Env.Get(a.Name.Value).Kind == expand.Associative {
+				if values.Env.Get(a.Name.Value).Kind == expand.Associative || m.aliasParameter(a.Name.Value) {
 					var err error
-					pairs, err = assocAssignment(&values, a, src)
+					if m.aliasParameter(a.Name.Value) {
+						aliasIndexed, aliasAppend = a.Index != nil, a.Append
+						pairs, err = aliasAssignment(&values, a, src)
+					} else {
+						pairs, err = assocAssignment(&values, a, src)
+					}
 					if err != nil {
 						return err
 					}
@@ -1401,6 +1411,9 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					continue
 				}
 				list, err := arrayAssignment(&values, a, src)
+				if err == errArrayAssignmentIndex && m.aliasParams[a.Name.Value] == aliasRemoved {
+					return invalidScalarIndex(a.Name.Value)
+				}
 				if err != nil {
 					return err
 				}
@@ -1630,7 +1643,13 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return
 			}
 			if pairs != nil {
-				if arrayName == "commands" && m.assoc[arrayName] == nil {
+				if m.aliasParameter(arrayName) {
+					if err := m.checkWritable(arrayName); err != nil {
+						m.fail(err)
+						return
+					}
+					m.writeAliasParameter(arrayName, pairs, aliasIndexed, aliasAppend)
+				} else if arrayName == "commands" && m.assoc[arrayName] == nil {
 					if err := m.checkWritable(arrayName); err != nil {
 						m.fail(err)
 						return

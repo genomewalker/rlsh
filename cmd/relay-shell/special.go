@@ -73,20 +73,22 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 	}
 	table := map[string]string{}
 	switch name {
-	case "galiases":
-		for k, v := range m.globalAliases {
-			table[k] = v
+	case "galiases", "saliases", "aliases":
+		if !m.aliasParameter(name) || m.aliasParams[name] == aliasDetached {
+			return nil, false
 		}
-	case "saliases":
-		for k, v := range m.suffixAliases {
-			table[k] = v
-		}
-	case "aliases":
-		for k := range m.aliases {
-			table[k], _ = m.aliasValue(k)
-		}
-		for k, v := range m.aliasText {
-			table[k] = v
+		m.markAliasParameter(name, aliasLoaded)
+		switch name {
+		case "aliases":
+			return m.regularAliases(), true
+		case "galiases":
+			for k, v := range m.globalAliases {
+				table[k] = v
+			}
+		case "saliases":
+			for k, v := range m.suffixAliases {
+				table[k] = v
+			}
 		}
 	case "builtins":
 		for _, k := range strings.Fields(nativeBuiltins) {

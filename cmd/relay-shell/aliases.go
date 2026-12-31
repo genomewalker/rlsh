@@ -130,7 +130,7 @@ func (m *machine) aliasTable(suffix bool) map[string]string {
 	if suffix {
 		return m.suffixAliases
 	}
-	table, _ := (wordEnv{machine: m}).specialMap("aliases")
+	table := m.regularAliases()
 	maps.Copy(table, m.globalAliases)
 	return table
 }
@@ -290,32 +290,115 @@ func (m *machine) aliasCommand(argv []string) error {
 			visit(name)
 			continue
 		}
-		dst := &m.aliasText
-		if suffix {
-			dst = &m.suffixAliases
-		} else {
-			m.forgetAlias(name)
-			if global {
-				dst = &m.globalAliases
-			}
-		}
-		if *dst == nil {
-			*dst = map[string]string{}
-		}
-		(*dst)[name] = value
+		m.defineAlias(name, value, global, suffix)
 	}
 	return nil
 }
 
-type aliasSnapshot struct{ Regular, Global, Suffix map[string]string }
+func (m *machine) defineAlias(name, value string, global, suffix bool) {
+	dst := &m.aliasText
+	if suffix {
+		dst = &m.suffixAliases
+	} else {
+		m.forgetAlias(name)
+		if global {
+			dst = &m.globalAliases
+		}
+	}
+	if *dst == nil {
+		*dst = map[string]string{}
+	}
+	(*dst)[name] = value
+}
+
+func (m *machine) regularAliases() map[string]string {
+	t := make(map[string]string, len(m.aliasText)+len(m.aliases))
+	for k, args := range m.aliases {
+		t[k] = strings.Join(args, " ")
+	}
+	maps.Copy(t, m.aliasText)
+	return t
+}
+
+// Zsh autoloads each alias parameter independently. An unset before
+// the first lookup addresses the placeholder, not the underlying hash.
+type aliasParamState uint8
+
+const (
+	aliasUnloaded aliasParamState = iota
+	aliasLoaded
+	aliasDetached
+	aliasRemoved
+)
+
+func (m *machine) aliasParameter(k string) bool {
+	return (k == "aliases" || k == "galiases" || k == "saliases") && !m.localParameter(k) && m.aliasParams[k] != aliasRemoved
+}
+
+func (m *machine) markAliasParameter(k string, state aliasParamState) {
+	if m.aliasParams == nil {
+		m.aliasParams = map[string]aliasParamState{}
+	}
+	m.aliasParams[k] = state
+}
+
+func (m *machine) unsetAliasEntry(k, sub string) error {
+	switch m.aliasParams[k] {
+	case aliasUnloaded:
+		return invalidScalarIndex(k)
+	case aliasDetached:
+		return nil
+	}
+	switch k {
+	case "aliases":
+		delete(m.aliasText, sub)
+		delete(m.aliases, sub)
+	case "galiases":
+		delete(m.globalAliases, sub)
+	case "saliases":
+		delete(m.suffixAliases, sub)
+	}
+	return nil
+}
+
+func (m *machine) writeAliasParameter(k string, pairs map[string]string, indexed, appendAll bool) {
+	m.markAliasParameter(k, aliasLoaded)
+	if !indexed {
+		// For these special hashes Zsh ignores an empty replacement and
+		// clears just the selected table on a whole-association append.
+		if !appendAll && len(pairs) == 0 {
+			return
+		}
+		switch k {
+		case "aliases":
+			clear(m.aliasText)
+			clear(m.aliases)
+		case "galiases":
+			clear(m.globalAliases)
+		case "saliases":
+			clear(m.suffixAliases)
+		}
+		if appendAll {
+			return
+		}
+	}
+	for name, value := range pairs {
+		m.defineAlias(name, value, k == "galiases", k == "saliases")
+	}
+}
+
+type aliasSnapshot struct {
+	Regular, Global, Suffix map[string]string
+	Params                  map[string]aliasParamState
+}
 
 func (m *machine) snapshotAliases() aliasSnapshot {
-	return aliasSnapshot{maps.Clone(m.aliasText), maps.Clone(m.globalAliases), maps.Clone(m.suffixAliases)}
+	return aliasSnapshot{maps.Clone(m.aliasText), maps.Clone(m.globalAliases), maps.Clone(m.suffixAliases), nil}
 }
 
 // Internal children inherit definitions as data for future reads and eval.
 func (m *machine) childAliases() string {
-	b, _ := json.Marshal(aliasSnapshot{m.aliasText, m.globalAliases, m.suffixAliases})
+	b, _ := json.Marshal(aliasSnapshot{m.aliasText, m.globalAliases, m.suffixAliases, m.aliasParams})
 	return string(b)
 }
 
@@ -324,6 +407,7 @@ func (m *machine) loadAliases(raw string) error {
 	if err := json.Unmarshal([]byte(raw), &aliases); err != nil {
 		return err
 	}
+	m.aliasParams = aliases.Params
 	m.aliasText, m.globalAliases, m.suffixAliases = aliases.Regular, aliases.Global, aliases.Suffix
 	return nil
 }

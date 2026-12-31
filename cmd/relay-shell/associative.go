@@ -127,3 +127,27 @@ func assocAssignment(cfg *expand.Config, a *syntax.Assign, src string) (map[stri
 	}
 	return pairs, nil
 }
+
+// Keep indexed writes separate from a replacement. Copying all entries
+// back would turn unrelated literal profile aliases into parsed shell text.
+func aliasAssignment(cfg *expand.Config, a *syntax.Assign, src string) (map[string]string, error) {
+	if a.Index == nil || a.Array != nil {
+		pairs, err := assocAssignment(cfg, a, src)
+		if err == errMissingPair {
+			return nil, declarationError{"", "bad set of key/value pairs for associative array"}
+		}
+		return pairs, err
+	}
+	key, err := assocKey(cfg, a.Index)
+	if err != nil {
+		return nil, err
+	}
+	value, err := arrayLiteral(cfg, a.Value)
+	if err != nil {
+		return nil, err
+	}
+	if a.Append {
+		value = cfg.Env.Get(a.Name.Value).Map[key] + value
+	}
+	return map[string]string{key: value}, nil
+}

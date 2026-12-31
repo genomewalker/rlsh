@@ -166,7 +166,17 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 		}
 		var v expand.Variable
 		switch k {
-		case "galiases", "saliases", "aliases", "builtins", "commands", "functions", "options", "parameters":
+		case "galiases", "saliases", "aliases":
+			if !single && e.machine.aliasParameter(k) && e.machine.aliasParams[k] != aliasDetached {
+				v = expand.Variable{Set: true, Kind: expand.Associative}
+			} else {
+				v = e.rawVariable(k)
+			}
+
+			if !v.IsSet() {
+				return
+			}
+		case "builtins", "commands", "functions", "options", "parameters":
 			v = expand.Variable{Set: true, Kind: expand.Associative}
 		case "0", "-", "?", "!", "#", "$", "*", "@":
 			v = e.rawVariable(k)

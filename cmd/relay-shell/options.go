@@ -172,7 +172,7 @@ func (m *machine) childWithHeader(body *bytes.Buffer, start int, zero string, ar
 	if len(m.styles) > 0 {
 		prelude = m.childStyles() + prelude
 	}
-	if len(m.aliasText)+len(m.globalAliases)+len(m.suffixAliases) > 0 {
+	if len(m.aliasText)+len(m.globalAliases)+len(m.suffixAliases)+len(m.aliasParams) > 0 {
 		prelude = "@aliases:" + m.childAliases() + "\n" + prelude
 	}
 	argv := append(m.nativeCommand(), "--child", strconv.Itoa(m.shellPID), strconv.Itoa(m.status), header+prelude, "-c", text[start:], zero)
