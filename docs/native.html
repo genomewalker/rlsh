@@ -449,9 +449,20 @@ For a search that keeps the cursor in place and matches everything
 to its left, bind a key with
 <code>bindkey '^Xb' history-beginning-search-backward</code>.
 Use <code>history-beginning-search-forward</code> for the other direction.</p>
+<p>In Emacs mode, you can bind a completion function to a key. For
+example, type <code>print st</code> and press Ctrl-X followed by C (lowercase)
+to complete <code>staging</code>.</p>
+<pre><code class="language-zsh">environments() { compadd -- staging production }
+zle -C select-environment complete-word environments
+bindkey '^Xc' select-environment
+</code></pre>
+<p>For simple command words, <code>compadd</code> inserts a unique match or
+extends the common prefix. Use <code>-a</code> for an array name, <code>-P</code> for
+a prefix and <code>-S</code> for a suffix. The function can read <code>words</code>,
+<code>CURRENT</code>, <code>PREFIX</code> and <code>compstate[nmatches]</code>.</p>
 <p>The registry lists Zsh 5.9 names even when Readline has no matching
-action. Use explicit Zsh for completion widgets (<code>zle -C</code>), file
-descriptor handlers and custom vi command maps.</p>
+action. Use explicit Zsh for the full completion framework, menu
+selection, file descriptor handlers and custom vi command maps.</p>
 <p>Use <code>vared -p 'Title&gt; ' title</code> to edit a parameter at the prompt.
 Press Enter to store the edit or Ctrl-C to keep the original value.
 Ctrl-D on an empty line offers completion. With <code>-e</code> it returns

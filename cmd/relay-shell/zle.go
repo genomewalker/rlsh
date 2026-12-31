@@ -201,6 +201,7 @@ func (m *machine) zle(args []string) error {
 		w, _ := m.widgets.lookup(args[1])
 		switch w.Builtin {
 		case "complete-word", "delete-char-or-list", "expand-or-complete", "expand-or-complete-prefix", "list-choices", "menu-complete", "menu-expand-or-complete", "reverse-menu-complete":
+			m.modules().load("zsh/complete")
 			return m.setWidget(args[0], widget{Function: args[2], Completion: args[1]})
 		}
 		return fmt.Errorf("invalid widget `%s'", args[1])

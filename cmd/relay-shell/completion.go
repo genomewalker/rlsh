@@ -176,10 +176,20 @@ func matchCompletionBase(name, base string) bool {
 // Scan only simple shell words. Substitutions and compound word syntax can
 // change the quoting context, so leave those lines to the shell parser.
 func scanCompletionWord(line []rune) (completionWord, bool) {
+	return scanCompletionTokens(line, nil)
+}
+
+func scanCompletionTokens(line []rune, visit func(completionWord, int, rune) bool) (completionWord, bool) {
 	var word completionWord
 	var text strings.Builder
 	literal := true
-	finish := func(end int) {
+	finish := func(end int) bool {
+		if visit != nil {
+			word.text = text.String()
+			if !visit(word, end, line[end]) {
+				return false
+			}
+		}
 		if end > word.start {
 			switch {
 			case word.redir:
@@ -193,6 +203,7 @@ func scanCompletionWord(line []rune) (completionWord, bool) {
 		word.start = end + 1
 		text.Reset()
 		literal = true
+		return true
 	}
 	for i := 0; i < len(line); i++ {
 		r := line[i]
@@ -229,15 +240,21 @@ func scanCompletionWord(line []rune) (completionWord, bool) {
 		case r == '#' && i == word.start:
 			return completionWord{}, false
 		case r == ' ' || r == '\t':
-			finish(i)
+			if !finish(i) {
+				return word, literal
+			}
 		case strings.ContainsRune("|;&\n", r):
-			finish(i)
+			if !finish(i) {
+				return word, literal
+			}
 			word.command, word.args, word.redir = "", 0, false
 		case r == '<' || r == '>':
 			if r == '<' && next == '<' || next == '(' {
 				return completionWord{}, false
 			}
-			finish(i)
+			if !finish(i) {
+				return word, literal
+			}
 			word.redir = true
 		case strings.ContainsRune("()", r):
 			return completionWord{}, false
@@ -253,6 +270,10 @@ func scanCompletionWord(line []rune) (completionWord, bool) {
 }
 
 func (word completionWord) suffix(rest string) (string, bool) {
+	return word.quoteSuffix(rest, false)
+}
+
+func (word completionWord) quoteSuffix(rest string, candidate bool) (string, bool) {
 	var result strings.Builder
 	if word.escape {
 		r, n := utf8.DecodeRuneInString(rest)
@@ -262,7 +283,7 @@ func (word completionWord) suffix(rest string) (string, bool) {
 		result.WriteRune(r)
 		rest = rest[n:]
 	}
-	for _, r := range rest {
+	for i, r := range rest {
 		switch word.quote {
 		case '\'':
 			if r == '\'' {
@@ -274,7 +295,7 @@ func (word completionWord) suffix(rest string) (string, bool) {
 				result.WriteByte('\\')
 			}
 		default:
-			if !unicode.IsLetter(r) && !unicode.IsNumber(r) && !strings.ContainsRune("_./-", r) {
+			if !unicode.IsLetter(r) && !unicode.IsNumber(r) && !strings.ContainsRune("_./-", r) && !(candidate && (strings.ContainsRune(":@%+", r) || r == '~' && i > 0)) {
 				result.WriteByte('\\')
 			}
 		}

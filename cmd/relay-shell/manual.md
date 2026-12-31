@@ -592,9 +592,24 @@ to its left, bind a key with
 `bindkey '^Xb' history-beginning-search-backward`.
 Use `history-beginning-search-forward` for the other direction.
 
+In Emacs mode, you can bind a completion function to a key. For
+example, type `print st` and press Ctrl-X followed by C (lowercase)
+to complete `staging`.
+
+```zsh
+environments() { compadd -- staging production }
+zle -C select-environment complete-word environments
+bindkey '^Xc' select-environment
+```
+
+For simple command words, `compadd` inserts a unique match or
+extends the common prefix. Use `-a` for an array name, `-P` for
+a prefix and `-S` for a suffix. The function can read `words`,
+`CURRENT`, `PREFIX` and `compstate[nmatches]`.
+
 The registry lists Zsh 5.9 names even when Readline has no matching
-action. Use explicit Zsh for completion widgets (`zle -C`), file
-descriptor handlers and custom vi command maps.
+action. Use explicit Zsh for the full completion framework, menu
+selection, file descriptor handlers and custom vi command maps.
 
 Use `vared -p 'Title> ' title` to edit a parameter at the prompt.
 Press Enter to store the edit or Ctrl-C to keep the original value.

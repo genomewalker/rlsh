@@ -14,9 +14,11 @@ import (
 type widgetKey struct{ name, function, keys string }
 type lineEdit struct {
 	widgetKey
-	line []rune
-	pos  int
-	next rune
+	line       []rune
+	pos        int
+	next       rune
+	completion *widgetCompletion
+	space      bool
 }
 type widgetBridge struct {
 	input         *editorInput
@@ -53,10 +55,18 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 	}
 	var key *widgetKey
 	var step int
+	var space, separate bool
 	cfg.FuncFilterInputRune = func(c rune) (rune, bool) {
 		if resized.Swap(false) {
 			resize()
 		}
+		// ZLE's automatic trailing space disappears on Enter or a
+		// separator. Materialize it only when another word starts.
+		separate = space && unicode.IsPrint(c) && !strings.ContainsRune(" ;&|<>", c)
+		if space && (c == 127 || c == 8) {
+			c = readline.CharBell
+		}
+		space = false
 		// Readline v1.5.1 delivers the result before its final GetConfig
 		// call. Wait for the associated listener before reconfiguring vi
 		// mode. A key consumed by search or completion produces no result
@@ -139,6 +149,14 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 			}
 		}
 		// Readline also calls this from the prompt goroutine with c=0.
+		if c != 0 && separate && pos > 0 && pos <= len(line) && line[pos-1] == c {
+			separate = false
+			line = append(line, 0)
+			copy(line[pos:], line[pos-1:])
+			line[pos-1] = ' '
+			b.cursor.Store(int64(pos + 1))
+			return line, pos + 1, true
+		}
 		if c != readline.CharBell || key == nil {
 			return nil, 0, false
 		}
@@ -146,6 +164,7 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 		key = nil
 		b.requests <- e
 		<-b.replies
+		space = e.space
 		r.resume.Store(e.next)
 		b.editor.Terminal.KickRead()
 		b.cursor.Store(int64(e.pos))
@@ -276,7 +295,9 @@ func (m *machine) runWidget(e *lineEdit, context string) {
 	m.types["CURSOR"] = integerKind(10)
 	m.editing = e
 	e.sync(m)
-	if e.function == "" {
+	if w, _ := m.widgets.lookup(e.name); w.Completion != "" {
+		e.completeWidget(m, w, nil)
+	} else if e.function == "" {
 		if err := e.action(m, []string{e.name}); err != nil {
 			m.fail(err)
 		}
@@ -390,7 +411,11 @@ func (e *lineEdit) action(m *machine, args []string) error {
 			}
 		}
 	}
-	if w.Function != "" && w.Completion == "" {
+	if w.Completion != "" {
+		e.completeWidget(m, w, args)
+		return nil
+	}
+	if w.Function != "" {
 		m.callWidget(w.Function, args)
 		return nil
 	}

@@ -158,6 +158,33 @@ cases.extend((defaults, opts+" a", "b") for opts in [
     "", "-i init", "-f finish", "-i missing -f missing", "-i '' -f ''",
 ])
 
+completion = ("f(){ print -r -- $WIDGET $WIDGETFUNC $CONTEXT $CURRENT $PREFIX:$SUFFIX "
+              "$compstate[context] $compstate[nmatches] $words >>trace; %s; "
+              "print -r -- $? $compstate[nmatches] >>trace; }; "
+              "zle -C custom complete-word f; bindkey '^Xc' custom; a='%s'")
+for cmd, initial, edit in [
+    ("compadd alpha beta", "print al", ""),
+    ("compadd alpha beta", "print x", ""),
+    ("compadd alpha beta", "print ", ""),
+    ("compadd alpha beta", "print 1; print a", "X"),
+    ("compadd alpha beta", "a", ";"),
+    ("compadd alpha beta", 'print "a', "X"),
+    ("compadd alpha", "print a zz", "\x02\x02\x02X"),
+    ("compadd alpha", "print aha", "\x02\x02"),
+    ("compadd alpine alpha", "print a", "X"),
+    ("compadd 'a b'", "print a", ""),
+    ("compadd 'b*c'", "print b", ""),
+    ("compadd 'c$d'", "print c", ""),
+    ("compadd 'd;print'", "print d", ""),
+    ("compadd 'f~'", "print f", ""),
+    ("compadd -S: -P x -- apple", "print a", "X"),
+    ('compadd -S "" -- alpha', "print al", "X"),
+    ("compadd alpha; compadd beta", "print al", "X"),
+    ("local -a opts=(café cake); compadd -a opts", "print caf", "X"),
+]:
+    cases.append((completion % (cmd, initial), "a",
+                  "\x02"*edit.count("\x02") + "\x18c" + edit.lstrip("\x02")))
+
 def run(shell):
     with tempfile.TemporaryDirectory() as home:
         pid, fd = pty.fork()
@@ -206,7 +233,7 @@ def run(shell):
                     os.kill(pid, signal.SIGWINCH)
                 until(prompt)
                 trace = Path(home, "trace")
-                if edit == "\x18g" or "\x18h" in edit:
+                if "\x18c" in edit or edit == "\x18g" or "\x18h" in edit:
                     assert trace.is_file(), setup
                 results.append((Path(home, "out").read_bytes(),
                                 trace.read_bytes() if trace.exists() else None))
@@ -225,6 +252,15 @@ def run(shell):
                 until(prompt)
             seen = Path(home, "seen").read_bytes()
             assert seen == b"old\nnew\nnew\nnew\nnew\ndraft\nnew first\n", (shell,seen)
+            # Submitted candidates are literal arguments. Completion locals
+            # must be restored before parsing the command.
+            os.write(fd, b"PREFIX=old; words=(saved); f(){ compadd 'x$(touch bad); *'; }; bindkey '^I' custom\r")
+            until(prompt)
+            os.write(fd, b"print -r -- x\t >completed; print $PREFIX $words >>completed\r")
+            until(prompt)
+            assert not Path(home, "bad").exists()
+            completed = Path(home, "completed").read_bytes()
+            assert completed == b"x$(touch bad); *\nold saved\n", (shell, completed)
             # Finish edits affect the submitted command, including PS2 lines.
             other = b"MORE>" if len(shell) > 1 else b"133;B\a"
             setup = (b"PS2='MORE>'; f(){ print -r -- $? $WIDGET $WIDGETFUNC $CONTEXT ${#KEYS} $CURSOR $BUFFER >>trace; "

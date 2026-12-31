@@ -102,7 +102,7 @@ func (r *editorInput) configure(keys *keyMaps, widgets widgetChanges) bool {
 				for k, v := range t.Changes {
 					if !v.Macro {
 						w, _ := widgets.lookup(v.Widget)
-						if !vi && (w.Function != "" && w.Completion == "" || historyAction(w.Builtin)) {
+						if !vi && (w.Function != "" || historyAction(w.Builtin)) {
 							n := root.add(keyBytes(k), v)
 							n.function, n.dispatch = w.Function, true
 							continue
@@ -126,7 +126,7 @@ func (r *editorInput) configure(keys *keyMaps, widgets widgetChanges) bool {
 			}
 			v := defaultKeys[base][k]
 			w, _ := widgets.lookup(v.Widget)
-			if historyAction(w.Builtin) || w.Function != "" && w.Completion == "" {
+			if historyAction(w.Builtin) || w.Function != "" {
 				n := root.add(k, v)
 				n.function, n.dispatch = w.Function, true
 			}
