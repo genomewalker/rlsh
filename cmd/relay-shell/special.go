@@ -3,9 +3,6 @@ package main
 import (
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -97,7 +94,10 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 		}
 		// Like commands, materialize only the requested keys below.
 	case "commands":
-		// Individual lookups resolve only the requested executable.
+		// Indexed writes use this map as their base, without enumerating PATH.
+		for k := range m.hashes().Explicit {
+			table[k] = m.cmdHash.Entries[k]
+		}
 	default:
 		return nil, false
 	}
@@ -106,29 +106,16 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 
 // Use the same absolute PATH policy as dispatch. Treat keys as data.
 func (e wordEnv) externalCommands(key string, single bool) map[string]string {
-	out := map[string]string{}
-	if single {
-		if key != "" && !strings.Contains(key, "/") {
-			if p, err := commandPath(command{argv: []string{key}, env: e.assigned}); err == nil {
-				out[key] = p
-			}
-		}
-		return out
+	h := e.machine.hashes()
+	if _, ok := h.Entries[key]; !single || !ok {
+		h.fill()
 	}
-	for _, dir := range filepath.SplitList(e.Get("PATH").Str) {
-		if !filepath.IsAbs(dir) {
-			continue
-		}
-		files, _ := os.ReadDir(dir)
-		for _, file := range files {
-			k := file.Name()
-			if _, ok := out[k]; ok || file.IsDir() {
-				continue
-			}
-			if p, err := exec.LookPath(filepath.Join(dir, k)); err == nil {
-				out[k] = p
-			}
-		}
+	if !single {
+		return h.Entries
+	}
+	out := map[string]string{}
+	if path, ok := h.Entries[key]; ok {
+		out[key] = path
 	}
 	return out
 }

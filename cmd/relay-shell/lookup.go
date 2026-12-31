@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const nativeBuiltins = ": . alias unalias autoload functions unfunction emulate source eval exec trap return break continue shift getopts zparseopts zstyle setopt unsetopt set cd chdir dirs hash unhash pushd popd exit unset fg bg jobs wait disown echo print printf read test [ true false pwd export readonly local typeset declare integer let command builtin whence type which"
+const nativeBuiltins = ": . alias unalias autoload functions unfunction emulate source eval exec trap return break continue shift getopts zparseopts zstyle setopt unsetopt set cd chdir dirs hash unhash rehash pushd popd exit unset fg bg jobs wait disown echo print printf read test [ true false pwd export readonly local typeset declare integer let command builtin whence type which"
 const reservedWords = "local typeset export declare readonly float repeat select coproc nocorrect foreach end integer if then elif else fi for in while until case esac do done function time { } [[ !"
 
 func listed(words, name string) bool {
@@ -58,6 +58,22 @@ func (m *machine) resolveName(name string, pathOnly, all, system bool) []resolut
 		}
 		if len(found) > 0 && !all {
 			return found[:1]
+		}
+	}
+	if !strings.Contains(name, "/") {
+		h := m.hashes()
+		if h.Explicit[name] {
+			if !pathOnly {
+				add("hashed", h.Entries[name])
+				if !all {
+					return found
+				}
+			} else if !all {
+				if path, err := m.findCommand(command{argv: []string{name}}, false); err == nil {
+					add("command", path)
+				}
+				return found
+			}
 		}
 	}
 	if all && !filepath.IsAbs(name) {
@@ -189,6 +205,10 @@ func commandDisplayTable() map[string]string {
 
 func (m *machine) whencePatterns(whenceName string, args []string, pathOnly, all bool, emit func(string, resolution)) int {
 	commands := commandDisplayTable()
+	h := m.hashes()
+	for k := range h.Explicit {
+		commands[k] = h.Entries[k]
+	}
 	var aliases map[string]string
 	var functions []string
 	if !pathOnly {
@@ -222,7 +242,11 @@ func (m *machine) whencePatterns(whenceName string, args []string, pathOnly, all
 				if table != nil {
 					value = table[name]
 				}
-				emit(name, resolution{kind, value})
+				label := kind
+				if kind == "command" && h.Explicit[name] {
+					label = "hashed"
+				}
+				emit(name, resolution{label, value})
 			}
 		}
 		if !pathOnly {
@@ -351,6 +375,8 @@ func (m *machine) whence(a []string) int {
 		case 'v':
 			desc := r.value
 			switch r.kind {
+			case "hashed":
+				desc = "hashed to " + r.value
 			case "alias":
 				desc = "an alias for " + r.value
 			case "function":

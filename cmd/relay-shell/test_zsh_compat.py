@@ -4910,6 +4910,105 @@ cases.extend([
     ('function prefix indexed child', 'x=(one two); f(){ env | grep ^x=; }; x=val f; print $x ${(t)x}; env | grep ^x='),
     ('function prefix assoc child', 'typeset -A x; x[k]=old; f(){ env | grep ^x=; }; x=val f; print $x[k] ${(t)x}; env | grep ^x='),
 ])
+cases.extend(("command hash "+str(i), src) for i,src in enumerate([
+    'hash; hash -v sh; hash; hash -L; unhash sh; hash',
+    'hash f=/bin/echo; hash; hash -L; hash -v f; whence -wa f; whence -v f; whence -p f; command -v f; command -pv f; f ok; PATH=/bin f ok2; hash',
+    'hash cat=/bin/echo; cat a </dev/null; command cat b </dev/null; print $commands[cat]; whence -va cat; whence -pa cat; whence -w cat; PATH=/bin; hash; print $commands[cat]',
+    'hash foo=/notfound; hash; whence foo; foo; print $?; hash',
+    'hash f=/bin/echo; PATH=/bin; hash; f a; print $?',
+    'hash -v something_missing_xyz sh; print $?; hash; rehash; hash; whence -w rehash',
+    'hash -v foo=/bin/echo; unhash -m "f*"; print $?; hash; hash -r foo; print $?',
+    'hash -v echo cd false; hash; whence -v echo; whence -pa echo; hash -m "e*"',
+    'hash -v z=/bin/echo a=/bin/echo; hash -m "x*"; print $?; hash -L; hash -r; hash',
+    'commands[f]=/bin/echo; hash -m f; f a; unset "commands[f]"; f b; print $?',
+    'hash cat=/bin/echo; PATH=/bin cat x; hash; cat y; print $?',
+    'hash f=relative; hash; whence -w f; print $commands[f]; hash -m f',
+    'hash -v f=/bin/echo; print =f; hash -r; print $+commands[f]',
+    'hash -v sh; hash -m sh; unhash sh; hash -m sh; print $+commands[sh]; hash -m sh; print $commands[sh]; hash -m sh',
+    'hash sh; whence -vw sh; whence -v sh; which sh; whence -pa sh; whence -p sh; hash',
+    'hash f=/bin/echo; whence -p f; whence -pa f; whence -a f; which f; command -V f; whence -wp f',
+    'hash cat=/bin/echo; which cat; whence -p cat; whence -a cat; whence -pa cat; whence -wpa cat; print =cat; hash -v cat',
+    'whence -v cat; hash; whence -w cat; hash; command -v sh; hash; print =ls; hash',
+    'cat </dev/null; hash; whence -v cat; whence -w cat; hash -L; unhash cat; hash',
+    'hash f=/bin/echo; PATH=$PATH; hash; hash f=/bin/echo; path+=(/tmp); hash',
+    'hash f=/bin/echo; PATH=/bin whence f; hash; PATH=/bin command -v f; hash',
+    'hash -v /bin/echo f=a; hash; hash -f cat; print $?; hash -m f',
+    "hash z=abc; unhash z bad; print $?; hash -v missingbad; hash -v 'q=a b' 'foo;bar=/bin/echo'; hash -L",
+    'unsetopt hashcmds; hash f=/bin/echo; f yes; hash; cat </dev/null; hash; hash -v sh; whence -w sh; hash',
+    'hash cat=/no; cat </dev/null; print $?; hash; print =cat; whence -w cat',
+    'hash f=/bin/echo; unset commands; hash; f ok; hash -r; hash',
+    'hash f=/bin/echo; hash -v f; whence -va f; whence -wa f; whence -pw f; whence -pa f; print $?',
+    "hash -v missingbad sh; hash -v ls; hash -m '*'; hash -r; rehash sh; print $?",
+    'hash -v f=; hash; whence -w f; f; print $?',
+    'hash -v sh; hash -L; whence -wa sh; whence -v sh; hash -v sh; whence -w sh; hash -v sh=/bin/sh; whence -wa sh; whence -v sh',
+    'hash echo=/bin/false; echo hello; command echo hello; print $?; whence -wa echo; whence -vpa echo; hash -m echo',
+    'hash f=/bin/echo; rehash -v; print $?; hash; rehash -d; print $?',
+    "hash f=/bin/echo; print $commands[f]; hash; print $+commands[sh]; hash -m 's[h]'",
+    "hash -v cat; hash -v f=/bin/echo; PATH=/bin cat </dev/null; hash; hash -v 'f'; hash -m f; whence -m 'f'",
+    'hash f=/bin/echo; print =f; hash -r; whence -w f; unsetopt hashcmds; print $commands[cat]; hash -m cat',
+    'hash f=/bin/echo; hash -r f; hash; hash -v g=./relative; hash -L; unhash -a foo',
+    'hash -v sh; whence -v sh; hash sh=/bin/echo; whence -v sh; whence -pa sh; command -pv sh; hash',
+    "hash f=/bin/echo; hash -L f; hash -vL f; hash -Lm f; hash -vL 'q=hi there'; hash -v 'q'",
+    'hash f=/bin/echo; f ok | cat; hash; hash -r; cat </dev/null & wait; hash; hash -r; x=$(cat </dev/null); hash',
+    'hash foo=/bin/echo; PATH=/bin foo; print $?; hash; foo ok',
+    'hash -v cat; hash -v sh; hash -v foo=/bin/echo; hash -v foo; hash -Lv foo; hash -L foo; hash -vm foo; hash -rm; hash',
+    'hash f=/bin/echo; command f ok; command -p f; print $?; command -V f; hash',
+    'hash f=/bin/echo; whence -mv f; whence -mw f; whence -pvm f; whence -vma f',
+    'hash f=/bin/echo; hash -v f; hash -v ls; hash -v g=/bin/echo; hash -rf; hash -m f; whence -w g',
+    'hash -d d=/tmp; hash f=/bin/echo; rehash -d; hash -d; hash',
+    'hash -d d=/tmp; hash f=/bin/echo; rehash; hash -d; hash',
+    'hash -v cat; command -p ls >/dev/null; hash; sh -c true; hash',
+    'hash f=/bin/echo; hash cat=/bin/echo; whence -a cat; whence -wa f; whence -vpa f; whence -v f; whence -p f; whence -pa f',
+    'hash -v cat; PATH=/bin cat </dev/null; hash; hash -r; PATH=/bin cat </dev/null; hash',
+    "hash f=/bin/echo; unhash -m 'x*'; print $?; hash -m 'x*'; print $?; hash -v -m 'x*'; print $?",
+    'hash -v cat; hash -v f=/bin/echo; print $commands[f]; hash; print $commands[cat]; hash; hash -r; print $commands[cat]; hash -m cat; hash -m ls',
+    'hash -r; hash -v -f; hash -m cat; hash -m ls; hash -m sh',
+    "hash -v f=/bin/echo; hash -v sh; hash -v 'f'; command -v f; whence -c f; whence -v f",
+    'hash f=/bin/echo; (f ok; hash; unhash f); f end; hash',
+    'hash -v cat; hash f=/bin/echo; unsetopt hashcmds; hash; f a; hash; setopt hashcmds; hash',
+    'hash -v ls; hash f=/bin/echo; hash -r; hash; hash -v ./x; hash -v /bin/sh',
+    'hash f=/bin/echo; hash f=/bin/cat; print test | f; print $?; hash -m f',
+    "hash q=/bin/sh; q -c 'echo $0'; hash; sh -c 'echo $0'; hash",
+    'hash f=/bin/echo; hash -v -L a=/bin/echo; rehash -r; print $?; hash',
+    'hash k=/bin/echo; k message; unhash k; whence -w k',
+    'hash -d k=/dir; hash k=/bin/echo; k ~k; hash -r; hash -d; hash',
+    'hash f=/bin/echo; (hash f=/bin/false; f hi; print $?); f parent',
+    'hash f=/bin/echo; print $(f nested); f pipe | cat; f redirected >out; cat out',
+    'hash f=/bin/echo; f test & wait; hash -m f',
+    'hash k=/bin/echo; x==k; print $x =k',
+    "hash f=/bin/echo; p(){ f function; }; p; eval 'f eval'",
+    "hash f=/bin/echo; hash -m 'f*'; unhash -m 'f*'; hash",
+    "hash -v 'q=$(touch injected)' 'a b=/path with spaces'; hash -L",
+    'hash -v k=/bin/echo; k hi; path=(/bin); whence -w k',
+    'hash f=/bin/echo; f(){ print function; }; f; command f ok; whence -wa f',
+    'hash f=/bin/echo; command -p f; print $?; command f ok',
+    'hash f=/bin/echo; hash -d f=/tmp; unhash -d f; f ok; hash -d',
+    'hash -v f=/bin/echo; rehash; hash; whence -w f',
+    'hash -v f=/bin/echo; builtin hash; builtin unhash f; hash',
+    "hash -v f=/bin/echo; hash -m 'z*'; print $?; unhash -m 'z*'; print $?",
+    'hash -v f=/bin/echo; hash -r; hash -v f; print $?',
+    'hash cat=/bin/echo; print $commands[cat]; unhash cat; print $commands[cat]',
+    'hash -v cat; hash -m cat; unhash cat; hash -m cat',
+    'hash f=/bin/echo; unsetopt hashcmds; print $options[hashcmds]; f hi; cat </dev/null; hash; setopt hashcmds; cat </dev/null; hash',
+    "hash f=/bin/echo; commands[g]=/bin/echo; f one; g two; unset 'commands[g]'; hash -m f; whence -w g",
+    'hash -v f=/bin/echo; hash f=/bin/false; f hi; print $?; hash',
+    'hash -v f=/bin/echo; hash -v bad_missing_foo; hash -v f',
+    'hash -v f=/bin/echo; print $+commands[f]; unhash f; print $+commands[f]',
+    'hash f=/bin/echo; rehash -d; f ok; rehash; whence -w f',
+    'hash f=/bin/echo; print $commands[f]; hash -m ls',
+    'print $commands[cat]; hash -m ls',
+    'print $commands[zzmissing]; hash -m ls',
+    'commands[g]=/bin/echo; hash -m ls; unset "commands[g]"; hash -m ls',
+    'alias foo=bar; unhash -a foo; alias foo; unhash -a foo',
+    'hash -f; unhash cat; hash -m cat; print $commands[cat]; hash -m cat',
+    'hash f=/bin/echo; print $commands[cat]; hash -m f; hash -m ls',
+    'print $+commands[cat]; hash -m ls; hash -m cat',
+    'hash cat; print $commands[cat]; hash -m ls',
+    'unhash -a xyzzy; print $?',
+    "hash q=/bin/sh; q -c 'echo $0' >out & wait; cat out",
+    'hash -f; unhash cat; (print $commands[cat]; hash -m ls); hash -m cat',
+    'hash -f; hash q=/bin/echo; (q ok; hash -m q; hash -m ls); hash -r; hash',
+]))
 cases.extend(("directory hash "+str(i), src) for i,src in enumerate([
     "hash -d a='/tmp/a b' z=/z b=/b; hash -d; hash -dL; hash -dm 'a*'; print $?",
     "hash -d a=/a b=/b; unhash -dm 'a*'; hash -d",
@@ -6238,6 +6337,15 @@ with tempfile.TemporaryDirectory() as d:
         script='typeset -T PAIR parts=(a b); PAIR=q:r print x; print -r -- "$PAIR" "$parts[@]"'
         p=sp.run([exe,'-fc',script],env=env,cwd=cwd,timeout=4,capture_output=True)
         assert (p.returncode,p.stdout,p.stderr)==(0,b'x\na:b a b\n',b''),p
+    # Ordinary startup must not take executable aliases from inherited metadata.
+    with tempfile.TemporaryDirectory(dir=d) as cwd:
+        forged='{"CmdHash":{"Path":"/bin","Entries":{"fake":"/bin/echo"},"Explicit":{"fake":true}}}'
+        p=sp.run([exe,'-fc','fake injected'],env=dict(env,PATH='/bin',RLSH_SHELL_VARS=forged),cwd=cwd,timeout=4,capture_output=True)
+        assert p.returncode==127 and not p.stdout and b'fake' in p.stderr,p
+        Path(cwd,'fake').symlink_to('/bin/echo')
+        for script in ('hash fake=./fake; fake injected', 'PATH=.:/bin; hash -f; fake injected'):
+            p=sp.run([exe,'-fc',script],env=dict(env,PATH='/bin'),cwd=cwd,timeout=4,capture_output=True)
+            assert p.returncode==127 and not p.stdout and b'fake' in p.stderr,p
     for k,s in cases:
         out=[]
         for argv in ([exe,'-c'],[zsh,'-f','-c']):
@@ -6250,6 +6358,8 @@ with tempfile.TemporaryDirectory() as d:
                     invocation=[*argv[:-1],'./job']
                 # Unicode handling depends on the active locale.
                 run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith(('dollar quote UTF-8 ', 'scalar write UTF-8 ', 'case locale UTF-8 ')) else env
+                if k.startswith('command hash '):
+                    run_env = dict(env, PATH='/bin:/usr/bin')
                 if k == 'home parameter 0':
                     run_env = dict(env)
                     run_env.pop('HOME')
@@ -6283,7 +6393,7 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

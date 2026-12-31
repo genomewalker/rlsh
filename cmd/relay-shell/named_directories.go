@@ -9,23 +9,10 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// Directory hashes and command hashes are separate namespaces. Leave
-// non-directory invocations on the existing command lookup path.
-func directoryHashArgs(args []string) bool {
-	for _, arg := range args {
-		if len(arg) < 2 || arg[0] != '-' || arg == "--" {
-			break
-		}
-		if strings.ContainsRune(arg, 'd') {
-			return true
-		}
-	}
-	return false
-}
-
-func (m *machine) directoryHash(cmd string, args []string) error {
+func (m *machine) hashBuiltin(cmd string, args []string) error {
 	remove := cmd == "unhash"
-	var list, verbose, pattern, reset bool
+	reset := cmd == "rehash"
+	var dirs, list, verbose, pattern, fill, aliases bool
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		word := args[0]
 		args = args[1:]
@@ -33,11 +20,19 @@ func (m *machine) directoryHash(cmd string, args []string) error {
 			break
 		}
 		for _, opt := range word[1:] {
-			if remove && opt != 'm' && opt != 'd' {
+			if cmd == "rehash" && opt != 'd' || remove && opt != 'm' && opt != 'd' && opt != 'a' {
 				return fmt.Errorf("bad option: -%c", opt)
 			}
 			switch opt {
+			case 'a':
+				if !remove {
+					return fmt.Errorf("bad option: -%c", opt)
+				}
+				aliases = true
 			case 'd':
+				dirs = true
+			case 'f':
+				fill = true
 			case 'm':
 				pattern = true
 			case 'r':
@@ -54,23 +49,57 @@ func (m *machine) directoryHash(cmd string, args []string) error {
 	if remove && len(args) == 0 {
 		return fmt.Errorf("not enough arguments")
 	}
-	if reset && len(args) > 0 {
+	if (reset || fill) && len(args) > 0 {
 		return fmt.Errorf("too many arguments")
 	}
 	// Use the ordinary association storage so shell child snapshots and
 	// writes to nameddirs[key] see the very same entries as tilde expansion.
-	table := m.namedDirectories()
-	if table == nil {
-		table = map[string]string{}
-		m.detachedDirs = table
+	var table map[string]string
+	var h *commandHashes
+	if aliases {
+		table, _ = (wordEnv{machine: m}).specialMap("aliases")
+	} else if dirs {
+		table = m.namedDirectories()
+		if table == nil {
+			table = map[string]string{}
+			m.detachedDirs = table
+		}
+	} else {
+		h = m.hashes()
+		table = h.Entries
 	}
 	if reset {
 		clear(table)
+		if h != nil {
+			clear(h.Explicit)
+			h.Filled = false
+			h.derived = nil
+			h.Removed = nil
+		}
+	}
+	if fill && h != nil {
+		h.fill()
+	}
+	if reset || fill {
 		return nil
 	}
+	drop := func(key string) {
+		if aliases {
+			delete(m.aliasText, key)
+			delete(m.aliases, key)
+			delete(table, key)
+		} else if dirs {
+			delete(table, key)
+		} else {
+			h.forget(key)
+		}
+	}
 	show := func(key string) {
-		if list {
-			fmt.Print("hash -d ")
+		if list && (pattern || len(args) == 0) {
+			fmt.Print("hash ")
+			if dirs {
+				fmt.Print("-d ")
+			}
 		}
 		fmt.Printf("%s=%s\n", declarationQuote(key), declarationQuote(table[key]))
 	}
@@ -98,7 +127,7 @@ func (m *machine) directoryHash(cmd string, args []string) error {
 				}
 				matched = true
 				if remove {
-					delete(table, k)
+					drop(k)
 				} else {
 					show(k)
 				}
@@ -115,17 +144,29 @@ func (m *machine) directoryHash(cmd string, args []string) error {
 				m.reportCommandError(cmd, fmt.Errorf("no such hash table element: %s", arg))
 				m.status = 1
 			}
-			delete(table, arg)
+			drop(arg)
 			continue
 		}
 		key, value, assign := strings.Cut(arg, "=")
 		if assign {
 			table[key] = value
+			if h != nil {
+				h.Explicit[key] = true
+			}
+		} else if h != nil {
+			if _, ok := table[key]; !ok && key != "" && !strings.Contains(key, "/") {
+				if path, err := commandPath(command{argv: []string{key}}); err == nil {
+					table[key] = path
+				}
+			}
 		}
 		if _, ok := table[key]; ok {
 			if verbose {
 				show(key)
 			}
+		} else if !dirs {
+			m.reportCommandError(cmd, fmt.Errorf("no such command: %s", key))
+			m.status = 1
 		} else if _, found, err := (wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc, zero: m.zero}).lookupNamedDirectory(key); err != nil || !found || key == "" {
 			m.reportCommandError(cmd, fmt.Errorf("no such directory name: %s", key))
 			m.status = 1

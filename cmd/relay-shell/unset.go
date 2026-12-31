@@ -167,6 +167,10 @@ func (m *machine) unsetElement(cfg *expand.Config, name, sub string) error {
 		delete(table, sub)
 		return nil
 	}
+	if name == "commands" {
+		m.hashes().forget(sub)
+		return nil
+	}
 	list, indexed := m.arrays[name]
 	if name == "argv" {
 		list, indexed = m.args, true

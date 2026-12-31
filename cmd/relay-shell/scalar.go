@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os/exec"
 	"strings"
 	"unicode/utf8"
 
@@ -51,7 +50,7 @@ func expandFieldWords(cfg *expand.Config, assignment bool, words ...*syntax.Word
 					if err != nil {
 						return nil, err
 					}
-					path, err := lookupEquals(value, env.opts)
+					path, err := lookupEquals(value, env)
 					if err != nil {
 						return nil, err
 					}
@@ -264,11 +263,12 @@ func equalsWord(w *syntax.Word) bool {
 	return ok && strings.HasPrefix(lit.Value, "=")
 }
 
-func lookupEquals(value string, opts optionState) (string, error) {
+func lookupEquals(value string, env wordEnv) (string, error) {
 	if len(value) <= 1 || value[0] != '=' {
 		return value, nil
 	}
-	path, err := exec.LookPath(value[1:])
+	path, err := env.machine.findCommand(command{argv: []string{value[1:]}, env: env.assigned}, false)
+	opts := env.opts
 	if err == nil {
 		return path, nil
 	}
@@ -338,7 +338,7 @@ func assignmentValue(cfg *expand.Config, w *syntax.Word) (string, error) {
 	for _, pos := range starts {
 		out.WriteString(value[last:pos])
 		component, _, _ := strings.Cut(value[pos:], ":")
-		path, err := lookupEquals(component, env.opts)
+		path, err := lookupEquals(component, env)
 		if err != nil {
 			return "", err
 		}

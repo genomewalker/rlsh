@@ -106,12 +106,18 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 	lookupErrors := make([]error, len(cmds))
 	for i, c := range cmds {
 		if c.inline == nil && !c.persist {
-			path, e := commandPath(c)
+			path, e := m.findCommand(c, !bg)
 			if e != nil {
 				// Open redirects before reporting the failure. Other stages
 				// must still run and contribute to pipestatus.
 				lookupErrors[i] = e
 			} else {
+				// The resolved path selects the executable. Preserve the
+				// spelling used by the caller as argv[0], also in redirect stages.
+				if c.execOpts == nil && path != c.argv[0] {
+					c.execOpts = &execOptions{}
+					cmds[i].execOpts = c.execOpts
+				}
 				if c.execOpts != nil {
 					cmds[i].execName = c.execOpts.programName(c.argv[0])
 					cmds[i].argv = append([]string(nil), c.argv...)

@@ -51,6 +51,7 @@ type machine struct {
 	extra                            optionState
 	stack                            []string
 	bufferStack                      [][]byte
+	cmdHash                          commandHashes
 	detachedDirs                     map[string]string
 	assoc                            map[string]map[string]string
 	descriptors                      [10]*os.File
@@ -629,7 +630,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 		}
 	} else {
 		switch cmd {
-		case "[", "test", "whence", "type", "which", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
+		case "[", "test", "whence", "type", "which", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
 			prefix += cmd + ":"
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -1386,6 +1387,15 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					if err != nil {
 						return err
 					}
+					if a.Name.Value == "commands" && a.Index != nil && m.assoc["commands"] == nil {
+						h := m.hashes()
+						for k := range pairs {
+							if _, ok := h.Entries[k]; !ok {
+								h.fill()
+								break
+							}
+						}
+					}
 					arrayName = a.Name.Value
 					c.declaration = true
 					continue
@@ -1620,7 +1630,17 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return
 			}
 			if pairs != nil {
-				if err := m.setAssoc(arrayName, pairs); err != nil {
+				if arrayName == "commands" && m.assoc[arrayName] == nil {
+					if err := m.checkWritable(arrayName); err != nil {
+						m.fail(err)
+						return
+					}
+					h := m.hashes()
+					for k, v := range pairs {
+						h.Entries[k] = v
+						h.Explicit[k] = true
+					}
+				} else if err := m.setAssoc(arrayName, pairs); err != nil {
 					m.fail(err)
 					return
 				}
@@ -1776,7 +1796,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 							m.fail(err)
 						}
 					} else {
-						m.status = m.whence(a)
+						m.withCommandPrefix(c.env, c.integerBases, false, func() { m.status = m.whence(a) })
 					}
 				}
 			} else {
@@ -1954,14 +1974,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "hash", "unhash", "wait", "jobs", "disown", "trap", "cd", "chdir", "pushd", "popd":
-			if (a[0] == "hash" || a[0] == "unhash") && !directoryHashArgs(a[1:]) {
-				if forceBuiltin {
-					m.failCommand(a[0], errors.New("expected -d"))
-					return
-				}
-				continue
-			}
+		case "hash", "unhash", "rehash", "wait", "jobs", "disown", "trap", "cd", "chdir", "pushd", "popd":
 			if (a[0] == "trap" || a[0] == "wait" || a[0] == "jobs" || a[0] == "disown") && (!canInline || i != len(cmds)-1) {
 				line := m.sourceLine
 				if m.tty {
@@ -2174,8 +2187,8 @@ func (m *machine) builtin(a, previousPipe []string) error {
 			m.interrupted = true
 			return err
 		}
-	case "hash", "unhash":
-		return m.directoryHash(a[0], a[1:])
+	case "hash", "unhash", "rehash":
+		return m.hashBuiltin(a[0], a[1:])
 	case "dirs":
 		opt, err := parseDirs(a[1:])
 		if err != nil {

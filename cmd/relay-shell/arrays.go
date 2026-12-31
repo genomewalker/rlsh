@@ -901,7 +901,7 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 							}
 							if !quoted && flags.has("~") {
 								if env, ok := cfg.Env.(wordEnv); ok && len(parts) == 0 && !env.opts.noEquals && strings.HasPrefix(v, "=") && len(v) > 1 {
-									v, err = lookupEquals(v, env.opts)
+									v, err = lookupEquals(v, env)
 									if err != nil {
 										return err
 									}

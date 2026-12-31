@@ -135,6 +135,9 @@ func (m *machine) setVar(k, v string) error {
 
 // A write through the array side uses its own -U attribute, not the scalar's.
 func (m *machine) storeScalar(k, v string) error {
+	if k == "PATH" {
+		m.cmdHash = commandHashes{}
+	}
 	// An array's export attribute does not transfer to a new scalar.
 	if _, indexed := m.arrays[k]; indexed || m.assoc[k] != nil {
 		delete(m.pending, k)
@@ -186,6 +189,9 @@ func (m *machine) prepareArray(k string) error {
 }
 
 func (m *machine) unsetVar(k string) error {
+	if k == "PATH" {
+		m.cmdHash = commandHashes{}
+	}
 	delete(m.arrays, k)
 	delete(m.assoc, k)
 	delete(m.vars, k)
@@ -692,12 +698,13 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		Bases         map[string]int               `json:"bases,omitempty"`
 		Integers      []string                     `json:"integers,omitempty"`
 		Assoc         map[string]map[string]string `json:"assoc,omitempty"`
-		DetachedDirs  map[string]string            `json:"detachedDirs,omitempty"`
-		Arrays        map[string][]string          `json:"arrays,omitempty"`
-		Vars          map[string]string            `json:"vars,omitempty"`
-		Pending       []string                     `json:"pending,omitempty"`
-		Unique        []string                     `json:"unique,omitempty"`
-	}{m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.caseFlags, m.rawExports, bases, integers, m.assoc, m.detachedDirs, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
+		CmdHash       commandHashes
+		DetachedDirs  map[string]string   `json:"detachedDirs,omitempty"`
+		Arrays        map[string][]string `json:"arrays,omitempty"`
+		Vars          map[string]string   `json:"vars,omitempty"`
+		Pending       []string            `json:"pending,omitempty"`
+		Unique        []string            `json:"unique,omitempty"`
+	}{m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.caseFlags, m.rawExports, bases, integers, m.assoc, m.cmdHash.snapshot(), m.detachedDirs, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
@@ -721,10 +728,11 @@ func (m *machine) loadShellVars(child bool) {
 		Integers               []string
 		Unique                 []string
 		Assoc                  map[string]map[string]string `json:"assoc,omitempty"`
-		DetachedDirs           map[string]string            `json:"detachedDirs,omitempty"`
-		Arrays                 map[string][]string          `json:"arrays,omitempty"`
-		Vars                   map[string]string            `json:"vars"`
-		Pending                []string                     `json:"pending"`
+		CmdHash                commandHashes
+		DetachedDirs           map[string]string   `json:"detachedDirs,omitempty"`
+		Arrays                 map[string][]string `json:"arrays,omitempty"`
+		Vars                   map[string]string   `json:"vars"`
+		Pending                []string            `json:"pending"`
 	}
 	if json.Unmarshal([]byte(raw), &in) != nil {
 		return
@@ -748,6 +756,11 @@ func (m *machine) loadShellVars(child bool) {
 			}
 			m.contextLocals[k] = flag
 		}
+	}
+	// Only internal children inherit command aliases. Ignore injected
+	// RLSH_SHELL_VARS command tables on normal shell startup.
+	if child && len(in.CmdHash.Removed) <= maxArraySize && len(in.CmdHash.Entries) <= maxArraySize && in.CmdHash.Explicit != nil && len(in.CmdHash.Explicit) <= maxArraySize {
+		m.cmdHash = in.CmdHash
 	}
 	if len(in.DetachedDirs) <= maxArraySize {
 		m.detachedDirs = in.DetachedDirs
