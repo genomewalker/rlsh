@@ -111,15 +111,90 @@ func (o optionState) enabled(name string) bool {
 	p, invert := o.lookup(name)
 	return p != nil && *p != invert
 }
-func (o optionState) parameters() map[string]string {
-	result := map[string]string{}
-	for _, name := range optionNames {
-		for _, key := range []string{name, "no" + name} {
-			result[key] = "off"
-			if o.enabled(key) {
-				result[key] = "on"
-			}
+
+// These option names are available for inspection only. Keep the
+// writable flags in optionLetters so unsupported settings still fail.
+var fixedOptionLetters = map[byte]string{
+	'a': "allexport", 'd': "noglobalrcs", 'g': "histignorespace", 'h': "histignoredups",
+	'i': "interactive", 'k': "interactivecomments", 'l': "login", 'm': "monitor", 'n': "noexec",
+	'p': "privileged", 'r': "restricted", 's': "shinstdin", 't': "singlecommand",
+	'v': "verbose", 'x': "xtrace", 'B': "nobeep", 'H': "rmstarsilent", 'I': "ignorebraces",
+	'J': "autocd", 'K': "nobanghist", 'L': "sunkeyboardhack", 'M': "singlelinezle",
+	'O': "correctall", 'Q': "pathdirs", 'R': "longlistjobs", 'S': "recexact", 'T': "cdablevars",
+	'U': "mailwarning", 'V': "nopromptcr", 'W': "autoresume", 'X': "listtypes", 'Y': "menucomplete",
+	'Z': "zle", '0': "correct", '1': "printexitvalue", '2': "nobadpattern", '5': "notify",
+	'6': "bgnice", '7': "ignoreeof", '8': "markdirs", '9': "autolist",
+}
+
+func optionBase(key string) (string, bool) {
+	if strings.HasPrefix(key, "no") && key != "notify" && key != "nomatch" {
+		return key[2:], true
+	}
+	return key, false
+}
+
+var inspectedOptions = func() map[string]bool {
+	defaults := map[string]bool{"hashdirs": false, "rcs": false, "stdin": false}
+	for _, name := range fixedOptionLetters {
+		key, neg := optionBase(name)
+		defaults[key] = neg
+	}
+	for _, name := range []string{"listtypes", "notify", "bgnice", "autolist"} {
+		defaults[name] = true
+	}
+	return defaults
+}()
+
+func (e wordEnv) optionValue(name string) (bool, bool) {
+	if len(name) == 1 {
+		if opt := optionLetters[rune(name[0])]; opt != "" {
+			name = opt
+		} else if opt := fixedOptionLetters[name[0]]; opt != "" {
+			name = opt
+		} else {
+			return false, false
 		}
+	}
+	if p, invert := e.opts.lookup(name); p != nil {
+		return *p != invert, true
+	}
+	key, neg := optionBase(optionKey(name))
+	on, known := inspectedOptions[key]
+	switch key {
+	case "interactive", "monitor", "zle":
+		on = e.machine != nil && e.machine.tty
+	case "shinstdin", "stdin":
+		on = e.machine != nil && (e.machine.tty || e.machine.stdinScript)
+	}
+	return on != neg, known
+}
+
+// Zsh prints enabled flags in ASCII order, including inverted letters.
+func (e wordEnv) optionFlags() string {
+	var flags strings.Builder
+	for _, c := range "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" {
+		if on, ok := e.optionValue(string(c)); ok && on {
+			flags.WriteRune(c)
+		}
+	}
+	return flags.String()
+}
+
+func (e wordEnv) optionParameters() map[string]string {
+	result := map[string]string{}
+	add := func(name string) {
+		on, _ := e.optionValue(name)
+		if on {
+			result[name], result["no"+name] = "on", "off"
+		} else {
+			result[name], result["no"+name] = "off", "on"
+		}
+	}
+	for _, name := range optionNames {
+		add(name)
+	}
+	for name := range inspectedOptions {
+		add(name)
 	}
 	return result
 }

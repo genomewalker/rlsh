@@ -295,7 +295,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 			// A special parameter next to a masked flag would otherwise
 			// parse as an operator on the placeholder variable.
-			if pos := at + len(mask); mask != "" && !strings.HasSuffix(mask, "}") && pos < len(src) && (strings.ContainsRune("@*?$#", rune(src[pos])) || src[pos] == '+' && strings.HasPrefix(mask, "(")) {
+			if pos := at + len(mask); mask != "" && !strings.HasSuffix(mask, "}") && pos < len(src) && (strings.ContainsRune("@*?$#!", rune(src[pos])) || src[pos] == '-' && mask != ":" || src[pos] == '+' && strings.HasPrefix(mask, "(")) {
 				mask += src[pos : pos+1]
 			}
 		} else if at >= 3 && src[at-3:at] == "$"+"{#" && strings.HasPrefix(src[at:], "$"+"{") {

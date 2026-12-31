@@ -155,47 +155,8 @@ type unknownTestOption string
 func (name unknownTestOption) Error() string { return "no such option: " + string(name) }
 
 func testOption(env wordEnv, name string) (bool, error) {
-	if len(name) == 1 {
-		if opt := optionLetters[rune(name[0])]; opt != "" {
-			name = opt
-		} else {
-			switch name {
-			case "i", "m", "Z":
-				return env.machine.tty, nil
-			case "s":
-				return env.machine.tty || !env.machine.commandText && env.machine.sourceName == "", nil
-			// These tests expose Zsh defaults. Keep them separate from
-			// optionLetters, which also authorizes changing an option.
-			case "5", "6", "9", "X":
-				return true, nil
-			case "x", "v", "n", "r", "a", "d", "g", "h", "k", "l", "p", "t",
-				"B", "H", "I", "J", "K", "L", "M", "O", "Q", "R", "S", "T", "U", "V", "W", "Y",
-				"0", "1", "2", "7", "8":
-				return false, nil
-			}
-		}
-	}
-	if p, _ := env.opts.lookup(name); p != nil {
-		return env.opts.enabled(name), nil
-	}
-	key := optionKey(name)
-	neg := strings.HasPrefix(key, "no") && key != "notify"
-	if neg {
-		key = key[2:]
-	}
-	switch key {
-	case "interactive", "monitor", "zle":
-		return env.machine.tty != neg, nil
-	case "shinstdin", "stdin":
-		return (env.machine.tty || !env.machine.commandText && env.machine.sourceName == "") != neg, nil
-	case "hashdirs", "rcs", "login", "restricted", "xtrace", "verbose", "allexport", "histignorespace",
-		"histignoredups", "interactivecomments", "privileged", "singlecommand", "rmstarsilent",
-		"ignorebraces", "autocd", "sunkeyboardhack", "singlelinezle", "correctall", "pathdirs",
-		"longlistjobs", "recexact", "cdablevars", "mailwarning", "autoresume", "menucomplete",
-		"correct", "printexitvalue", "ignoreeof", "markdirs":
-		return neg, nil
-	case "exec", "globalrcs", "beep", "banghist", "promptcr", "listtypes", "badpattern", "notify", "bgnice", "autolist":
-		return !neg, nil
+	if on, ok := env.optionValue(name); ok {
+		return on, nil
 	}
 	err := unknownTestOption(name)
 	if !env.machine.interrupted {

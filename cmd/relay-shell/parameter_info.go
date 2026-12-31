@@ -66,11 +66,13 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		special, hidden = true, true
 	case "funcstack":
 		special, hidden, readonly = true, true, true
+	case "-":
+		special, readonly = true, true
 	case "HOME", "TERM", "IFS", "0", "pipestatus":
 		special = true
 	case "SHLVL":
 		kind, special = "integer", true
-	case "status", "?", "#", "$", subshellLevel:
+	case "status", "?", "#", "$", "!", subshellLevel:
 		kind, special, readonly = "integer", true, true
 	case "argv":
 		kind, special = "array", true

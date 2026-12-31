@@ -44,7 +44,7 @@ type machine struct {
 	aliasText                        map[string]string
 	preparsed                        bool
 	commandAliases                   map[string]string
-	commandText                      bool
+	commandText, stdinScript         bool
 	lazy, lazyZ                      map[string]bool
 	suppressAliases                  bool
 	extra                            optionState
@@ -364,6 +364,7 @@ func native(home string, args []string) error {
 			return err
 		}
 	case len(args) == 0 || args[0] == "-s":
+		m.stdinScript = true
 		s := bufio.NewScanner(os.Stdin)
 		s.Buffer(nil, 1<<20)
 		if err := m.runLines(func() (string, error) {
@@ -773,7 +774,9 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 	case "funcstack":
 		return expand.Variable{Set: true, Kind: expand.Indexed, List: e.stack}
 	case "options":
-		return expand.Variable{Set: true, Kind: expand.Associative, Map: e.opts.parameters()}
+		return expand.Variable{Set: true, Kind: expand.Associative, Map: e.optionParameters()}
+	case "-":
+		value = e.optionFlags()
 	case "0":
 		value = e.zero
 	case "#":
