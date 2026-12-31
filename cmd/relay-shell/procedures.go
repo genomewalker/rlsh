@@ -38,6 +38,7 @@ type functionOrigin struct {
 	Autoload  bool
 	Line, Gap int
 	Lines     []int `json:"lines,omitempty"`
+	Nested    []int `json:"nested,omitempty"`
 }
 
 func (m *machine) setFunctionFile(name string, origin functionOrigin) {
@@ -67,25 +68,71 @@ func (m *machine) declareFunction(f *syntax.FuncDecl, s *syntax.Stmt) {
 	m.procedures[f.Name.Value] = f.Body
 	_, line, _ := m.traceCaller()
 	origin := functionOrigin{File: m.definitionFile, Line: line}
-	origin.recordLines(f.Body, int(s.Pos().Line()))
+	m.recordLines(&origin, f.Body, m.stmtLine(s))
 	m.setFunctionFile(f.Name.Value, origin)
 	m.status = 0
 }
 
 // A child prelude may reformat the body, and bare autoload files parse
 // each command separately. Preserve statement lines relative to the definition.
-func (o *functionOrigin) recordLines(body *syntax.Stmt, start int) {
-	o.Gap = int(body.Pos().Line()) - start
+func (m *machine) recordLines(o *functionOrigin, body *syntax.Stmt, start int) {
+	o.Gap = m.stmtLine(body) - start
 	o.Lines = nil
 	if block, ok := body.Cmd.(*syntax.Block); ok {
 		for _, st := range block.Stmts {
-			o.Lines = append(o.Lines, int(st.Pos().Line())-start)
+			o.Lines = append(o.Lines, m.stmtLine(st)-start)
 		}
+	}
+	m.recordNested(o, body)
+}
+
+// A child reparses pretty-printed functions. Keep the parser coordinates
+// of nested statements separately from the top-level file line offsets.
+// Do not change AST positions used by the printer or by source slicing.
+func (m *machine) stmtLine(st *syntax.Stmt) int {
+	if n, ok := m.childLines[st]; ok {
+		return n
+	}
+	return int(st.Pos().Line())
+}
+
+func (m *machine) recordNested(o *functionOrigin, body *syntax.Stmt) {
+	var lines []int
+	syntax.Walk(body, func(n syntax.Node) bool {
+		if st, ok := n.(*syntax.Stmt); ok {
+			lines = append(lines, m.stmtLine(st))
+		}
+		return true
+	})
+	if len(lines) > 1+len(o.Lines) {
+		o.Nested = lines
+	}
+}
+
+func (m *machine) restoreNested(body *syntax.Stmt, lines []int) {
+	if body == nil || len(lines) == 0 {
+		return
+	}
+	var stmts []*syntax.Stmt
+	syntax.Walk(body, func(n syntax.Node) bool {
+		if st, ok := n.(*syntax.Stmt); ok {
+			stmts = append(stmts, st)
+		}
+		return true
+	})
+	if len(stmts) != len(lines) {
+		return
+	}
+	if m.childLines == nil {
+		m.childLines = make(map[*syntax.Stmt]int)
+	}
+	for i, st := range stmts {
+		m.childLines[st] = lines[i]
 	}
 }
 
 func (m *machine) evalFunctionBody(body *syntax.Stmt, origin functionOrigin, src string) {
-	m.sourceBase = origin.Gap - int(body.Pos().Line())
+	m.sourceBase = origin.Gap - m.stmtLine(body)
 	block, ok := body.Cmd.(*syntax.Block)
 	if !ok || len(body.Redirs) != 0 || body.Negated || body.Background || len(block.Stmts) != len(origin.Lines) {
 		m.eval(body, src)
@@ -95,7 +142,7 @@ func (m *machine) evalFunctionBody(body *syntax.Stmt, origin functionOrigin, src
 		if m.stopList() {
 			return
 		}
-		m.sourceBase = origin.Lines[i] - int(st.Pos().Line())
+		m.sourceBase = origin.Lines[i] - m.stmtLine(st)
 		m.eval(st, src)
 	}
 }
@@ -103,6 +150,12 @@ func (m *machine) evalFunctionBody(body *syntax.Stmt, origin functionOrigin, src
 // Ordinary shell functions share the current directory and globals. Only
 // positional parameters and declarations explicitly marked local unwind.
 func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scratch *housekeeping.Scratch) {
+	m.invokeFunction(body, argv, src, scratch, nil)
+}
+
+// Eager Ksh setup runs the replacement definition in a new call frame.
+// Only that invocation retains the autoload file as its trace location.
+func (m *machine) invokeFunction(body *syntax.Stmt, argv []string, src string, scratch *housekeeping.Scratch, first *functionOrigin) {
 	if body == nil && m.lazy[argv[0]].copyFailed {
 		m.status = 0
 		return
@@ -142,6 +195,9 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scr
 	}()
 	savedOpts := m.options()
 	origin := m.functionFiles[argv[0]]
+	if first != nil {
+		origin.File, origin.Line = first.File, first.Line
+	}
 	fileName := origin.File
 	if fileName == "" {
 		fileName = "zsh"
@@ -254,7 +310,7 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scr
 		// A replacement +X file must not start another setup after the
 		// frame has unwound, bypassing the function depth limit.
 		if def := m.procedures[name]; def != nil && !m.lazy[name].pendingCall() {
-			m.callFunction(def, repeat, src, scratch)
+			m.invokeFunction(def, repeat, src, scratch, &origin)
 		} else {
 			m.fail(fmt.Errorf("%s: function not defined by file", name))
 		}

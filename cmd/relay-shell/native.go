@@ -39,6 +39,7 @@ type machine struct {
 	sourceName                       string
 	definitionFile                   string // file currently defining functions, independent of $0 and diagnostic frames
 	functionFiles                    map[string]functionOrigin
+	childLines                       map[*syntax.Stmt]int
 	functionOrder                    assocOrder
 	sourceBase, sourceLine           int
 	commandEnd                       int
@@ -348,6 +349,9 @@ func native(home string, args []string) error {
 			return err
 		}
 		m.functionFiles = files
+		for name, origin := range files {
+			m.restoreNested(m.procedures[name], origin.Nested)
+		}
 		// The prelude may replay declarations in a different order. Accept
 		// inherited ordering only if it describes the actual child table.
 		if order.Buckets != 0 {
@@ -944,7 +948,7 @@ func (e wordEnv) Each(f func(string, expand.Variable) bool) {
 
 func (m *machine) eval(s *syntax.Stmt, src string) {
 	previous := m.sourceLine
-	m.sourceLine = m.sourceBase + int(s.Pos().Line())
+	m.sourceLine = m.sourceBase + m.stmtLine(s)
 	defer func() { m.sourceLine = previous }()
 	if s.Negated {
 		positive := *s
@@ -1032,11 +1036,8 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			return err
 		}
 		start := buf.Len()
-		for _, st := range sub.Stmts {
-			if err := printChild(&buf, st); err != nil {
-				return err
-			}
-			buf.WriteByte('\n')
+		if err := m.printChildList(&buf, sub.Stmts); err != nil {
+			return err
 		}
 		argv := m.subshellCommand(&buf, start, false, m.childOffset(sub.Stmts), preceding)
 		c := exec.Command(m.exe, argv[1:]...)

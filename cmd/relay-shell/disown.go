@@ -44,11 +44,28 @@ func maskDisown(src string, list []*syntax.Stmt, err error, suffix map[int]bool)
 // The upstream printer writes just '&' for the pair. Restore suffixes at
 // parsed terminators in the generated child source, never in user words.
 func printChild(buf *bytes.Buffer, node syntax.Node) error {
+	return printChildMode(buf, node, false)
+}
+
+// The prelude may have split a one-line substitution while reprinting
+// its enclosing function. Consult the saved lines before printing it again.
+func (m *machine) printChildList(buf *bytes.Buffer, stmts []*syntax.Stmt) error {
+	file := &syntax.File{Stmts: stmts}
+	oneLine := len(stmts) > 0 && file.Pos().Line() == file.End().Line()
+	if !oneLine && len(stmts) > 1 && m.stmtLine(stmts[0]) == m.stmtLine(stmts[len(stmts)-1]) {
+		oneLine = true
+		for _, st := range stmts {
+			if st.Pos().Line() != st.End().Line() {
+				oneLine = false
+				break
+			}
+		}
+	}
+	return printChildMode(buf, file, oneLine)
+}
+
+func printChildMode(buf *bytes.Buffer, node syntax.Node, oneLine bool) error {
 	start := buf.Len()
-	// Do not introduce extra source lines between commands originally
-	// written together. Child diagnostics and LINENO depend on them.
-	file, ok := node.(*syntax.File)
-	oneLine := ok && len(file.Stmts) > 0 && file.Pos().Line() == file.End().Line()
 	if err := syntax.NewPrinter(syntax.SingleLine(oneLine)).Print(buf, node); err != nil {
 		return err
 	}

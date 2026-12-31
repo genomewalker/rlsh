@@ -7633,6 +7633,13 @@ for body in (show+'\na','\n'+show+'\na','foo(){ '+show+'; a; }', 'foo(){\n'+show
 for name in 'funcstack funcfiletrace funcsourcetrace functrace'.split():
  for op in ('unset @; print after', 'print ${(t)@} $parameters[@]; unset @; print after','@=a; print after', 'a(){ local @=a; print $@; }; a','print ${+@} ${#@} ${(t)@}', 'shift @; print after'):
   trace_cases.append(op.replace('@',name))
+for body in ('foo(){ '+show+'; a; }', ':\nfoo()\n{\n'+show+'\n a\n}'):
+    for mode in ('-k +X','-k'):
+        for tail in ('foo; foo', '(foo; foo)', 'functions -c foo bar; bar'):
+            trace_cases.append("a(){ "+show+"; }; fpath=(.); print -r -- '"+body+"' >foo; autoload "+mode+" foo; "+tail)
+for op in ('print "$(a; a)"', '(a; a)', 'cat <(a; a)'):
+    for tail in ('b', '(b)', 'b | cat'):
+        trace_cases.append('a(){ '+show+'; }\nb(){\n :\n '+op+'\n}; '+tail)
 cases.extend((f'function trace {i}', prog) for i,prog in enumerate(trace_cases))
 source_info='print -r -- "<${functions_source[$f]-M}>" "<${functions_source[bar]-M}>" "${+functions_source[$f]}" "${(ok)functions_source}"'
 for mode in ('-Uz', '-r', '-R', '+X', '-k'):

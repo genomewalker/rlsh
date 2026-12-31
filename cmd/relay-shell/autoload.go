@@ -131,7 +131,7 @@ func (m *machine) restorePathBodies(raw string) error {
 		if !validAutoloadKey(name) || functionName.MatchString(name) {
 			return errors.New("invalid child function path")
 		}
-		body, err := functionFile("__body", "__body() "+string(data), false, &functionOrigin{})
+		body, err := m.functionFile("__body", "__body() "+string(data), false, &functionOrigin{})
 		if err != nil {
 			return err
 		}
@@ -287,7 +287,7 @@ func (m *machine) reloadFunction(name string, spec autoloadSpec) error {
 
 // Parse the entire file before installing any definition. A file may
 // contain a function body, or a single definition of the named function.
-func functionFile(name, text string, ksh bool, origin *functionOrigin) (*syntax.Stmt, error) {
+func (m *machine) functionFile(name, text string, ksh bool, origin *functionOrigin) (*syntax.Stmt, error) {
 	var stmts []*syntax.Stmt
 	lines := 0
 	next := func() (string, error) {
@@ -317,11 +317,13 @@ func functionFile(name, text string, ksh bool, origin *functionOrigin) (*syntax.
 	if !ksh && len(stmts) == 1 {
 		s := stmts[0]
 		if f, ok := s.Cmd.(*syntax.FuncDecl); ok && f.Name.Value == name && !s.Background && len(s.Redirs) == 0 {
-			origin.recordLines(f.Body, int(s.Pos().Line()))
+			m.recordLines(origin, f.Body, int(s.Pos().Line()))
 			return f.Body, nil
 		}
 	}
-	return &syntax.Stmt{Cmd: &syntax.Block{Stmts: stmts}}, nil
+	body := &syntax.Stmt{Cmd: &syntax.Block{Stmts: stmts}}
+	m.recordNested(origin, body)
+	return body, nil
 }
 
 func (m *machine) functionDir(name, dir string) (string, error) {
@@ -393,7 +395,7 @@ func (m *machine) prepareFunction(name string, eager, copying bool) error {
 		spec.eager = &eager
 	}
 	origin := functionOrigin{Autoload: true}
-	body, err := functionFile(name, string(data), ksh, &origin)
+	body, err := m.functionFile(name, string(data), ksh, &origin)
 	if err != nil {
 		return err
 	}

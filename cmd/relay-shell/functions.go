@@ -139,7 +139,9 @@ func (m *machine) copyFunction(from, to string) int {
 			saved := m.suppressAliases
 			m.suppressAliases = spec.unalias
 			pop := m.pushContext("evalautofunc")
-			m.eval(setup, from)
+			base := m.sourceBase
+			m.evalFunctionBody(setup, m.functionFiles[from], from)
+			m.sourceBase = base
 			pop()
 			m.suppressAliases = saved
 			if m.procedures[from] == nil {

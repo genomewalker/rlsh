@@ -133,7 +133,7 @@ func (m *machine) subshell(sub *syntax.Subshell, src string) {
 	}
 	start := body.Len()
 	body.WriteString("{ ")
-	if err := printChild(&body, &syntax.File{Stmts: sub.Stmts}); err != nil {
+	if err := m.printChildList(&body, sub.Stmts); err != nil {
 		m.fail(err)
 		return
 	}
@@ -146,7 +146,7 @@ func (m *machine) childOffset(stmts []*syntax.Stmt) int {
 	if len(stmts) == 0 {
 		return 0
 	}
-	return max(-1, m.sourceBase+int(stmts[0].Pos().Line())-1)
+	return max(-1, m.sourceBase+m.stmtLine(stmts[0])-1)
 }
 
 func (m *machine) subshellCommand(body *bytes.Buffer, start int, final bool, offset int, env wordEnv) []string {

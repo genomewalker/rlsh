@@ -25,7 +25,7 @@ func (m *machine) processSubstitution(sub *syntax.ProcSubst, env wordEnv) (*proc
 		return nil, err
 	}
 	start := body.Len()
-	if err := printChild(&body, &syntax.File{Stmts: sub.Stmts}); err != nil {
+	if err := m.printChildList(&body, sub.Stmts); err != nil {
 		return nil, err
 	}
 	argv := m.subshellCommand(&body, start, false, m.childOffset(sub.Stmts), env)
