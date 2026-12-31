@@ -107,6 +107,7 @@ type paramFlags struct {
 	quoteStyle           byte
 	escapeOpts, textOpts string
 	byteMode             bool
+	collate              string
 	forceSplit, noSplit  bool
 	join, split          *string
 }

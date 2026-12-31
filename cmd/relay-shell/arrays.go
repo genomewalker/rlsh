@@ -770,7 +770,10 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 				flags.prompt.Percent, flags.prompt.Bang = true, false
 			}
 		}
-		if flags.quoteStyle == '+' || strings.ContainsAny(flags.opts, "ULCqVgD") {
+		if strings.ContainsAny(flags.opts, "oOin-") {
+			flags.collate = shellLocale(env, "LC_COLLATE")
+		}
+		if flags.quoteStyle == '+' || strings.ContainsAny(flags.opts, "ULCqVgDi") {
 			flags.byteMode = bytes
 		}
 		if flags.forceSplit && flags.split == nil && !length && (ifs != "" || len(list) == 1) {
@@ -886,7 +889,12 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 }
 
 func byteLocale(env expand.Environ) bool {
-	for _, key := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+	value := shellLocale(env, "LC_CTYPE")
+	return value == "C" || value == "POSIX"
+}
+
+func shellLocale(env expand.Environ, category string) string {
+	for _, key := range []string{"LC_ALL", category, "LANG"} {
 		// Looking up the case attribute of a locale variable would
 		// recurse through displayScalar. Read its assigned spelling.
 		var value string
@@ -896,10 +904,10 @@ func byteLocale(env expand.Environ) bool {
 			value = env.Get(key).String()
 		}
 		if value != "" {
-			return value == "C" || value == "POSIX"
+			return value
 		}
 	}
-	return true
+	return "C"
 }
 
 var errCharacterRange = errors.New("character not in range")

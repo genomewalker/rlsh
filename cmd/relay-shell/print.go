@@ -239,7 +239,8 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 			opt.order += "i"
 		}
 		args = append([]string(nil), args...)
-		paramFlags{opts: opt.order}.sortValues(args)
+		env := wordEnv{machine: m, shell: m.vars}
+		paramFlags{opts: opt.order, byteMode: byteLocale(env), collate: shellLocale(env, "LC_COLLATE")}.sortValues(args)
 	}
 	out := os.Stdout
 	if err == nil {

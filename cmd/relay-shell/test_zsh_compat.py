@@ -6312,6 +6312,17 @@ glob_dates = (
 # between touch and the glob. Use empty files only for access-time sorts.
 access_dates = {"x1": 1546300800, "x10": 1577836800, "x2": 1609459200}
 access_globs = set()
+for order in ('o', 'O', 'i', 'oi', 'Oi', 'on', 'On', 'oni', 'a', 'Oa', 'Do'):
+    cases.append(('locale sort '+order, "LC_ALL=en_US.UTF-8; a=('~' '*' '#' Z c3 c25 á 7 11 zzz / 'a b'); "
+                  + 'print -rl -- "${('+order+'@)a}"'))
+for option in ('o', 'O', 'io', 'iO'):
+    cases.append(('locale sort print '+option, "LC_ALL=en_US.UTF-8; print -rl"+option+" -- '~' '*' '#' Z c3 c25 á 7 11 zzz / 'a b'"))
+cases.extend([
+    ('locale sort bytes', 'LC_ALL=C; a=(Z a Ä ü Ü ä); print -rl -- "${(i@)a}"'),
+    ('locale sort precedence', 'a=(Z a B c); LC_ALL=C; LC_COLLATE=en_US.UTF-8; print -rl -- "${(o@)a}"; unset LC_ALL; print -rl -- "${(o@)a}"'),
+    ('locale sort change', 'a=(Z a B c); for LC_ALL in en_US.UTF-8 C en_US.UTF-8; do print -rl -- "${(o@)a}"; done'),
+])
+
 def check_access_dates(cwd):
     actual = {name: Path(cwd, name).stat().st_atime for name in access_dates}
     assert actual == access_dates, (actual, access_dates)
