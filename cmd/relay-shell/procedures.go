@@ -83,7 +83,18 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scr
 	m.frame, m.args, m.zero = prev, args, zero
 	localTrap := m.exitTrap
 	m.exitTrap = outerTrap
-	m.runExitTrap(localTrap)
+	// An explicit exit unwinds functions before shell cleanup. Keep its
+	// requested code separate from the status visible to each local trap.
+	if !m.interrupted {
+		overridden := m.runExitTrap(localTrap)
+		if m.done && m.deferredExit != nil && m.frame == nil {
+			if !overridden {
+				m.status = *m.deferredExit
+			}
+			m.deferredExit = nil
+			m.finishExitTrap()
+		}
+	}
 	// A fatal interruption unwinds the remaining frames without
 	// executing their EXIT actions.
 	if m.interrupted {
@@ -178,5 +189,8 @@ func (m *machine) returnFrom(argv []string, status int) error {
 	}
 	m.status = status
 	*target = true
+	if m.done {
+		m.finishExitTrap()
+	}
 	return nil
 }

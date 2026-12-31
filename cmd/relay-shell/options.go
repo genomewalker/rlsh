@@ -19,9 +19,15 @@ func (m *machine) testList(list []*syntax.Stmt, src string) {
 // Check simple commands, pipelines and subshells. A compound statement
 // can return the status of an exempt test, so don't recheck it on return.
 func (m *machine) checkFailure() {
+	if m.done {
+		return
+	}
 	if m.errexit && m.testDepth == 0 && m.status != 0 && !m.interrupted {
 		m.exitAfterError = true
 		m.interrupted = true
+	}
+	if m.interrupted && m.exitAfterError {
+		m.finishExitTrap()
 	}
 }
 

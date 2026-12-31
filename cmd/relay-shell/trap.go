@@ -46,14 +46,27 @@ func (m *machine) trap(args []string) int {
 	return 0
 }
 
+// Run shell cleanup while the terminating command's file descriptors,
+// temporary assignments and source arguments are still in scope. Nested
+// exits, including one in the action itself, must not run it twice.
+func (m *machine) finishExitTrap() {
+	if !m.shellTrapRan {
+		m.shellTrapRan = true
+		m.runExitTrap(m.exitTrap)
+	}
+}
+
 // Restore the status that triggered cleanup unless the action explicitly
 // exits or returns. Never re-enter an action registered during cleanup.
-func (m *machine) runExitTrap(action *string) {
+// Report whether the action selected its own status.
+func (m *machine) runExitTrap(action *string) bool {
 	if m.replaced || action == nil || *action == "" || m.interrupted && !m.exitAfterError {
-		return
+		return false
 	}
 	status, pipe := m.status, m.pipe
 	done, interrupted, exiting := m.done, m.interrupted, m.exitAfterError
+	pending := m.deferredExit
+	m.deferredExit = nil
 	src, base := m.source, m.sourceBase
 	m.source = &sourceFrame{caller: m.frame}
 	m.sourceBase = 0
@@ -65,6 +78,14 @@ func (m *machine) runExitTrap(action *string) {
 		m.status, m.pipe = status, pipe
 	}
 	returned := m.source.returning
+	override := m.done || returned
+	if m.deferredExit != nil {
+		// Zsh exposes -2 to the enclosing function's EXIT action
+		// when a nested action itself requests shell exit.
+		m.status = -2
+	} else {
+		m.deferredExit = pending
+	}
 	m.source, m.sourceBase = src, base
 	m.exitAfterError = exiting
 	// A function's EXIT action runs in the caller, including a return
@@ -77,6 +98,7 @@ func (m *machine) runExitTrap(action *string) {
 		}
 	}
 	m.done, m.interrupted = done || m.done, interrupted
+	return override
 }
 
 // Normalize statement separators for display only. Execution always

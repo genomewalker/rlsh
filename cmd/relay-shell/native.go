@@ -28,6 +28,8 @@ type machine struct {
 	replaced                         bool
 	exitAfterError                   bool
 	exitTrap                         *string
+	shellTrapRan                     bool
+	deferredExit                     *int
 	functionPipes                    []*processPipe
 	stateHome                        string
 	optPosition, optOffset           int
@@ -311,7 +313,7 @@ func native(home string, args []string) error {
 	// A builtin in an isolated stage returns directly to the pipeline.
 	// Only explicit shell termination fires its newly installed EXIT trap.
 	if stageBuiltin == nil || m.done {
-		m.runExitTrap(m.exitTrap)
+		m.finishExitTrap()
 	}
 	if !m.replaced && !m.preparsed && (m.done || !m.interrupted) {
 		m.done, m.interrupted = false, false
@@ -1914,6 +1916,14 @@ func (m *machine) builtin(a, previousPipe []string) error {
 		}
 		m.done = true
 		m.status, m.pipe = prev, previousPipe
+		if m.frame != nil && !m.shellTrapRan {
+			// Function cleanup observes the builtin's success. Deliver
+			// the requested exit code once we reach the shell.
+			m.deferredExit = &prev
+			m.status = 0
+		} else {
+			m.finishExitTrap()
+		}
 	case "zstyle":
 		if err := m.zstyle(a[1:]); err != nil {
 			return fmt.Errorf("zstyle: %w", err)
