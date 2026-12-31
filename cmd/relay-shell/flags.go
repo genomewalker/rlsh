@@ -471,7 +471,7 @@ func (f paramFlags) entries(env expand.Environ, name string, a map[string]string
 		buckets = aliasBuckets
 	case "saliases", "dis_saliases":
 		buckets = suffixBuckets
-	case "functions", "functions_source":
+	case "functions", "dis_functions", "functions_source", "dis_functions_source":
 		buckets = functionBuckets
 	case "parameters":
 		buckets = 151
@@ -487,7 +487,7 @@ func (f paramFlags) entries(env expand.Environ, name string, a map[string]string
 			if name == "saliases" || name == "dis_saliases" {
 				order = m.suffixOrder
 			}
-		} else if (name == "functions" || m.functionSourceParameter(name)) && len(m.functionOrder.Keys) == len(keys) {
+		} else if name == "functions" || name == "dis_functions" || m.functionSourceParameter(name) {
 			order = m.functionOrder
 		} else if o := m.assocOrders[name]; len(o.Keys) == len(keys) {
 			order = o

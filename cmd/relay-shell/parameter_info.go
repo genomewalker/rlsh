@@ -58,9 +58,9 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		kind = "association"
 	}
 	switch name {
-	case "galiases", "saliases", "aliases", "dis_aliases", "dis_galiases", "dis_saliases", "commands", "functions", "functions_source", "options", "builtins", "dis_builtins", "parameters":
+	case "galiases", "saliases", "aliases", "dis_aliases", "dis_galiases", "dis_saliases", "commands", "functions", "dis_functions", "functions_source", "dis_functions_source", "options", "builtins", "dis_builtins", "parameters":
 		if v.Kind == expand.Associative && e.assoc[name] == nil {
-			special, hidden, readonly = true, true, name == "builtins" || name == "dis_builtins" || name == "parameters" || name == "functions_source"
+			special, hidden, readonly = true, true, name == "builtins" || name == "dis_builtins" || name == "parameters" || name == "functions_source" || name == "dis_functions_source"
 		}
 	case "dirstack", "nameddirs":
 		special, hidden = true, true
@@ -187,13 +187,18 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 			} else {
 				v = e.rawVariable(k)
 			}
-		case "functions_source":
+		case "functions_source", "dis_functions_source":
 			if !single && e.machine.functionSourceParameter(k) {
 				v = expand.Variable{Set: true, Kind: expand.Associative}
 			} else {
 				v = e.rawVariable(k)
 			}
-		case "builtins", "dis_builtins", "commands", "functions", "options", "parameters":
+		case "functions", "dis_functions":
+			v = e.rawVariable(k)
+			if !v.IsSet() {
+				return
+			}
+		case "builtins", "dis_builtins", "commands", "options", "parameters":
 			v = expand.Variable{Set: true, Kind: expand.Associative}
 		case "0", "-", "?", "!", "#", "$", "*", "@":
 			v = e.rawVariable(k)

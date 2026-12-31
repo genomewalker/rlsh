@@ -250,7 +250,7 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 	for _, it := range items {
 		k := it.name
 		if !scoped && (k == "parameters" && !m.localParameter(k) || m.functionSourceParameter(k) || m.traceParameter(k)) {
-			if k == "functions_source" && m.lazyParams[k] == paramUnloaded && it.naked && it.assoc != nil {
+			if m.functionSourceParameter(k) && m.lazyParams[k] == paramUnloaded && it.naked && it.assoc != nil {
 				return declarationError{variant, k + ": can't change type of autoloaded parameter"}
 			}
 			if opts.readonly < 0 {

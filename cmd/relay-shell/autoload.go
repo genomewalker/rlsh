@@ -228,6 +228,9 @@ func (m *machine) autoload(argv []string) error {
 	var first error
 	for _, arg := range argv {
 		name, dir := autoloadOperand(arg)
+		if m.disabledFunctions[name] {
+			m.removeFunction(name)
+		}
 		spec, registered := m.lazy[name]
 		spec.unalias = spec.unalias || unalias
 		if mode != "" {

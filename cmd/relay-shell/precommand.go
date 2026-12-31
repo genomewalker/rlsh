@@ -29,8 +29,7 @@ func (m *machine) commandFields(cfg *expand.Config, words []*syntax.Word, c *com
 			continue
 		}
 		name := pending[0]
-		_, lazy := m.lazy[name]
-		if !m.disabledBuiltins[name] && (forced || (m.procedures[name] == nil && !lazy)) {
+		if !m.disabledBuiltins[name] && (forced || !m.hasFunction(name)) {
 			switch name {
 			case "builtin":
 				forced = true

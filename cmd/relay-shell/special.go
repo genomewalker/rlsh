@@ -62,7 +62,7 @@ func bracePresence(src string, list []*syntax.Stmt) string {
 }
 
 func (m *machine) functionSourceParameter(k string) bool {
-	return k == "functions_source" && !m.localParameter(k) && m.lazyParams[k] != paramRemoved
+	return (k == "functions_source" || k == "dis_functions_source") && !m.localParameter(k) && m.lazyParams[k] != paramRemoved
 }
 
 func (e wordEnv) specialMap(name string) (map[string]string, bool) {
@@ -71,7 +71,7 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 		return nil, false
 	}
 	switch name {
-	case "galiases", "saliases", "aliases", "dis_aliases", "dis_galiases", "dis_saliases", "builtins", "dis_builtins", "commands", "functions", "functions_source", "parameters":
+	case "galiases", "saliases", "aliases", "dis_aliases", "dis_galiases", "dis_saliases", "builtins", "dis_builtins", "commands", "functions", "dis_functions", "functions_source", "dis_functions_source", "parameters":
 	default:
 		return nil, false
 	}
@@ -87,12 +87,12 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 		for _, k := range m.builtinNames(name == "dis_builtins") {
 			table[k] = "defined"
 		}
-	case "functions_source":
+	case "functions_source", "dis_functions_source":
 		if !m.functionSourceParameter(name) {
 			return nil, false
 		}
 		m.markLazyParameter(name, paramLoaded)
-		for _, k := range m.functionNames() {
+		for _, k := range m.visibleFunctions(name == "dis_functions" || name == "dis_functions_source") {
 			if spec, lazy := m.lazy[k]; lazy && m.procedures[k] == nil {
 				// An unresolved autoload is listed with an empty source.
 				table[k] = ""
@@ -105,8 +105,11 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 				table[k] = "zsh"
 			}
 		}
-	case "functions":
-		for _, k := range m.functionNames() {
+	case "functions", "dis_functions":
+		if m.lazyParams[name] == paramRemoved || m.localParameter(name) {
+			return nil, false
+		}
+		for _, k := range m.visibleFunctions(name == "dis_functions" || name == "dis_functions_source") {
 			table[k], _ = m.functionBody(k)
 		}
 	case "parameters":

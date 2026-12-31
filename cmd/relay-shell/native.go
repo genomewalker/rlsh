@@ -99,6 +99,7 @@ type machine struct {
 	done, tty, pipefail              bool
 	freezeTTY                        bool
 	disabledBuiltins                 map[string]bool
+	disabledFunctions                map[string]bool
 	jobs                             map[int]*job
 	next                             int
 	pipe                             []string
@@ -358,6 +359,14 @@ func native(home string, args []string) error {
 			}
 			args[3] = prelude
 		}
+		var disabledFunctions []string
+		if header, ok := strings.CutPrefix(args[3], "@disabled-functions:"); ok {
+			raw, prelude, found := strings.Cut(header, "\n")
+			if !found || json.Unmarshal([]byte(raw), &disabledFunctions) != nil {
+				return errors.New("invalid disabled functions")
+			}
+			args[3] = prelude
+		}
 		// Replaying declarations recreates bodies, not their source locations.
 		files, order := m.functionFiles, m.functionOrder
 		m.functionOrder = assocOrder{}
@@ -375,6 +384,12 @@ func native(home string, args []string) error {
 				m.disabledBuiltins[name] = true
 			}
 		}
+		// Definitions enable their names. Apply the mask only after replay.
+		for _, name := range disabledFunctions {
+			if m.hasFunction(name) {
+				setDisabled(&m.disabledFunctions, name, true)
+			}
+		}
 		m.functionFiles = files
 		for name, origin := range files {
 			m.restoreNested(m.procedures[name], origin.Nested)
@@ -383,7 +398,7 @@ func native(home string, args []string) error {
 		// inherited ordering only if it describes the actual child table.
 		if order.Buckets != 0 {
 			names := map[string]string{}
-			for _, name := range m.functionNames() {
+			for _, name := range m.allFunctionNames() {
 				names[name] = ""
 			}
 			if order.validFor(names, functionBuckets) {
@@ -1664,7 +1679,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		// External programs expand redirections after the fork in Zsh.
 		if len(st.Redirs) > 0 && len(c.argv) > 0 && env.stageWrites == nil {
 			name := c.argv[0]
-			if _, lazy := m.lazy[name]; c.anonymous == nil && !m.hasBuiltin(name) && name != "exec" && m.procedures[name] == nil && !lazy {
+			if c.anonymous == nil && !m.hasBuiltin(name) && name != "exec" && !m.hasFunction(name) {
 				isolate()
 			}
 		}
@@ -1745,7 +1760,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					m.status = subStatus
 					return
 				}
-			case canInline && i == len(cmds)-1 && (m.hasBuiltin(a[0]) || m.procedures[a[0]] != nil):
+			case canInline && i == len(cmds)-1 && (m.hasBuiltin(a[0]) || m.hasFunction(a[0])):
 				// $0 is temporary here, changes to argv survive a builtin.
 				if p.zero != nil {
 					saved := m.zero
@@ -1837,7 +1852,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		for _, pair := range c.env {
 			k, _, _ := strings.Cut(pair, "=")
 			if err := m.checkWritable(k); err != nil {
-				if m.hasBuiltin(a[0]) || m.procedures[a[0]] != nil {
+				if m.hasBuiltin(a[0]) || m.hasFunction(a[0]) {
 					m.fail(err)
 				} else {
 					m.reportCommandError("", err)
@@ -1915,8 +1930,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		}
 		// A disabled builtin can still resolve to a function or an executable.
 		if m.disabledBuiltins[a[0]] {
-			_, lazy := m.lazy[a[0]]
-			if !lazy && m.procedures[a[0]] == nil && c.anonymous == nil {
+			if !m.hasFunction(a[0]) && c.anonymous == nil {
 				continue
 			}
 			goto functionLookup
@@ -1996,13 +2010,13 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			continue
 		}
 	functionLookup:
-		if _, lazy := m.lazy[a[0]]; !forceBuiltin && lazy && m.procedures[a[0]] == nil && (single || canInline && i == len(cmds)-1) {
+		if _, lazy := m.lazy[a[0]]; !forceBuiltin && !m.disabledFunctions[a[0]] && lazy && m.procedures[a[0]] == nil && (single || canInline && i == len(cmds)-1) {
 			if err := m.loadFunction(a[0]); err != nil {
 				m.fail(err)
 				return
 			}
 		}
-		if _, lazy := m.lazy[a[0]]; !forceBuiltin && (c.anonymous != nil || lazy || m.procedures[a[0]] != nil) {
+		if _, lazy := m.lazy[a[0]]; !forceBuiltin && (c.anonymous != nil || !m.disabledFunctions[a[0]] && (lazy || m.procedures[a[0]] != nil)) {
 			body := m.procedures[a[0]]
 			if c.anonymous != nil {
 				body = c.anonymous
@@ -2041,7 +2055,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			c.argv = m.childWithHeader(&program, start, m.zero, a, "@line:"+strconv.Itoa(m.sourceLine)+"\n")
 			continue
 		}
-		if f, ok := m.functions[a[0]]; ok && !forceBuiltin {
+		if f, ok := m.functions[a[0]]; ok && !forceBuiltin && !m.disabledFunctions[a[0]] {
 			if len(f.params) != len(a)-1 {
 				m.fail(errors.New("wrong number of arguments"))
 				return

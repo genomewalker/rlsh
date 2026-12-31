@@ -24,7 +24,7 @@ func (m *machine) builtinNames(disabled bool) []string {
 func (m *machine) changeAvailability(a []string) int {
 	disable := a[0] == "disable"
 	args := a[1:]
-	var patterns, aliases, suffix bool
+	var patterns, aliases, suffix, functions bool
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		arg := args[0]
 		args = args[1:]
@@ -35,6 +35,8 @@ func (m *machine) changeAvailability(a []string) int {
 			switch opt {
 			case 'm':
 				patterns = true
+			case 'f':
+				functions = true
 			case 'a':
 				aliases = true
 			case 's':
@@ -48,13 +50,22 @@ func (m *machine) changeAvailability(a []string) int {
 	disabled := &m.disabledBuiltins
 	names := strings.Fields(nativeBuiltins)
 	var table map[string]string
-	if aliases || suffix {
+	if functions {
+		disabled = &m.disabledFunctions
+		names = m.allFunctionNames()
+	} else if aliases || suffix {
 		disabled = m.aliasMask(suffix)
 		table = m.aliasTable(suffix)
 		names = slices.Sorted(maps.Keys(table))
 	}
 	if len(args) == 0 {
-		if !aliases && !suffix {
+		if functions {
+			for _, name := range names {
+				if (*disabled)[name] == disable {
+					m.showFunction(name)
+				}
+			}
+		} else if !aliases && !suffix {
 			for _, name := range m.builtinNames(disable) {
 				fmt.Println(name)
 			}

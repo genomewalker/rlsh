@@ -7692,6 +7692,44 @@ for op in (
     cases.append((f'alias availability {len(cases)}', alias_setup+op+'; echo rc=$?; disable -a; disable -s'))
 
 
+function_setup = 'zzhi(){ print hello; }; zzbye(){ echo bye; }; autoload -Uz zzlazy; '
+for op in (
+    'enable -f', 'disable -f', 'disable -f zzhi', 'enable -f zzhi', 'disable -f missing',
+    'disable -f zzhi missing zzlazy', 'disable -fm "zz*"', 'disable -fm "missing*"',
+    'disable -fm "zz*"; enable -fm "*hi"', 'disable -fm "["', 'disable -f zzhi; disable -f zzhi',
+    'disable -f zzhi; whence -w zzhi zzbye; functions +',
+    'disable -f zzhi; functions zzhi', 'disable -f zzhi; typeset -f zzhi',
+    'disable -f zzhi; functions -m "zz*"', 'disable -f zzhi; functions -c zzhi new',
+    'disable -f zzhi; functions -c zzbye zzhi; zzhi',
+    'disable -f zzhi; zzhi(){ echo new; }; zzhi',
+    'disable -f zzhi; unfunction zzhi; enable -f zzhi',
+    'disable -f zzhi; unfunction -m "zzh*"', 'disable -f zzhi; unset -f zzhi',
+    'disable -f zzhi; unset -fm "zzh*"', 'disable -f zzhi; unset functions; functions +',
+    'disable -f zzhi; unset dis_functions; functions +',
+    'unset functions; print $+functions[zzhi] "${(t)functions}"; zzhi; (zzhi; print $+functions[zzhi])',
+    'disable -f zzhi; unset dis_functions; print $+dis_functions[zzhi]; enable -f zzhi; zzhi',
+    'disable -f zzhi; autoload -Uz zzhi; functions zzhi', 'disable -f zzlazy; autoload',
+    'disable -f zzlazy; print "$dis_functions[zzlazy]"; functions -u',
+    'disable -f zzhi; print $+functions[zzhi] $+dis_functions[zzhi] "$dis_functions[zzhi]"',
+    'disable -f zzhi; print ${(k)functions} : ${(k)dis_functions}',
+    'disable -f zzhi; print ${(k)functions_source} : ${(k)dis_functions_source}',
+    'disable -f zzhi; print "$functions_source[zzhi]" "$dis_functions_source[zzhi]"',
+    'disable -f zzhi; print ${(t)dis_functions} ${(t)dis_functions_source}',
+    'disable -f zzhi; print ${parameters[dis_functions]} ${parameters[dis_functions_source]}',
+    'disable -f zzhi; (enable -f zzhi; zzhi); whence -w zzhi',
+    'disable -f zzhi; print "$(disable -f)"; disable -f | cat',
+    'disable -f zzlazy; (disable -f; enable -f zzlazy; functions zzlazy)',
+    'disable -f zzhi; enable -f zzhi; zzhi | cat',
+    'echo(){ print replaced; }; disable -f echo; echo ok; enable -f echo; echo ok',
+    'cat(){ print replaced; }; disable -f cat; print ok | cat; enable -f cat; cat',
+    'cat(){ print replaced; }; disable -f cat; cat </dev/null | cat; whence -w cat',
+    'alias zzhi=alias; disable -af zzhi; disable -a',
+    'alias zzhi=alias; disable -fa zzhi; disable -a',
+    'chpwd(){ print changed; }; disable -f chpwd; cd .; enable -f chpwd; cd .',
+    'disable -f zzhi; disable print; (disable -f; disable; enable print; enable -f zzhi; zzhi)',
+):
+    cases.append((f'function availability {len(cases)}', function_setup+op+'; echo rc=$?; disable -f'))
+
 for op in (
     'disable builtin; whence -w builtin | cat', 'disable builtin print; whence -w print | cat',
     'whence -w enable disable', 'disable', 'enable | grep -Ex "disable|enable|print|echo"',
@@ -8883,7 +8921,7 @@ with tempfile.TemporaryDirectory() as d:
                     stdout=stdout.replace(os.fsencode(Path(cwd).resolve()), b'<work>')
                 out.append((p.returncode,stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("alias availability ", "builtin availability ", "ttyctl builtin ", "line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("function availability ", "alias availability ", "builtin availability ", "ttyctl builtin ", "line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

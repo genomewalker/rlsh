@@ -57,19 +57,13 @@ func (m *machine) complete(line []rune, pos int) ([][]rune, int) {
 				add(name)
 			}
 		}
-		for name := range m.lazy {
-			add(name)
-		}
-		for name := range m.procedures {
+		for _, name := range m.functionNames() {
 			add(name)
 		}
 		for name := range m.aliases {
 			if !m.disabledAliases[name] {
 				add(name)
 			}
-		}
-		for name := range m.functions {
-			add(name)
 		}
 		completeExecutables(word.text, add)
 	case !word.redir && word.args == 0:

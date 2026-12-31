@@ -11,6 +11,7 @@ const functionBuckets = 7
 // Both parameter views traverse the same table. Replacing a definition
 // keeps its position, while unfunction followed by a definition reinserts it.
 func (m *machine) recordFunction(name string) {
+	delete(m.disabledFunctions, name)
 	_, lazy := m.lazy[name]
 	_, native := m.functions[name]
 	if !lazy && !native && m.procedures[name] == nil {
@@ -18,7 +19,28 @@ func (m *machine) recordFunction(name string) {
 	}
 }
 
+func (m *machine) hasFunction(name string) bool {
+	_, lazy := m.lazy[name]
+	_, native := m.functions[name]
+	return !m.disabledFunctions[name] && (lazy || native || m.procedures[name] != nil)
+}
+
 func (m *machine) functionNames() []string {
+	return m.visibleFunctions(false)
+}
+
+func (m *machine) visibleFunctions(disabled bool) []string {
+	names := m.allFunctionNames()
+	out := names[:0]
+	for _, name := range names {
+		if m.disabledFunctions[name] == disabled {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func (m *machine) allFunctionNames() []string {
 	names := map[string]bool{}
 	for k := range m.lazy {
 		names[k] = true
@@ -123,6 +145,10 @@ func (m *machine) copyFunction(from, to string) int {
 	// the same grammar as a parsed definition before touching the table.
 	if !functionName.MatchString(to) {
 		m.reportCommandError("functions", fmt.Errorf("invalid function name: %s", to))
+		return 1
+	}
+	if m.disabledFunctions[from] {
+		m.reportCommandError("functions", fmt.Errorf("no such function: %s", from))
 		return 1
 	}
 	if _, ok := m.lazy[from]; ok && m.procedures[from] == nil {
@@ -254,6 +280,9 @@ func (m *machine) functionCommand(cmd string, args []string) int {
 		args = m.functionNames()
 	} else if match {
 		all := m.functionNames()
+		if remove {
+			all = m.allFunctionNames()
+		}
 		var names []string
 		for _, pat := range args {
 			matcher, err := compileZPattern(pat, m.options().extendedGlob)
@@ -287,7 +316,7 @@ func (m *machine) functionCommand(cmd string, args []string) int {
 	for _, name := range args {
 		_, lazy := m.lazy[name]
 		_, native := m.functions[name]
-		if !lazy && !native && m.procedures[name] == nil {
+		if (!remove && m.disabledFunctions[name]) || (!lazy && !native && m.procedures[name] == nil) {
 			if remove && match {
 				continue
 			}
@@ -321,6 +350,7 @@ func (m *machine) functionCommand(cmd string, args []string) int {
 }
 
 func (m *machine) removeFunction(name string) {
+	delete(m.disabledFunctions, name)
 	m.functionOrder.removeKey(name)
 	delete(m.lazy, name)
 	delete(m.procedures, name)

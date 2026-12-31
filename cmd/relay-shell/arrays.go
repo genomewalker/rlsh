@@ -615,6 +615,9 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	} else if p.Short {
 		search = searchSubscript(suffix)
 	}
+	// A set test on a missing table has no entry to look up. Avoid
+	// treating a literal key as the name of an arithmetic variable.
+	missingTest := !v.IsSet() && flags.has("+")
 	var cut *wordCut
 	if search != "" {
 		if p.Short {
@@ -661,6 +664,8 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		var err error
 		if assoc {
 			idx, err = assocKey(cfg, p.Index)
+		} else if key, ok := p.Index.(*syntax.Word); missingTest && ok && namePattern.MatchString(key.Lit()) {
+			idx = "0"
 		} else {
 			// Evaluate explicit arithmetic in the parsed source once.
 			// Never parse an expanded parameter value as shell input.
@@ -691,6 +696,8 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 				}
 				idx = ref.Str
 			}
+		} else if missingTest && namePattern.MatchString(idx) {
+			idx = "0"
 		} else if idx != "@" && idx != "*" {
 			var err error
 			idx, err = shortIndexText(cfg, idx)
@@ -786,7 +793,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			value, set = v.Map[idx]
 			// Zsh returns a set, empty scalar for an unknown source key,
 			// without adding the key to the enumerated function table.
-			if !set && name == "functions_source" {
+			if !set && (name == "functions_source" || name == "dis_functions_source") {
 				if e, ok := env.(wordEnv); ok && e.machine != nil && e.machine.functionSourceParameter(name) {
 					set = true
 				}

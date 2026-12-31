@@ -37,7 +37,7 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 	if pattern {
 		var all []string
 		if functions {
-			all = m.functionNames()
+			all = m.allFunctionNames()
 		} else {
 			all = append(m.declarationNames(), "functions")
 		}
@@ -141,10 +141,9 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 		if name == "nameddirs" && m.assoc[name] != nil {
 			m.detachedDirs = m.assoc[name]
 		}
-		if name == "functions" {
-			for _, k := range m.functionNames() {
-				m.removeFunction(k)
-			}
+		// Removing the parameter leaves the underlying functions intact.
+		if (name == "functions" || name == "dis_functions") && m.lazyParams[name] != paramRemoved && !m.localParameter(name) {
+			m.markLazyParameter(name, paramRemoved)
 			continue
 		}
 		for _, k := range []string{name, m.visiblePeer(name)} {
@@ -213,7 +212,7 @@ func (m *machine) unsetElement(cfg *expand.Config, name, sub string) error {
 	size := len(list)
 	if !indexed {
 		s, ok := m.lookupVar(name)
-		if name == "functions" {
+		if name == "functions" || name == "dis_functions" {
 			return fmt.Errorf("%s: assignment to invalid subscript range", name)
 		}
 		if !ok {

@@ -1208,6 +1208,11 @@ available. Run `disable` or `enable` alone to list the corresponding builtins.
 Use `-m` with quoted patterns to change several names at once. Subshells
 inherit the selection and can change it independently.
 
+Use `disable -f NAME` to hide a function or autoload and `enable -f NAME`
+to restore it. A builtin or executable of the same name can then run while
+the function is disabled. List hidden definitions with `disable -f` or read
+them from `dis_functions`. Their source paths appear in `dis_functions_source`.
+
 Use `disable -a NAME` for a regular or global alias and `disable -s EXT` for
 a suffix alias. List disabled aliases with `disable -a` or `disable -s`.
 Use the same flags with `enable` to restore them. The `dis_aliases`,

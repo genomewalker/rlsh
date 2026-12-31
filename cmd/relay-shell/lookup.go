@@ -50,9 +50,7 @@ func (m *machine) resolveName(name string, pathOnly, all, system bool) []resolut
 		if listed(reservedWords, name) {
 			add("reserved", name)
 		}
-		_, lazy := m.lazy[name]
-		_, native := m.functions[name]
-		if lazy || native || m.procedures[name] != nil {
+		if m.hasFunction(name) {
 			add("function", name)
 		}
 		if m.hasBuiltin(name) {

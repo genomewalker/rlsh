@@ -5,7 +5,7 @@ package main
 func (m *machine) runHooks(event string, args ...string) {
 	status, pipe := m.status, m.pipe
 	call := func(name string) {
-		if m.done || m.interrupted {
+		if m.done || m.interrupted || m.disabledFunctions[name] {
 			return
 		}
 		if _, lazy := m.lazy[name]; lazy && m.procedures[name] == nil {
