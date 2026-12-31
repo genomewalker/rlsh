@@ -22,6 +22,8 @@ type commandInput struct {
 	source      strings.Builder
 	next        func() (string, error)
 	apostrophes map[int]bool
+	disabled    map[string]bool
+	reserved    map[int]string
 }
 
 func (in *commandInput) Read(p []byte) (int, error) {
@@ -30,7 +32,7 @@ func (in *commandInput) Read(p []byte) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		if strings.Contains(line, "repeat") {
+		if !in.disabled["repeat"] && strings.Contains(line, "repeat") {
 			line = prepareRepeat(in.source.String()+"\n", line, in.next)
 		}
 		if strings.ContainsAny(line, "{}") {
@@ -39,7 +41,7 @@ func (in *commandInput) Read(p []byte) (int, error) {
 		}
 		in.source.WriteByte('\n')
 		in.source.WriteString(line)
-		in.rest = in.defaultQuotes(line) + "\n"
+		in.rest = in.parserLine(line) + "\n"
 	}
 	n := copy(p, in.rest)
 	in.rest = in.rest[n:]
@@ -51,21 +53,23 @@ func (in *commandInput) Read(p []byte) (int, error) {
 var shortFor = regexp.MustCompile("^for[ \\t]+([a-zA-Z_][a-zA-Z_0-9]*)[ \\t]+\\(([a-zA-Z_0-9. /-]+)\\)[ \\t]*\\{")
 
 func parseCommand(first string, next func() (string, error)) ([]*syntax.Stmt, string, error) {
-	return parseInput(first, next, true)
+	return parseInput(first, next, true, nil)
 }
 
-func parseInput(first string, next func() (string, error), short bool) ([]*syntax.Stmt, string, error) {
-	first = prepareRepeat("", first, next)
-	if h := shortFor.FindStringSubmatch(first); h != nil {
+func parseInput(first string, next func() (string, error), short bool, disabled map[string]bool) ([]*syntax.Stmt, string, error) {
+	if !disabled["repeat"] {
+		first = prepareRepeat("", first, next)
+	}
+	if h := shortFor.FindStringSubmatch(first); !disabled["for"] && h != nil {
 		first = "for " + h[1] + " in " + h[2] + "; {" + first[len(h[0]):]
 	}
 	if strings.ContainsAny(first, "{}") {
 		first = prepareAnonymous("", first)
 		first = compactGroups("", first)
 	}
-	in := &commandInput{next: next}
+	in := &commandInput{next: next, disabled: disabled}
 	in.source.WriteString(first)
-	in.rest = in.defaultQuotes(first) + "\n"
+	in.rest = in.parserLine(first) + "\n"
 	return parseShell(in, short, false)
 }
 
@@ -110,6 +114,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	modifierMasks := map[int]bool{}
 	replay := func(lang syntax.LangVariant) error {
 		buf := []byte(in.source.String())
+		in.maskReserved(buf)
 		for pos := range in.apostrophes {
 			buf[pos] = '.'
 		}
@@ -428,6 +433,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	if err == nil && result == nil {
 		err = errors.New("incomplete command")
 	}
+	if err == nil && !in.restoreReserved(result) {
+		return nil, in.source.String(), errors.New("invalid disabled reserved word")
+	}
 	if err == nil && !restoreApostrophes(result, in.apostrophes, in.source.String()) {
 		return nil, in.source.String(), errors.New("invalid quote in parameter expansion")
 	}
@@ -626,7 +634,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	}
 	if short && err == nil {
 		if revised := bracePresence(in.source.String(), result); revised != in.source.String() {
-			return parseInput(revised, func() (string, error) { return "", io.EOF }, false)
+			return parseInput(revised, func() (string, error) { return "", io.EOF }, false, in.disabled)
 		}
 	}
 	if !probe && err == nil && strings.Contains(in.source.String(), "repeat") {

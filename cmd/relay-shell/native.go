@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -101,6 +102,8 @@ type machine struct {
 	disabledBuiltins                 map[string]bool
 	disabledFunctions                map[string]bool
 	disabledReserved                 map[string]bool
+	fixedGrammar                     bool
+	parseDisabled                    map[string]bool
 	jobs                             map[int]*job
 	next                             int
 	pipe                             []string
@@ -360,6 +363,14 @@ func native(home string, args []string) error {
 			}
 			args[3] = prelude
 		}
+		var childSource string
+		if header, ok := strings.CutPrefix(args[3], "@source-name:"); ok {
+			raw, prelude, found := strings.Cut(header, "\n")
+			if !found || json.Unmarshal([]byte(raw), &childSource) != nil {
+				return errors.New("invalid child source name")
+			}
+			args[3] = prelude
+		}
 		var disabledReserved []string
 		if header, ok := strings.CutPrefix(args[3], "@disabled-reserved:"); ok {
 			raw, prelude, found := strings.Cut(header, "\n")
@@ -383,6 +394,7 @@ func native(home string, args []string) error {
 		if err := m.program(args[3], false); err != nil {
 			return err
 		}
+		m.sourceName = childSource
 		// Child setup uses builtins such as setopt even when disabled by the caller.
 		if len(disabled) > 0 {
 			m.disabledBuiltins = map[string]bool{}
@@ -469,6 +481,10 @@ func native(home string, args []string) error {
 			m.setContext([]string{"cmdarg"})
 		}
 		m.commandText = true
+		m.fixedGrammar = true
+		if !m.preparsed {
+			m.parseDisabled = maps.Clone(m.disabledReserved)
+		}
 		m.commandAliases = m.snapshotAliases()
 		if len(args) > 2 {
 			m.zero, m.args = args[2], args[3:]
@@ -819,7 +835,11 @@ func (m *machine) line(src string, next func() (string, error)) error {
 		}
 		m.status = m.spawn([]command{{argv: []string{filepath.Join(filepath.Dir(m.exe), "relay-sh"), q}}}, false, false, src, nil)
 	} else {
-		stmts, full, err := parseCommand(src, next)
+		disabled := m.disabledReserved
+		if m.fixedGrammar {
+			disabled = m.parseDisabled
+		}
+		stmts, full, err := parseInput(src, next, true, disabled)
 		if err != nil {
 			return err
 		}

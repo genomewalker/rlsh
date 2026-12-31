@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,6 +70,8 @@ func (m *machine) runBuiltinText(argv []string) error {
 	frame := "file"
 	if argv[0] == "eval" {
 		frame = "eval"
+		// The caller observes eval as a single command, even for a pipeline.
+		defer func() { m.pipe = nil }()
 	}
 	return m.runContextText(argv, frame)
 }
@@ -84,8 +87,14 @@ func (m *machine) runContextText(argv []string, frame string) error {
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
+	// An eval string is parsed as one unit. Sourced files pick up
+	// changes between complete commands.
+	fixed, disabled := m.fixedGrammar, m.parseDisabled
+	defer func() { m.fixedGrammar, m.parseDisabled = fixed, disabled }()
+	m.fixedGrammar = cmd == "eval"
 	var text string
 	if cmd == "eval" {
+		m.parseDisabled = maps.Clone(m.disabledReserved)
 		text = strings.Join(args, " ")
 		if frame == "eval" {
 			defer m.pushEvalTrace()()

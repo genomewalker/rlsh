@@ -210,6 +210,11 @@ func qualifies(path, suffix string) bool {
 func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 	opts := *cfg
 	env, _ := cfg.Env.(wordEnv)
+	// Without its reserved-word meaning, [[ opens an incomplete
+	// character class. The single [ test builtin remains a literal.
+	if cfg.ReadDir2 != nil && w.Lit() == "[[" {
+		return nil, fmt.Errorf("bad pattern: [[")
+	}
 	pattern, q := splitQualifier(w)
 	if cfg.ReadDir2 == nil && q != "" {
 		literal, err := expand.Literal(&opts, pattern)

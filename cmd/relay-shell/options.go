@@ -116,6 +116,10 @@ func (m *machine) childOptions(body *bytes.Buffer) error {
 		if !functionName.MatchString(name) {
 			continue
 		}
+		// An ordinary name may have been declared with a keyword disabled.
+		if listed(reservedWords, name) {
+			body.WriteString("function ")
+		}
 		body.WriteString(name + "() ")
 		if err := printChild(body, stmt); err != nil {
 			return err
@@ -185,6 +189,10 @@ func (m *machine) childWithHeader(body *bytes.Buffer, start int, zero string, ar
 	if len(m.disabledReserved) > 0 {
 		raw, _ := json.Marshal(sortedKeys(m.disabledReserved))
 		prelude = "@disabled-reserved:" + string(raw) + "\n" + prelude
+	}
+	if m.sourceName != "" {
+		raw, _ := json.Marshal(m.sourceName)
+		prelude = "@source-name:" + string(raw) + "\n" + prelude
 	}
 	if len(m.disabledBuiltins) > 0 {
 		raw, _ := json.Marshal(sortedKeys(m.disabledBuiltins))

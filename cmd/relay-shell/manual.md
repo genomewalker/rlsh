@@ -1209,6 +1209,9 @@ Use `-m` with quoted patterns to change several names at once. Subshells
 inherit the selection and can change it independently.
 
 Use `disable -r NAME` and `enable -r NAME` to change reserved-word lookup.
+A disabled word such as `if` can name a command in a subsequent `eval`,
+a new interactive command, or the next command read from a file. A single
+`-c` or `eval` string retains the grammar it started with.
 List the names with `disable -r` or `enable -r`. The arrays `dis_reswords` and
 `reswords` expose the same names in table order.
 

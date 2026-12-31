@@ -7710,6 +7710,37 @@ for op in (
 ):
     cases.append((f'reserved availability {len(cases)}', op+'; echo rc=$?; disable -r'))
 
+for name in 'if else then fi elif for foreach select end case esac while until function coproc nocorrect repeat do done ! { }'.split():
+    cases.append((f'reserved parse {name}', f'disable -r "{name}"; eval "{name} zzarg"; print rc=$?'))
+for op in (
+    'disable -r if; if true; then print original; fi',
+    'disable -r if\nif true; then print original; fi',
+    'disable -r if; eval "if() { print called; }; if"',
+    'disable -r if; eval "if() { print called; }; if | cat; (if)"',
+    'disable -r if; eval "if() { print called; }; if"; enable -r if; eval "if true; then print restored; fi"',
+    'disable -r if; eval "print if; print \\"if\\"; print iffy; print if=ok; # if"',
+    'disable -r if; eval "cat <<EOF\nif there\nEOF\nprint after"',
+    'disable -r if; eval "print \\"start\nif there\nend\\""',
+    'disable -r if; eval "true && if hello"; print rc=$?',
+    'disable -r if; eval "if hello || print missing"',
+    'disable -r if; eval "(if hello)"; print rc=$?',
+    'disable -r if; eval "if hello | cat"; print $pipestatus',
+    'disable -r if; (eval "if hello"); print rc=$?',
+    'disable -r if; (enable -r if; eval "if true; then print child; fi"); eval "if parent"; print rc=$?',
+    'disable -r if; eval "enable -r if; if hello"; print rc=$?',
+    'eval "disable -r if\nif true; then print earlier; fi"; eval "if later"; print rc=$?',
+    'print -r -- "disable -r if\nif hello\nprint rc=\\$?" > zzfile; source ./zzfile',
+    'disable -r if; print -r -- "if hello" > zzfile; source ./zzfile; print rc=$?',
+    'disable -r repeat; eval "repeat 2 print disabled"; print rc=$?',
+    'disable -r "!"; eval "! true"; print rc=$?',
+    'disable -r "[["; eval "[[ ok ]]"; print rc=$?',
+    'eval "false | true"; print $pipestatus; eval "true | false"; print $pipestatus',
+    'disable -rm "*"; eval "if 1; while 2; print done"',
+    'disable -r if; eval "print \\"\\$(if hi)\\""; print rc=$?',
+    'disable -r if; eval "for x in a b; do\n if hello\ndone"; print rc=$?',
+):
+    cases.append((f'reserved parse {len(cases)}', op))
+
 for op in (
     'enable -f', 'disable -f', 'disable -f zzhi', 'enable -f zzhi', 'disable -f missing',
     'disable -f zzhi missing zzlazy', 'disable -fm "zz*"', 'disable -fm "missing*"',
@@ -8938,7 +8969,7 @@ with tempfile.TemporaryDirectory() as d:
                     stdout=stdout.replace(os.fsencode(Path(cwd).resolve()), b'<work>')
                 out.append((p.returncode,stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("reserved availability ", "function availability ", "alias availability ", "builtin availability ", "ttyctl builtin ", "line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("reserved parse ", "reserved availability ", "function availability ", "alias availability ", "builtin availability ", "ttyctl builtin ", "line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:
