@@ -5196,6 +5196,63 @@ for op in [
     user_ties.append('typeset -T PAIR parts=(a b); '+op+'; '+show)
 cases.extend(('user tie '+str(i),c) for i,c in enumerate(dict.fromkeys(user_ties)))
 
+
+# Startup and child snapshots need the same clean environment and HOME.
+def check_context(args, extra=None):
+    with tempfile.TemporaryDirectory() as cwd:
+        env=dict(HOME=cwd,PATH='/bin:/usr/bin',LC_ALL='C')
+        env.update(extra or {})
+        script=b'print -r -- "$ZSH_EVAL_CONTEXT" "$zsh_eval_context[@]"; f(){ print "$ZSH_EVAL_CONTEXT"; }; f\n'
+        Path(cwd,'script').write_bytes(script)
+        outputs=[]
+        for shell in (zsh,exe):
+            r=sp.run([shell,*args],input=script,capture_output=True,timeout=5,cwd=cwd,env=env)
+            outputs.append((r.returncode,r.stdout,r.stderr.replace(b'rlsh:',b'zsh:')))
+        assert outputs[0]==outputs[1],(args,extra,outputs)
+
+for args in (['-f'],['-f','script'],['-f','-s'],['-fc','source ./script; print $ZSH_EVAL_CONTEXT']):
+    check_context(args)
+check_context(['-fc','print $ZSH_EVAL_CONTEXT; print ${(t)ZSH_EVAL_CONTEXT}; print $zsh_eval_context; env|grep -i context; (print "$ZSH_EVAL_CONTEXT"); print $(print $ZSH_EVAL_CONTEXT)'], dict(ZSH_EVAL_CONTEXT='foo',zsh_eval_context='bad'))
+ctx='print -r -- "$ZSH_EVAL_CONTEXT:$#zsh_eval_context:${(t)ZSH_EVAL_CONTEXT}:${(t)zsh_eval_context}"; typeset -p ZSH_EVAL_CONTEXT zsh_eval_context'
+context_checks = [
+    'f(){ print $ZSH_EVAL_CONTEXT; }; f | cat; f & wait; print $(f)',
+    'cat <(print $ZSH_EVAL_CONTEXT); print hi > >(read x; print $ZSH_EVAL_CONTEXT)',
+    'f(){ trap \'print $ZSH_EVAL_CONTEXT\' EXIT; }; f; trap \'print $ZSH_EVAL_CONTEXT\' EXIT',
+    'typeset -T X zz=(1 2); typeset +T X zz; print ok',
+    'typeset +r ZSH_EVAL_CONTEXT; print a',
+    'f(){ local ZSH_EVAL_CONTEXT; print "$ZSH_EVAL_CONTEXT"; }; f; print a',
+    'f(){ local ZSH_EVAL_CONTEXT=s; print "$ZSH_EVAL_CONTEXT"; }; f; print a',
+    'typeset -T ZSH_EVAL_CONTEXT zsh_eval_context; print $?',
+    'export ZSH_EVAL_CONTEXT; f(){ print $ZSH_EVAL_CONTEXT; env | grep -i context; (print $ZSH_EVAL_CONTEXT); print $(print $ZSH_EVAL_CONTEXT); }; f; env |grep -i context',
+    'f(){ eval \'print $ZSH_EVAL_CONTEXT; (print "$ZSH_EVAL_CONTEXT"); print $(print $ZSH_EVAL_CONTEXT)\'; }; f; print $ZSH_EVAL_CONTEXT',
+    'zsh_eval_context[1]=bad; print ok',
+    'typeset -T ZSH_EVAL_CONTEXT=foo zsh_eval_context; print ok',
+    'f(){ typeset -T ZSH_EVAL_CONTEXT=foo zsh_eval_context; print ok; }; f; print ok',
+    'typeset ZSH_EVAL_CONTEXT; typeset zsh_eval_context; print end',
+    'print ${(j:/:)zsh_eval_context}; print $zsh_eval_context[-1]',
+    'print ok >./nondefault; autoload -Uz nondefault; nondefault || print absent',
+    'typeset -T ZSH_EVAL_CONTEXT zsh_eval_context=(bad); print a',
+    'f(){ typeset -T ZSH_EVAL_CONTEXT zsh_eval_context=(bad); }; f; print a',
+    'export ZSH_EVAL_CONTEXT; f(){ export ZSH_EVAL_CONTEXT; env | grep CONTEXT; }; f; env |grep CONTEXT',
+    'f(){ export ZSH_EVAL_CONTEXT; (print "$ZSH_EVAL_CONTEXT"; env|grep CONTEXT); }; f; print "$ZSH_EVAL_CONTEXT"; env|grep CONTEXT',
+]
+context_checks.extend([
+    ctx, 'f(){ '+ctx+'; }; f', '('+ctx+')', 'print $(print $ZSH_EVAL_CONTEXT)',
+    "eval 'print $ZSH_EVAL_CONTEXT'", 'print $ZSH_EVAL_CONTEXT | cat',
+    'unset ZSH_EVAL_CONTEXT; print ok', 'zsh_eval_context=(x); print ok',
+])
+for command in context_checks:
+    check_context(['-fc',command])
+if sys.platform == 'darwin':
+    # FPATH and MODULE_PATH are compiled into the system shell.
+    for command in ('typeset -T PAIR parts=(a b); typeset -T', 'typeset -T PAIR parts=(a b); typeset +T',
+                    'typeset -T X zz=(1 2); typeset -pT','typeset -pT HOME PATH; typeset -pT -m "*PATH"'):
+        check_context(['-fc',command])
+    show='print -r -- "${+FPATH}:${+fpath}:$#fpath:$FPATH:${(t)FPATH}:${(t)fpath}"; print -rl -- "$fpath[@]"; typeset -p FPATH fpath'
+    for extra in ({}, {'FPATH':'a::b:'}, {'FPATH':''}):
+        for op in ('','fpath+=(xyz); ','unset fpath; ', '(print "$FPATH"; typeset -p fpath); ', 'f(){ local FPATH=a:b; print $fpath; }; f; '):
+            check_context(['-fc',op+show],extra)
+
 with tempfile.TemporaryDirectory() as d:
     env=dict(os.environ, HOME=d,LC_ALL="C",PWD=d,GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',RLSH_NO_PROFILE="1")
     # Replacement operands must never run as separate commands. Check

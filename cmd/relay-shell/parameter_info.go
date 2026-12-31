@@ -86,10 +86,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	}
 	if !v.IsSet() && !(m != nil && m.pending[name]) {
 		switch name {
-		case "argv", "status", "IFS", "FPATH", "fpath":
-			if name == "fpath" {
-				kind = "array"
-			}
+		case "argv", "status", "IFS":
 		default:
 			if !positionalName(name) {
 				return ""
@@ -127,7 +124,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		out.WriteString("-tied")
 	}
 	if m != nil && (kind == "scalar" || kind == "integer") {
-		if st := m.varState(name); st.exported || st.pending {
+		if st := m.varState(name); st.exported || st.pending || name == contextScalar && contextExported() {
 			out.WriteString("-export")
 		}
 	}

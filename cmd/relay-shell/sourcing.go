@@ -66,9 +66,18 @@ func readSource(command, name string) ([]byte, error) {
 }
 
 func (m *machine) runBuiltinText(argv []string) error {
+	frame := "file"
+	if argv[0] == "eval" {
+		frame = "eval"
+	}
+	return m.runContextText(argv, frame)
+}
+
+func (m *machine) runContextText(argv []string, frame string) error {
 	if m.textDepth >= 64 {
 		return errors.New("source/eval nesting limit reached")
 	}
+	defer m.pushContext(frame)()
 	m.textDepth++
 	defer func() { m.textDepth-- }()
 	cmd, args := argv[0], argv[1:]

@@ -72,7 +72,9 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scr
 	m.sourceName, m.sourceBase = argv[0], -int(body.Pos().Line())
 	outerTrap := m.exitTrap
 	m.exitTrap = nil
+	restoreContext := m.pushContext("shfunc")
 	m.eval(body, src)
+	restoreContext()
 	m.sourceName, m.sourceBase = source, base
 	m.suppressAliases = savedAliases
 	m.restoreLocals(m.frame.locals)

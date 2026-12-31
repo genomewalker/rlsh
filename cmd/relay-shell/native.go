@@ -144,14 +144,29 @@ func native(home string, args []string) error {
 		return e
 	}
 	m.exe = exe
+	// The exported value is a snapshot, independent of the live stack.
+	if err := os.Unsetenv(contextArray); err != nil {
+		return err
+	}
+	child := len(args) > 0 && args[0] == "--child"
+	if !child && contextExported() {
+		if err := os.Setenv(contextScalar, ""); err != nil {
+			return err
+		}
+	}
 	m.loadShellVars()
 	// Native children inherit the parent's shell variables, including
 	// deliberately unset redirection defaults.
-	if len(args) == 0 || args[0] != "--child" {
+	if !child {
 		// The system Zsh 5.9 on macOS resets MODULE_PATH even if it
 		// was exported by the caller. This is parameter compatibility
 		// only. Native mode never loads binaries from this path.
 		if runtime.GOOS == "darwin" {
+			if _, ok := m.lookupVar("FPATH"); !ok {
+				if err := m.setArray("fpath", []string{"/usr/local/share/zsh/site-functions", "/usr/share/zsh/site-functions", "/usr/share/zsh/5.9/functions"}); err != nil {
+					return err
+				}
+			}
 			if err := m.unsetVar("MODULE_PATH"); err != nil {
 				return err
 			}
@@ -181,6 +196,11 @@ func native(home string, args []string) error {
 		}
 		m.arrays["dirstack"] = []string{}
 	}
+	if !child || len(m.arrays[contextArray]) == 0 {
+		m.setContext([]string{"toplevel"})
+	}
+	m.markReadonly(contextArray, true)
+	m.markReadonly(contextScalar, true)
 	var stageBuiltin []string
 	m.shellPID = os.Getpid()
 	if len(args) >= 6 && args[0] == "--child" && args[4] == "-c" {
@@ -269,6 +289,9 @@ func native(home string, args []string) error {
 	}
 	switch {
 	case len(args) >= 2 && args[0] == "-c":
+		if !m.preparsed {
+			m.setContext([]string{"cmdarg"})
+		}
 		m.commandText = true
 		m.commandAliases = maps.Clone(m.aliasText)
 		if len(args) > 2 {
@@ -898,7 +921,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		argv := m.subshellCommand(&buf, start, false, 0)
 		c := exec.Command(m.exe, argv[1:]...)
 		c.ExtraFiles = withProcessPipes(m.descriptors[:], m.functionPipes)[3:]
-		c.Env = append(os.Environ(), m.shellVarsEnv()...)
+		c.Env = append(os.Environ(), m.substitutionEnv("cmdsubst")...)
 		c.Env = append(c.Env, preceding...)
 		c.Stdin = os.Stdin
 		c.Stdout = w
@@ -1153,7 +1176,8 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 				for _, f := range flags {
 					query.readonly = query.readonly || strings.Contains(f, "r")
-					if strings.Trim(f[1:], "pmgaAixUlur") != "" {
+					query.tied = query.tied || strings.Contains(f, "T")
+					if strings.Trim(f[1:], "pmgaAixUlurT") != "" {
 						return errors.New("unsupported declaration flag")
 					}
 					if strings.Contains(f, "l") {
@@ -1171,6 +1195,13 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				c.inline = func() { m.listIntegers(); m.status = 0 }
 				break
 			}
+			if len(flags) == 1 && flags[0] == "+T" {
+				if len(assignments) > 0 {
+					return declarationError{c.variant, "use unset to remove tied variables"}
+				}
+				c.inline = func() { m.listTies(true); m.status = 0 }
+				break
+			}
 			var e error
 			if c.declOptions, e = declFlags(c.variant, flags); e != nil {
 				return e
@@ -1183,7 +1214,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				break
 			}
 			if c.tied && len(assignments) == 0 {
-				c.inline = func() { m.listTies(); m.status = 0 }
+				c.inline = func() { m.listTies(false); m.status = 0 }
 				break
 			}
 			c.declaration = len(assignments) > 0

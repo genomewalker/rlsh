@@ -209,6 +209,22 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 	}
 	for _, it := range items {
 		k := it.name
+		if k == contextScalar || k == contextArray {
+			if opts.readonly < 0 {
+				return declarationError{variant, k + ": can't change type of a special parameter"}
+			}
+			if !it.naked {
+				return m.contextAssignmentError(k, scoped)
+			}
+			if (variant == "export" || export) && k == contextScalar && !contextExported() {
+				if err := os.Setenv(k, m.vars[k]); err != nil {
+					return err
+				}
+			} else if !scoped && variant == "typeset" && opts == (declOptions{}) {
+				fmt.Println(m.declarationValue(k, m.declarationState(k)))
+			}
+			continue
+		}
 		_, isLocal := m.frameLocal(k)
 		fresh := scoped && !isLocal
 		// A new local shadows all outer attributes. Install -r only after
@@ -405,7 +421,7 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 var tiedScalars = map[string]string{
 	"PATH": "path", "FPATH": "fpath", "CDPATH": "cdpath",
 	"MANPATH": "manpath", "MAILPATH": "mailpath", "FIGNORE": "fignore",
-	"PSVAR": "psvar", "MODULE_PATH": "module_path",
+	contextScalar: contextArray, "PSVAR": "psvar", "MODULE_PATH": "module_path",
 }
 
 var tiedArrays = func() map[string]string {
@@ -639,6 +655,14 @@ func (m *machine) loadShellVars() {
 		}
 	}
 	for k, list := range in.Arrays {
+		if k == contextArray {
+			// Restoring the stack through setArray would also overwrite
+			// the environment snapshot taken by export.
+			if len(list) > 0 && len(list) <= maxArraySize {
+				m.setContext(list)
+			}
+			continue
+		}
 		if namePattern.MatchString(k) && len(list) <= maxArraySize {
 			if _, exported := os.LookupEnv(k); !exported {
 				if scalar := pathScalar(k); scalar != "" {
@@ -651,7 +675,7 @@ func (m *machine) loadShellVars() {
 		}
 	}
 	for k, v := range in.Vars {
-		if namePattern.MatchString(k) {
+		if k != contextScalar && k != contextArray && namePattern.MatchString(k) {
 			if _, exported := os.LookupEnv(k); !exported {
 				m.setShell(k, v)
 			}

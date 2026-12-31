@@ -71,7 +71,7 @@ func (m *machine) runExitTrap(action *string) bool {
 	m.source = &sourceFrame{caller: m.frame}
 	m.sourceBase = 0
 	m.done, m.interrupted = false, false
-	if err := m.runBuiltinText([]string{"eval", "--", *action}); err != nil {
+	if err := m.runContextText([]string{"eval", "--", *action}, "trap"); err != nil {
 		m.fail(err)
 	}
 	if !m.done && !m.source.returning && (status != 0 || !m.interrupted) {

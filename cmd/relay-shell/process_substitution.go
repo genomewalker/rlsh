@@ -30,7 +30,11 @@ func (m *machine) processSubstitution(sub *syntax.ProcSubst, assigned []string) 
 	}
 	argv := m.subshellCommand(&body, start, false, 0)
 	child := exec.Command(m.exe, argv[1:]...)
-	child.Env = append(append(os.Environ(), m.shellVarsEnv()...), assigned...)
+	frame := "insubst"
+	if sub.Op == syntax.CmdIn {
+		frame = "outsubst"
+	}
+	child.Env = append(append(os.Environ(), m.substitutionEnv(frame)...), assigned...)
 	child.ExtraFiles = withProcessPipes(m.descriptors[:], m.functionPipes)[3:]
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
 	r, w, err := os.Pipe()

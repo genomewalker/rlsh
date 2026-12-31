@@ -11,11 +11,11 @@ import (
 // Keep inspection distinct from declaration. In particular, typeset -p
 // inside a function must not introduce a local binding.
 type declQuery struct {
-	caseFlag string
-	readonly bool
-	variant  string
-	names    []string
-	match    bool
+	caseFlag       string
+	readonly, tied bool
+	variant        string
+	names          []string
+	match          bool
 }
 
 // Clean Zsh 5.9 lists parameters in hash bucket order. Its usual
@@ -74,7 +74,14 @@ func (m *machine) declarationState(k string) varState {
 func (m *machine) printDeclarations(q declQuery) int {
 	names := q.names
 	if len(names) == 0 {
-		for _, k := range m.declarationNames() {
+		all := m.declarationNames()
+		if q.tied {
+			sort.Strings(all)
+		}
+		for _, k := range all {
+			if q.tied && m.tiedPeer(k) == "" {
+				continue
+			}
 			if (!q.readonly || m.readonly[k]) && (q.caseFlag == "" || m.caseFlags[k] == q.caseFlag) {
 				names = append(names, k)
 			}
@@ -97,6 +104,10 @@ func (m *machine) printDeclarations(q declQuery) int {
 	}
 	status := 0
 	for _, k := range names {
+		// Zsh suppresses the dynamic context in replayable declarations.
+		if k == contextScalar || k == contextArray {
+			continue
+		}
 		st := m.declarationState(k)
 		if !namePattern.MatchString(k) || (!st.indexed && st.assoc == nil && !st.set && !st.pending) {
 			// Unset special parameters still exist, with nothing to print.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -139,6 +140,15 @@ func (m *machine) declareTie(variant string, opts declOptions, items []declItem,
 	}
 	fresh := func(k string) bool { _, local := m.frameLocal(k); return scoped && !local }
 	builtin := tiedScalars[s.name] == a.name && t.Sep == ":"
+	if builtin && s.name == contextScalar {
+		if !s.naked {
+			return m.contextAssignmentError(s.name, scoped)
+		}
+		if !a.naked {
+			return m.contextAssignmentError(a.name, scoped)
+		}
+		return nil
+	}
 	var replaced string
 	for _, k := range []string{s.name, a.name} {
 		if !builtin && !tieName(k) {
@@ -250,9 +260,15 @@ func (m *machine) loadTies(ties []parameterTie) {
 	}
 }
 
-func (m *machine) listTies() {
-	for _, k := range m.declarationNames() {
+func (m *machine) listTies(namesOnly bool) {
+	names := m.declarationNames()
+	sort.Strings(names)
+	for _, k := range names {
 		if m.tiedPeer(k) != "" {
+			if namesOnly {
+				fmt.Println(k)
+				continue
+			}
 			fmt.Println(m.declarationValue(k, m.declarationState(k)))
 		}
 	}
