@@ -154,6 +154,11 @@ directly. Use `rlsh zsh` for Zsh-specific syntax and plugins.
     compare
     work packet 'Review the recorded pipeline statuses'
 
+On a terminal the native prompt sends OSC 133 prompt and command boundaries
+and the last command status. It reports the working directory with OSC 7,
+skipping paths with control characters. Set TERM=dumb to suppress these
+events. Scripts and command strings do not send them.
+
 Native scripts and the prompt support multiline if/elif/else,
 for, while and until loops, and continued pipelines. At the continuation
 prompt, Ctrl-C discards the unfinished command. Only single-line commands enter prompt history.

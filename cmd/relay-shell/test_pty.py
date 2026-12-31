@@ -97,6 +97,8 @@ cache.mkdir(mode=0o700)
 (cache/key).write_bytes(raw)
 line('goal -')
 line('work resume rlsh-\t','goal:speed')
+# Relay's own completion does not initialize the whole Zsh completion system.
+assert not list(cache.parent.glob('compdump-*'))
 line('work inspect '+key,'check status')
 line('work json > runs')
 if Path(binary).with_name("relay-sh").exists():

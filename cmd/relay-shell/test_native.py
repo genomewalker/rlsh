@@ -182,7 +182,9 @@ def read(pattern):
         block = os.read(fd,4096)
         assert block,(os.waitpid(pid,0),b[-300:])
         b += block
-        plain = re.sub(rb'\x1b\[[0-9;?]*[a-zA-Z]',b'',b).replace(b' \x08',b'').replace(b'\x08',b'').replace(b'\r',b'')
+        # Match visible terminal text. test_events.py checks the OSC stream.
+        b_visible = re.sub(rb'\x1b\](?:7|133);[^\x07]*\x07', b'', b)
+        plain = re.sub(rb'\x1b\[[0-9;?]*[a-zA-Z]',b'',b_visible).replace(b' \x08',b'').replace(b'\x08',b'').replace(b'\r',b'')
         if re.search(pattern,plain):
             return plain
 def send(s):

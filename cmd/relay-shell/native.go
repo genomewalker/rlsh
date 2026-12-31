@@ -658,12 +658,15 @@ func (m *machine) interactive(root string) error {
 	signal.Notify(sig, syscall.SIGTSTP, syscall.SIGINT, syscall.SIGQUIT)
 	defer signal.Stop(sig)
 	m.signals = sig
-	ed, e := readline.NewEx(&readline.Config{HistoryFile: filepath.Join(root, "native-history"), HistoryLimit: 5000, DisableAutoSaveHistory: true, AutoComplete: m, InterruptPrompt: "^C"})
+	cfg := &readline.Config{HistoryFile: filepath.Join(root, "native-history"), HistoryLimit: 5000, DisableAutoSaveHistory: true, AutoComplete: m, InterruptPrompt: "^C"}
+	events := configureEvents(cfg)
+	ed, e := readline.NewEx(cfg)
 	if e != nil {
 		return e
 	}
 	defer ed.Close()
 	for !m.done {
+		events.finish(m.status)
 		m.reap()
 		m.interrupted = false
 		m.runHooks("precmd")
@@ -684,7 +687,17 @@ func (m *machine) interactive(root string) error {
 		ed.SetPrompt("rlsh " + clean(filepath.Base(cwd)) + badge + " > ")
 		draft := m.draft
 		m.draft = ""
-		line, err := ed.ReadlineWithDefault(draft)
+		if events != nil {
+			host, _ := os.Hostname()
+			fmt.Print(directoryEvent(host, cwd), "\x1b]133;A;cl=line\a")
+		}
+		var line string
+		var err error
+		if draft == "" {
+			line, err = ed.Readline()
+		} else {
+			line, err = ed.ReadlineWithDefault(draft)
+		}
 		if err == readline.ErrInterrupt {
 			m.status = 130
 			continue
@@ -703,9 +716,12 @@ func (m *machine) interactive(root string) error {
 		// the same line still see changes made by earlier commands.
 		before, attrErr := unix.IoctlGetTermios(0, getTTYAttrs)
 		multi := false
-		err = m.line(line, func() (string, error) {
+		err = m.inputLine(events, line, func() (string, error) {
 			multi = true
 			ed.SetPrompt("... > ")
+			if events != nil {
+				fmt.Print("\x1b]133;P;k=s\a")
+			}
 			return ed.Readline()
 		})
 		if m.freezeTTY {
@@ -738,6 +754,7 @@ func (m *machine) interactive(root string) error {
 			m.addEvent(line)
 		}
 	}
+	events.finish(m.status)
 	return nil
 }
 
@@ -817,6 +834,10 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 
 }
 func (m *machine) line(src string, next func() (string, error)) error {
+	return m.inputLine(nil, src, next)
+}
+
+func (m *machine) inputLine(events *terminalEvents, src string, next func() (string, error)) error {
 	m.exitAfterError = false
 	m.interrupted = false
 	src = strings.TrimLeft(src, " \t\r")
@@ -824,6 +845,7 @@ func (m *machine) line(src string, next func() (string, error)) error {
 		return nil
 	}
 	if strings.HasPrefix(src, "fn ") {
+		events.start()
 		m.pipe = nil
 		if e := m.define(src); e != nil {
 			return e
@@ -852,6 +874,7 @@ func (m *machine) line(src string, next func() (string, error)) error {
 	g := m.goal
 	start := time.Now()
 	if strings.HasPrefix(src, ",") {
+		events.start()
 		m.pipe = nil
 		q := strings.TrimSpace(src[1:])
 		if q == "" {
@@ -887,6 +910,7 @@ func (m *machine) line(src string, next func() (string, error)) error {
 			return errors.New("record one single-line foreground command or pipeline")
 		}
 		if m.tty && m.textDepth == 0 && m.frame == nil && len(stmts) > 0 {
+			events.start()
 			m.runHooks("preexec", src, src, src)
 			if m.done || m.interrupted {
 				return nil

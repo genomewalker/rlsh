@@ -86,6 +86,13 @@ _rs_work() {
     3:again) _rs_labels ;;
   esac
 }
+# ZLE can use these three completers directly, without scanning fpath
+# or building compdump on the first Tab in a new account.
+zle -C _rs_goal_tab .complete-word _rs_goals
+zle -C _rs_work_tab .complete-word _rs_work
+zle -C _rs_again_tab .complete-word _rs_labels
+typeset -gr _rs_simple='^[[:blank:]]*(work|goal|again)([[:blank:]]+[[:alnum:]_.-]*)$'
+typeset -gr _rs_saved='^[[:blank:]]*work[[:blank:]]+(resume|inspect|export|again|goal)[[:blank:]]+[[:alnum:]_.-]*$'
 typeset -gr _rs_query='^[[:blank:]]*,[[:blank:]]*(.*)$'
 _rs_tab() {
   local -a match
@@ -113,6 +120,13 @@ _rs_tab() {
     return
   fi
   if (( ! $+functions[compdef] )); then
+    if [[ -z $RBUFFER && $LBUFFER =~ $_rs_simple ]]; then
+      zle "_rs_${match[1]}_tab"
+      return
+    elif [[ -z $RBUFFER && $LBUFFER =~ $_rs_saved ]]; then
+      zle _rs_work_tab
+      return
+    fi
     autoload -Uz compinit
     compinit -i -d "$RELAY_SHELL_HOME/compdump-$ZSH_VERSION" || return
   fi
