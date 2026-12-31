@@ -317,6 +317,16 @@ func native(home string, args []string) error {
 			}
 			args[3] = prelude
 		}
+		if header, ok := strings.CutPrefix(args[3], "@pathfunc:"); ok {
+			raw, prelude, found := strings.Cut(header, "\n")
+			if !found {
+				return errors.New("invalid child function header")
+			}
+			if err := m.restorePathBodies(raw); err != nil {
+				return err
+			}
+			args[3] = prelude
+		}
 		if err := m.program(args[3], false); err != nil {
 			return err
 		}

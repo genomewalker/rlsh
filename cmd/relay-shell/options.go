@@ -84,6 +84,9 @@ func (m *machine) setOptions(args []string) error {
 }
 
 func (m *machine) childOptions(body *bytes.Buffer) error {
+	if err := m.childPathBodies(body); err != nil {
+		return err
+	}
 	opts := m.options()
 	if m.testDepth > 0 {
 		opts.errexit = false
@@ -92,7 +95,7 @@ func (m *machine) childOptions(body *bytes.Buffer) error {
 		body.WriteString("setopt " + name + "\n")
 	}
 	for name, spec := range m.lazy {
-		if m.procedures[name] == nil {
+		if m.procedures[name] == nil && functionName.MatchString(name) {
 			opt := "-"
 			if spec.unalias {
 				opt += "U"
@@ -107,6 +110,9 @@ func (m *machine) childOptions(body *bytes.Buffer) error {
 	// Only serialize parsed definitions. Values and positional parameters
 	// travel separately and never become shell program text.
 	for name, stmt := range m.procedures {
+		if !functionName.MatchString(name) {
+			continue
+		}
 		body.WriteString(name + "() ")
 		if err := printChild(body, stmt); err != nil {
 			return err

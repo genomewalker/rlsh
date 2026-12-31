@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +17,15 @@ import (
 // These names may also be printed in a child shell's declaration prelude.
 // Never admit arbitrary argument text or path components as program text.
 var functionName = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_-]*$")
+
+// A relative path is an fpath lookup key, including any leading ./.
+// A final slash leaves an unresolved entry even for an absolute operand.
+// These keys travel as data only, never as identifiers in child source.
+var pathFunction = regexp.MustCompile(`^(?:[A-Za-z0-9_.-]+/)+[A-Za-z_][A-Za-z0-9_-]*$|^/?(?:[A-Za-z0-9_.-]+/)+$`)
+
+func validAutoloadKey(name string) bool {
+	return functionName.MatchString(name) || pathFunction.MatchString(name) && !strings.Contains("/"+name, "/../")
+}
 
 type autoloadSpec struct {
 	unalias    bool
@@ -31,7 +42,7 @@ func (s autoloadSpec) pendingCall() bool { return s.eager != nil && *s.eager }
 // Child shells recreate parsed bodies from their prelude. Pass paths and
 // first-call state separately, grouping copies of the same eager body.
 type childAutoload struct {
-	Dir                 string
+	Dir, Mode           string
 	Group               int
 	Unalias, CopyFailed bool
 }
@@ -46,7 +57,8 @@ func (m *machine) childAutoloads() map[string]childAutoload {
 				groups[spec.eager] = len(groups) + 1
 			}
 			entry.Group, entry.Unalias = groups[spec.eager], spec.unalias
-		} else if m.procedures[name] == nil && (spec.copyFailed || spec.dir != "") {
+		} else if !functionName.MatchString(name) || m.procedures[name] == nil && (spec.copyFailed || spec.dir != "") {
+			entry.Unalias, entry.Mode = spec.unalias, spec.mode
 			entry.Dir, entry.CopyFailed = spec.dir, spec.copyFailed
 		} else {
 			continue
@@ -68,7 +80,7 @@ func (m *machine) restoreAutoloads(in map[string]childAutoload) {
 		m.lazy = map[string]autoloadSpec{}
 	}
 	for name, entry := range in {
-		if !functionName.MatchString(name) {
+		if !validAutoloadKey(name) || entry.Mode != "" && entry.Mode != "k" && entry.Mode != "z" {
 			continue
 		}
 		if entry.Group > 0 {
@@ -78,16 +90,64 @@ func (m *machine) restoreAutoloads(in map[string]childAutoload) {
 			}
 			m.lazy[name] = autoloadSpec{mode: "k", unalias: entry.Unalias, eager: groups[entry.Group]}
 		} else if entry.Dir == "" || (filepath.IsAbs(entry.Dir) && !strings.ContainsRune(entry.Dir, 0)) {
-			m.lazy[name] = autoloadSpec{dir: entry.Dir, copyFailed: entry.CopyFailed}
+			m.lazy[name] = autoloadSpec{dir: entry.Dir, copyFailed: entry.CopyFailed, unalias: entry.Unalias, mode: entry.Mode}
 		}
 	}
+}
+
+// Keep a loaded path function's parsed body across cd, file changes and
+// subshells. Only a fixed placeholder is ever parsed as the declaration.
+func (m *machine) childPathBodies(buf *bytes.Buffer) error {
+	var bodies map[string][]byte
+	for name, stmt := range m.procedures {
+		if functionName.MatchString(name) {
+			continue
+		}
+		var body bytes.Buffer
+		if err := printChild(&body, stmt); err != nil {
+			return err
+		}
+		if bodies == nil {
+			bodies = map[string][]byte{}
+		}
+		bodies[name] = body.Bytes()
+	}
+	if len(bodies) > 0 {
+		raw, err := json.Marshal(bodies)
+		if err != nil {
+			return err
+		}
+		buf.WriteString("@pathfunc:" + string(raw) + "\n")
+	}
+	return nil
+}
+
+func (m *machine) restorePathBodies(raw string) error {
+	var bodies map[string][]byte
+	if json.Unmarshal([]byte(raw), &bodies) != nil || len(bodies) > maxArraySize {
+		return errors.New("invalid child function table")
+	}
+	for name, data := range bodies {
+		if !validAutoloadKey(name) || functionName.MatchString(name) {
+			return errors.New("invalid child function path")
+		}
+		body, err := functionFile("__body", "__body() "+string(data), false)
+		if err != nil {
+			return err
+		}
+		if m.procedures == nil {
+			m.procedures = map[string]*syntax.Stmt{}
+		}
+		m.procedures[name] = body
+	}
+	return nil
 }
 
 // An absolute operand pins the lookup directory. Only its validated
 // basename can appear in the procedure table or a child declaration.
 // Keep the original directory spelling for symlink/.. path resolution.
 func autoloadOperand(arg string) (name, dir string) {
-	if !filepath.IsAbs(arg) {
+	if !filepath.IsAbs(arg) || strings.HasSuffix(arg, "/") {
 		return arg, ""
 	}
 	prefix, name := filepath.Split(arg)
@@ -138,7 +198,7 @@ func (m *machine) autoload(argv []string) error {
 		if eager {
 			return nil
 		}
-		if m.frame == nil || len(m.stack) == 0 || !functionName.MatchString(m.stack[0]) {
+		if m.frame == nil || len(m.stack) == 0 || !validAutoloadKey(m.stack[0]) {
 			m.interrupted = true
 			return fmt.Errorf("autoload: bad autoload")
 		}
@@ -158,7 +218,7 @@ func (m *machine) autoload(argv []string) error {
 	}
 	for _, arg := range argv {
 		name, _ := autoloadOperand(arg)
-		if !functionName.MatchString(name) || strings.ContainsRune(arg, 0) {
+		if !validAutoloadKey(name) || strings.ContainsRune(arg, 0) {
 			return fmt.Errorf("autoload: invalid function name %q", name)
 		}
 	}
