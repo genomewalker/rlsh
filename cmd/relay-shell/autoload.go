@@ -19,11 +19,11 @@ var functionName = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_-]*$")
 type autoloadSpec struct {
 	unalias    bool
 	mode       string // "k", "z" or follow KSH_AUTOLOAD at load time
-	dir        string // absolute directory retained by -r, -R or -X
+	dir        string // absolute lookup directory, never part of a function name
 	loading    bool   // first invocation through a lazy stub
 	init       bool   // run lazy ksh setup in the first call frame
 	eager      *bool  // +X copies share one pending call after setup
-	copyFailed bool   // undefined placeholder after failed ksh copy
+	copyFailed bool   // undefined placeholder after failed eager load or copy
 }
 
 func (s autoloadSpec) pendingCall() bool { return s.eager != nil && *s.eager }
@@ -81,6 +81,20 @@ func (m *machine) restoreAutoloads(in map[string]childAutoload) {
 			m.lazy[name] = autoloadSpec{dir: entry.Dir, copyFailed: entry.CopyFailed}
 		}
 	}
+}
+
+// An absolute operand pins the lookup directory. Only its validated
+// basename can appear in the procedure table or a child declaration.
+// Keep the original directory spelling for symlink/.. path resolution.
+func autoloadOperand(arg string) (name, dir string) {
+	if !filepath.IsAbs(arg) {
+		return arg, ""
+	}
+	prefix, name := filepath.Split(arg)
+	if prefix != "/" {
+		prefix = strings.TrimSuffix(prefix, "/")
+	}
+	return name, prefix
 }
 
 func (m *machine) autoload(argv []string) error {
@@ -142,8 +156,9 @@ func (m *machine) autoload(argv []string) error {
 		m.listAutoloads(true, unalias, mode != "", false)
 		return nil
 	}
-	for _, name := range argv {
-		if !functionName.MatchString(name) {
+	for _, arg := range argv {
+		name, _ := autoloadOperand(arg)
+		if !functionName.MatchString(name) || strings.ContainsRune(arg, 0) {
 			return fmt.Errorf("autoload: invalid function name %q", name)
 		}
 	}
@@ -151,8 +166,9 @@ func (m *machine) autoload(argv []string) error {
 		m.lazy = map[string]autoloadSpec{}
 	}
 	var first error
-	for _, name := range argv {
-		spec := m.lazy[name]
+	for _, arg := range argv {
+		name, dir := autoloadOperand(arg)
+		spec, registered := m.lazy[name]
 		spec.unalias = spec.unalias || unalias
 		if mode != "" {
 			spec.mode = mode
@@ -166,9 +182,12 @@ func (m *machine) autoload(argv []string) error {
 			}
 			continue
 		}
-		if resolve && !eager && spec.dir == "" {
-			dir, err := m.functionDir(name)
-			if err == nil {
+		if dir != "" && (!registered || resolve || spec.dir != "") {
+			spec.dir = dir
+		}
+		if resolve && !eager && (spec.dir == "" || require) {
+			dir, err := m.functionDir(name, spec.dir)
+			if err == nil && spec.dir == "" {
 				spec.dir, err = filepath.Abs(dir)
 			}
 			if err != nil && require {
@@ -178,7 +197,7 @@ func (m *machine) autoload(argv []string) error {
 		}
 		m.lazy[name] = spec
 		if eager {
-			if err := m.prepareFunction(name, true); err != nil && first == nil {
+			if err := m.prepareFunction(name, true, false); err != nil && first == nil {
 				first = err
 			}
 		}
@@ -238,14 +257,14 @@ func functionFile(name, text string, ksh bool) (*syntax.Stmt, error) {
 	return &syntax.Stmt{Cmd: &syntax.Block{Stmts: stmts}}, nil
 }
 
-func (m *machine) functionDir(name string) (string, error) {
+func (m *machine) functionDir(name, dir string) (string, error) {
 	dirs, ok := m.arrays["fpath"]
 	if !ok {
 		if v, set := m.lookupVar("FPATH"); set {
 			dirs = strings.Split(v, ":")
 		}
 	}
-	if dir := m.lazy[name].dir; dir != "" {
+	if dir != "" {
 		dirs = []string{dir}
 	}
 	for _, dir := range dirs {
@@ -267,11 +286,19 @@ func (m *machine) functionDir(name string) (string, error) {
 	return "", fmt.Errorf("%s: function definition file not found", name)
 }
 
+// Zsh keeps the undefined entry after a failed +X or functions -c
+// lookup, but calls become no-ops until the function is explicitly loaded.
+func (m *machine) markFailedLoad(name string) {
+	spec := m.lazy[name]
+	spec.copyFailed = true
+	m.lazy[name] = spec
+}
+
 func (m *machine) loadFunction(name string) error {
 	if m.lazy[name].copyFailed {
 		return nil
 	}
-	if err := m.prepareFunction(name, false); err != nil {
+	if err := m.prepareFunction(name, false, false); err != nil {
 		return err
 	}
 	spec := m.lazy[name]
@@ -280,9 +307,12 @@ func (m *machine) loadFunction(name string) error {
 	return nil
 }
 
-func (m *machine) prepareFunction(name string, eager bool) error {
-	dir, err := m.functionDir(name)
+func (m *machine) prepareFunction(name string, eager, copying bool) error {
+	dir, err := m.functionDir(name, m.lazy[name].dir)
 	if err != nil {
+		if eager || copying {
+			m.markFailedLoad(name)
+		}
 		return err
 	}
 	data, err := os.ReadFile(dir + "/" + name)

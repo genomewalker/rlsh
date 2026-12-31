@@ -97,7 +97,7 @@ func (m *machine) copyFunction(from, to string) int {
 		return 1
 	}
 	if _, ok := m.lazy[from]; ok && m.procedures[from] == nil {
-		if err := m.prepareFunction(from, false); err != nil {
+		if err := m.prepareFunction(from, false, true); err != nil {
 			m.reportCommandError("", err)
 			return 1
 		}

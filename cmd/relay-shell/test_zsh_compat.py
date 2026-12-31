@@ -7604,6 +7604,11 @@ for mode in ('-rUz', '-RUz'):
     for tail in ('foo', '(foo); foo', 'foo | cat', 'print "$(foo)"', 'cd two; foo', 'print "print updated" >one/foo; foo', 'rm one/foo; foo || print failed', 'unfunction foo; autoload -Uz foo; foo'):
         cases.append((f'autoload path {len(cases)}', f"mkdir one two; print 'print one' >one/foo; print 'print two' >two/foo; fpath=(one); autoload {mode} foo; fpath=(two); "+tail))
     cases.append((f'autoload path {len(cases)}', f"fpath=(.); autoload {mode} foo || print failed; print 'print later' >foo; foo"))
+for mode in ('-Uz', '-k', '-r', '-R', '+X'):
+    for tail in ('foo a; print last:$?', 'foo | cat; (foo)', 'functions -c foo bar; bar; foo'):
+        cases.append((f'autoload path {len(cases)}', f"""mkdir one two; print 'foo(){{ print one:$0:$1; }}' >one/foo; print 'print two' >two/foo; fpath=(two); autoload {mode} "$PWD/one/foo"; print rc:$?; """+tail))
+    cases.append((f'autoload path {len(cases)}', f"""fpath=(.); print 'print wrong' >foo; autoload {mode} "$PWD/missing/foo"; print rc:$?; foo; print status:$?"""))
+cases.append(('autoload path explicit quoted', """d='a $(touch marker)'; mkdir "$d"; print 'print ok' >"$d/foo"; fpath=(); autoload -Uz "$PWD/$d/foo"; (foo); foo | cat; [[ ! -e marker ]]"""))
 cases.append(('autoload path quoted', """d='a $(touch marker)'; mkdir "$d"; print 'print ok' >"$d/foo"; fpath=("$d"); autoload -r foo; fpath=(); (foo); foo | cat; [[ ! -e marker ]]"""))
 
 unset_cases=[]

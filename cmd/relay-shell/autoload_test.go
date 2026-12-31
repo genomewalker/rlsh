@@ -9,10 +9,16 @@ import (
 func TestAutoloadBoundaries(t *testing.T) {
 	dir := t.TempDir()
 	m := &machine{arrays: map[string][]string{"fpath": {dir}}}
-	for _, name := range []string{"../bad", "bad;echo", "bad\nname", "/tmp/x", "$(id)", "x()"} {
+	for _, name := range []string{"../bad", "bad;echo", "bad\nname", "/tmp/bad;echo", "/tmp/bad\nname", "/tmp/", "/tmp/a\x00b/x", "$(id)", "x()"} {
 		if err := m.autoload([]string{"-Uz", name}); err == nil {
 			t.Fatalf("accepted unsafe name %q", name)
 		}
+	}
+	if err := m.autoload([]string{"-Uz", "/tmp/x"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, unsafe := m.lazy["/tmp/x"]; unsafe || m.lazy["x"].dir != "/tmp" || functionName.MatchString("/tmp/x") {
+		t.Fatal("absolute operand must keep the path out of the function name")
 	}
 	if err := m.autoload([]string{"-Uz", "try-again"}); err != nil {
 		t.Fatal(err)
