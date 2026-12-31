@@ -125,6 +125,59 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 	return b
 }
 
+func (m *machine) lineHook(e *lineEdit, context, name string) {
+	w, ok := m.widgets.lookup(name)
+	if !ok || w.Completion != "" {
+		return
+	}
+	e.widgetKey = widgetKey{name, w.Function, "\r"}
+	m.runWidget(e, context)
+}
+
+// Run the same line hooks for commands, continuations and parameter edits.
+// A canceled edit never reaches the finish widget or the parser.
+func (m *machine) editLine(b *widgetBridge, draft, context, initName, finishName string) (string, error) {
+	start := &lineEdit{line: []rune(draft), pos: utf8.RuneCountInString(draft)}
+	m.lineHook(start, context, initName)
+	if m.done || m.interrupted {
+		return "", readline.ErrInterrupt
+	}
+	draft = string(start.line)
+	if start.next == 0 && start.pos != len(start.line) {
+		// SetBuffer always places the cursor at the end. Use the first
+		// post-key callback to install the position before consuming input.
+		b.initial.Store(start)
+		b.input.resume.Store(readline.CharBell)
+	}
+	b.editor.SetVimMode(b.input.configure(m.keys, m.widgets))
+	var err error
+	line := draft
+	pos := start.pos
+	switch start.next {
+	case readline.CharEnter:
+	case readline.CharInterrupt:
+		err = readline.ErrInterrupt
+	default:
+		line, err = m.readEditor(b, draft, context)
+		pos = int(b.cursor.Load())
+	}
+	if err != nil {
+		return "", err
+	}
+	if m.done || m.interrupted {
+		return "", readline.ErrInterrupt
+	}
+	if _, ok := m.widgets.lookup(finishName); !ok {
+		return line, nil
+	}
+	finish := &lineEdit{line: []rune(line), pos: pos}
+	m.lineHook(finish, context, finishName)
+	if m.done || m.interrupted {
+		return "", readline.ErrInterrupt
+	}
+	return string(finish.line), nil
+}
+
 // Readline waits for its input goroutine. Service callbacks synchronously
 // here, where command state, traps and job control live.
 func (m *machine) readEditor(b *widgetBridge, draft, context string) (string, error) {

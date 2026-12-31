@@ -123,6 +123,35 @@ def run(shell):
             until(prompt)
             assert Path(home, "out").read_bytes() == b"1 keep\n"
             assert not Path(home, "bad").exists()
+
+            # Finish edits affect the submitted command, including PS2 lines.
+            other = b"MORE>" if len(shell) > 1 else b"133;B\a"
+            setup = (b"PS2='MORE>'; f(){ print -r -- $? $WIDGET $WIDGETFUNC $CONTEXT ${#KEYS} $CURSOR $BUFFER >>trace; "
+                     b"if [[ $WIDGET == zle-line-init && $count == 0 ]]; then LBUFFER='print abc >commands'; CURSOR=7; fi; "
+                     b"if [[ $WIDGET == zle-line-finish ]]; then (( count += 1 )); LBUFFER+=X; fi; }; "
+                     b"count=0; zle -N zle-line-init f; zle -N zle-line-finish f; false\r")
+            os.write(fd, setup)
+            until(prompt)
+            for keys, marker in [
+                    (b"y\r", prompt),
+                    (b"print 'hello\r", other),
+                    (b"world' >>commands\x01\x06\r", prompt),
+                    (b"zle -D zle-line-init zle-line-finish; : \r", prompt),
+            ]:
+                os.write(fd, keys)
+                until(marker)
+            command_result = (Path(home, "commands").read_bytes(), trace.read_bytes())
+            assert command_result[0] == b"ayXbc\nhelloX\nwXorld\n", command_result
+            if len(shell) == 1:
+                os.write(fd, b"done_edit(){ print -r -- $BUFFER >>accepted; }; zle -N zle-line-finish done_edit\r")
+                until(prompt)
+                os.write(fd, b"touch bad\x03")
+                until(prompt)
+                assert not Path(home, "accepted").exists()
+                assert not Path(home, "bad").exists()
+                os.write(fd, b"zle -D zle-line-finish\r")
+                until(prompt)
+                assert Path(home, "accepted").read_bytes() == b"zle -D zle-line-finish\n"
             os.write(fd, b"exit 0\r")
             # Drain the terminal before waiting. A child can block restoring
             # terminal settings until all outstanding output is consumed.
@@ -141,12 +170,14 @@ def run(shell):
             else:
                 raise AssertionError(tail[-320:])
             assert os.waitpid(pid, 0)[1] == 0
-            return results
+            return results, command_result
         finally:
             os.close(fd)
 
-expected = run(["/bin/zsh", "-f"])
-actual = run([os.path.abspath(sys.argv[1])])
+expected, commands = run(["/bin/zsh", "-f"])
+actual, native_commands = run([os.path.abspath(sys.argv[1])])
+assert commands == native_commands, (commands, native_commands)
+print("prompt and continuation widgets passed")
 errors = [(case, a, b) for case, a, b in zip(cases, expected, actual) if a != b]
 assert not errors, errors
 print(len(cases), "vared terminal comparisons passed")

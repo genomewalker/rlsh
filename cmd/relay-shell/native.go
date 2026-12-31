@@ -719,7 +719,6 @@ func (m *machine) interactive(root string) error {
 		if m.status != 0 {
 			badge += fmt.Sprintf(" !%d", m.status)
 		}
-		ed.SetVimMode(keys.configure(m.keys, m.widgets))
 		ed.SetPrompt(m.editorPrompt("PS1", "rlsh "+clean(filepath.Base(cwd))+badge+" > "))
 		draft := m.draft
 		m.draft = ""
@@ -727,7 +726,7 @@ func (m *machine) interactive(root string) error {
 			host, _ := os.Hostname()
 			fmt.Print(directoryEvent(host, cwd), "\x1b]133;A;cl=line\a")
 		}
-		line, err := m.readEditor(bridge, draft, "start")
+		line, err := m.editLine(bridge, draft, "start", "zle-line-init", "zle-line-finish")
 		if m.done {
 			break
 		}
@@ -757,7 +756,7 @@ func (m *machine) interactive(root string) error {
 			if events != nil {
 				fmt.Print("\x1b]133;P;k=s\a")
 			}
-			return m.readEditor(bridge, "", "cont")
+			return m.editLine(bridge, "", "cont", "zle-line-init", "zle-line-finish")
 		})
 		if m.freezeTTY {
 			if attrErr == nil {

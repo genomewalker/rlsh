@@ -556,6 +556,12 @@ to submit the result or `zle send-break` to cancel. Ordinary control
 characters and newlines in assignments are rejected. The terminal
 stays in editor mode, so use functions that do not read terminal input.
 
+Use `zle -N zle-line-init prepare` to call a function named `prepare`
+before editing starts. Register `zle-line-finish` to edit the accepted
+line before the shell parses it. Canceling a line skips the finish
+widget. Check `CONTEXT` for `start` at the main prompt, `cont` at a
+continuation prompt or `vared` when editing a parameter.
+
 A widget can call another user widget with `zle name -- arg1 arg2`.
 Both edit the same line. The call returns the function's status.
 By default, `WIDGET` and `WIDGETFUNC` describe the original binding.

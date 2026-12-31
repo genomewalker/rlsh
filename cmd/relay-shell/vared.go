@@ -151,30 +151,8 @@ func (m *machine) vared(args []string) error {
 	}
 	b.listEmpty.Store(!flags['e'])
 	defer b.listEmpty.Store(false)
-	start := &lineEdit{line: []rune(draft), pos: utf8.RuneCountInString(draft)}
-	m.varedHook(start, values['i'])
-	if m.done || m.interrupted {
-		return nil
-	}
-	draft = string(start.line)
-	if start.next == 0 && start.pos != len(start.line) {
-		// SetBuffer always places the cursor at the end. Use the first
-		// post-key callback to install the position before consuming input.
-		b.initial.Store(start)
-		b.input.resume.Store(readline.CharBell)
-	}
-	b.editor.SetVimMode(b.input.configure(m.keys, m.widgets))
 	b.editor.SetPrompt(m.renderEditorPrompt(values['p']))
-	line := draft
-	pos := start.pos
-	switch start.next {
-	case readline.CharEnter:
-	case readline.CharInterrupt:
-		err = readline.ErrInterrupt
-	default:
-		line, err = m.readEditor(b, draft, "vared")
-		pos = int(b.cursor.Load())
-	}
+	line, err := m.editLine(b, draft, "vared", values['i'], values['f'])
 	if m.done {
 		return nil
 	}
@@ -187,12 +165,6 @@ func (m *machine) vared(args []string) error {
 		m.status = 1
 		return nil
 	case nil:
-		finish := &lineEdit{line: []rune(line), pos: pos}
-		m.varedHook(finish, values['f'])
-		if m.done || m.interrupted {
-			return nil
-		}
-		line = string(finish.line)
 		if element {
 			return m.varedElement(name, sub, line, st)
 		}
@@ -223,15 +195,6 @@ func (m *machine) vared(args []string) error {
 	default:
 		return err
 	}
-}
-
-func (m *machine) varedHook(e *lineEdit, name string) {
-	w, ok := m.widgets.lookup(name)
-	if !ok || w.Completion != "" {
-		return
-	}
-	e.widgetKey = widgetKey{name, w.Function, "\r"}
-	m.runWidget(e, "vared")
 }
 
 // Imported events can contain terminal controls or multiple lines.
