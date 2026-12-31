@@ -94,6 +94,7 @@ func (e *lineEdit) completeWidget(m *machine, w widget, args []string) {
 		delete(m.types, k)
 		delete(m.justifications, k)
 		delete(m.caseFlags, k)
+		delete(m.hideValue, k)
 		delete(m.unique, k)
 		m.markReadonly(k, false)
 		m.unsetVar(k)

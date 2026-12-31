@@ -179,6 +179,7 @@ func (m *machine) declareTie(variant string, opts declOptions, items []declItem,
 			return err
 		}
 		delete(m.ties, replaced)
+		delete(m.hideValue, replaced)
 		delete(m.unique, replaced)
 		delete(m.justifications, replaced)
 		delete(m.caseFlags, replaced)
@@ -212,6 +213,9 @@ func (m *machine) declareTie(variant string, opts declOptions, items []declItem,
 			}
 		}
 		delete(m.types, k)
+		if opts.hideValue != 0 {
+			m.markHideValue(k, opts.hideValue > 0)
+		}
 		if opts.unique || opts.clearUnique {
 			m.markUnique(k, opts.unique)
 		}

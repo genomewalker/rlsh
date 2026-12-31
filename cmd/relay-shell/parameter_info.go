@@ -139,6 +139,8 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	}
 	if hidden {
 		out.WriteString("-hide-hideval")
+	} else if m != nil && m.hideValue[name] {
+		out.WriteString("-hideval")
 	}
 	if special {
 		out.WriteString("-special")

@@ -9,15 +9,15 @@ import (
 )
 
 type savedLocal struct {
-	tie      parameterTie
-	peerOnly bool // saved for restoration, not itself declared local
-	state    varState
-	kind     string
-	typed    bool
-	unique   bool
-	justify  justification
-	caseFlag string
-	readonly bool
+	tie               parameterTie
+	peerOnly          bool // saved for restoration, not itself declared local
+	state             varState
+	kind              string
+	typed             bool
+	unique, hideValue bool
+	justify           justification
+	caseFlag          string
+	readonly          bool
 }
 
 type callFrame struct {
@@ -349,6 +349,7 @@ func (m *machine) restoreLocals(locals map[string]savedLocal) {
 	for k, old := range locals {
 		m.restoreVar(k, old.state)
 		m.bindTie(k, old.tie)
+		m.markHideValue(k, old.hideValue)
 		m.markUnique(k, old.unique)
 		m.markJustify(k, old.justify)
 		m.markCase(k, old.caseFlag)
@@ -367,7 +368,7 @@ func (m *machine) rememberVariable(saved map[string]savedLocal, name string) {
 		if _, ok := saved[k]; k != "" && !ok {
 			kind, typed := m.types[k]
 			saved[k] = savedLocal{
-				tie: m.ties[k], state: m.varState(k), kind: kind, typed: typed, unique: m.unique[k],
+				tie: m.ties[k], state: m.varState(k), kind: kind, typed: typed, unique: m.unique[k], hideValue: m.hideValue[k],
 				justify: m.justifications[k], caseFlag: m.caseFlags[k], readonly: m.readonly[k], peerOnly: k != name,
 			}
 		}
@@ -449,6 +450,7 @@ func (m *machine) saveLocal(k string) {
 	delete(m.readonly, k)
 	delete(m.justifications, k)
 	delete(m.caseFlags, k)
+	delete(m.hideValue, k)
 	delete(m.unique, k)
 	delete(m.types, k)
 }

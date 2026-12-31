@@ -477,6 +477,10 @@ func integerListFlag(f string) bool {
 func (m *machine) listIntegers() {
 	for _, k := range m.declarationNames() {
 		if isIntegerKind(m.types[k]) {
+			if m.hideValue[k] {
+				fmt.Println(k)
+				continue
+			}
 			if n, err := integerNumber(m.varState(k).value); err == nil {
 				fmt.Printf("%s=%d\n", k, n)
 			}

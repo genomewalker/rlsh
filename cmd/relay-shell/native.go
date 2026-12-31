@@ -91,7 +91,7 @@ type machine struct {
 	vars                             map[string]string
 	pending                          map[string]bool
 	ties                             map[string]parameterTie
-	unique                           map[string]bool
+	unique, hideValue                map[string]bool
 	readonly                         map[string]bool
 	justifications                   map[string]justification
 	caseFlags, rawExports            map[string]string
@@ -1612,8 +1612,9 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 							query.floatMode = f[i]
 						}
 					}
+					query.hideValue = query.hideValue || strings.Contains(f, "H")
 					query.tied = query.tied || strings.Contains(f, "T")
-					if strings.Trim(f[1:], "pmgaAixUlurTLRZFE") != "" {
+					if strings.Trim(f[1:], "pmgaAixUlurTLRZFEH") != "" {
 						return errors.New("unsupported declaration flag")
 					}
 					if strings.Contains(f, "l") {
@@ -1654,7 +1655,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				c.inline = func() { m.listAttribute(flags[0][:2]); m.status = 0 }
 				break
 			}
-			if len(assignments) == 0 && len(flags) == 1 && len(flags[0]) == 2 && strings.ContainsAny(flags[0], "lur") {
+			if len(assignments) == 0 && len(flags) == 1 && len(flags[0]) == 2 && strings.ContainsAny(flags[0], "lurH") {
 				c.inline = func() { m.listAttribute(flags[0]); m.status = 0 }
 				break
 			}

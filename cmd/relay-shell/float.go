@@ -137,7 +137,7 @@ func (m *machine) listFloats(mode byte, namesOnly bool) {
 		if !isFloatKind(kind) || mode != 0 && !strings.HasPrefix(kind, floatPrefix+string(mode)) {
 			continue
 		}
-		if namesOnly {
+		if namesOnly || m.hideValue[k] {
 			fmt.Println(k)
 			continue
 		}

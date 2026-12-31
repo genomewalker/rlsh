@@ -165,6 +165,7 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 			} else {
 				delete(m.types, k)
 			}
+			delete(m.hideValue, k)
 			delete(m.unique, k)
 			delete(m.justifications, k)
 			delete(m.caseFlags, k)

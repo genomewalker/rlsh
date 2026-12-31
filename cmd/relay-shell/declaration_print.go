@@ -11,13 +11,13 @@ import (
 // Keep inspection distinct from declaration. In particular, typeset -p
 // inside a function must not introduce a local binding.
 type declQuery struct {
-	floatMode      byte
-	justify        justifyMode
-	caseFlag       string
-	readonly, tied bool
-	variant        string
-	names          []string
-	match          bool
+	floatMode                 byte
+	justify                   justifyMode
+	caseFlag                  string
+	readonly, tied, hideValue bool
+	variant                   string
+	names                     []string
+	match                     bool
 }
 
 // Clean Zsh 5.9 lists parameters in hash bucket order. Its usual
@@ -98,6 +98,9 @@ func (m *machine) printDeclarations(q declQuery) int {
 			if q.floatMode != 0 && !strings.HasPrefix(m.types[k], floatPrefix+string(q.floatMode)) {
 				continue
 			}
+			if q.hideValue && !m.hideValue[k] {
+				continue
+			}
 			if q.tied && m.tiedPeer(k) == "" {
 				continue
 			}
@@ -162,7 +165,11 @@ func declarationQuote(v string) string {
 
 func (m *machine) listAttribute(flag string) {
 	for _, k := range m.declarationNames() {
-		if bit := justifyBit(flag[1]); bit != 0 {
+		if flag[1] == 'H' {
+			if !m.hideValue[k] {
+				continue
+			}
+		} else if bit := justifyBit(flag[1]); bit != 0 {
 			if m.justifications[k].Mode&bit == 0 {
 				continue
 			}
@@ -177,11 +184,15 @@ func (m *machine) listAttribute(flag string) {
 	}
 }
 func (m *machine) declarationValue(k string, st varState) string {
+	if m.hideValue[k] {
+		return k
+	}
 	_, value := m.declarationParts(k, st)
 	return k + "=" + value
 }
 func (m *machine) formatDeclaration(k string, st varState) string {
 	prefix, value := m.declarationParts(k, st)
+	hide := m.hideValue[k]
 	if peer := m.tiedPeer(k); peer != "" {
 		scalar, array := k, peer
 		if m.tiedScalar(k) != "" {
@@ -201,7 +212,11 @@ func (m *machine) formatDeclaration(k string, st varState) string {
 				value += " " + declarationQuote(sep)
 			}
 		}
+		hide = m.hideValue[array]
 		k = scalar + " " + array
+	}
+	if hide {
+		return prefix + " " + k
 	}
 	return prefix + " " + k + "=" + value
 }

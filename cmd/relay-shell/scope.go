@@ -312,6 +312,9 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 		if err := m.declareItem(variant, opts, it, scoped, isLocal); err != nil {
 			return err
 		}
+		if opts.hideValue != 0 {
+			m.markHideValue(k, opts.hideValue > 0)
+		}
 		if opts.readonly > 0 {
 			m.markReadonly(k, true)
 		}
@@ -360,7 +363,7 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 		}
 		m.markCase(k, flag)
 	}
-	if widthChange || caseChange || opts.readonly != 0 {
+	if widthChange || caseChange || opts.readonly != 0 || opts.hideValue != 0 {
 		if it.naked && !export && variant != "export" && (!scoped || isLocal) && !opts.integer && !opts.clearInteger && opts.floatMode == 0 && opts.clearFloat == 0 && !opts.unique && !opts.clearUnique && !it.indexed && it.assoc == nil {
 			st := m.declarationState(k)
 			if st.set || st.indexed || st.assoc != nil {
@@ -574,6 +577,17 @@ func pathPeer(name string) string {
 	return pathScalar(name)
 }
 
+func (m *machine) markHideValue(k string, on bool) {
+	if !on {
+		delete(m.hideValue, k)
+		return
+	}
+	if m.hideValue == nil {
+		m.hideValue = make(map[string]bool)
+	}
+	m.hideValue[k] = true
+}
+
 func (m *machine) markUnique(name string, enabled bool) {
 	if !enabled {
 		delete(m.unique, name)
@@ -640,7 +654,7 @@ type declOptions struct {
 	justify                                                                          justification
 	clearJustify                                                                     justifyMode
 	tied                                                                             bool
-	lower, upper, readonly                                                           int
+	lower, upper, readonly, hideValue                                                int
 	base                                                                             int
 	global, unique, clearUnique, export, indexed, associative, integer, clearInteger bool
 }
@@ -706,6 +720,9 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 			if f[0] == '+' {
 				on = -1
 			}
+			if strings.Contains(f, "H") {
+				opts.hideValue = on
+			}
 			if strings.Contains(f, "r") {
 				opts.readonly = on
 			}
@@ -715,13 +732,13 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 			if strings.Contains(f, "u") {
 				opts.upper = on
 			}
-			f = f[:1] + strings.NewReplacer("l", "", "u", "", "r", "").Replace(f[1:])
+			f = f[:1] + strings.NewReplacer("l", "", "u", "", "r", "", "H", "").Replace(f[1:])
 			if len(f) == 1 {
 				continue
 			}
 		}
 		if variant == "export" && !strings.Contains(f, "T") || len(f) < 2 || f[0] != '-' || strings.Trim(f[1:], "aAxgUiT") != "" {
-			return opts, errors.New("use " + variant + " [-aAgilruUx] NAME[=value]")
+			return opts, errors.New("use " + variant + " [-aAgHilruUx] NAME[=value]")
 		}
 		opts.tied = opts.tied || strings.Contains(f, "T")
 		opts.global = opts.global || strings.Contains(f, "g")
@@ -795,7 +812,7 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		}
 	}
 	sort.Strings(integers)
-	if len(locals) == 0 && len(m.readonly) == 0 && len(m.justifications) == 0 && len(m.caseFlags) == 0 && len(m.rawExports) == 0 && len(floats) == 0 && len(integers) == 0 && len(m.unique) == 0 && len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 && m.functionOrder.Buckets == 0 && m.definitionFile == "" {
+	if len(locals) == 0 && len(m.readonly) == 0 && len(m.justifications) == 0 && len(m.caseFlags) == 0 && len(m.rawExports) == 0 && len(floats) == 0 && len(integers) == 0 && len(m.hideValue) == 0 && len(m.unique) == 0 && len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 && m.functionOrder.Buckets == 0 && m.definitionFile == "" {
 		return nil
 	}
 	var ties []parameterTie
@@ -829,8 +846,9 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		Arrays         map[string][]string `json:"arrays,omitempty"`
 		Vars           map[string]string   `json:"vars,omitempty"`
 		Pending        []string            `json:"pending,omitempty"`
+		HideValue      []string            `json:"hideValue,omitempty"`
 		Unique         []string            `json:"unique,omitempty"`
-	}{m.trace, m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, m.assoc, m.assocOrders, m.cmdHash.snapshot(), m.detachedDirs, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
+	}{m.trace, m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, m.assoc, m.assocOrders, m.cmdHash.snapshot(), m.detachedDirs, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.hideValue), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
@@ -859,7 +877,7 @@ func (m *machine) loadShellVars(child bool) {
 		Bases                  map[string]int `json:"bases,omitempty"`
 		Floats                 map[string]string
 		Integers               []string
-		Unique                 []string
+		HideValue, Unique      []string
 		Assoc                  map[string]map[string]string `json:"assoc,omitempty"`
 		Orders                 map[string]assocOrder        `json:"orders,omitempty"`
 		CmdHash                commandHashes
@@ -1000,6 +1018,11 @@ func (m *machine) loadShellVars(child bool) {
 			if st := m.varState(k); st.set || st.indexed || st.assoc != nil {
 				m.markReadonly(k, true)
 			}
+		}
+	}
+	for _, k := range in.HideValue {
+		if namePattern.MatchString(k) {
+			m.markHideValue(k, true)
 		}
 	}
 	for _, k := range in.Unique {

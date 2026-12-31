@@ -295,6 +295,7 @@ func (m *machine) runWidget(e *lineEdit, context string) {
 		delete(m.types, k)
 		delete(m.justifications, k)
 		delete(m.caseFlags, k)
+		delete(m.hideValue, k)
 		delete(m.unique, k)
 		m.markReadonly(k, v != "")
 		m.unsetVar(k)
