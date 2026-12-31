@@ -690,7 +690,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 		}
 	} else {
 		switch cmd {
-		case "alias", "unalias", "[", "test", "whence", "type", "which", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
+		case "alias", "unalias", "[", "test", "whence", "type", "which", "where", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
 			prefix += cmd + ":"
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -1911,7 +1911,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			continue
 		}
 		switch a[0] {
-		case "float", "integer", "unset", "functions", "unfunction", "whence", "which", "type", "command", "alias", "unalias", "read", "setopt", "unsetopt":
+		case "float", "integer", "unset", "functions", "unfunction", "whence", "which", "where", "type", "command", "alias", "unalias", "read", "setopt", "unsetopt":
 			if canInline && i == len(cmds)-1 {
 				c.inline = func() {
 					if a[0] == "unset" {

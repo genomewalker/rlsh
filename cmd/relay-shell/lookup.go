@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const nativeBuiltins = ": . alias unalias autoload functions unfunction emulate source eval exec trap return break continue shift getopts zparseopts zstyle setopt unsetopt set cd chdir dirs hash unhash rehash pushd popd exit unset fg bg jobs wait disown echo print printf read test [ true false pwd export readonly local typeset declare integer let command builtin whence type which"
+const nativeBuiltins = ": . alias unalias autoload functions unfunction emulate source eval exec trap return break continue shift getopts zparseopts zstyle setopt unsetopt set cd chdir dirs hash unhash rehash pushd popd exit unset fg bg jobs wait disown echo print printf read test [ true false pwd export readonly local typeset declare integer let command builtin whence type which where"
 const reservedWords = "local typeset export declare readonly float repeat select coproc nocorrect foreach end integer if then elif else fi for in while until case esac do done function time { } [[ !"
 
 func listed(words, name string) bool {
@@ -286,8 +286,8 @@ func (m *machine) whencePatterns(whenceName string, args []string, pathOnly, all
 }
 
 func (m *machine) whence(a []string) int {
-	mode := map[string]byte{"type": 'v', "which": 'c', "command": 'C'}[a[0]]
-	pathOnly, all, functions := false, false, false
+	mode := map[string]byte{"type": 'v', "which": 'c', "where": 'c', "command": 'C'}[a[0]]
+	pathOnly, all, functions := false, a[0] == "where", false
 	args := a[1:]
 	system := false
 	if a[0] == "command" {
@@ -299,7 +299,7 @@ func (m *machine) whence(a []string) int {
 		m.reportCommandError(a[0], fmt.Errorf(format, values...))
 		return 1
 	}
-	flags := map[string]string{"whence": "acfvpwxsSm", "type": "afpwsSm", "which": "apwxsSm"}[a[0]]
+	flags := map[string]string{"whence": "acfvpwxsSm", "type": "afpwsSm", "which": "apwxsSm", "where": "pwxsSm"}[a[0]]
 	for a[0] != "command" && len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		flag := args[0]
 		args = args[1:]

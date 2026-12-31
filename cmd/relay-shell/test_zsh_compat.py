@@ -7621,6 +7621,8 @@ for mode in ('-Uz', '-r', '-R', '+X', '-k'):
 cases.append(('autoload path source nested', """mkdir lib; print 'foo(){ bar(){ :; }; }; foo' >lib/foo; fpath=(lib); autoload foo; foo; type foo bar; foo; type bar"""))
 cases.append(('autoload path source file', """print 'foo(){ :; }; (type foo)' >defs; . ./defs; type foo; functions -c foo bar; unfunction foo; (type bar); foo(){ :; }; type foo"""))
 cases.append(('autoload path source quoted', """d='a $(touch marker)'; mkdir "$d"; print 'print safe' >"$d/foo"; fpath=("$d"); autoload -r foo; type foo; foo; functions -c foo bar; (type foo bar); [[ ! -e marker ]]"""))
+for op in ('where where', 'builtin where echo', 'where echo | cat', '(where print)', 'print "$(where -w cat)"', 'whence -w where', 'where echo >out; cat out'):
+    cases.append((f'where builtin {len(cases)}', op))
 trace_cases=[]
 show='print -r -- "$LINENO|$funcstack|$funcfiletrace|$funcsourcetrace|$functrace"'
 for first in ('a(){ '+show+'; }','a(){\n'+show+'\n}', 'a()\n{\n'+show+'\n}'):
@@ -8518,7 +8520,8 @@ lookup_forms = ['whence ', 'whence -v', 'whence -a', 'whence -ca', 'whence -va',
  'whence -cv', 'whence -wv', 'whence -w', 'whence -f', 'whence -x2 -f', 'whence -vf',
  'whence -wf', 'whence -p', 'whence -pw', 'whence -ap', 'whence -z', 'whence -V', 'type ',
  'type -p', 'type -f', 'type -a', 'type -c', 'type -v', 'type -w', 'type -x2', 'which ',
- 'which -p', 'which -f', 'which -a', 'which -c', 'which -v', 'which -w', 'which -x2']
+ 'which -p', 'which -f', 'which -a', 'which -c', 'which -v', 'which -w', 'which -x2',
+ 'where ', 'where -p', 'where -w', 'where -x2', 'where -a', 'where -c', 'where -f', 'where -v']
 lookup_checks = [op+' '+name for op in lookup_forms for name in lookup_names]
 lookup_checks += ['whence -x', 'whence -x 4x fn', 'whence -x3a fn', 'whence -x 2 -f fn', 'whence -x +2 -f fn',
  'whence -fx0 fn', 'whence -fx-1 fn', 'whence -a /bin/ls ./script', 'whence -a ./localfile',
@@ -8534,6 +8537,7 @@ for source in lookup_checks:
 # Include relative targets, a symlinked parent, PATH hits and loops.
 link_checks = [cmd+' -'+flags for cmd in ('whence','type','which')
                for flags in ('s','S','Ss','sS','as','aS','ps','pS','ws','wS')]
+link_checks += ['where -'+flags for flags in ('s','S','Ss','sS','ps','pS','ws','wS')]
 link_checks += ['whence -vs','whence -vS','whence -cs','whence -cS']
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
@@ -8557,7 +8561,7 @@ with tempfile.TemporaryDirectory() as tmp:
 # Pattern lookup walks each namespace separately, in sorted order.
 pattern_forms = ['whence -'+flags for flags in
                  ('m','ma','mp','mpa','mS','maS','mv','mw','mf','mwc','mc','mwf','mfx2')]
-pattern_forms += [cmd+' -'+flags for cmd in ('type','which') for flags in ('m','ma','mp','mw')]
+pattern_forms += [cmd+' -'+flags for cmd in ('type','which','where') for flags in ('m','ma','mp','mw')]
 pattern_args = ["'ec[h]o' 'fn?' 'xyz_*' 'missing_xyz' 'local' 'if'",
                 "'(fn1|xyz_a|if|local|echo|cat)'", "'/bin/*' 'nosuch_r_test'",
                 "'[[' cat", "fn1 '('", "echo echo cat fn1", "'f[n]1' 'fn1' 'xyz_a'"]
