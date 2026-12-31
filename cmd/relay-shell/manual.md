@@ -208,6 +208,18 @@ incoming settings until you change them. Test options with
 GLOB_DOTS, SH_WORD_SPLIT, EQUALS and ALIASES. The option list covers the
 native subset. LOCAL_TRAPS and LOCAL_PATTERNS record option state only.
 
+Use `zformat -f` to substitute fields and test arithmetic values.
+Use `-F` for text conditions and `-a` to align labels in an array.
+
+    zformat -f line '%-8n %2(c.pair.other)' n:files c:2
+    zformat -F detail '%(n.name %n.unnamed)' n:report
+    zformat -a rows '  ' 'path:src' 'status:ready'
+    print -rl -- "$line" "$detail" "$rows[@]"
+
+Arithmetic fields use the same restricted expressions as `let`.
+The formatter rejects incomplete conditions, nesting beyond 64 levels,
+fields wider than 524288 bytes and output over 16 MiB.
+
 Use `zstyle` to store settings for matching contexts. More specific
 patterns win. For equal specificity the first definition wins.
 

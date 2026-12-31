@@ -8904,6 +8904,69 @@ with tempfile.TemporaryDirectory() as tmp:
     (second/'check_r_nox').symlink_to('/bin/echo')
     check_context(['-fc','check_r_nox later; PATH=$first:$second check_r_nox prefixed','job'],env_path)
 
+for i, script in enumerate([
+    'whence -w zformat; print $builtins[zformat]',
+    'disable zformat; whence -w zformat; enable zformat; whence -w zformat',
+    'v=old; zformat ; print -r -- "$?:<$v>"',
+    'v=old; zformat -f; print -r -- "$?:<$v>"',
+    'v=old; zformat -a v; print -r -- "$?:<$v>"',
+    'v=old; zformat x v hello; print -r -- "$?:<$v>"',
+    'v=old; zformat -x v hello; print -r -- "$?:<$v>"',
+    'v=old; zformat -fff v hello; print -r -- "$?:<$v>"',
+    'v=old; zformat -f v hello; print -r -- "$?:<$v>"',
+    'v=old; zformat -F v \'\'; print -r -- "$?:<$v>"',
+    'v=old; zformat -f v \'%a %b %% %) %\' a:x a:xy b:; print -r -- "$?:<$v>"',
+    'v=old; zformat -f v \'%? | %: | %a\' \'?:Q\' \':::\' a:a:b; print -r -- "$?:<$v>"',
+    'v=old; zformat -f v \'%a %b %c %d\' a:%b b:foo c: d:\' abc \'; print -r -- "$?:<$v>"',
+    'v=old; zformat -f v \'%5a|%-5a|%3.1a|%.0a|%.a|%.2a|%-a|%-|%\' a:xyz; print -r -- "$?:<$v>"',
+    'v=old; zformat -f v \'%%|%)|%5%|%-3)|%3a|%.1b|%3.1x|%+2a\'; print -r -- "$?:<$v>"',
+    'v=old; zformat -F v \'%(a.y.n) %(-2a.y.n) %(2a.y.n) %2(a.y.n)\' a:xyz; print -r -- "$?:<$v>"',
+    'v=old; zformat -f v \'%(a.y.n) %(-2a.y.n) %(2a.y.n) %2(a.y.n)\' a:1+1; print -r -- "$?:<$v>"',
+    'v=old; zformat -f v \'%(a.y.n) %(-2a.y.n) %(2a.y.n) %2(a.y.n)\' a:-2; print -r -- "$?:<$v>"',
+    'v=old; zformat -f v \'%(a|%b|%(b.T.F))\' a:1 b:0; print -r -- "$?:<$v>"',
+    'v=old; zformat -F v \'%(a|%b|%(b.T.F))\' a: b:0; print -r -- "$?:<$v>"',
+    'v=old; zformat -F v \'%(a|%(b:x:y)|FAIL) %(-2b.Y.N) %(c.Y.NO%))\' a:YES b:xy; print -r -- "$?:<$v>"',
+    'v=old; zformat -f v \'%% %)\' \'%:pc\' \'):end\'; print -r -- "$?:<$v>"',
+    'v=old; zformat -f v \'%a\' a; print -r -- "$?:<$v>"',
+    'v=old; zformat -f v \'%a\' aa:foo; print -r -- "$?:<$v>"',
+    'v=old; zformat -f v \'%a\' a:ok .:bad; print -r -- "$?:<$v>"',
+    'v=old; zformat -f v \'%a\' 0:x; print -r -- "$?:<$v>"',
+    'v=old; zformat -f v \'%a\' -:x; print -r -- "$?:<$v>"',
+    'v=old; zformat -F v \'%3(a.xx.yy)\' a:abc; print -r -- "$?:<$v>"',
+    'v=old; zformat -f v \'%(x.T.F) %(-1x.T.F) %(0x.T.F)\'; print -r -- "$?:<$v>"',
+    'v=old; zformat -F v \'%(x.T.F) %(-1x.T.F) %(0x.T.F)\'; print -r -- "$?:<$v>"',
+    'v=old; zformat -F v \'%1(a.T.F)%2(a.T.F)%3(a.T.F)%4(a.T.F)\' a:界é; print -r -- "$?:<$v>"',
+    'zformat -a v \' => \' ; print $? ${(t)v} $#v; print -rl -- "$v[@]"',
+    'zformat -a v \' => \' x:y ab:c; print $? ${(t)v} $#v; print -rl -- "$v[@]"',
+    'zformat -a v \' => \' abc:def \'g h:i j\' :k; print $? ${(t)v} $#v; print -rl -- "$v[@]"',
+    'zformat -a v \' => \' longest: a:b abc:d no-colon-very-long; print $? ${(t)v} $#v; print -rl -- "$v[@]"',
+    'zformat -a v \' => \' \'a\\:b:c\' \'a\\b:z\' \'x:1:2\' \'a:b\\:d\' \'a\\:b\' \'\' \'::\' \'a\\\'; print $? ${(t)v} $#v; print -rl -- "$v[@]"',
+    'zformat -a v \' => \' 界:x é:y abc:z; print $? ${(t)v} $#v; print -rl -- "$v[@]"',
+    'zformat -a v \' => \' foo:bar xxx: \'a: b:c\'; print $? ${(t)v} $#v; print -rl -- "$v[@]"',
+    "n=2; zformat -f v '%4(a.YES.NO)' 'a:n*2'; print $v",
+    "v=outer; f(){ local v; zformat -f v '%a' a:inner; print $v; }; f; print $v",
+    "v=outer; (zformat -f v '%a' a:inner; print $v); print $v",
+    "v=outer; builtin zformat -f v '%a' a:inner; print $v",
+    'v=outer; zformat -a v : x:y zzz:q; print -rl -- $v',
+    "zformat -f v '%a' 'a:$(echo literal)'; print -r -- $v",
+    "zformat -f v '%(a.%b.%(b.y.n))' a:0 b:5; print $v",
+    'print $builtins[zformat]; zformat -f v test; print $builtins[zformat]; (print $builtins[zformat])',
+    'print $builtins[zformat]; (zformat -f v x; print $builtins[zformat]); print $builtins[zformat]',
+    'print $builtins[zstyle] $builtins[zparseopts]; zstyle xx hi test; print $builtins[zstyle] $builtins[zparseopts]; zparseopts -a v a; print $builtins[zparseopts]',
+    'LC_ALL=en_US.UTF-8; zformat -F v \'%2(a.T.F) %3(a.T.F) %8a\' a:界é; print -r -- "$v"',
+    "LC_ALL=en_US.UTF-8; zformat -a v '>' 界:x é:y abc:z; print -rl -- $v",
+    "zformat -f v '%(a.%b.%(b.y.n))' a:0 b:5; print $v $builtins[zformat]",
+    'LC_ALL=C; zformat -F v \'%1(a.T.F)%2(a.T.F)%3(a.T.F)%4(a.T.F)\' a:界é; print -r -- "$v"; zformat -a rows \'>\' 界é:x abc:y; print -rl -- "$rows[@]" ',
+    'LC_ALL=C; zformat -F v \'%1(a.T.F)%2(a.T.F)%3(a.T.F)%4(a.T.F)\' a:é; print -r -- "$v"; zformat -a rows \'>\' é:x abc:y; print -rl -- "$rows[@]" ',
+    'LC_ALL=C; zformat -F v \'%1(a.T.F)%2(a.T.F)%3(a.T.F)%4(a.T.F)\' a:$\'a\\tb\'; print -r -- "$v"; zformat -a rows \'>\' $\'a\\tb\':x abc:y; print -rl -- "$rows[@]" ',
+    'LC_ALL=C; zformat -F v \'%1(a.T.F)%2(a.T.F)%3(a.T.F)%4(a.T.F)\' a:$\'\\e[31mx\\e[0m\'; print -r -- "$v"; zformat -a rows \'>\' $\'\\e[31mx\\e[0m\':x abc:y; print -rl -- "$rows[@]" ',
+    'LC_ALL=en_US.UTF-8; zformat -F v \'%1(a.T.F)%2(a.T.F)%3(a.T.F)%4(a.T.F)\' a:界é; print -r -- "$v"; zformat -a rows \'>\' 界é:x abc:y; print -rl -- "$rows[@]" ',
+    'LC_ALL=en_US.UTF-8; zformat -F v \'%1(a.T.F)%2(a.T.F)%3(a.T.F)%4(a.T.F)\' a:é; print -r -- "$v"; zformat -a rows \'>\' é:x abc:y; print -rl -- "$rows[@]" ',
+    'LC_ALL=en_US.UTF-8; zformat -F v \'%1(a.T.F)%2(a.T.F)%3(a.T.F)%4(a.T.F)\' a:$\'a\\tb\'; print -r -- "$v"; zformat -a rows \'>\' $\'a\\tb\':x abc:y; print -rl -- "$rows[@]" ',
+    'LC_ALL=en_US.UTF-8; zformat -F v \'%1(a.T.F)%2(a.T.F)%3(a.T.F)%4(a.T.F)\' a:$\'\\e[31mx\\e[0m\'; print -r -- "$v"; zformat -a rows \'>\' $\'\\e[31mx\\e[0m\':x abc:y; print -rl -- "$rows[@]" ',
+]):
+    cases.append((f'zformat builtin {i}', script))
+
 with tempfile.TemporaryDirectory() as d:
     env=dict(os.environ, HOME=d,LC_ALL="C",PWD=d,GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',RLSH_NO_PROFILE="1")
     # Replacement operands must never run as separate commands. Check
@@ -9027,7 +9090,7 @@ with tempfile.TemporaryDirectory() as d:
                     stdout=stdout.replace(os.fsencode(Path(cwd).resolve()), b'<work>')
                 out.append((p.returncode,stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("pattern availability ", "reserved parse ", "reserved availability ", "function availability ", "alias availability ", "builtin availability ", "ttyctl builtin ", "line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("zformat builtin ", "pattern availability ", "reserved parse ", "reserved availability ", "function availability ", "alias availability ", "builtin availability ", "ttyctl builtin ", "line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

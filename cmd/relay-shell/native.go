@@ -53,6 +53,7 @@ type machine struct {
 	preparsed                        bool
 	commandAliases                   aliasSnapshot
 	lazyParams                       map[string]lazyParamState
+	loadedBuiltins                   map[string]bool
 	globalAliases, suffixAliases     map[string]string
 	disabledAliases                  map[string]bool
 	disabledSuffixes                 map[string]bool
@@ -790,7 +791,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 		}
 	} else {
 		switch cmd {
-		case "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
+		case "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
 			prefix += cmd + ":"
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -2231,7 +2232,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "pushln":
+		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "pushln":
 			if !canInline || i != len(cmds)-1 {
 				var program bytes.Buffer
 				if err := m.childOptions(&program); err != nil {
@@ -2375,6 +2376,12 @@ func cpuTime(t syscall.Timeval) string {
 func (m *machine) builtin(a, previousPipe []string) error {
 	prev := m.status
 	m.status = 0
+	if lazyBuiltin(a[0]) {
+		if m.loadedBuiltins == nil {
+			m.loadedBuiltins = make(map[string]bool)
+		}
+		m.loadedBuiltins[a[0]] = true
+	}
 	switch a[0] {
 	case "test", "[":
 		m.runTest(a, previousPipe, prev)
@@ -2431,6 +2438,8 @@ func (m *machine) builtin(a, previousPipe []string) error {
 		} else {
 			m.finishExitTrap()
 		}
+	case "zformat":
+		return m.zformat(a[1:])
 	case "zstyle":
 		if err := m.zstyle(a[1:]); err != nil {
 			return fmt.Errorf("zstyle: %w", err)

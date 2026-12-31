@@ -86,6 +86,9 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 	case "builtins", "dis_builtins":
 		for _, k := range m.builtinNames(name == "dis_builtins") {
 			table[k] = "defined"
+			if lazyBuiltin(k) && !m.loadedBuiltins[k] {
+				table[k] = "undefined"
+			}
 		}
 	case "functions_source", "dis_functions_source":
 		if !m.functionSourceParameter(name) {
@@ -164,3 +167,6 @@ func presenceNumber(cfg *expand.Config, p *syntax.ParamExp) (int, error) {
 	}
 	return 0, nil
 }
+
+// These zsh/zutil entries change from undefined to defined on first use.
+func lazyBuiltin(k string) bool { return k == "zformat" || k == "zstyle" || k == "zparseopts" }

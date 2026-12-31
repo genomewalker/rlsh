@@ -459,6 +459,7 @@ func (m *machine) aliasEntries(k string) map[string]string {
 }
 
 type aliasSnapshot struct {
+	LoadedBuiltins           map[string]bool
 	Disabled, DisabledSuffix map[string]bool
 	Regular, Global, Suffix  map[string]string
 	Params                   map[string]lazyParamState
@@ -475,7 +476,7 @@ func (m *machine) snapshotAliases() aliasSnapshot {
 
 // Internal children inherit definitions as data for future reads and eval.
 func (m *machine) childAliases() string {
-	b, _ := json.Marshal(aliasSnapshot{Regular: m.aliasText, Global: m.globalAliases, Suffix: m.suffixAliases, Disabled: m.disabledAliases, DisabledSuffix: m.disabledSuffixes, Params: m.lazyParams, Order: m.aliasOrder, SuffixOrder: m.suffixOrder})
+	b, _ := json.Marshal(aliasSnapshot{Regular: m.aliasText, Global: m.globalAliases, Suffix: m.suffixAliases, Disabled: m.disabledAliases, DisabledSuffix: m.disabledSuffixes, Params: m.lazyParams, LoadedBuiltins: m.loadedBuiltins, Order: m.aliasOrder, SuffixOrder: m.suffixOrder})
 	return string(b)
 }
 
@@ -486,6 +487,7 @@ func (m *machine) loadAliases(raw string) error {
 	}
 	m.disabledAliases, m.disabledSuffixes = aliases.Disabled, aliases.DisabledSuffix
 	m.lazyParams = aliases.Params
+	m.loadedBuiltins = aliases.LoadedBuiltins
 	m.aliasText, m.globalAliases, m.suffixAliases = aliases.Regular, aliases.Global, aliases.Suffix
 	// Profile argv aliases are deliberately not inherited as shell text.
 	for _, t := range []struct {
