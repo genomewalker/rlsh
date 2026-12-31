@@ -6,6 +6,18 @@ import (
 	"strings"
 )
 
+const functionBuckets = 7
+
+// Both parameter views traverse the same table. Replacing a definition
+// keeps its position, while unfunction followed by a definition reinserts it.
+func (m *machine) recordFunction(name string) {
+	_, lazy := m.lazy[name]
+	_, native := m.functions[name]
+	if !lazy && !native && m.procedures[name] == nil {
+		m.functionOrder.addKey(name, functionBuckets)
+	}
+}
+
 func (m *machine) functionNames() []string {
 	names := map[string]bool{}
 	for k := range m.lazy {
@@ -145,6 +157,7 @@ func (m *machine) copyFunction(from, to string) int {
 		m.reportCommandError("functions", fmt.Errorf("no such function: %s", from))
 		return 1
 	}
+	m.recordFunction(to)
 	m.procedures[to] = body
 	m.setFunctionFile(to, functionOrigin{File: m.functionFiles[from].File})
 	if spec, ok := m.lazy[from]; ok {
@@ -304,6 +317,7 @@ func (m *machine) functionCommand(cmd string, args []string) int {
 }
 
 func (m *machine) removeFunction(name string) {
+	m.functionOrder.removeKey(name)
 	delete(m.lazy, name)
 	delete(m.procedures, name)
 	delete(m.functionFiles, name)

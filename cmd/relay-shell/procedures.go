@@ -57,6 +57,7 @@ func (m *machine) declareFunction(f *syntax.FuncDecl, s *syntax.Stmt) {
 	if m.procedures == nil {
 		m.procedures = make(map[string]*syntax.Stmt)
 	}
+	m.recordFunction(f.Name.Value)
 	// A child prelude reinstalls the parsed +X file before its first call.
 	if !m.lazy[f.Name.Value].pendingCall() || m.procedures[f.Name.Value] != nil {
 		delete(m.lazy, f.Name.Value)

@@ -127,26 +127,13 @@ const (
 	suffixBuckets = 11
 )
 
-func (o *assocOrder) addAlias(name string, initial uint32) {
-	if o.Buckets == 0 {
-		o.Buckets = initial
-	}
-	o.insert(name)
-}
-
-func (o *assocOrder) removeAlias(name string) {
-	if i := slices.Index(o.Keys, name); i >= 0 {
-		o.Keys = slices.Delete(o.Keys, i, i+1)
-	}
-}
-
 func (m *machine) forgetSuffix(name string) {
-	m.suffixOrder.removeAlias(name)
+	m.suffixOrder.removeKey(name)
 	delete(m.suffixAliases, name)
 }
 
 func (m *machine) forgetAlias(name string) {
-	m.aliasOrder.removeAlias(name)
+	m.aliasOrder.removeKey(name)
 	m.clearAliasValue(name)
 }
 
@@ -232,7 +219,7 @@ func (m *machine) aliasCommand(argv []string) error {
 			if m.aliases == nil {
 				m.aliases = map[string][]string{}
 			}
-			m.aliasOrder.addAlias(args[0], aliasBuckets)
+			m.aliasOrder.addKey(args[0], aliasBuckets)
 			m.aliases[args[0]] = args[1:]
 			return nil
 		}
@@ -333,11 +320,11 @@ func (m *machine) defineAlias(name, value string, global, suffix bool) {
 	if suffix {
 		dst = &m.suffixAliases
 		if _, ok := m.suffixAliases[name]; !ok {
-			m.suffixOrder.addAlias(name, suffixBuckets)
+			m.suffixOrder.addKey(name, suffixBuckets)
 		}
 	} else {
 		if _, ok := m.aliasValue(name); !ok {
-			m.aliasOrder.addAlias(name, aliasBuckets)
+			m.aliasOrder.addKey(name, aliasBuckets)
 		}
 		m.clearAliasValue(name)
 		if global {
@@ -476,7 +463,7 @@ func (m *machine) loadAliases(raw string) error {
 		} else {
 			*t.dst = assocOrder{}
 			for _, k := range slices.Sorted(maps.Keys(t.table)) {
-				t.dst.addAlias(k, t.initial)
+				t.dst.addKey(k, t.initial)
 			}
 		}
 	}

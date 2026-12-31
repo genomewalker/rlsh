@@ -255,6 +255,7 @@ func (m *machine) autoload(argv []string) error {
 				return err
 			}
 		}
+		m.recordFunction(name)
 		m.lazy[name] = spec
 		if eager {
 			if err := m.prepareFunction(name, true, false); err != nil && first == nil {

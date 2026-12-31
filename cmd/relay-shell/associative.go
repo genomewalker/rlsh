@@ -19,6 +19,19 @@ type assocOrder struct {
 	Buckets uint32
 }
 
+func (o *assocOrder) addKey(name string, initial uint32) {
+	if o.Buckets == 0 {
+		o.Buckets = initial
+	}
+	o.insert(name)
+}
+
+func (o *assocOrder) removeKey(name string) {
+	if i := slices.Index(o.Keys, name); i >= 0 {
+		o.Keys = slices.Delete(o.Keys, i, i+1)
+	}
+}
+
 func (o *assocOrder) insert(k string) {
 	if o.Buckets == 0 {
 		o.Buckets = 17

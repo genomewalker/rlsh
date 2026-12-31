@@ -777,7 +777,7 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		}
 	}
 	sort.Strings(integers)
-	if len(locals) == 0 && len(m.readonly) == 0 && len(m.justifications) == 0 && len(m.caseFlags) == 0 && len(m.rawExports) == 0 && len(floats) == 0 && len(integers) == 0 && len(m.unique) == 0 && len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 {
+	if len(locals) == 0 && len(m.readonly) == 0 && len(m.justifications) == 0 && len(m.caseFlags) == 0 && len(m.rawExports) == 0 && len(floats) == 0 && len(integers) == 0 && len(m.unique) == 0 && len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 && m.functionOrder.Buckets == 0 && m.definitionFile == "" {
 		return nil
 	}
 	var ties []parameterTie
@@ -788,6 +788,7 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 	}
 	b, err := json.Marshal(struct {
 		DefinitionFile string                       `json:"definitionFile,omitempty"`
+		FunctionOrder  assocOrder                   `json:"functionOrder"`
 		FunctionFiles  map[string]functionOrigin    `json:"functionFiles,omitempty"`
 		Autoloads      map[string]childAutoload     `json:"autoloads,omitempty"`
 		OptPosition    int                          `json:"optPosition,omitempty"`
@@ -810,7 +811,7 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		Vars           map[string]string   `json:"vars,omitempty"`
 		Pending        []string            `json:"pending,omitempty"`
 		Unique         []string            `json:"unique,omitempty"`
-	}{m.definitionFile, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, m.assoc, m.assocOrders, m.cmdHash.snapshot(), m.detachedDirs, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
+	}{m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, m.assoc, m.assocOrders, m.cmdHash.snapshot(), m.detachedDirs, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
@@ -825,6 +826,7 @@ func (m *machine) loadShellVars(child bool) {
 	_ = os.Unsetenv(shellVarsKey)
 	var in struct {
 		DefinitionFile         string
+		FunctionOrder          assocOrder
 		FunctionFiles          map[string]functionOrigin
 		Autoloads              map[string]childAutoload
 		OptPosition, OptOffset int
@@ -851,6 +853,7 @@ func (m *machine) loadShellVars(child bool) {
 	}
 	if child {
 		m.restoreAutoloads(in.Autoloads)
+		m.functionOrder = in.FunctionOrder
 		m.definitionFile, m.functionFiles = in.DefinitionFile, in.FunctionFiles
 	}
 	// Grouped options can straddle the native child boundary.

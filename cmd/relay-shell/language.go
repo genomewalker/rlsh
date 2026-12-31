@@ -120,6 +120,7 @@ func (m *machine) define(line string) error {
 	if m.functions == nil {
 		m.functions = map[string]function{}
 	}
+	m.recordFunction(words[1])
 	m.functions[words[1]] = function{words[2:], body}
 	return nil
 }

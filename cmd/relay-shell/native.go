@@ -39,6 +39,7 @@ type machine struct {
 	sourceName                       string
 	definitionFile                   string // file currently defining functions, independent of $0 and diagnostic frames
 	functionFiles                    map[string]functionOrigin
+	functionOrder                    assocOrder
 	sourceBase, sourceLine           int
 	commandEnd                       int
 	finalSub                         *syntax.Subshell
@@ -330,12 +331,24 @@ func native(home string, args []string) error {
 			args[3] = prelude
 		}
 		// Replaying declarations recreates bodies, not their source locations.
-		files := m.functionFiles
+		files, order := m.functionFiles, m.functionOrder
+		m.functionOrder = assocOrder{}
 		m.functionFiles = nil
 		if err := m.program(args[3], false); err != nil {
 			return err
 		}
 		m.functionFiles = files
+		// The prelude may replay declarations in a different order. Accept
+		// inherited ordering only if it describes the actual child table.
+		if order.Buckets != 0 {
+			names := map[string]string{}
+			for _, name := range m.functionNames() {
+				names[name] = ""
+			}
+			if order.validFor(names, functionBuckets) {
+				m.functionOrder = order
+			}
+		}
 		m.status = status
 		args = args[4:]
 	} else {

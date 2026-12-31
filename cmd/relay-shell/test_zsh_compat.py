@@ -7635,6 +7635,14 @@ for prep in ('', ': $functions_source; ', ': ${parameters[functions_source]}; ',
 for which in ('k', 'v', 'kv'):
     for flag in ('o', 'ou', 'qq', 'l:4:', '@o', 'oj:,:', 's: :o'):
         cases.append(('assoc quoted '+which+flag, """typeset -A h=(foo 'z b' bar 'a a' baz 'z b'); print -rl -- "<${("""+which+flag+""")h}>" """))
+# Colliding names, growth at 14 and 56 keys, and deletion after growth.
+for n in (8, 13, 14, 28, 55, 56, 57):
+    names=['f'+str(i) for i in range(n)]
+    show='print -r -- "${(k)functions}" "${(k)functions_source}"'
+    for setup in ('; '.join(x+'(){ :; }' for x in names), 'autoload -Uz '+' '.join(names)):
+        for change in ('f0(){ true; }', 'unfunction f0; f0(){ :; }', 'unfunction '+' '.join(names[2:])):
+            cases.append((f'function table order {len(cases)}', setup+'; '+show+'; '+change+'; '+show+'; ('+show+')'))
+cases.append(('function table order collisions', 'a(){ :; }; h(){ :; }; o(){ :; }; functions -c a h; print ${(k)functions}; unfunction h; autoload h; (print ${(k)functions_source})'))
 for opt in ('-x0 f','-x 2 f','-x-1 f','+x 1 f','-mx2 f','-x bad f','-x2a f','-x'):
     cases.append(('autoload path width '+opt, 'f(){ sub(){ :; }; sub; }; functions '+opt))
 cases.append(('autoload path nested listing', """outer(){ foo(){ bar(){ print ok; }; bar; }; foo; }; functions -x 2 outer; functions outer >defs; unfunction outer; . ./defs; outer"""))
