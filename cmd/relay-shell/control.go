@@ -100,7 +100,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	filters := map[int]string{}
 	groups := map[int]string{}
 	searches := map[int]bool{}
-	arrayEquals := map[int]bool{}
+	arrayPrefixes := map[int]string{}
 	modifierMasks := map[int]bool{}
 	replay := func(lang syntax.LangVariant) error {
 		buf := []byte(in.source.String())
@@ -188,7 +188,35 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		} else if src[at] == '=' && e.Text == "array element values must be words" {
 			// Accept only a leading equals sign in a verified array word.
 			mask = "="
-			arrayEquals[at] = true
+			arrayPrefixes[at] = mask
+		} else if src[at] == '[' && e.Text == `"[x]" must be followed by =` ||
+			at > 0 && src[at-1] == '[' && strings.HasPrefix(src[at:], "[:") && e.Text == "[ must follow a name" ||
+			at > 1 && src[at-2:at+1] == "[[:" && e.Text == "ternary operator missing ? before :" {
+			// Bash treats a leading bracket as an assignment subscript.
+			// Recover only inside a verified array word, never [key]=value.
+			if src[at] == ':' {
+				at -= 2
+			} else if e.Text == "[ must follow a name" {
+				at--
+			}
+			if masks[at] != "" {
+				break
+			}
+			// Include adjacent opening brackets so the placeholder
+			// cannot itself become a subscripted variable.
+			end := at + 1
+			for i := end; i < len(src); i++ {
+				c := src[i]
+				if c == '[' {
+					end = i + 1
+					continue
+				}
+				if c != ']' && c != ':' && c != '-' && c != '!' && c != '^' && c != '_' && !(c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z') {
+					break
+				}
+			}
+			mask = src[at:end]
+			arrayPrefixes[at] = mask
 		} else if pos, sub := modifierMask(src, at); sub != "" && masks[pos] == "" {
 			at, mask = pos, sub
 			modifierMasks[pos] = true
@@ -300,9 +328,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			case *syntax.ArrayElem:
 				if b.Value != nil && len(b.Value.Parts) > 0 {
 					pos := int(b.Value.Pos().Offset())
-					if lit, ok := b.Value.Parts[0].(*syntax.Lit); ok && arrayEquals[pos] && strings.HasPrefix(lit.Value, "_") {
-						lit.Value = "=" + lit.Value[1:]
-						delete(arrayEquals, pos)
+					if lit, ok := b.Value.Parts[0].(*syntax.Lit); ok && arrayPrefixes[pos] != "" && strings.HasPrefix(lit.Value, strings.Repeat("_", len(arrayPrefixes[pos]))) {
+						lit.Value = arrayPrefixes[pos] + lit.Value[len(arrayPrefixes[pos]):]
+						delete(arrayPrefixes, pos)
 					}
 				}
 			case *syntax.Lit:
@@ -381,7 +409,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	if len(modifierMasks) > 0 && err == nil {
 		err = errors.New("invalid parameter modifier")
 	}
-	if len(arrayEquals) > 0 && err == nil {
+	if len(arrayPrefixes) > 0 && err == nil {
 		err = errors.New("invalid array element")
 	}
 	if len(searches) > 0 && err == nil {

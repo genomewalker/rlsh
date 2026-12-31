@@ -4300,6 +4300,16 @@ for key in ("oN", "ON"):
                   f"b=(x*({key}[1])); [[ $a[-1] == $b[1] ]] && print ok"))
     cases.append((f"glob order unmatched {key}", f"print -- missing*({key})"))
 
+for opt in ("", "setopt numericglobsort; ", "setopt nocaseglob; ", "setopt nullglob; "):
+    for pat in ("[a]*", "[ab]*", "[a-z]?", "[!a]*", "[[:digit:]]*", "[[:alpha:]]?",
+                "[a]* [b]*", "[A-Za-z0-9]*", "[a]*([1,2])", "[a]* [z]*(N)", "[12]t",
+                "[z]*", "[a]1", "[a][12]", "'[a]*'", r"\[a\]\*", '[a]*"1"'):
+        for assign in ("v=(", "v=(first); v+=("):
+            cases.append((f"array glob {opt}{assign}{pat})",
+                          "touch a1 a9 a10 A1 a2 b5 b4 c8 1t 2p aa ba; "
+                          + opt + assign + pat + '); print -rl -- "$v[@]"'))
+cases.append(("array glob keyed", 'typeset -A a; a=([k]=val); print -- $a[k]'))
+
 for index, (params, specs) in enumerate([
     ("-abc -a -- -a", "a b c"),
     ("-abx -c", "a b c"),
@@ -4423,7 +4433,7 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:
