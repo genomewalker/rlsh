@@ -135,6 +135,14 @@ func nativeFieldWords(cfg *expand.Config, word *syntax.Word) ([]*syntax.Word, er
 			} else {
 				add([]string{value}, false)
 			}
+		case *syntax.ProcSubst:
+			// Start each process once. Brace variants, glob probes and
+			// NOMATCH diagnostics all reuse the same descriptor path.
+			path, err := expand.Document(cfg, single)
+			if err != nil {
+				return nil, err
+			}
+			add([]string{path}, true)
 		case *syntax.CmdSubst:
 			value, err := expand.Document(cfg, single)
 			if err != nil {

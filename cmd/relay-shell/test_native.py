@@ -9,6 +9,12 @@ def program(src, code=0):
     p = subprocess.run([binary, '-c', src], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
     assert p.returncode == code, (src, p)
     return p.stdout.decode()
+# Reconstructing an unmatched pattern must reuse the process endpoint.
+for pattern in ('x*>', 'x*<', '<->>'):
+    count = Path('process-count')
+    count.write_text('')
+    assert program(f'print {pattern}(print once >>process-count)', 1) == ''
+    assert count.read_text() == 'once\n', pattern
 # The comma query consumes literal data through the physical end of line.
 # A sibling stand-in checks argv, including syntax that a shell would reject.
 with tempfile.TemporaryDirectory() as query_dir:
