@@ -24,12 +24,14 @@ type searchFlags struct {
 	pattern       string
 	words, custom bool
 	separator     string
+	unmatchable   bool
 }
 
 // Parse the same bounded grammar during syntax recovery and expansion.
 // Only evaluate the arithmetic once the expansion environment is available.
 func parseSearch(raw, modes string, cfg *expand.Config) (searchFlags, error) {
 	f := searchFlags{nth: 1}
+	decode := false
 	if len(raw) < 3 || raw[0] != '(' {
 		return f, errIndex
 	}
@@ -39,7 +41,7 @@ func parseSearch(raw, modes string, cfg *expand.Config) (searchFlags, error) {
 		raw = raw[1:]
 		switch {
 		case c == ')':
-			if f.mode == 0 && (f.words || f.custom) {
+			if f.mode == 0 && (f.words || f.custom || decode) {
 				f.mode = 'w'
 			}
 			if f.mode == 0 {
@@ -58,14 +60,23 @@ func parseSearch(raw, modes string, cfg *expand.Config) (searchFlags, error) {
 		case c == 'w':
 			f.words = true
 		case c == 'f':
-			f.words, f.custom, f.separator = true, true, "\n"
+			f.words, f.custom, f.separator, f.unmatchable = true, true, "\n", false
+		case c == 'p':
+			decode = true
 		case c == 's':
 			arg, rest, ok := flagArgument(raw, separatorText)
-			if !ok || strings.ContainsAny(arg, "$\\") {
+			if !ok {
 				return f, errIndex
 			}
 			raw = rest
-			f.custom, f.separator = true, arg
+			f.custom = true
+			if cfg != nil {
+				var err error
+				f.separator, f.unmatchable, err = wordSeparator(arg, decode, byteLocale(cfg.Env))
+				if err != nil {
+					return f, err
+				}
+			}
 		case c == 'e':
 			f.literal = true
 		case strings.IndexByte(modes, c) >= 0 && (f.mode == 0 || f.words):

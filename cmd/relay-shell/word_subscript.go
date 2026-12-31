@@ -10,6 +10,39 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
+// Subscript separators keep $name literal. A doubled source backslash
+// includes a quoting token that cannot occur in the value. With (p),
+// Zsh compares decoded bytes up to NUL against its escaped representation
+// of the value. Return true when no value can contain that separator.
+func wordSeparator(arg string, decode, bytes bool) (string, bool, error) {
+	if strings.Contains(arg, "\\\\") {
+		return "", true, nil
+	}
+	if !decode {
+		return arg, false, nil
+	}
+	out := parameterEscapeWriter{byteMode: bytes}
+	if !decodeEscapes(&out, arg, false, false, true) {
+		return "", false, errCharacterRange
+	}
+	sep, _, _ := strings.Cut(out.String(), "\x00")
+	var literal strings.Builder
+	for i := 0; i < len(sep); i++ {
+		c := sep[i]
+		if c == 0x83 && i+1 < len(sep) {
+			i++
+			c = sep[i] ^ 0x20
+			if c != 0 && (c < 0x83 || c > 0xa2) {
+				return "", true, nil
+			}
+		} else if c >= 0x83 && c <= 0xa2 {
+			return "", true, nil
+		}
+		literal.WriteByte(c)
+	}
+	return literal.String(), false, nil
+}
+
 // Search counts empty fields. Zsh then applies that ordinal to a walk
 // that skips separators, keeping the length of the original match.
 type wordSpan struct{ lo, hi int }
@@ -18,6 +51,8 @@ func (f searchFlags) spans(cfg *expand.Config, s string) ([]wordSpan, []string, 
 	var fields []string
 	bytes := byteLocale(cfg.Env)
 	switch {
+	case f.unmatchable:
+		fields = []string{s}
 	case f.custom && f.separator == "":
 		for rest := s; len(rest) > 0 && len(fields) <= maxArraySize; {
 			_, n := utf8.DecodeRuneInString(rest)

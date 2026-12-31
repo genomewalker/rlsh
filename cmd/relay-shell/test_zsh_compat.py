@@ -6642,7 +6642,18 @@ cases.extend(("word subscript "+str(i), src) for i,src in enumerate([
     'IFS=:; x="::aa:::bb:cc::"; print "${x[(w)-1]}:${x[(wi)b*]}"',
     'x=""; print "${x[(ws::i)z*]}"',
     'x="é界ab界界bb界cd界"; print "${x[(ws.界.i)b*]}"; x[(ws.界.r)b*]=X; print "$x"',
+    r"""x=$'aa\nbb\ncc'; print -r -- "${x[(wps.\n.)2]}:${x[(ws.\n.p)2]}"; x[(pws.\n.)-1]=X; print -r -- "$x" """,
+    r"""x='aa\nbb'; print -r -- "${x[(ws.\n.)2]}:${x[(wps.\n.)2]}" """,
+    r"""x='aa:bb:cc'; print -r -- "${x[(wps.\x3a.r)b*]}:${x[(wps.\072.i)c*]}"; x[(wps.\x3a.)2]=X; print -r -- "$x" """,
+    r"""sep=:; x='aa$sepbb'; print -r -- "${x[(wps.$sep.)2]}"; x[(ws.$sep.)2]=X; print -r -- "$x" """,
+    r"""sep=:; x='aa${sep}bb'; print -r -- "${x[(wps.${sep}.)2]}" """,
+    r"""x='aa界bb'; print -r -- "${x[(ws.界.)2]}:${x[(wps.\u754c.)2]}:${x[(wps.\0.)2]}" """,
+    r"""x='aa\bb'; print -r -- "${x[(wps.\\.)2]}:${x[(wps.\x5c.)2]}" """,
+    r"""x=$'aa\tbb\tcc'; print -r -- "${x[(wps.\t.)2,(wps.\t.)3]}" """,
+    r"""x=$'aa\0bb'; print -r -- "${x[(wps.\x83\x20.)2]}" """,
 ]))
+cases.append(("word subscript UTF-8 unicode", r"""x='aa界bb'; print -r -- "${x[(ws.界.)2]}:${x[(wps.\u754c.)2]}:${x[(wps.\0.)2]}" """))
+
 
 cases.extend(("search range "+str(i), src) for i,src in enumerate([
     'x=(é b c 界 d); print "${x[(r)[b],(r)[d]]}"; x[(r)[b],(r)界]=X; print "$x"',
@@ -8538,7 +8549,7 @@ with tempfile.TemporaryDirectory() as d:
                     Path(cwd,'job').write_text(s+'\n')
                     invocation=[*argv[:-1],'./job']
                 # Unicode handling depends on the active locale.
-                run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith(('glob capture UTF-8 ', 'regex UTF-8 ', 'dollar quote UTF-8 ', 'scalar write UTF-8 ', 'case locale UTF-8 ')) else env
+                run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith(('glob capture UTF-8 ', 'regex UTF-8 ', 'dollar quote UTF-8 ', 'scalar write UTF-8 ', 'case locale UTF-8 ', 'word subscript UTF-8 ')) else env
                 if k.startswith('command hash '):
                     run_env = dict(env, PATH='/bin:/usr/bin')
                 if k == 'home parameter 0':

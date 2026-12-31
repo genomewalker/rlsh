@@ -28,7 +28,7 @@ func TestSearchRangeGuards(t *testing.T) {
 }
 
 func TestWordSubscriptLimits(t *testing.T) {
-	for _, raw := range []string{"(w)$(echo bad)", "(ws:$(echo bad):)1", "(wr)$(echo bad)", "(w)1,(w)$(echo bad)"} {
+	for _, raw := range []string{"(w)$(echo bad)", "(ws:$(echo bad):)1", "(wps:$(echo bad):)1", "(wps:${sep:-$(echo bad)}:)1", "(wps:`echo bad`:)1", "(wr)$(echo bad)", "(w)1,(w)$(echo bad)"} {
 		if got := searchSubscript("[" + raw + "]"); got != "" {
 			t.Errorf("accepted unsafe word subscript %q", raw)
 		}
