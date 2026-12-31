@@ -66,16 +66,20 @@ func (m *machine) declareFunction(f *syntax.FuncDecl, s *syntax.Stmt) {
 		delete(m.lazy, f.Name.Value)
 	}
 	m.procedures[f.Name.Value] = f.Body
+	origin := m.definitionOrigin()
+	m.recordLines(&origin, f.Body, m.stmtLine(s))
+	m.setFunctionFile(f.Name.Value, origin)
+	m.status = 0
+}
+
+func (m *machine) definitionOrigin() functionOrigin {
 	// An eval frame starts at its caller's line. Definitions count from
 	// that base, even though eval calls on the first line share its location.
 	line := m.sourceLine
 	if frames := m.trace.Frames; len(frames) != 0 {
 		line += frames[len(frames)-1].Line
 	}
-	origin := functionOrigin{File: m.definitionFile, Line: line}
-	m.recordLines(&origin, f.Body, m.stmtLine(s))
-	m.setFunctionFile(f.Name.Value, origin)
-	m.status = 0
+	return functionOrigin{File: m.definitionFile, Line: line}
 }
 
 // A child prelude may reformat the body, and bare autoload files parse
@@ -205,6 +209,11 @@ func (m *machine) invokeFunction(body *syntax.Stmt, argv []string, src string, s
 	}()
 	savedOpts := m.options()
 	origin := m.functionFiles[argv[0]]
+	if argv[0] == "(anon)" {
+		// Anonymous functions are defined at the call site and have no
+		// entry in the function table.
+		origin = m.definitionOrigin()
+	}
 	if first != nil {
 		origin.File, origin.Line = first.File, first.Line
 	}
