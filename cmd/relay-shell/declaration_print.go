@@ -49,9 +49,26 @@ func (m *machine) declarationNames() []string {
 			set[k] = true
 		}
 	}
+	for k := range set {
+		if peer := pathPeer(k); peer != "" {
+			set[peer] = true
+		}
+	}
 	names := sortedKeys(set)
 	sort.SliceStable(names, func(i, j int) bool { return parameterBucket(names[i]) < parameterBucket(names[j]) })
 	return names
+}
+
+// A scalar assignment invalidates the cached array. Inspect its live
+// view without materializing it in the scope saved for restoration.
+func (m *machine) declarationState(k string) varState {
+	st := m.varState(k)
+	if scalar := pathScalar(k); scalar != "" && !st.indexed {
+		if value, ok := m.lookupVar(scalar); ok {
+			return varState{indexed: true, array: strings.Split(value, ":")}
+		}
+	}
+	return st
 }
 
 func (m *machine) printDeclarations(q declQuery) int {
@@ -80,8 +97,12 @@ func (m *machine) printDeclarations(q declQuery) int {
 	}
 	status := 0
 	for _, k := range names {
-		st := m.varState(k)
+		st := m.declarationState(k)
 		if !namePattern.MatchString(k) || (!st.indexed && st.assoc == nil && !st.set && !st.pending) {
+			// Unset special parameters still exist, with nothing to print.
+			if pathPeer(k) != "" {
+				continue
+			}
 			source := m.sourceName
 			if source == "" {
 				source = "rlsh"
@@ -118,7 +139,7 @@ func (m *machine) listAttribute(flag string) {
 			fmt.Println(k)
 			continue
 		}
-		fmt.Println(m.declarationValue(k, m.varState(k)))
+		fmt.Println(m.declarationValue(k, m.declarationState(k)))
 	}
 }
 func (m *machine) declarationValue(k string, st varState) string {
@@ -127,6 +148,15 @@ func (m *machine) declarationValue(k string, st varState) string {
 }
 func (m *machine) formatDeclaration(k string, st varState) string {
 	prefix, value := m.declarationParts(k, st)
+	if peer := pathPeer(k); peer != "" {
+		scalar, array := k, peer
+		if pathScalar(k) != "" {
+			scalar, array = peer, k
+		} else {
+			_, value = m.declarationParts(array, m.declarationState(array))
+		}
+		k = scalar + " " + array
+	}
 	return prefix + " " + k + "=" + value
 }
 func (m *machine) declarationParts(k string, st varState) (string, string) {
@@ -187,6 +217,9 @@ func (m *machine) declarationParts(k string, st varState) (string, string) {
 	}
 	if st.exported && local {
 		flags += "x"
+	}
+	if pathPeer(k) != "" {
+		flags += "T"
 	}
 	if flags != "" {
 		prefix += " -" + flags

@@ -243,7 +243,7 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 	}
 	if caseChange || opts.readonly != 0 {
 		if it.naked && !export && variant != "export" && (!scoped || isLocal) && !opts.integer && !opts.clearInteger && !opts.unique && !opts.clearUnique && !it.indexed && it.assoc == nil {
-			st := m.varState(k)
+			st := m.declarationState(k)
 			if st.set || st.indexed || st.assoc != nil {
 				return nil
 			}

@@ -5071,6 +5071,18 @@ for setup in ('', 'unset CDPATH; ', 'CDPATH=one:two; ', 'cdpath=(); ', 'export C
 cases.extend(('cdpath scope '+str(i),c) for i,c in enumerate(cd_cases))
 cd_inherited=['',':','a:b:', 'a b::c']
 cases.extend(('cdpath inherited '+str(i),cd_show) for i in range(len(cd_inherited)))
+# Inspect both sides of each builtin tie without changing scope or values.
+tie_print=[]
+for name in ['CDPATH','PATH','FPATH']:
+    peer=name.lower()
+    for pre in ([''] if name!='FPATH' else [])+['@=a:b; ', "~=('a b' c '' '*'); ", 'export @=a:b; ', '~=(); ', 'typeset -U ~; @=a:a:b; ', 'typeset -U @; @=a:a:b; ', '@=a:b; readonly @; ', '@=a:b; readonly ~; ', '@=a:b; unset ~; ']:
+        tie_print.append((pre+'typeset -p @ ~').replace('@',name).replace('~',peer))
+    for local in ['local @=a:b', 'local -a ~=(b c)', 'local -x @=a:b']:
+        tie_print.append(('@=a:b; f(){ '+local+'; typeset -p @ ~; }; f; typeset -p @ ~').replace('@',name).replace('~',peer))
+    for op in ["typeset -pm '~'", "typeset -pm '@'", "typeset -p ~ @; ~+=(d); typeset -p @", "f(){ typeset -p ~ @; @=X; }; f; typeset -p ~ @", "typeset -U ~; typeset -p @ ~", "readonly ~; typeset -p ~ @; print $@"]:
+        tie_print.append(("@='a::c:'; "+op).replace('@',name).replace('~',peer))
+cases.extend(('tied declaration '+str(i),c) for i,c in enumerate(tie_print))
+
 with tempfile.TemporaryDirectory() as d:
     env=dict(os.environ, HOME=d,LC_ALL="C",PWD=d,GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',RLSH_NO_PROFILE="1")
     # Replacement operands must never run as separate commands. Check
@@ -5123,7 +5135,7 @@ with tempfile.TemporaryDirectory() as d:
                     invocation=[*argv[:-1],'./job']
                 # Unicode handling depends on the active locale.
                 run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith(('dollar quote UTF-8 ', 'scalar write UTF-8 ', 'case locale UTF-8 ')) else env
-                if k.startswith("cdpath "):
+                if k.startswith(("cdpath ", "tied declaration ")):
                     run_env = dict(env)
                     run_env.pop("CDPATH", None)
                     if k.startswith("cdpath inherited "):
@@ -5133,7 +5145,7 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:
