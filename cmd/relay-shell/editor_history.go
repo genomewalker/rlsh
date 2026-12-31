@@ -12,7 +12,7 @@ import (
 const editorHistoryLimit = 5000
 
 // Readline merges adjacent identical lines on SaveHistory. Keep a separate
-// list for navigation, leaving file persistence and search to Readline.
+// list for navigation, leaving file persistence and incremental search to Readline.
 type editorHistory []string
 
 func (h *editorHistory) add(line string) bool {
@@ -51,10 +51,11 @@ func (h *editorHistory) load(path string) {
 // Edits belong to the position, including the draft after the last event.
 // They live for one prompt and never enter either saved history.
 type historyCursor struct {
-	lines  editorHistory
-	at     int
-	edits  map[int]string
-	search bool
+	lines          editorHistory
+	at             int
+	edits          map[int]string
+	search         bool
+	prefix, result string
 }
 
 func (h *historyCursor) move(line []rune, delta int) ([]rune, bool) {
@@ -65,6 +66,7 @@ func (h *historyCursor) move(line []rune, delta int) ([]rune, bool) {
 		h.edits = make(map[int]string)
 	}
 	h.edits[h.at] = string(line)
+	h.result = ""
 	h.at += delta
 	if s, ok := h.edits[h.at]; ok {
 		return []rune(s), true
@@ -72,11 +74,58 @@ func (h *historyCursor) move(line []rune, delta int) ([]rune, bool) {
 	return []rune(h.lines[h.at]), true
 }
 
+// Only commit the move if the requested match exists. Count repeated
+// entries separately, skipping copies of the line already on screen.
+func (h *historyCursor) find(e *lineEdit, count int, beginning bool) bool {
+	current := string(e.line)
+	prefix := current
+	if beginning {
+		prefix = string(e.line[:e.pos])
+	} else if current != "" && h.result == current {
+		prefix = h.prefix
+	} else if i := strings.IndexByte(current, ' '); i >= 0 {
+		prefix = current[:i+1]
+	}
+	step := 1
+	if count < 0 {
+		step, count = -1, -count
+	}
+	for i := h.at + step; i >= 0 && i <= len(h.lines); i += step {
+		candidate, edited := h.edits[i]
+		if !edited {
+			// The draft follows the last event and lives only in edits.
+			if i == len(h.lines) {
+				break
+			}
+			candidate = h.lines[i]
+		}
+		if candidate == current || !strings.HasPrefix(candidate, prefix) {
+			continue
+		}
+		// A beginning search needs text beyond the cursor, except on the draft.
+		if beginning && candidate == prefix && i < len(h.lines) {
+			continue
+		}
+		if count--; count > 0 {
+			continue
+		}
+		e.line, _ = h.move(e.line, i-h.at)
+		if !beginning {
+			h.prefix, h.result = prefix, candidate
+			e.pos = len(e.line)
+		}
+		return true
+	}
+	return false
+}
+
 func historyAction(name string) bool {
 	switch name {
 	case "up-history", "down-history", "up-line-or-history", "down-line-or-history",
 		"vi-up-line-or-history", "vi-down-line-or-history", "beginning-of-history",
-		"end-of-history", "beginning-of-buffer-or-history", "end-of-buffer-or-history":
+		"end-of-history", "beginning-of-buffer-or-history", "end-of-buffer-or-history",
+		"history-search-backward", "history-search-forward", "history-beginning-search-backward",
+		"history-beginning-search-forward", "up-line-or-search", "down-line-or-search":
 		return true
 	}
 	return false
@@ -85,7 +134,7 @@ func historyAction(name string) bool {
 func (e *lineEdit) navigate(m *machine, name string, count int) {
 	b := m.editor
 	h := &b.nav
-	if strings.HasSuffix(name, "-line-or-history") {
+	if strings.HasSuffix(name, "-line-or-history") || strings.HasSuffix(name, "-line-or-search") {
 		if count == 0 {
 			return
 		}
@@ -109,6 +158,18 @@ func (e *lineEdit) navigate(m *machine, name string, count int) {
 	limit := len(h.lines) + 1
 	delta := max(-limit, min(count, limit))
 	switch name {
+	case "history-search-backward", "history-search-forward", "history-beginning-search-backward",
+		"history-beginning-search-forward", "up-line-or-search", "down-line-or-search":
+		if strings.HasSuffix(name, "-backward") || name == "up-line-or-search" {
+			delta = -delta
+			if delta == 0 {
+				delta = -1
+			}
+		}
+		if !h.find(e, delta, strings.HasPrefix(name, "history-beginning-")) {
+			m.status = 1
+		}
+		return
 	case "up-history", "up-line-or-history", "vi-up-line-or-history":
 		delta = -delta
 	case "beginning-of-history", "beginning-of-buffer-or-history":

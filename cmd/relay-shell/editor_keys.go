@@ -79,8 +79,11 @@ func newEditorInput() *editorInput {
 func (r *editorInput) configure(keys *keyMaps, widgets widgetChanges) bool {
 	var root *keyNode
 	var vi bool
+	base := "emacs"
+	var changes map[string]keyBinding
 	if keys != nil {
 		if t, err := keys.lookup("main"); err == nil {
+			base, changes = t.Base, t.Changes
 			vi = t.Base == "viins"
 			if vi || len(t.Changes) > 0 {
 				root = new(keyNode)
@@ -108,6 +111,24 @@ func (r *editorInput) configure(keys *keyMaps, widgets widgetChanges) bool {
 					}
 					root.add(keyBytes(k), v)
 				}
+			}
+		}
+	}
+	// Readline does not implement the default Emacs history searches.
+	// Keep removals, remaps and other keymaps intact.
+	if base == "emacs" {
+		if root == nil {
+			root = new(keyNode)
+		}
+		for _, k := range []string{"\x1bp", "\x1bP", "\x1bn", "\x1bN", "\x1b<", "\x1b>"} {
+			if _, changed := changes[keyHex(k)]; changed {
+				continue
+			}
+			v := defaultKeys[base][k]
+			w, _ := widgets.lookup(v.Widget)
+			if historyAction(w.Builtin) || w.Function != "" && w.Completion == "" {
+				n := root.add(k, v)
+				n.function, n.dispatch = w.Function, true
 			}
 		}
 	}

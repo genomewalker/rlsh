@@ -94,6 +94,40 @@ cases.extend(("bindkey '^Xj' "+name+"; a=draft", opts+" a", keys) for name, opts
     ("up-history", "-h", "\x18j\x10\x0e"),
 ])
 
+search_start = len(cases)
+# Repeated commands distinguish a count of two from two searches.
+for backward, forward in [
+    ("history-search-backward", "history-search-forward"),
+    ("history-beginning-search-backward", "history-beginning-search-forward"),
+    ("up-line-or-search", "down-line-or-search"),
+]:
+    back, ahead = "zle "+backward, "zle "+forward
+    for start, action in [
+        ("pri", back+"; "+back),
+        ("print b", back+" -n 2"),
+        ("print b", back+"; "+back),
+        ("print b", back+"; "+ahead),
+        ("print b", back+"; "+ahead+" -n -1"),
+        ("print b", back+" -n 9999"),
+        ("print bravo", back),
+        ("print b", "CURSOR=2; "+back),
+        ("print β", back),
+        ("no-match", back),
+    ]:
+        cases.append((history_widget % ("BUFFER='"+start+"'; CURSOR="+str(len(start))+"; "+action),
+                      "-h a", "\x18h"))
+
+for setup, edit in [
+    ("", "\x1bp"),
+    ("", "\x1bP\x1bp"),
+    ("", "\x1bp\x1bN"),
+    ("", "\x1b<\x1b>"),
+    ("bindkey '^Xj' history-beginning-search-backward; ", "\x18j!"),
+    ("bindkey '^[p' beginning-of-line; ", "\x1bp!"),
+    ("bindkey -r '^[p'; ", "\x1bp!"),
+]:
+    cases.append((setup+"a='print b'", "-h a", edit))
+
 widget = ("helper(){ print -r -- inner $WIDGET $WIDGETFUNC ${NUMERIC-none} $KEYMAP $CONTEXT ${#KEYS} $# \"$@\" >>trace; "
           "LBUFFER+=left; zle backward-char; return 7; }; "
           "outer(){ print -r -- before $WIDGET $WIDGETFUNC ${NUMERIC-none} $KEYMAP $CONTEXT ${#KEYS} >>trace; "
@@ -148,8 +182,18 @@ def run(shell):
         try:
             prompt = b"READY>" if len(shell) > 1 else b"133;B\a"
             until(prompt)
+            # Default Emacs bindings before any bindkey or zle commands.
+            for keys in [b"print one >>matches", b"print two >>matches",
+                         b"pri\x1bp\x1bp", b"print draft >>matches\x1bp\x1bn"]:
+                os.write(fd, keys+b"\r")
+                until(prompt)
+            assert Path(home, "matches").read_bytes() == b"one\ntwo\none\ndraft\n"
             results = []
-            for setup, target, edit in cases:
+            for index, (setup, target, edit) in enumerate(cases):
+                if index == search_start:
+                    for entry in ("print βeta", "print beta", "print bravo", "print bravo", "printable=xyz"):
+                        os.write(fd, entry.encode()+b"\r")
+                        until(prompt)
                 # Compare recalled commands literally, independent of how
                 # typeset quotes adjacent apostrophes or exclamation marks.
                 output = 'print -r -- "$a"' if edit.startswith(("\x10", "\x1b")) or "\x18h" in edit or "\x18j" in edit else "typeset -p a"

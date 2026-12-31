@@ -442,6 +442,13 @@ or <code>zle down-history</code> to move forward. The count is independent of
 the line length. A move past either end leaves the line unchanged.
 Use <code>zle beginning-of-history</code> for the oldest available command
 and <code>zle end-of-history</code> to recover the draft.</p>
+<p>In Emacs mode, press Meta-P to search backward and Meta-N to search
+forward. Type <code>git</code> first to match commands that start with that
+word and a space. The cursor moves to the end of each match.
+For a search that keeps the cursor in place and matches everything
+to its left, bind a key with
+<code>bindkey '^Xb' history-beginning-search-backward</code>.
+Use <code>history-beginning-search-forward</code> for the other direction.</p>
 <p>The registry lists Zsh 5.9 names even when Readline has no matching
 action. Use explicit Zsh for completion widgets (<code>zle -C</code>), file
 descriptor handlers and custom vi command maps.</p>

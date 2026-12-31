@@ -112,6 +112,9 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 		// Readline resets the line before reporting Enter. Preserve the
 		// last cursor for finish widgets, including edits made by widgets.
 		if c != 0 && c != readline.CharEnter && c != readline.CharCtrlJ {
+			if key == nil {
+				b.nav.result = ""
+			}
 			b.cursor.Store(int64(pos))
 		}
 		if c == readline.CharBell {
