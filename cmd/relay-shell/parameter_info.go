@@ -58,9 +58,9 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		kind = "association"
 	}
 	switch name {
-	case "aliases", "commands", "functions", "options", "builtins":
+	case "aliases", "commands", "functions", "options", "builtins", "parameters":
 		if v.Kind == expand.Associative && e.assoc[name] == nil {
-			special, hidden, readonly = true, true, name == "builtins"
+			special, hidden, readonly = true, true, name == "builtins" || name == "parameters"
 		}
 	case "dirstack":
 		special, hidden = true, true
@@ -70,7 +70,11 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		special, readonly = true, true
 	case "HOME", "TERM", "IFS", "0", "pipestatus":
 		special = true
-	case "SHLVL":
+	case "LINENO":
+		kind, special, readonly = "integer", true, true
+	case "OPTARG":
+		special = true
+	case "SHLVL", "OPTIND":
 		kind, special = "integer", true
 	case "status", "?", "#", "$", "!", subshellLevel:
 		kind, special, readonly = "integer", true, true
@@ -97,17 +101,8 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	}
 	var out strings.Builder
 	out.WriteString(kind)
-	if m != nil {
-		if _, local := m.contextLocals[name]; local {
-			out.WriteString("-local")
-		} else {
-			for f := m.frame; f != nil; f = f.parent {
-				if local, ok := f.locals[name]; ok && !local.peerOnly {
-					out.WriteString("-local")
-					break
-				}
-			}
-		}
+	if m != nil && m.localParameter(name) {
+		out.WriteString("-local")
 	}
 	if m != nil {
 		switch m.caseFlags[name] {
@@ -144,4 +139,57 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		out.WriteString("-special")
 	}
 	return out.String()
+}
+
+func (m *machine) localParameter(name string) bool {
+	if _, ok := m.contextLocals[name]; ok {
+		return true
+	}
+	for f := m.frame; f != nil; f = f.parent {
+		if local, ok := f.locals[name]; ok && !local.peerOnly {
+			return true
+		}
+	}
+	return false
+}
+
+// Only expose type descriptors. A key is data, never another expansion or
+// arithmetic expression. The special maps themselves need no contents here.
+func (e wordEnv) parameterTable(key string, single bool) map[string]string {
+	table := make(map[string]string)
+	add := func(k string) {
+		if k == shellVarsKey || k == "" || startsWithDigit(k) && k != "0" {
+			return
+		}
+		var v expand.Variable
+		switch k {
+		case "aliases", "builtins", "commands", "functions", "options", "parameters":
+			v = expand.Variable{Set: true, Kind: expand.Associative}
+		case "0", "-", "?", "!", "#", "$", "*", "@":
+			v = e.rawVariable(k)
+		default:
+			if !namePattern.MatchString(k) {
+				return
+			}
+			v = e.rawVariable(k)
+		}
+		if t := e.parameterType(k, v); t != "" {
+			table[k] = t
+		}
+	}
+	if single {
+		add(key)
+		return table
+	}
+	for _, k := range e.machine.declarationNames() {
+		add(k)
+	}
+	for _, pair := range e.assigned {
+		k, _, _ := strings.Cut(pair, "=")
+		add(k)
+	}
+	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv status pipestatus funcstack aliases builtins commands functions options parameters LINENO OPTIND OPTARG") {
+		add(k)
+	}
+	return table
 }

@@ -70,7 +70,7 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 		return nil, false
 	}
 	switch name {
-	case "aliases", "builtins", "commands", "functions":
+	case "aliases", "builtins", "commands", "functions", "parameters":
 	default:
 		return nil, false
 	}
@@ -91,6 +91,11 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 		for _, k := range m.functionNames() {
 			table[k], _ = m.functionBody(k)
 		}
+	case "parameters":
+		if m.localParameter(name) {
+			return nil, false
+		}
+		// Like commands, materialize only the requested keys below.
 	case "commands":
 		// Individual lookups resolve only the requested executable.
 	default:
@@ -128,9 +133,12 @@ func (e wordEnv) externalCommands(key string, single bool) map[string]string {
 	return out
 }
 
-func (e wordEnv) commandTable(idx string, single bool) (map[string]string, bool) {
-	if _, overridden := e.assoc["commands"]; overridden || e.machine == nil {
+func (e wordEnv) lookupTable(name, idx string, single bool) (map[string]string, bool) {
+	if _, overridden := e.assoc[name]; overridden || e.machine == nil {
 		return nil, false
+	}
+	if name == "parameters" {
+		return e.parameterTable(idx, single), true
 	}
 	return e.externalCommands(idx, single), true
 }

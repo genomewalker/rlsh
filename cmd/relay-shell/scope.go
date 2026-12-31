@@ -90,7 +90,7 @@ type readonlyError string
 
 func (k readonlyError) Error() string { return "read-only variable: " + string(k) }
 func (m *machine) checkWritable(k string) error {
-	if m.readonly[k] {
+	if m.readonly[k] || k == "parameters" && !m.localParameter(k) {
 		return readonlyError(k)
 	}
 	return nil
@@ -234,6 +234,15 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 	}
 	for _, it := range items {
 		k := it.name
+		if k == "parameters" && !scoped && !m.localParameter(k) {
+			if opts.readonly < 0 {
+				return declarationError{variant, k + ": can't change type of a special parameter"}
+			}
+			if !it.naked {
+				return readonlyError(k)
+			}
+			continue
+		}
 		if k == contextScalar || k == contextArray || k == subshellLevel {
 			if opts.readonly < 0 {
 				return declarationError{variant, k + ": can't change type of a special parameter"}

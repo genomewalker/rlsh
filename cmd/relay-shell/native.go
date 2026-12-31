@@ -159,6 +159,17 @@ func native(home string, args []string) error {
 	// Native children inherit the parent's shell variables, including
 	// deliberately unset redirection defaults.
 	if !child {
+		// Only a new shell increments SHLVL. Native child processes
+		// implement subshells, which retain the parent's level.
+		level, _ := strconv.Atoi(os.Getenv("SHLVL"))
+		if err := os.Setenv("SHLVL", strconv.Itoa(level+1)); err != nil {
+			return err
+		}
+		if _, ok := os.LookupEnv("OLDPWD"); !ok {
+			if err := os.Setenv("OLDPWD", dir); err != nil {
+				return err
+			}
+		}
 		// The system Zsh 5.9 on macOS resets MODULE_PATH even if it
 		// was exported by the caller. This is parameter compatibility
 		// only. Native mode never loads binaries from this path.

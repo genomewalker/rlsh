@@ -478,11 +478,11 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	}
 	count := len(list)
 	single := (p.Index != nil || strings.HasPrefix(suffix, "[")) && idx != "@" && idx != "*"
-	if assoc && name == "commands" {
+	if assoc && (name == "commands" || name == "parameters") {
 		if e, ok := env.(interface {
-			commandTable(string, bool) (map[string]string, bool)
+			lookupTable(string, string, bool) (map[string]string, bool)
 		}); ok {
-			if table, ok := e.commandTable(idx, single && search == ""); ok {
+			if table, ok := e.lookupTable(name, idx, single && search == ""); ok {
 				v.Map = table
 			}
 		}

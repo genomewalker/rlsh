@@ -100,7 +100,7 @@ func tieName(k string) bool {
 		return false
 	}
 	switch k {
-	case shellVarsKey, subshellLevel, "HOME", "TERM", "IFS", "SHLVL", "PWD", "OLDPWD", "LINENO", "status", "argv", "pipestatus", "PIPESTATUS", "funcstack", "dirstack", "options", "commands", "aliases", "functions", "builtins":
+	case shellVarsKey, subshellLevel, "HOME", "TERM", "IFS", "SHLVL", "PWD", "OLDPWD", "LINENO", "status", "argv", "pipestatus", "PIPESTATUS", "funcstack", "dirstack", "options", "commands", "aliases", "functions", "builtins", "parameters":
 		return false
 	}
 	return true

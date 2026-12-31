@@ -81,6 +81,16 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 		}
 		// Zsh allows removing individual association keys even when
 		// replacing or unsetting the entire association is forbidden.
+		if name == "parameters" && !m.localParameter(name) {
+			if indexed {
+				m.reportCommandError("", readonlyError(strings.TrimSuffix(sub, "]")))
+				m.interrupted = true
+				return rc
+			}
+			m.reportCommandError("", readonlyError(name))
+			m.interrupted = true
+			return 1
+		}
 		err := m.checkWritable(name)
 		if err == nil && !indexed {
 			err = m.checkWritable(m.visiblePeer(name))
