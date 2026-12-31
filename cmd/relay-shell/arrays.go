@@ -279,6 +279,14 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string
 				return nil, e
 			}
 			idx, err = searchPosition(cfg, a, v, f)
+			// For an index search the expanded value prepended by += is
+			// the index itself, not the contents of the matching element.
+			if err == nil && a.Append && a.Array == nil && len(items) == 1 && (f.mode == 'i' || f.mode == 'I') {
+				copyAssign := *a
+				copyAssign.Append = false
+				a = &copyAssign
+				items = []string{idx + items[0]}
+			}
 		}
 	} else {
 		idx, err = writeIndex(cfg, a.Index)
@@ -333,19 +341,24 @@ func scalarAssignment(cfg *expand.Config, a *syntax.Assign, raw string) (string,
 				return "", err
 			}
 			indexSearch = f.mode == 'i' || f.mode == 'I'
-			idx, e = searchPosition(cfg, a, v, f)
+			if f.words || f.mode == 'w' {
+				idx, e = wordIndex(cfg, &syntax.ParamExp{Param: a.Name}, v, f)
+				if e == nil && (idx == "0,0" || idx == "0" && !indexSearch) {
+					return "", invalidScalarIndex(a.Name.Value)
+				}
+			} else {
+				idx, e = searchPosition(cfg, a, v, f)
+			}
 		}
 		if e != nil {
 			return "", e
 		}
-		if idx == "0" {
-			// Zsh treats a missing reverse index as the range -1,0.
-			prefix := ""
-			if !a.Append && len(raw) > 0 {
-				// Like a successful (I) write, this offset counts bytes.
-				prefix = raw[:len(raw)-1]
+		if indexSearch {
+			pos, err := strconv.Atoi(idx)
+			if err != nil || pos < 0 {
+				return "", errIndex
 			}
-			return prefix + value + raw, nil
+			return spliceSearchIndex(raw, value, pos, a.Append), nil
 		}
 		first, last, pair := strings.Cut(idx, ",")
 		left = &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: first}}}
@@ -370,9 +383,7 @@ func scalarAssignment(cfg *expand.Config, a *syntax.Assign, raw string) (string,
 	if start == 0 && end == 0 {
 		return "", invalidScalarIndex(a.Name.Value)
 	}
-	// Zsh writes an index search result as a byte offset even when
-	// the search itself counts multibyte characters.
-	bytes := byteLocale(cfg.Env) || indexSearch
+	bytes := byteLocale(cfg.Env)
 	size := len(raw)
 	if !bytes {
 		size = utf8.RuneCountInString(raw)
@@ -605,6 +616,21 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		if l, r, pair := searchRange(search); pair && !assoc {
 			var err error
 			idx, err = searchBounds(cfg, p, v, l, r)
+			if err != nil {
+				return nil, 0, false, err
+			}
+			search = ""
+		} else if f, err := parseSearch(search, "iIrR", cfg); err == nil && (f.mode == 'w' || scalar && f.words) {
+			if assoc {
+				literalKey = true
+				idx, err = searchPattern(cfg, p, f.pattern)
+			} else {
+				idx, err = wordIndex(cfg, p, v, f)
+				if f.mode == 'i' || f.mode == 'I' {
+					v = expand.Variable{Set: true, Kind: expand.String, Str: idx}
+					idx = "@"
+				}
+			}
 			if err != nil {
 				return nil, 0, false, err
 			}

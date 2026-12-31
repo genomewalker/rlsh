@@ -26,3 +26,20 @@ func TestSearchRangeGuards(t *testing.T) {
 		}
 	}
 }
+
+func TestWordSubscriptLimits(t *testing.T) {
+	for _, raw := range []string{"(w)$(echo bad)", "(ws:$(echo bad):)1", "(wr)$(echo bad)", "(w)1,(w)$(echo bad)"} {
+		if got := searchSubscript("[" + raw + "]"); got != "" {
+			t.Errorf("accepted unsafe word subscript %q", raw)
+		}
+	}
+	cfg := &expand.Config{Env: expand.ListEnviron("LC_ALL=C")}
+	for _, f := range []searchFlags{{words: true}, {words: true, custom: true, separator: " "}, {words: true, custom: true}} {
+		if _, _, err := f.spans(cfg, strings.Repeat("x ", maxArraySize+1)); err == nil {
+			t.Errorf("unbounded word list for %+v", f)
+		}
+	}
+	if got := spliceSearchIndex("é界ab界界bb界cd界", "X", 10, false); got != "é界abX\x95\x8c界bb界cd界" {
+		t.Errorf("escaped index write got %q", got)
+	}
+}

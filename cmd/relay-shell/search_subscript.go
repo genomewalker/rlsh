@@ -13,15 +13,17 @@ import (
 // The search operand is a pattern. Keep the brackets in
 // the parser so the word retains its original position and boundaries.
 func searchSubscript(s string) string {
-	return flaggedSubscript(s, "iIrRe")
+	return flaggedSubscript(s, "iIrRew")
 }
 
 type searchFlags struct {
-	mode       byte
-	literal    bool
-	nth, begin int
-	from       bool
-	pattern    string
+	mode          byte
+	literal       bool
+	nth, begin    int
+	from          bool
+	pattern       string
+	words, custom bool
+	separator     string
 }
 
 // Parse the same bounded grammar during syntax recovery and expansion.
@@ -37,6 +39,9 @@ func parseSearch(raw, modes string, cfg *expand.Config) (searchFlags, error) {
 		raw = raw[1:]
 		switch {
 		case c == ')':
+			if f.mode == 0 && (f.words || f.custom) {
+				f.mode = 'w'
+			}
 			if f.mode == 0 {
 				if !f.literal || !strings.Contains(modes, "e") {
 					return f, errIndex
@@ -50,9 +55,20 @@ func parseSearch(raw, modes string, cfg *expand.Config) (searchFlags, error) {
 			}
 			f.nth = max(1, f.nth)
 			return f, nil
+		case c == 'w':
+			f.words = true
+		case c == 'f':
+			f.words, f.custom, f.separator = true, true, "\n"
+		case c == 's':
+			arg, rest, ok := flagArgument(raw, separatorText)
+			if !ok || strings.ContainsAny(arg, "$\\") {
+				return f, errIndex
+			}
+			raw = rest
+			f.custom, f.separator = true, arg
 		case c == 'e':
 			f.literal = true
-		case strings.IndexByte(modes, c) >= 0 && f.mode == 0:
+		case strings.IndexByte(modes, c) >= 0 && (f.mode == 0 || f.words):
 			f.mode = c
 		case c == 'n' || c == 'b':
 			arg, rest, ok := flagArgument(raw, numericFlagText)
@@ -120,7 +136,7 @@ func flaggedSubscript(s, flags string) string {
 	start := limit - len(f.pattern)
 	if err != nil {
 		start = 1
-	} else if start != 4 && !strings.ContainsRune("iIrR", rune(f.mode)) {
+	} else if start != 4 && !strings.ContainsRune("iIrRw", rune(f.mode)) {
 		return ""
 	}
 	depth := 0
@@ -317,6 +333,17 @@ func searchBounds(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, lef
 		}
 		if !end && (f.mode == 'i' || f.mode == 'I') {
 			return "", declarationError{"", "invalid subscript"}
+		}
+		if f.mode == 'w' || (f.words && v.Kind != expand.Indexed) {
+			idx, err := wordIndex(cfg, p, v, f)
+			if err != nil {
+				return "", err
+			}
+			l, r, pair := strings.Cut(idx, ",")
+			if end && pair {
+				return r, nil
+			}
+			return l, nil
 		}
 		if _, _, extra := searchRange(f.pattern); extra {
 			return "", declarationError{"", "bad substitution"}
@@ -619,6 +646,46 @@ func searchPosition(cfg *expand.Config, a *syntax.Assign, v expand.Variable, f s
 		return "", invalidScalarIndex(a.Name.Value)
 	}
 	return idx, nil
+}
+
+// A scalar (i) or (I) search reports a character position, but Zsh
+// splices at that offset in its escaped byte representation. A cut
+// between an escape and its payload can change the adjacent byte.
+func spliceSearchIndex(raw, value string, pos int, appendValue bool) string {
+	encode := func(s string) string {
+		var b strings.Builder
+		b.Grow(len(s))
+		for i := 0; i < len(s); i++ {
+			c := s[i]
+			if c == 0 || c >= 0x83 && c <= 0xa2 {
+				b.WriteByte(0x83)
+				c ^= 0x20
+			}
+			b.WriteByte(c)
+		}
+		return b.String()
+	}
+	encoded := encode(raw)
+	hi := min(pos, len(encoded))
+	lo := pos - 1
+	if pos == 0 { // A missing reverse index denotes the range -1,0.
+		lo = len(encoded) - 1
+	}
+	if appendValue {
+		lo = hi
+	}
+	joined := encoded[:min(len(encoded), max(0, lo))] + encode(value) + encoded[hi:]
+	var out strings.Builder
+	out.Grow(len(joined))
+	for i := 0; i < len(joined); i++ {
+		c := joined[i]
+		if c == 0x83 && i+1 < len(joined) {
+			i++
+			c = joined[i] ^ 0x20
+		}
+		out.WriteByte(c)
+	}
+	return out.String()
 }
 
 func assocWriteKey(cfg *expand.Config, a *syntax.Assign) (string, error) {

@@ -6626,6 +6626,24 @@ for n in (33,34,35,68,135,136,137):
     ]):
         cases.append(("assoc collision resize %d %d"%(n,i), declaration+op))
 
+cases.extend(("word subscript "+str(i), src) for i,src in enumerate([
+    'x="  aa  bb cc  bd  "; print "${x[(w)2]}:$x[(w)-1]:${#x[(w)2]}"',
+    'x="  aa  bb cc  bd  "; print "${x[(w)2,3]}:${x[(w)2,(w)3]}"',
+    'x="  aa  bb cc  bd  "; x[(w)2,(w)3]=X; print "$x"',
+    'x="  aa  bb cc  bd  "; x[(wr)b*]+=X; print "$x"',
+    'x="aa bb cc bd"; print "${x[(wi)b*]}:${x[(wR)b*]}:${x[(wrn:2:)b*]}"',
+    'x="aa::bb:cc"; print "${x[(ws.:.)2]}"; x[(ws.:.)-1]=X; print "$x"',
+    "x=$'aa\\nbb\\n\\ncc'; print ${x[(f)3]}",
+    'x=(aa bb cc bd); x[(wi)b*]+=X; print "$x"',
+    'x="éé  b界 bb"; print "${x[(w)1,(w)2]}"; x[(w)2]=X; print "$x"',
+    'x="   "; x[(w)1]=X; print bad',
+    'x="aa::bb:cccc"; print "${x[(ws.:.r)b*]}:${x[(ws.:.i)b*]}"',
+    'x="aa:bb:"; x[(ws.:.)-1]=X; print "$x"',
+    'IFS=:; x="::aa:::bb:cc::"; print "${x[(w)-1]}:${x[(wi)b*]}"',
+    'x=""; print "${x[(ws::i)z*]}"',
+    'x="é界ab界界bb界cd界"; print "${x[(ws.界.i)b*]}"; x[(ws.界.r)b*]=X; print "$x"',
+]))
+
 cases.extend(("search range "+str(i), src) for i,src in enumerate([
     'x=(é b c 界 d); print "${x[(r)[b],(r)[d]]}"; x[(r)[b],(r)界]=X; print "$x"',
     'x=ébc界déc界; n=2; print "${x[$n,(r)界]}:${x[(r)[éb],(rn:2:)界]}"',
