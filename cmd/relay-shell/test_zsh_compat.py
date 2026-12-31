@@ -6626,6 +6626,28 @@ for n in (33,34,35,68,135,136,137):
     ]):
         cases.append(("assoc collision resize %d %d"%(n,i), declaration+op))
 
+cases.extend(("array slice write "+str(i), src) for i,src in enumerate([
+    'x=(a b c d); x[2,3]=(Y Z); x[1]+=("" "two words"); print -r -- "$#x:${(j:,:)x}"',
+    'x=(a b c d); x[-3,-2]=(); print "$x"; x[-1]=(z w); print "$x"',
+    'x=(a b c d); x[3,1]=(Q R); x[2,3]+=(Y Z); print "$x"',
+    'x=(a b); x[5]=(E F); x[8]=(); print "$#x:${(j:,:)x}"',
+    'x=(a b); x[-4]=(X); x[-3]+=(A B); print "$x"',
+    'x=(a b c); x[*]+=Q; x[@]+=(Y Z); print "$x"; x[*]=Z; print "$x"; x[@]=(); print $#x',
+    'x=(a b); x[@]=(c d); x[*]+=(e f); print "$x"',
+    'unset x; x[2]=(a b); x[1]=(); print "$#x:$x"',
+    'x=(a b c); x[2]=("${x[@]}"); print "$x"',
+    'x=(a b c d); i=1; x[i+1,$i+2]=(Y Z); print "$x"',
+    'x=(ab b ac d); x[(rn:2:)a*]=(Y Z); x[(r)b]=(); print "$x"',
+    'x=(a b c d); x[(e)2,3]=(A B C); x[(i)C]+=(Y); print "$x"',
+    'x=(a b c d); x[2,3]=([2]=C D); print "${(j:,:)x}"',
+    'x=(a b c d); x[2,3]+=([1]+=X); print "$x"',
+    'x=(a b); x[1]=("x[2]=(literal)" "y[1]=()"); print "$x"',
+    'x=(a b); x[0]=bad || print unexpected; print continued',
+    'x=(a b); x[0]+=(); print continued',
+    'x=abc; x[1]=(A B); print continued',
+    'typeset -A x=(foo bar); x[foo]=(Y Z); print continued',
+]))
+
 cases.extend(("literal search "+str(i), src) for i,src in enumerate([
     'x=(aa "a*" ba "a?" aa); print ${x[(ie)a*]} ${x[(er)a?]} ${x[(Ie)a*]}',
     'x=(aa "a*" ba "a*" aa); k="a*"; print ${x[(ein:2:)$k]} ${x[(ie)$k]}',

@@ -71,8 +71,6 @@ func appendEntry(elem *syntax.ArrayElem, src string) bool {
 	return end < len(src) && strings.HasPrefix(src[end:], "]+=")
 }
 
-var errArrayAssignmentIndex = errors.New("invalid array assignment index")
-
 // Writes allow one top-level range. Neither endpoint may mutate variables.
 func writeIndex(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
 	pair, ok := expr.(*syntax.BinaryArithm)
@@ -87,9 +85,34 @@ func writeIndex(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
 	return l + "," + r, err
 }
 
-// Replace an inclusive range with one element. += extends the element
-// at the right boundary, independently of the left endpoint.
-func replaceArrayRange(a *syntax.Assign, list []string, left, right, value string) ([]string, error) {
+// Restore only a verified assignment name. Parse arithmetic as data for
+// writeIndex, preserving source offsets for search and parameter nodes.
+func restoreArraySlice(a *syntax.Assign, open int, token string) bool {
+	start := a.Name.Pos()
+	n := open - int(start.Offset())
+	if n <= 0 || n+len(token) != len(a.Name.Value) || !namePattern.MatchString(a.Name.Value[:n]) || a.Name.Value[n:] != strings.Repeat("_", len(token)) || len(token) < 3 {
+		return false
+	}
+	raw := token[1 : len(token)-1]
+	pos := func(delta int) syntax.Pos {
+		return syntax.NewPos(uint(open+delta), start.Line(), start.Col()+uint(n+delta))
+	}
+	if raw == "*" || raw == "@" || flaggedSubscript(token, "iIrRkKew") == raw {
+		a.Index = &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{ValuePos: pos(1), ValueEnd: pos(len(token) - 1), Value: raw}}}
+	} else {
+		expr, err := syntax.NewParser().Arithmetic(strings.NewReader(strings.Repeat(" ", open+1) + raw))
+		if err != nil || expr == nil || int(expr.End().Offset()) != open+1+len(strings.TrimRight(raw, " \t")) {
+			return false
+		}
+		a.Index = expr
+	}
+	a.Name.Value, a.Name.ValueEnd = a.Name.Value[:n], pos(0)
+	return true
+}
+
+// Splice an inclusive subscript range. Scalar += extends the element at
+// the right edge, while list += inserts the new words after that edge.
+func replaceArrayRange(a *syntax.Assign, list []string, left, right string, items []string, insert bool) ([]string, error) {
 	lo, err := arrayOffset(left, len(list))
 	if err != nil {
 		return nil, err
@@ -98,25 +121,39 @@ func replaceArrayRange(a *syntax.Assign, list []string, left, right, value strin
 	if err != nil {
 		return nil, err
 	}
-	if left == "0" && right == "0" {
+	if left == "0" && right == "0" && assignmentSearch(a) == "" {
 		return nil, invalidScalarIndex(a.Name.Value)
 	}
 	lo = max(0, lo)
-	if a.Append {
+	if insert {
+		lo = hi + 1
+		switch {
+		case right == "0" && left != "0":
+			lo = len(list) + 1
+		case lo == 0:
+			return items, nil
+		case lo < 0:
+			lo = max(0, len(list)+lo)
+		}
+		hi = lo - 1
+	} else if a.Append && a.Array == nil {
 		lo = max(0, hi)
-		if lo < len(list) && (hi >= 0 || right == "0") {
-			value = list[lo] + value
+		sub := assignmentSearch(a)
+		if strings.HasPrefix(sub, "(i)") || strings.HasPrefix(sub, "(I)") {
+			items[0] = right + items[0]
+		} else if lo < len(list) && (hi >= 0 || right == "0") {
+			items[0] = list[lo] + items[0]
 		}
 	}
 	hi = min(len(list), max(lo, hi+1))
-	if lo+1+len(list)-hi > maxArraySize {
+	if lo+len(items)+len(list)-hi > maxArraySize {
 		return nil, errors.New("array too large")
 	}
 	if lo > len(list) {
 		list = append(list, make([]string, lo-len(list))...)
 		hi = lo
 	}
-	return slices.Replace(list, lo, hi, value), nil
+	return slices.Replace(list, lo, hi, items...), nil
 }
 
 func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string, error) {
@@ -129,18 +166,33 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string
 			list = []string{prev.Str}
 		}
 	}
+	var items []string
+	insert := false
 	if a.Array != nil {
-		if a.Index != nil {
-			return nil, errors.New("nested arrays unsupported")
+		if a.Index != nil && prev.IsSet() && prev.Kind != expand.Indexed {
+			return nil, declarationError{"", a.Name.Value + ": attempt to assign array value to non-array"}
 		}
+		old := list
 		// A direct subscript makes the whole list positional, even
 		// inside +=(). Retain the old slots but start writing at one.
-		cursor := len(list)
+		direct := false
 		for _, elem := range a.Array.Elems {
 			if elem.Index != nil {
-				cursor = 0
+				direct = true
 				break
 			}
+		}
+		if a.Index != nil {
+			if direct && a.Append {
+				list = slices.Clone(old)
+			} else {
+				list = nil
+			}
+			insert = a.Append && !direct
+		}
+		cursor := len(list)
+		if direct {
+			cursor = 0
 		}
 		for _, elem := range a.Array.Elems {
 			var fields []string
@@ -191,18 +243,27 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string
 			copy(list[cursor:end], fields)
 			cursor = end
 		}
-		return list, nil
-	}
-	value, err := assignmentLiteral(cfg, a.Value)
-	if err != nil {
-		return nil, err
-	}
-	if a.Index == nil {
-		if len(list) >= maxArraySize {
-			return nil, errors.New("array too large")
+		if a.Index == nil {
+			return list, nil
 		}
-		return append(list, value), nil
+		items, list = list, old
+	} else {
+		value, err := assignmentLiteral(cfg, a.Value)
+		if err != nil {
+			return nil, err
+		}
+		items = []string{value}
 	}
+	if a.Index == nil || wholeArrayIndex(a.Index) {
+		if a.Append && (a.Array == nil || insert) {
+			if len(list)+len(items) > maxArraySize {
+				return nil, errors.New("array too large")
+			}
+			return append(list, items...), nil
+		}
+		return items, nil
+	}
+	var err error
 	sub := assignmentSearch(a)
 	var idx string
 	if sub != "" {
@@ -218,33 +279,14 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string
 		return nil, err
 	}
 	if left, right, pair := strings.Cut(idx, ","); pair {
-		return replaceArrayRange(a, list, left, right, value)
+		return replaceArrayRange(a, list, left, right, items, insert)
 	}
-	if idx == "0" && sub != "" {
-		if len(list) >= maxArraySize {
-			return nil, errors.New("array too large")
-		}
-		if a.Append {
-			value = "0" + value
-		}
-		return append([]string{value}, list...), nil
-	}
-	i, err := arrayOffset(idx, len(list))
-	if err != nil || i < 0 {
-		return nil, errArrayAssignmentIndex
-	}
-	if i >= len(list) {
-		list = append(list, make([]string, i+1-len(list))...)
-	}
-	if a.Append {
-		if strings.HasPrefix(sub, "(i)") || strings.HasPrefix(sub, "(I)") {
-			value = idx + value
-		} else {
-			value = list[i] + value
-		}
-	}
-	list[i] = value
-	return list, nil
+	return replaceArrayRange(a, list, idx, idx, items, insert)
+}
+
+func wholeArrayIndex(expr syntax.ArithmExpr) bool {
+	w, ok := expr.(*syntax.Word)
+	return ok && (w.Lit() == "*" || w.Lit() == "@")
 }
 
 type invalidScalarIndex string
@@ -260,7 +302,7 @@ func scalarAssignment(cfg *expand.Config, a *syntax.Assign, raw string) (string,
 	if err != nil {
 		return "", err
 	}
-	if w, ok := a.Index.(*syntax.Word); ok && (w.Lit() == "*" || w.Lit() == "@") {
+	if wholeArrayIndex(a.Index) {
 		if a.Append {
 			return raw + value, nil
 		}

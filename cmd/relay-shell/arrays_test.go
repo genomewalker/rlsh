@@ -19,7 +19,7 @@ func TestNativeArrays(t *testing.T) {
 		{`a=("a b" "" "*" '$(false)'); for v in "$a[@]"; do print "<$v>"; done`, "<a b>\n<>\n<*>\n<$(false)>\n"},
 		{`a=(first second); for i in 1 2; do print "$a[$i] ${a[i]}"; done`, "first first\nsecond second\n"},
 		{`a=(x y); b=("${a[@]}"); a=(); print "$#a:$b"; unset b; print "<$b>"`, "0:x y\n<>\n"},
-		{`a=(x y); a[65537]=bad || print "$a"; a[0]=bad || print "$a"; a[999999999999999999999]=bad || print "$a"`, "x y\nx y\nx y\n"},
+		{`a=(x y); a[65537]=bad || print "$a"; a[999999999999999999999]=bad || print "$a"`, "x y\nx y\n"},
 	} {
 		out, status, err := runCaseProgram(t, tc.src)
 		if err != nil || status != 0 || out != tc.want {
@@ -78,6 +78,22 @@ func TestReadIndexGuards(t *testing.T) {
 		out, status, err := runCaseProgram(t, src)
 		if err != nil || status != 0 || out != "1\n" {
 			t.Errorf("%s: got %q status %d err %v", src, out, status, err)
+		}
+	}
+}
+
+func TestArraySliceGuards(t *testing.T) {
+	for _, stmt := range []string{"a[i++]=(x)", "a[1,2,3]=(x)", "a[1,v]=()", "a[65536]=(x y)", "a[65536]+=(x)", "a[1,65537]=()"} {
+		src := "i=1; v='1+1'; a=(a b); " + stmt + " || print rejected; print $a $i"
+		out, status, err := runCaseProgram(t, src)
+		if err != nil || status != 0 || out != "rejected\na b 1\n" {
+			t.Errorf("%s: got %q status %d err %v", src, out, status, err)
+		}
+	}
+	for _, stmt := range []string{"a[0]=bad", "a[0]+=(x)", "a[0,0]=()"} {
+		out, status, err := runCaseProgram(t, "a=(a b); "+stmt+" || print unexpected; print continued")
+		if status != 1 || out != "" {
+			t.Errorf("%s: got %q status %d err %v", stmt, out, status, err)
 		}
 	}
 }

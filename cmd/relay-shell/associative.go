@@ -112,6 +112,9 @@ func assocAssignment(cfg *expand.Config, a *syntax.Assign, src string, order *as
 	if a.Naked {
 		return pairs, nil
 	}
+	if a.Index != nil && a.Array != nil {
+		return nil, declarationError{"", a.Name.Value + ": attempt to set slice of associative array"}
+	}
 	if a.Index != nil && a.Array == nil {
 		v, err := arrayLiteral(cfg, a.Value)
 		if err != nil {

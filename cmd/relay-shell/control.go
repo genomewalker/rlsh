@@ -106,6 +106,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	writeSearches := map[int]bool{}
 	arrayPrefixes := map[int]string{}
 	arrayAppends := map[int]bool{}
+	arraySlices := map[int]int{}
 	modifierMasks := map[int]bool{}
 	replay := func(lang syntax.LangVariant) error {
 		buf := []byte(in.source.String())
@@ -246,7 +247,28 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 		}
 		var mask string
-		if probe && src[at] == '}' && strings.Contains(e.Text, "can only be used to close a block") {
+		if e.Text == "arrays cannot be nested" && src[at] == '(' {
+			// Bash rejects name[index]=(words). Mask only the subscript,
+			// then require an array assignment at this exact parenthesis.
+			end := at - 1
+			if end > 0 && src[end-1] == '+' {
+				end--
+			}
+			if end < 3 || src[at-1] != '=' || src[end-1] != ']' || arraySlices[at] != 0 {
+				break
+			}
+			open := strings.LastIndexByte(src[:end-1], '[')
+			for i := range writeSearches {
+				if i+len(masks[i]) == end-1 {
+					open = i - 1
+				}
+			}
+			if open <= 0 || end-open > 4098 || masks[open] != "" || strings.ContainsAny(src[open:end], "\r\n") {
+				break
+			}
+			arraySlices[at] = open
+			at, mask = open, src[open:end]
+		} else if probe && src[at] == '}' && strings.Contains(e.Text, "can only be used to close a block") {
 			mask = "}"
 		} else if src[at] == '=' && e.Text == "array element values must be words" {
 			// Accept only a leading equals sign in a verified array word.
@@ -415,6 +437,12 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		syntax.Walk(st, func(n syntax.Node) bool {
 			switch b := n.(type) {
 			case *syntax.Assign:
+				if b.Array != nil && b.Name != nil && b.Index == nil {
+					at := int(b.Array.Lparen.Offset())
+					if open := arraySlices[at]; open > 0 && restoreArraySlice(b, open, masks[open]) {
+						delete(arraySlices, at)
+					}
+				}
 				if b.Name != nil && b.Index != nil {
 					start, end := b.Index.Pos(), b.Index.End()
 					i, j := int(start.Offset()), int(end.Offset())
@@ -587,7 +615,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	if len(modifierMasks) > 0 && err == nil {
 		err = errors.New("invalid parameter modifier")
 	}
-	if (len(arrayPrefixes) > 0 || len(arrayAppends) > 0) && err == nil {
+	if (len(arrayPrefixes) > 0 || len(arrayAppends) > 0 || len(arraySlices) > 0) && err == nil {
 		err = errors.New("invalid array element")
 	}
 	if (len(searches) > 0 || len(writeSearches) > 0) && err == nil {

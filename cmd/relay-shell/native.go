@@ -1444,9 +1444,6 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					continue
 				}
 				list, err := arrayAssignment(&values, a, src)
-				if err == errArrayAssignmentIndex && m.aliasParams[a.Name.Value] == aliasRemoved {
-					return invalidScalarIndex(a.Name.Value)
-				}
 				if err != nil {
 					return err
 				}
