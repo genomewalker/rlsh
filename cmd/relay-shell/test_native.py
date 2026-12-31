@@ -193,6 +193,14 @@ def line(s,pattern):
     return read(pattern+rb'.*?\nrlsh [^\n]+ > ')
 read(rb'rlsh [^\n]+ > ')
 line('print READY',rb'\nREADY')
+# Observe the slave with stty outside readline's temporary raw mode.
+line('stty -g >tty0; ttyctl -f; ttyctl',rb'\ntty is frozen')
+line('stty erase ^B; stty -g >tty1; print CHANGED',rb'\nCHANGED')
+line('stty -g >tty2; ttyctl -u; ttyctl',rb'\ntty is not frozen')
+line('stty erase ^B; print UNFROZEN',rb'\nUNFROZEN')
+line('stty -g >tty3; stty "$(cat tty0)"; print RESTORED',rb'\nRESTORED')
+tty0,tty1,tty2,tty3 = [open('tty'+str(i),'rb').read() for i in range(4)]
+assert tty0 and tty1 and tty0 != tty1 and tty0 == tty2 and tty1 == tty3, (tty0,tty1,tty2,tty3)
 send('print QUIET; read -rs x; print "length:${#x}"\r')
 read(rb'\nQUIET\n')
 send('quiet-value\r')

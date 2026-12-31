@@ -716,6 +716,10 @@ Tab completes commands from PATH, including after a pipe, and quotes
 spaces in file names. Type a leading dot to include hidden files.
 A comma starts a Flow query.
 
+Use `ttyctl -f` to restore terminal settings after each interactive command
+line. Commands on the same line still see one another's changes. Use
+`ttyctl -u` to let changes persist again. Run `ttyctl` to see the current mode.
+
 ## Recover a Relay job
 
 Suppose your connection dropped during a remote check. If you already submitted it, skip to `work jobs` below. To start a new check from either prompt, use

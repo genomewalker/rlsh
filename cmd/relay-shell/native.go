@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/chzyer/readline"
+	"golang.org/x/sys/unix"
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -94,6 +95,7 @@ type machine struct {
 	zero                             string
 	args                             []string
 	done, tty, pipefail              bool
+	freezeTTY                        bool
 	jobs                             map[int]*job
 	next                             int
 	pipe                             []string
@@ -607,12 +609,32 @@ func (m *machine) interactive(root string) error {
 		if err != nil {
 			return err
 		}
+		// A frozen terminal is restored between input lines. Commands on
+		// the same line still see changes made by earlier commands.
+		before, attrErr := unix.IoctlGetTermios(0, getTTYAttrs)
 		multi := false
 		err = m.line(line, func() (string, error) {
 			multi = true
 			ed.SetPrompt("... > ")
 			return ed.Readline()
 		})
+		if m.freezeTTY {
+			if attrErr == nil {
+				group, e := unix.IoctlGetInt(0, unix.TIOCGPGRP)
+				switch {
+				case e != nil:
+					attrErr = e
+				case group != syscall.Getpgrp():
+					attrErr = errors.New("shell is not in the foreground")
+				default:
+					attrErr = unix.IoctlSetTermios(0, setTTYAttrs, before)
+				}
+			}
+			if attrErr != nil {
+				m.freezeTTY = false
+				m.fail(fmt.Errorf("ttyctl: could not restore terminal, disabling freeze: %w", attrErr))
+			}
+		}
 		if errors.Is(err, readline.ErrInterrupt) {
 			m.status, m.pipe = 130, nil
 			continue
@@ -692,7 +714,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 		}
 	} else {
 		switch cmd {
-		case "exit", "bye", "logout", "times", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
+		case "exit", "bye", "logout", "times", "ttyctl", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
 			prefix += cmd + ":"
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -2116,7 +2138,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "exit", "bye", "logout", "times", "pushln":
+		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "exit", "bye", "logout", "times", "ttyctl", "pushln":
 			if !canInline || i != len(cmds)-1 {
 				var program bytes.Buffer
 				if err := m.childOptions(&program); err != nil {
@@ -2272,6 +2294,8 @@ func (m *machine) builtin(a, previousPipe []string) error {
 		return m.returnFrom(a, prev)
 	case "break", "continue":
 		return m.jumpLoop(a)
+	case "ttyctl":
+		return m.ttyControl(a[1:])
 	case "pushln":
 		args := a[1:]
 		if len(args) > 0 && args[0] == "--" {

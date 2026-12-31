@@ -84,6 +84,9 @@ func (m *machine) setOptions(args []string) error {
 }
 
 func (m *machine) childOptions(body *bytes.Buffer) error {
+	if m.freezeTTY {
+		body.WriteString("ttyctl -f\n")
+	}
 	if err := m.childPathBodies(body); err != nil {
 		return err
 	}

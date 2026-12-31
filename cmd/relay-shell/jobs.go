@@ -30,6 +30,41 @@ type job struct {
 	interruptCode      int
 }
 
+func (m *machine) ttyControl(args []string) error {
+	var freeze, unfreeze bool
+	for i, arg := range args {
+		if arg == "-" || arg == "--" {
+			if i+1 != len(args) {
+				return errors.New("too many arguments")
+			}
+			break
+		}
+		flags, ok := strings.CutPrefix(arg, "-")
+		if !ok || startsWithDigit(flags) {
+			return errors.New("too many arguments")
+		}
+		for _, flag := range strings.TrimPrefix(flags, "-") {
+			switch flag {
+			case 'f':
+				freeze = true
+			case 'u':
+				unfreeze = true
+			default:
+				return fmt.Errorf("bad option: -%c", flag)
+			}
+		}
+	}
+	switch {
+	case freeze || unfreeze:
+		m.freezeTTY = freeze
+	case m.freezeTTY:
+		fmt.Println("tty is frozen")
+	default:
+		fmt.Println("tty is not frozen")
+	}
+	return nil
+}
+
 func (m *machine) terminal(group int) error {
 	if !m.tty {
 		return nil

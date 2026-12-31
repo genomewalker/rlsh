@@ -7657,6 +7657,18 @@ for op in ('pushln', 'pushln --', 'pushln -', 'pushln -n x', 'pushln -- -n x',
                   '; getln; print -r -- "$?:<$REPLY>"; read -rz; print -r -- "$?:<$REPLY>"'))
 
 for op in (
+    'ttyctl', 'ttyctl -f', 'ttyctl -u', 'ttyctl -f; ttyctl -u', 'ttyctl -ff',
+    'ttyctl -fu', 'ttyctl -uf', 'ttyctl -u -f', 'ttyctl -f -u', 'ttyctl -',
+    'ttyctl --', 'ttyctl --f', 'ttyctl -f --', 'ttyctl -f bad', 'ttyctl -fx',
+    'ttyctl +f', 'ttyctl bad', 'ttyctl -0', 'ttyctl -- -f', 'ttyctl -f; ttyctl -ux',
+    'ttyctl -f; (ttyctl -u; ttyctl)', 'ttyctl -f; ttyctl | cat', 'ttyctl -f | cat',
+    'ttyctl -f; print "$(ttyctl)"', 'true | ttyctl -f', 'ttyctl -f; ttyctl >out; cat out',
+    'ttyctl() { print custom; }; ttyctl; builtin ttyctl -f; builtin ttyctl',
+    'builtin ttyctl -f', 'whence -w ttyctl', 'print $builtins[ttyctl]',
+):
+    cases.append((f'ttyctl builtin {len(cases)}', op+'; print rc=$? pipe=$pipestatus; ttyctl'))
+
+for op in (
     'times', 'builtin times', 'times --', 'times | cat', 'true | times',
     'times >usage; cat usage; rm usage', 'print -r -- "$(times)"',
     'times() { print custom; }; times; builtin times', 'whence -w times',
@@ -8807,7 +8819,7 @@ with tempfile.TemporaryDirectory() as d:
                     stdout=stdout.replace(os.fsencode(Path(cwd).resolve()), b'<work>')
                 out.append((p.returncode,stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("ttyctl builtin ", "line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:
