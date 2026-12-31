@@ -710,6 +710,14 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 			opts.integer = false
 			continue
 		}
+		// +h keeps the special behavior of a localized parameter (e.g.
+		// fpath remains tied to FPATH). This is already our default.
+		if variant != "export" && strings.HasPrefix(f, "+") && strings.Contains(f, "h") {
+			f = strings.ReplaceAll(f, "h", "")
+			if f == "+" {
+				continue
+			}
+		}
 		if f == "+U" && variant != "export" {
 			opts.unique = false
 			opts.clearUnique = true
