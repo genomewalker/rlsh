@@ -19,7 +19,8 @@ var functionName = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_-]*$")
 type autoloadSpec struct {
 	unalias    bool
 	mode       string // "k", "z" or follow KSH_AUTOLOAD at load time
-	dir        string // absolute directory retained by -r or -R
+	dir        string // absolute directory retained by -r, -R or -X
+	loading    bool   // first invocation through a lazy stub
 	init       bool   // run lazy ksh setup in the first call frame
 	eager      *bool  // +X copies share one pending call after setup
 	copyFailed bool   // undefined placeholder after failed ksh copy
@@ -120,10 +121,22 @@ func (m *machine) autoload(argv []string) error {
 		if len(argv) > 1 {
 			return fmt.Errorf("autoload: -X: too many arguments")
 		}
-		if m.frame == nil {
-			m.interrupted = true
+		if eager {
+			return nil
 		}
-		return fmt.Errorf("autoload: bad autoload")
+		if m.frame == nil || len(m.stack) == 0 || !functionName.MatchString(m.stack[0]) {
+			m.interrupted = true
+			return fmt.Errorf("autoload: bad autoload")
+		}
+		spec := autoloadSpec{unalias: unalias, mode: mode}
+		if len(argv) == 1 {
+			dir, err := filepath.Abs(argv[0])
+			if err != nil {
+				return err
+			}
+			spec.dir = dir
+		}
+		return m.reloadFunction(m.stack[0], spec)
 	}
 	if len(argv) == 0 {
 		m.listAutoloads(true, unalias, mode != "", false)
@@ -171,6 +184,26 @@ func (m *machine) autoload(argv []string) error {
 		}
 	}
 	return first
+}
+
+// -X replaces the wrapper with an undefined function even when lookup
+// fails. Invoke it with a private argv so the wrapper can resume after
+// a shift or return. Never reinterpret arguments as shell source.
+func (m *machine) reloadFunction(name string, spec autoloadSpec) error {
+	if m.lazy == nil {
+		m.lazy = map[string]autoloadSpec{}
+	}
+	delete(m.procedures, name)
+	m.lazy[name] = spec
+	if err := m.loadFunction(name); err != nil {
+		return err
+	}
+	defer m.pushContext("eval")()
+	stack := m.stack
+	m.stack = append([]string{"(eval)"}, stack...)
+	m.callFunction(m.procedures[name], append([]string{name}, m.args...), name, nil)
+	m.stack = stack
+	return nil
 }
 
 // Parse the entire file before installing any definition. A file may
@@ -238,7 +271,13 @@ func (m *machine) loadFunction(name string) error {
 	if m.lazy[name].copyFailed {
 		return nil
 	}
-	return m.prepareFunction(name, false)
+	if err := m.prepareFunction(name, false); err != nil {
+		return err
+	}
+	spec := m.lazy[name]
+	spec.loading = true
+	m.lazy[name] = spec
+	return nil
 }
 
 func (m *machine) prepareFunction(name string, eager bool) error {

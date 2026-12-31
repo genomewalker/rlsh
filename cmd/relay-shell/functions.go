@@ -109,7 +109,9 @@ func (m *machine) copyFunction(from, to string) int {
 			m.lazy[from] = spec
 			saved := m.suppressAliases
 			m.suppressAliases = spec.unalias
+			pop := m.pushContext("evalautofunc")
 			m.eval(setup, from)
+			pop()
 			m.suppressAliases = saved
 			if m.procedures[from] == nil {
 				if remaining, ok := m.lazy[from]; ok {

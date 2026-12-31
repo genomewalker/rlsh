@@ -7577,6 +7577,14 @@ for body in ('print "$0:$1"', 'print hello; print "$@"', 'echo hi | cat', ':'):
 for query in ('unfunction f; g hi','functions +; functions g','g one | cat','(g arg)'):
     cases.append((f'function table {len(cases)}', 'fpath=(.); print \'echo "$0:$1"\' >f; autoload -Uz f; functions -c f g; '+query))
 
+for mode in ('-X', '-XUz', '-Xk', '-X .', '-X missing'):
+    for init in ('local x=new; print "$0:$*:$funcstack:$ZSH_EVAL_CONTEXT"; shift; return 7', 'print init; foo(){ print "$x:$*:$ZSH_EVAL_CONTEXT"; }'):
+        cases.append((f'autoload mode {len(cases)}', f"fpath=(.); print -r -- '{init}' >foo; foo(){{ local x=before; shift; autoload {mode}; print after:$?:$x:$*; }}; foo a b c; foo d e"))
+for mode in ('-k', '-z', '-k +X'):
+    for tail in ('foo; foo', 'functions -c foo bar; bar; foo'):
+        cases.append((f'autoload mode {len(cases)}', f"fpath=(.); print -r -- 'print init:$ZSH_EVAL_CONTEXT; foo(){{ print $ZSH_EVAL_CONTEXT; }}' >foo; autoload {mode} foo; "+tail))
+cases.append(('autoload mode recover', "fpath=(.); foo(){ autoload -X; print rc=$?; }; foo; print 'print later' >foo; foo"))
+cases.append(('autoload path reload', """d='a $(touch marker)'; mkdir "$d"; print -r -- 'print -r -- "$@"' >"$d/foo"; foo(){ autoload -X "$d"; }; foo '$(touch marker)' 'a b' ''; [[ ! -e marker ]]"""))
 for mode in ('-Uk', '-Uk +X', '-Uz', '-U', '-k', '-Uzk'):
     for init in ('print "body:$1"', 'print init; foo(){ print "$0:$1"; }', 'local x=set; foo(){ print "$x:$1"; }; shift', 'foo(){ print ok; }; return 3'):
         cases.append((f'autoload mode {len(cases)}', f"fpath=(.); print -r -- '{init}' >foo; autoload {mode} foo; print status=$?; foo a b; print $?; foo c; print $?"))

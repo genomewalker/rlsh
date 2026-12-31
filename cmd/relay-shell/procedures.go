@@ -109,13 +109,25 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scr
 	eager := spec.pendingCall()
 	if eager {
 		*spec.eager = false
-	} else if spec.init {
+	} else if spec.loading {
 		stored := spec
-		stored.init = false
+		stored.loading, stored.init = false, false
 		m.lazy[name] = stored
-		delete(m.procedures, name)
+		if spec.init {
+			delete(m.procedures, name)
+		}
 	}
-	m.eval(body, src)
+	if spec.loading {
+		context := "loadautofunc"
+		if spec.init {
+			context = "evalautofunc"
+		}
+		pop := m.pushContext(context)
+		m.eval(body, src)
+		pop()
+	} else {
+		m.eval(body, src)
+	}
 	var repeat []string
 	if eager && !m.stopList() {
 		repeat = append([]string{name}, m.args...)
@@ -123,7 +135,9 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scr
 		if def := m.procedures[name]; def == nil {
 			m.fail(fmt.Errorf("%s: function not defined by file", name))
 		} else if !m.stopList() {
+			pop := m.pushContext("loadautofunc")
 			m.eval(def, src)
+			pop()
 		}
 	}
 	restoreContext()
