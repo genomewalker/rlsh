@@ -384,6 +384,19 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 				return 0, fmt.Errorf("bad math expression: operator expected at `%s'", suffix)
 			}
 		}
+		// The parser splits $#name into the positional count and a literal.
+		// Consume both only in this evaluated arithmetic branch.
+		if len(x.Parts) == 2 {
+			p, short := x.Parts[0].(*syntax.ParamExp)
+			name, lit := x.Parts[1].(*syntax.Lit)
+			if short && p.Short && p.Param.Value == "#" && lit && namePattern.MatchString(name.Value) {
+				vals, _, _, err := arrayParam(cfg, p, name, false, false, nil)
+				if err != nil || len(vals) == 0 {
+					return 0, err
+				}
+				return integerNumber(vals[0])
+			}
+		}
 		if len(x.Parts) == 1 {
 			if p, ok := x.Parts[0].(*syntax.ParamExp); ok {
 				if strings.HasPrefix(p.Param.Value, "+") {
