@@ -132,7 +132,10 @@ func (m *machine) setVar(k, v string) error {
 			v = strings.Join(uniqueValues(strings.Split(v, ":")), ":")
 		}
 	}
-	return m.storeScalar(k, v)
+	if err := m.storeScalar(k, v); err != nil {
+		return err
+	}
+	return m.sharePrompt(k, v)
 }
 
 // A write through the array side uses its own -U attribute, not the scalar's.

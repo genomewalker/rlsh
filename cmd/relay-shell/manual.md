@@ -520,6 +520,15 @@ scalar names. They cannot run commands, write other variables or evaluate
 expressions stored in those names. The separate `bind n:int`
 command still requires a decimal value.
 
+Set `PROMPT` (also `PS1` or `prompt`) to customize the native prompt.
+Use `PROMPT2` or `PS2` for continuation lines. For example, put
+`PROMPT='%F{green}%1~%f %(?.ok.!%?) > '` in your native profile.
+The editor expands these single-line templates after prompt hooks.
+It allows generated colors and text styles, filters other terminal
+controls and leaves command substitutions literal. Setting an empty
+template hides that prompt. Use explicit Zsh for multiline prompts,
+right prompts and widgets.
+
 Use `print -P` to expand prompt escapes. For example, after a command,
 `print -P '%(?.ok.failed with status %?) in %~'` shows its result and
 the current directory. For a parameter, `print -r -- ${(%)message}`

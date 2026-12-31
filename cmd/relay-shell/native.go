@@ -691,7 +691,7 @@ func (m *machine) interactive(root string) error {
 		if m.status != 0 {
 			badge += fmt.Sprintf(" !%d", m.status)
 		}
-		ed.SetPrompt("rlsh " + clean(filepath.Base(cwd)) + badge + " > ")
+		ed.SetPrompt(m.editorPrompt("PS1", "rlsh "+clean(filepath.Base(cwd))+badge+" > "))
 		draft := m.draft
 		m.draft = ""
 		if events != nil {
@@ -725,7 +725,7 @@ func (m *machine) interactive(root string) error {
 		multi := false
 		err = m.inputLine(events, line, func() (string, error) {
 			multi = true
-			ed.SetPrompt("... > ")
+			ed.SetPrompt(m.editorPrompt("PS2", "... > "))
 			if events != nil {
 				fmt.Print("\x1b]133;P;k=s\a")
 			}

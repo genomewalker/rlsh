@@ -389,6 +389,14 @@ integer results still wrap. Assignment expressions can use numeric
 scalar names. They cannot run commands, write other variables or evaluate
 expressions stored in those names. The separate <code>bind n:int</code>
 command still requires a decimal value.</p>
+<p>Set <code>PROMPT</code> (also <code>PS1</code> or <code>prompt</code>) to customize the native prompt.
+Use <code>PROMPT2</code> or <code>PS2</code> for continuation lines. For example, put
+<code>PROMPT='%F{green}%1~%f %(?.ok.!%?) &gt; '</code> in your native profile.
+The editor expands these single-line templates after prompt hooks.
+It allows generated colors and text styles, filters other terminal
+controls and leaves command substitutions literal. Setting an empty
+template hides that prompt. Use explicit Zsh for multiline prompts,
+right prompts and widgets.</p>
 <p>Use <code>print -P</code> to expand prompt escapes. For example, after a command,
 <code>print -P '%(?.ok.failed with status %?) in %~'</code> shows its result and
 the current directory. For a parameter, <code>print -r -- ${(%)message}</code>

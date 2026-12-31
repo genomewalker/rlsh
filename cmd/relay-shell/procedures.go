@@ -363,7 +363,7 @@ func (m *machine) restoreLocals(locals map[string]savedLocal) {
 
 // Save both sides of tied parameters before a temporary assignment.
 func (m *machine) rememberVariable(saved map[string]savedLocal, name string) {
-	for _, k := range []string{name, m.tiedPeer(name)} {
+	for _, k := range append([]string{name, m.tiedPeer(name)}, promptNames(name)...) {
 		if _, ok := saved[k]; k != "" && !ok {
 			kind, typed := m.types[k]
 			saved[k] = savedLocal{

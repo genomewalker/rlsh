@@ -45,6 +45,14 @@ with tempfile.TemporaryDirectory() as tmp:
                 check(b"cd 'a %20?#'\r", [C,b'133;D;0',cwd+b'/a%20%2520%3F%23',A,B])
                 check(b"cd ../bad*\r", [C,b'133;D;0',A,B])
                 check(b'cd ..\r', [C,b'133;D;0',cwd,A,B])
+                data = check(b"PROMPT='%F{red}test:%?%f $(touch badcmd)> '; PS2='more> '; false\r",
+                             [C,b'133;D;1',cwd,A,B])
+                assert b'\x1b[31mtest:1\x1b[39m $(touch badcmd)> '+end in data, data[-250:]
+                assert b'more> '+end in check(b'if true; then\r', [P,B])
+                check(b':; fi\r', [C,b'133;D;0',cwd,A,B])
+                data = check(b"PS1='%1/ > '; cd bad*\r", [C,b'133;D;0',A,B])
+                assert b'bad  > '+end in data, data[-250:]
+                assert not Path(tmp,'badcmd').exists() and not Path('badcmd').exists()
             os.write(fd, b'exit 7\r')
             tail = b''
             while select.select([fd], [], [], 5)[0]:

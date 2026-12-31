@@ -169,6 +169,8 @@ assert not Path("injected").exists()
 assert subprocess.check_output([binary,'-c','for v in "$@"; do print "<$v>"; done','name','','x y'],timeout=5)==b'<>\n<x y>\n'
 stream = subprocess.run([binary],input=b'bind n:int 7\nprint "$n"\nexit 19\n',capture_output=True,timeout=5,env=dict(os.environ,PATH='/nonexistent'))
 assert (stream.stdout,stream.stderr,stream.returncode)==(b'7\n',b'',19),stream
+assert program('PS1=test; print $PROMPT/$prompt; PROMPT=ok; f(){ local PS1=abc; print $PS1:$PROMPT:$prompt; }; f; print $PS1:$PROMPT:$prompt') == 'test/test\nabc:abc:abc\nok:ok:ok\n'
+assert program('PS2=test; print $PROMPT2; PROMPT2=next; print $PS2') == 'test\nnext\n'
 pid,fd=pty.fork()
 if pid==0:
     import fcntl, struct
