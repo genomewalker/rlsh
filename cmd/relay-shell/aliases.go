@@ -4,118 +4,199 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// Keep Zsh alias source separate from legacy literal argv prefixes.
-// Only parse the definition itself. Arguments at the use site stay AST nodes.
+// An alias replacement is a sequence of parsed words. Never interpolate
+// caller arguments into the definition or evaluate expanded argument text.
 func (m *machine) expandAliases(stmts []*syntax.Stmt) error {
-	if len(m.aliasText) == 0 || m.extra.noAliases {
+	if m.extra.noAliases || len(m.aliasText)+len(m.globalAliases)+len(m.suffixAliases) == 0 {
 		return nil
 	}
-	budget := 1 << 20
-	substitutions := 0
+	budget, substitutions := 1<<20, 0
 	var failure error
+	type key struct {
+		name   string
+		suffix bool
+	}
+	active := map[key]bool{}
 	for _, st := range stmts {
 		syntax.Walk(st, func(n syntax.Node) bool {
 			if failure != nil {
 				return false
 			}
 			call, ok := n.(*syntax.CallExpr)
-			if !ok {
+			if !ok || len(call.Args) == 0 {
 				return true
 			}
-			seen := map[string]bool{}
-			for len(call.Args) > 0 {
-				name := call.Args[0].Lit()
-				body, found := m.aliasText[name]
-				if !found || name == "" || seen[name] {
-					break
+			var out []*syntax.Word
+			next := false
+			var expand func(*syntax.Word)
+			expand = func(word *syntax.Word) {
+				if failure != nil {
+					return
+				}
+				command := len(out) == 0
+				name := word.Lit()
+				k := key{name: name}
+				body, found := m.globalAliases[name]
+				if !found && (command || next) {
+					body, found = m.aliasText[name]
+				}
+				next = false
+				if !found && command {
+					if ext := aliasSuffix(name); ext != "" {
+						body, found = m.suffixAliases[ext]
+						k = key{ext, true}
+					}
+				}
+				if !found || name == "" || active[k] {
+					out = append(out, word)
+					return
 				}
 				substitutions++
 				budget -= len(body) + 1
-				if substitutions > 512 || budget < 0 || len(seen) >= 64 {
+				if substitutions > 512 || budget < 0 || len(active) >= 64 {
 					failure = fmt.Errorf("alias expansion limit reached")
-					return false
+					return
 				}
-				seen[name] = true
-				if strings.TrimSpace(body) == "" {
-					call.Args = call.Args[1:]
-					if len(call.Args) == 0 {
-						call.Args = []*syntax.Word{{Parts: []syntax.WordPart{&syntax.Lit{Value: ":"}}}}
+				if strings.TrimSpace(body) != "" {
+					list, _, err := parseCommand(body, func() (string, error) { return "", io.EOF })
+					if err != nil || len(list) != 1 || list[0].Negated || list[0].Background || len(list[0].Redirs) != 0 || strings.ContainsAny(body, "\r\n") {
+						failure = fmt.Errorf("alias %s: expected one simple command", name)
+						return
 					}
-					continue
+					prefix, ok := list[0].Cmd.(*syntax.CallExpr)
+					if !ok || len(prefix.Assigns) > 0 || len(prefix.Args) == 0 {
+						failure = fmt.Errorf("alias %s: expected command words", name)
+						return
+					}
+					active[k] = true
+					for _, w := range prefix.Args {
+						expand(w)
+					}
+					delete(active, k)
 				}
-				list, _, err := parseCommand(body, func() (string, error) { return "", io.EOF })
-				if err != nil || len(list) != 1 || list[0].Negated || list[0].Background || len(list[0].Redirs) != 0 || strings.ContainsAny(body, "\r\n") {
-					failure = fmt.Errorf("alias %s: expected one simple command", name)
-					return false
+				// A suffix alias prefixes its operand, including the extension.
+				if k.suffix {
+					out = append(out, word)
+					next = false
+				} else if strings.HasSuffix(body, " ") || strings.HasSuffix(body, "\t") {
+					next = true
 				}
-				prefix, ok := list[0].Cmd.(*syntax.CallExpr)
-				if !ok || len(prefix.Assigns) > 0 || len(prefix.Args) == 0 {
-					failure = fmt.Errorf("alias %s: expected command words", name)
-					return false
-				}
-				// A recursive command substitution inside the replacement would
-				// otherwise cause unbounded recursion in Walk.
-				call.Args = append(prefix.Args, call.Args[1:]...)
 			}
-			return true
+			for _, w := range call.Args {
+				expand(w)
+			}
+			if len(out) == 0 {
+				out = []*syntax.Word{{Parts: []syntax.WordPart{&syntax.Lit{Value: ":"}}}}
+			}
+			call.Args = out
+			return failure == nil
 		})
 	}
 	return failure
 }
 
+func aliasSuffix(name string) string {
+	if i := strings.LastIndexByte(name, '.'); i > 0 {
+		return name[i+1:]
+	}
+	return ""
+}
+
 func (m *machine) aliasValue(name string) (string, bool) {
-	if body, ok := m.aliasText[name]; ok {
-		return body, true
+	if v, ok := m.globalAliases[name]; ok {
+		return v, true
+	}
+	if v, ok := m.aliasText[name]; ok {
+		return v, true
 	}
 	args, ok := m.aliases[name]
 	return strings.Join(args, " "), ok
 }
 
-func (m *machine) aliasCommand(argv []string) error {
-	remove := argv[0] == "unalias"
-	args := argv[1:]
-	list, names := false, false
-	for len(args) > 0 {
-		switch args[0] {
-		case "-a":
-			if !remove {
-				return fmt.Errorf("alias: invalid flag -a")
-			}
-			clear(m.aliasText)
-			clear(m.aliases)
-			return nil
-		case "-L":
-			list = true
-		case "+":
-			names = true
-		case "--", "-":
-			args = args[1:]
-			goto ready
-		default:
-			goto ready
-		}
-		args = args[1:]
+func (m *machine) forgetAlias(name string) {
+	delete(m.aliasText, name)
+	delete(m.globalAliases, name)
+	delete(m.aliases, name)
+}
+
+func (m *machine) aliasTable(suffix bool) map[string]string {
+	if suffix {
+		return m.suffixAliases
 	}
-ready:
-	if len(args) == 0 {
-		if remove {
-			return fmt.Errorf("unalias: expected name")
+	table, _ := (wordEnv{machine: m}).specialMap("aliases")
+	maps.Copy(table, m.globalAliases)
+	return table
+}
+
+func (m *machine) aliasCommand(argv []string) error {
+	cmd, args := argv[0], argv[1:]
+	remove := cmd == "unalias"
+	var list, names, pattern, all, regular, global, suffix bool
+	flags := false
+	for len(args) > 0 && (strings.HasPrefix(args[0], "-") || !remove && strings.HasPrefix(args[0], "+")) {
+		word := args[0]
+		args = args[1:]
+		flags = true
+		if word == "--" || word == "-" {
+			break
 		}
-		for k := range m.aliasText {
-			args = append(args, k)
+		if word[0] == '+' {
+			names = true
 		}
-		for k := range m.aliases {
-			args = append(args, k)
+		if word == "+" {
+			break
 		}
-		sort.Strings(args)
-	} else if !remove && len(args) >= 2 && !strings.Contains(args[0], "=") && !list && !names && namePattern.MatchString(args[0]) {
-		if _, ok := m.aliasValue(args[0]); !ok && args[1] != "" {
+		for _, opt := range word[1:] {
+			switch {
+			case opt == 'm':
+				pattern = true
+			case opt == 's':
+				suffix = true
+			case remove && opt == 'a':
+				all = true
+			case !remove && opt == 'r':
+				regular = true
+			case !remove && opt == 'g':
+				global = true
+			case !remove && opt == 'L':
+				list = true
+			default:
+				return fmt.Errorf("bad option: %c%c", word[0], opt)
+			}
+		}
+	}
+	if regular && global || suffix && (regular || global) {
+		return fmt.Errorf("illegal combination of options")
+	}
+	if all {
+		if len(args) != 0 {
+			return fmt.Errorf("-a: too many arguments")
+		}
+		if suffix {
+			clear(m.suffixAliases)
+		} else {
+			clear(m.aliasText)
+			clear(m.globalAliases)
+			clear(m.aliases)
+		}
+		return nil
+	}
+	if remove && len(args) == 0 {
+		return fmt.Errorf("not enough arguments")
+	}
+	// Legacy rlsh profiles use "alias name command [args...]". Keep
+	// those literal argv prefixes separate from Zsh replacement words.
+	if !remove && !flags && len(args) >= 2 && namePattern.MatchString(args[0]) && args[1] != "" {
+		_, exists := m.aliasValue(args[0])
+		_, second := m.aliasValue(args[1])
+		if !exists && !second && !strings.Contains(args[1], "=") && (m.tty || !m.commandText || args[1] == "micromamba") {
 			if m.aliases == nil {
 				m.aliases = map[string][]string{}
 			}
@@ -123,43 +204,126 @@ ready:
 			return nil
 		}
 	}
-	for _, a := range args {
-		if name, value, ok := strings.Cut(a, "="); ok && !remove {
-			if name == "" || strings.ContainsAny(name, " \t\r\n") {
-				return fmt.Errorf("alias: invalid name")
-			}
-			if m.aliasText == nil {
-				m.aliasText = map[string]string{}
-			}
-			delete(m.aliases, name)
-			m.aliasText[name] = value
-			continue
+	visit := func(name string) {
+		value, ok := m.aliasValue(name)
+		_, isGlobal := m.globalAliases[name]
+		if suffix {
+			value, ok = m.suffixAliases[name]
 		}
-		value, ok := m.aliasValue(a)
 		if !ok {
-			m.status = 1
-			continue
+			if !pattern {
+				if remove {
+					m.reportCommandError(cmd, fmt.Errorf("no such hash table element: %s", name))
+				}
+				m.status = 1
+			}
+			return
 		}
 		if remove {
-			delete(m.aliases, a)
-			delete(m.aliasText, a)
-			continue
+			if suffix {
+				delete(m.suffixAliases, name)
+			} else {
+				m.forgetAlias(name)
+			}
+			return
+		}
+		if regular && isGlobal || global && !isGlobal {
+			return
 		}
 		if list {
 			fmt.Print("alias ")
+			if suffix {
+				fmt.Print("-s ")
+			} else if isGlobal {
+				fmt.Print("-g ")
+			}
+			if strings.HasPrefix(name, "-") || strings.HasPrefix(name, "+") {
+				fmt.Print("-- ")
+			}
+		} else if names {
+			fmt.Println(name)
+			return
 		}
-		if names {
-			fmt.Println(a)
+		fmt.Printf("%s=%s\n", declarationQuote(name), declarationQuote(value))
+	}
+	if len(args) == 0 || pattern {
+		keys := slices.Sorted(maps.Keys(m.aliasTable(suffix)))
+		if len(args) == 0 {
+			for _, k := range keys {
+				visit(k)
+			}
+			return nil
+		}
+		matched := false
+		for _, pat := range args {
+			match, err := compileZPattern(pat, m.options().extendedGlob)
+			if err != nil {
+				m.reportCommandError(cmd, fmt.Errorf("bad pattern : %s", pat))
+				m.status = 1
+				continue
+			}
+			for _, k := range keys {
+				if match.matches(k) {
+					matched = true
+					visit(k)
+				}
+			}
+		}
+		if remove && !matched {
+			m.status = 1
+		}
+		return nil
+	}
+	for _, arg := range args {
+		name, value, assign := strings.Cut(arg, "=")
+		if remove {
+			visit(arg)
+			continue
+		}
+		if name == "" && assign {
+			// Like Zsh, abort this input while retaining the accumulated lookup status.
+			m.reportCommandError("", fmt.Errorf("bad assignment"))
+			m.interrupted = true
+			return nil
+		}
+		if !assign || list {
+			visit(name)
+			continue
+		}
+		dst := &m.aliasText
+		if suffix {
+			dst = &m.suffixAliases
 		} else {
-			fmt.Printf("%s=%s\n", a, zshQuote(value))
+			m.forgetAlias(name)
+			if global {
+				dst = &m.globalAliases
+			}
 		}
+		if *dst == nil {
+			*dst = map[string]string{}
+		}
+		(*dst)[name] = value
 	}
 	return nil
 }
 
-// Child programs have already been parsed. Carry aliases as data only,
-// for queries and newly parsed code (source, eval and autoload).
+type aliasSnapshot struct{ Regular, Global, Suffix map[string]string }
+
+func (m *machine) snapshotAliases() aliasSnapshot {
+	return aliasSnapshot{maps.Clone(m.aliasText), maps.Clone(m.globalAliases), maps.Clone(m.suffixAliases)}
+}
+
+// Internal children inherit definitions as data for future reads and eval.
 func (m *machine) childAliases() string {
-	b, _ := json.Marshal(m.aliasText)
+	b, _ := json.Marshal(aliasSnapshot{m.aliasText, m.globalAliases, m.suffixAliases})
 	return string(b)
+}
+
+func (m *machine) loadAliases(raw string) error {
+	var aliases aliasSnapshot
+	if err := json.Unmarshal([]byte(raw), &aliases); err != nil {
+		return err
+	}
+	m.aliasText, m.globalAliases, m.suffixAliases = aliases.Regular, aliases.Global, aliases.Suffix
+	return nil
 }

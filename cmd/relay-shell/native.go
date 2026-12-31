@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -44,7 +43,8 @@ type machine struct {
 	styles                           []styleRule
 	aliasText                        map[string]string
 	preparsed                        bool
-	commandAliases                   map[string]string
+	commandAliases                   aliasSnapshot
+	globalAliases, suffixAliases     map[string]string
 	commandText, stdinScript         bool
 	lazy, lazyZ                      map[string]bool
 	suppressAliases                  bool
@@ -287,7 +287,7 @@ func native(home string, args []string) error {
 		}
 		if len(args) >= 7 && args[4] == "-c" && strings.HasPrefix(args[3], "@aliases:") {
 			raw, prelude, ok := strings.Cut(args[3][9:], "\n")
-			if !ok || json.Unmarshal([]byte(raw), &m.aliasText) != nil {
+			if !ok || m.loadAliases(raw) != nil {
 				return errors.New("invalid child aliases")
 			}
 			args[3] = prelude
@@ -362,7 +362,7 @@ func native(home string, args []string) error {
 			m.setContext([]string{"cmdarg"})
 		}
 		m.commandText = true
-		m.commandAliases = maps.Clone(m.aliasText)
+		m.commandAliases = m.snapshotAliases()
 		if len(args) > 2 {
 			m.zero, m.args = args[2], args[3:]
 		}
@@ -630,7 +630,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 		}
 	} else {
 		switch cmd {
-		case "[", "test", "whence", "type", "which", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
+		case "alias", "unalias", "[", "test", "whence", "type", "which", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
 			prefix += cmd + ":"
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -692,7 +692,7 @@ func (m *machine) line(src string, next func() (string, error)) error {
 		if !m.preparsed || m.textDepth > 0 {
 			reader := m
 			if m.commandText && m.textDepth == 0 {
-				reader = &machine{aliasText: m.commandAliases, extra: m.extra}
+				reader = &machine{aliasText: m.commandAliases.Regular, globalAliases: m.commandAliases.Global, suffixAliases: m.commandAliases.Suffix, extra: m.extra}
 			}
 			if err := reader.expandAliases(stmts); err != nil {
 				return err
@@ -1793,7 +1793,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					} else if a[0] == "alias" || a[0] == "unalias" {
 						m.status = 0
 						if err := m.aliasCommand(a); err != nil {
-							m.fail(err)
+							m.failCommand(a[0], err)
 						}
 					} else {
 						m.withCommandPrefix(c.env, c.integerBases, false, func() { m.status = m.whence(a) })

@@ -58,7 +58,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		kind = "association"
 	}
 	switch name {
-	case "aliases", "commands", "functions", "options", "builtins", "parameters":
+	case "galiases", "saliases", "aliases", "commands", "functions", "options", "builtins", "parameters":
 		if v.Kind == expand.Associative && e.assoc[name] == nil {
 			special, hidden, readonly = true, true, name == "builtins" || name == "parameters"
 		}
@@ -166,7 +166,7 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 		}
 		var v expand.Variable
 		switch k {
-		case "aliases", "builtins", "commands", "functions", "options", "parameters":
+		case "galiases", "saliases", "aliases", "builtins", "commands", "functions", "options", "parameters":
 			v = expand.Variable{Set: true, Kind: expand.Associative}
 		case "0", "-", "?", "!", "#", "$", "*", "@":
 			v = e.rawVariable(k)
@@ -191,7 +191,7 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 		k, _, _ := strings.Cut(pair, "=")
 		add(k)
 	}
-	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv status pipestatus funcstack aliases builtins commands functions options parameters LINENO OPTIND OPTARG") {
+	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv status pipestatus funcstack aliases galiases saliases builtins commands functions options parameters LINENO OPTIND OPTARG") {
 		add(k)
 	}
 	return table

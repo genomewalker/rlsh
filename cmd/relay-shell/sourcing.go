@@ -87,6 +87,11 @@ func (m *machine) runContextText(argv []string, frame string) error {
 	var text string
 	if cmd == "eval" {
 		text = strings.Join(args, " ")
+		if frame == "eval" {
+			source := m.sourceName
+			m.sourceName = "(eval)"
+			defer func() { m.sourceName = source }()
+		}
 	} else {
 		if len(args) == 0 {
 			return fmt.Errorf("%s: expected a file", cmd)

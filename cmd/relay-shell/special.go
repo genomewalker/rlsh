@@ -67,12 +67,20 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 		return nil, false
 	}
 	switch name {
-	case "aliases", "builtins", "commands", "functions", "parameters":
+	case "galiases", "saliases", "aliases", "builtins", "commands", "functions", "parameters":
 	default:
 		return nil, false
 	}
 	table := map[string]string{}
 	switch name {
+	case "galiases":
+		for k, v := range m.globalAliases {
+			table[k] = v
+		}
+	case "saliases":
+		for k, v := range m.suffixAliases {
+			table[k] = v
+		}
 	case "aliases":
 		for k := range m.aliases {
 			table[k], _ = m.aliasValue(k)

@@ -44,6 +44,8 @@ func (m *machine) resolveName(name string, pathOnly, all, system bool) []resolut
 	if !pathOnly {
 		if v, ok := m.aliasValue(name); ok {
 			add("alias", v)
+		} else if v, ok := m.suffixAliases[aliasSuffix(name)]; ok {
+			add("suffix alias", v)
 		}
 		if listed(reservedWords, name) {
 			add("reserved", name)
@@ -212,7 +214,7 @@ func (m *machine) whencePatterns(whenceName string, args []string, pathOnly, all
 	var aliases map[string]string
 	var functions []string
 	if !pathOnly {
-		aliases, _ = (wordEnv{machine: m}).specialMap("aliases")
+		aliases = m.aliasTable(false)
 		functions = m.functionNames()
 	}
 	var delayed []zMatcher
@@ -369,6 +371,13 @@ func (m *machine) whence(a []string) int {
 			m.showFunctionWidth(name, width)
 			return
 		}
+		if r.kind == "alias" {
+			if _, ok := m.globalAliases[name]; ok {
+				r.kind = "global alias"
+			}
+		} else if r.kind == "suffix alias" {
+			name = aliasSuffix(name)
+		}
 		switch mode {
 		case 'w':
 			fmt.Println(name + ": " + r.kind)
@@ -379,6 +388,8 @@ func (m *machine) whence(a []string) int {
 				desc = "hashed to " + r.value
 			case "alias":
 				desc = "an alias for " + r.value
+			case "global alias", "suffix alias":
+				desc = "a " + r.kind + " for " + r.value
 			case "function":
 				source := m.zero
 				if m.sourceName == "" {
@@ -398,6 +409,10 @@ func (m *machine) whence(a []string) int {
 			switch r.kind {
 			case "alias":
 				fmt.Println(name + ": aliased to " + r.value)
+			case "global alias":
+				fmt.Println(name + ": globally aliased to " + r.value)
+			case "suffix alias":
+				fmt.Println(name + ": suffix aliased to " + r.value)
 			case "builtin":
 				fmt.Println(name + ": shell built-in command")
 			case "reserved":
@@ -408,6 +423,8 @@ func (m *machine) whence(a []string) int {
 		case 'C':
 			if r.kind == "alias" {
 				fmt.Println("alias " + name + "=" + zshQuote(r.value))
+			} else if r.kind == "global alias" {
+				fmt.Println("alias -g " + name + "=" + declarationQuote(r.value))
 			} else {
 				fmt.Println(r.value)
 			}

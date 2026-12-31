@@ -12,7 +12,7 @@ import (
 func (m *machine) hashBuiltin(cmd string, args []string) error {
 	remove := cmd == "unhash"
 	reset := cmd == "rehash"
-	var dirs, list, verbose, pattern, fill, aliases bool
+	var dirs, list, verbose, pattern, fill, aliases, funcs, suffix bool
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		word := args[0]
 		args = args[1:]
@@ -20,7 +20,7 @@ func (m *machine) hashBuiltin(cmd string, args []string) error {
 			break
 		}
 		for _, opt := range word[1:] {
-			if cmd == "rehash" && opt != 'd' || remove && opt != 'm' && opt != 'd' && opt != 'a' {
+			if cmd == "rehash" && opt != 'd' || remove && opt != 'm' && opt != 'd' && opt != 'a' && opt != 'f' && opt != 's' {
 				return fmt.Errorf("bad option: -%c", opt)
 			}
 			switch opt {
@@ -31,8 +31,17 @@ func (m *machine) hashBuiltin(cmd string, args []string) error {
 				aliases = true
 			case 'd':
 				dirs = true
+			case 's':
+				if !remove {
+					return fmt.Errorf("bad option: -s")
+				}
+				suffix = true
 			case 'f':
-				fill = true
+				if remove {
+					funcs = true
+				} else {
+					fill = true
+				}
 			case 'm':
 				pattern = true
 			case 'r':
@@ -56,8 +65,13 @@ func (m *machine) hashBuiltin(cmd string, args []string) error {
 	// writes to nameddirs[key] see the very same entries as tilde expansion.
 	var table map[string]string
 	var h *commandHashes
-	if aliases {
-		table, _ = (wordEnv{machine: m}).specialMap("aliases")
+	if funcs {
+		table = map[string]string{}
+		for _, name := range m.functionNames() {
+			table[name] = ""
+		}
+	} else if aliases || suffix {
+		table = m.aliasTable(suffix)
 	} else if dirs {
 		table = m.namedDirectories()
 		if table == nil {
@@ -84,9 +98,13 @@ func (m *machine) hashBuiltin(cmd string, args []string) error {
 		return nil
 	}
 	drop := func(key string) {
-		if aliases {
-			delete(m.aliasText, key)
-			delete(m.aliases, key)
+		if funcs {
+			m.removeFunction(key)
+			delete(table, key)
+		} else if suffix {
+			delete(table, key)
+		} else if aliases {
+			m.forgetAlias(key)
 			delete(table, key)
 		} else if dirs {
 			delete(table, key)
@@ -119,6 +137,11 @@ func (m *machine) hashBuiltin(cmd string, args []string) error {
 		for _, arg := range args {
 			match, err := compileZPattern(arg, m.options().extendedGlob)
 			if err != nil {
+				if remove {
+					m.reportCommandError(cmd, fmt.Errorf("bad pattern : %s", arg))
+					m.status = 1
+					continue
+				}
 				return err
 			}
 			for _, k := range keys {

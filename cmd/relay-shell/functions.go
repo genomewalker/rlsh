@@ -151,7 +151,7 @@ func (m *machine) functionCommand(cmd string, args []string) int {
 		for _, pat := range args {
 			matcher, err := compileZPattern(pat, m.options().extendedGlob)
 			if err != nil {
-				return fail("bad pattern: %s", pat)
+				return fail("bad pattern : %s", pat)
 			}
 			for _, k := range all {
 				if matcher.matches(k) {
