@@ -35,6 +35,27 @@ func parameterCase(s string, mode byte, bytes bool) string {
 	if bytes {
 		return byteCase(s, mode)
 	}
+	// A malformed byte separates words. Preserve it verbatim while
+	// applying Unicode case conversion to each valid span.
+	if !utf8.ValidString(s) {
+		var out strings.Builder
+		start := 0
+		for i, r := range s {
+			if r == utf8.RuneError {
+				if _, size := utf8.DecodeRuneInString(s[i:]); size == 1 {
+					out.WriteString(unicodeCase(s[start:i], mode))
+					out.WriteByte(s[i])
+					start = i + 1
+				}
+			}
+		}
+		out.WriteString(unicodeCase(s[start:], mode))
+		return out.String()
+	}
+	return unicodeCase(s, mode)
+}
+
+func unicodeCase(s string, mode byte) string {
 	switch mode {
 	case 'U':
 		return strings.ToUpper(s)

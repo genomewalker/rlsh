@@ -735,7 +735,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 				flags.prompt.Percent, flags.prompt.Bang = true, false
 			}
 		}
-		if flags.quoteStyle == '+' || strings.ContainsAny(flags.opts, "ULC") {
+		if flags.quoteStyle == '+' || strings.ContainsAny(flags.opts, "ULCqV") {
 			flags.byteMode = byteLocale(cfg.Env)
 		}
 		if flags.forceSplit && flags.split == nil && !length && (ifs != "" || len(list) == 1) {

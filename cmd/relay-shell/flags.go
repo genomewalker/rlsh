@@ -24,7 +24,7 @@ const padArg = `[lr](?::` + padWidth + `:|/` + padWidth + `/|[.]` + padWidth + `
 const occurrenceExpr = `[a-zA-Z0-9_$ +*/%~<>-]*`
 const occurrenceArg = `I(?::` + occurrenceExpr + `:|/[a-zA-Z0-9_$ +*%~<>-]*/|[.]` + occurrenceExpr + `[.]|[+][a-zA-Z0-9_$ */%~<>-]*[+]|[|]` + occurrenceExpr + `[|])`
 
-var flagPrefix = regexp.MustCompile(`^([+]|[(](q[+-]|` + padArg + `|` + occurrenceArg + `|[bkvULCoOu@fFMRBENSzQqtP%inawWp-]|[js](` + separatorArg + `))+[)])[~=^]*|^[~=^]+`)
+var flagPrefix = regexp.MustCompile(`^([+]|[(](q[+-]|` + padArg + `|` + occurrenceArg + `|[bkvVULCoOu@fFMRBENSzQqtP%inawWp-]|[js](` + separatorArg + `))+[)])[~=^]*|^[~=^]+`)
 
 type paramFlags struct {
 	occurrence          int
@@ -239,8 +239,13 @@ func (f paramFlags) apply(values []string) ([]string, error) {
 			case '-', '+':
 				out[i] = quoteMinimal(s, f.quoteStyle == '+', f.byteMode)
 			default:
-				out[i] = quoteParameter(s, level)
+				out[i] = quoteParameterLocale(s, level, f.byteMode)
 			}
+		}
+	}
+	if f.has("V") {
+		for i, s := range out {
+			out[i] = visibleParameter(s, f.byteMode)
 		}
 	}
 	if f.has("u") {
