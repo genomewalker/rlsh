@@ -471,6 +471,8 @@ func (f paramFlags) entries(env expand.Environ, name string, a map[string]string
 		buckets = aliasBuckets
 	case "saliases":
 		buckets = suffixBuckets
+	case "functions_source":
+		buckets = 7
 	case "parameters":
 		buckets = 151
 	}

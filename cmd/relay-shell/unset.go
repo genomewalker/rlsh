@@ -82,7 +82,16 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 		}
 		// Zsh allows removing individual association keys even when
 		// replacing or unsetting the entire association is forbidden.
-		if name == "parameters" && !m.localParameter(name) {
+		if m.functionSourceParameter(name) && m.lazyParams[name] == paramUnloaded {
+			if indexed {
+				m.reportCommandError("", invalidScalarIndex(name))
+				rc = 1
+			} else {
+				m.markLazyParameter(name, paramRemoved)
+			}
+			continue
+		}
+		if name == "parameters" && !m.localParameter(name) || m.functionSourceParameter(name) {
 			if indexed {
 				m.reportCommandError("", readonlyError(strings.TrimSuffix(sub, "]")))
 				m.interrupted = true
@@ -121,10 +130,10 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 			continue
 		}
 		if m.aliasParameter(name) {
-			if m.aliasParams[name] == aliasUnloaded {
-				m.markAliasParameter(name, aliasRemoved)
+			if m.lazyParams[name] == paramUnloaded {
+				m.markLazyParameter(name, paramRemoved)
 			} else {
-				m.markAliasParameter(name, aliasDetached)
+				m.markLazyParameter(name, paramDetached)
 			}
 			continue
 		}

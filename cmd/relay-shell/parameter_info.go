@@ -58,9 +58,9 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		kind = "association"
 	}
 	switch name {
-	case "galiases", "saliases", "aliases", "commands", "functions", "options", "builtins", "parameters":
+	case "galiases", "saliases", "aliases", "commands", "functions", "functions_source", "options", "builtins", "parameters":
 		if v.Kind == expand.Associative && e.assoc[name] == nil {
-			special, hidden, readonly = true, true, name == "builtins" || name == "parameters"
+			special, hidden, readonly = true, true, name == "builtins" || name == "parameters" || name == "functions_source"
 		}
 	case "dirstack", "nameddirs":
 		special, hidden = true, true
@@ -170,7 +170,7 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 		var v expand.Variable
 		switch k {
 		case "galiases", "saliases", "aliases":
-			if !single && e.machine.aliasParameter(k) && e.machine.aliasParams[k] != aliasDetached {
+			if !single && e.machine.aliasParameter(k) && e.machine.lazyParams[k] != paramDetached {
 				v = expand.Variable{Set: true, Kind: expand.Associative}
 			} else {
 				v = e.rawVariable(k)
@@ -178,6 +178,12 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 
 			if !v.IsSet() {
 				return
+			}
+		case "functions_source":
+			if !single && e.machine.functionSourceParameter(k) {
+				v = expand.Variable{Set: true, Kind: expand.Associative}
+			} else {
+				v = e.rawVariable(k)
 			}
 		case "builtins", "commands", "functions", "options", "parameters":
 			v = expand.Variable{Set: true, Kind: expand.Associative}
@@ -204,7 +210,7 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 		k, _, _ := strings.Cut(pair, "=")
 		add(k)
 	}
-	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv status pipestatus funcstack aliases galiases saliases builtins commands functions options parameters LINENO OPTIND OPTARG") {
+	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv status pipestatus funcstack aliases galiases saliases builtins commands functions functions_source options parameters LINENO OPTIND OPTARG") {
 		add(k)
 	}
 	return table

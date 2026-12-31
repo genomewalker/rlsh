@@ -46,7 +46,7 @@ type machine struct {
 	aliasText                        map[string]string
 	preparsed                        bool
 	commandAliases                   aliasSnapshot
-	aliasParams                      map[string]aliasParamState
+	lazyParams                       map[string]lazyParamState
 	globalAliases, suffixAliases     map[string]string
 	aliasOrder, suffixOrder          assocOrder
 	commandText, stdinScript         bool

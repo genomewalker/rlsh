@@ -7621,6 +7621,20 @@ for mode in ('-Uz', '-r', '-R', '+X', '-k'):
 cases.append(('autoload path source nested', """mkdir lib; print 'foo(){ bar(){ :; }; }; foo' >lib/foo; fpath=(lib); autoload foo; foo; type foo bar; foo; type bar"""))
 cases.append(('autoload path source file', """print 'foo(){ :; }; (type foo)' >defs; . ./defs; type foo; functions -c foo bar; unfunction foo; (type bar); foo(){ :; }; type foo"""))
 cases.append(('autoload path source quoted', """d='a $(touch marker)'; mkdir "$d"; print 'print safe' >"$d/foo"; fpath=("$d"); autoload -r foo; type foo; foo; functions -c foo bar; (type foo bar); [[ ! -e marker ]]"""))
+source_info='print -r -- "<${functions_source[$f]-M}>" "<${functions_source[bar]-M}>" "${+functions_source[$f]}" "${(ok)functions_source}"'
+for mode in ('-Uz', '-r', '-R', '+X', '-k'):
+    for operand in ('foo', '"$PWD/lib/foo"', 'sub/foo'):
+        key='foo' if operand.startswith('"') else operand
+        setup=f"""mkdir -p lib/sub; f={key}; print 'print ok' >lib/$f; fpath=(lib); autoload {mode} {operand}; """
+        for tail in ('($f; '+source_info+'); '+source_info, 'functions -c "$f" bar; '+source_info, '$f; cd lib; ('+source_info+'); unfunction $f; '+source_info):
+            cases.append((f'autoload path source parameter {len(cases)}', setup+source_info+'; '+tail))
+cases.append(('autoload path source parameter file', """print 'foo(){ :; }' >defs; . ./defs; functions -c foo bar; print "$functions_source[foo]" "$functions_source[bar]"; foo(){ :; }; (print "$functions_source[foo]" "$functions_source[bar]")"""))
+for prep in ('', ': $functions_source; ', ': ${parameters[functions_source]}; ', 'unset functions_source; '):
+    for op in ('unset functions_source', 'unset "functions_source[foo]"', 'typeset -A functions_source', 'functions_source[foo]=bad', 'functions_source=(k val)', 'functions_source=bad', 'ff(){ local functions_source=a; print "$functions_source"; }; ff', 'ff(){ local -A functions_source=(foo mine); print "$functions_source[foo]"; }; ff', '(print "$functions_source[foo]")', '(unset functions_source; print $?)', 'print "${+functions_source[missing]}" "${functions_source[missing]-M}"'):
+        cases.append((f'autoload path source state {len(cases)}', 'foo(){ :; }; '+prep+op+'; print "$?:${(t)functions_source}:$functions_source[foo]"'))
+for which in ('k', 'v', 'kv'):
+    for flag in ('o', 'ou', 'qq', 'l:4:', '@o', 'oj:,:', 's: :o'):
+        cases.append(('assoc quoted '+which+flag, """typeset -A h=(foo 'z b' bar 'a a' baz 'z b'); print -rl -- "<${("""+which+flag+""")h}>" """))
 for opt in ('-x0 f','-x 2 f','-x-1 f','+x 1 f','-mx2 f','-x bad f','-x2a f','-x'):
     cases.append(('autoload path width '+opt, 'f(){ sub(){ :; }; sub; }; functions '+opt))
 cases.append(('autoload path nested listing', """outer(){ foo(){ bar(){ print ok; }; bar; }; foo; }; functions -x 2 outer; functions outer >defs; unfunction outer; . ./defs; outer"""))

@@ -359,33 +359,33 @@ func (m *machine) regularAliases() map[string]string {
 	return t
 }
 
-// Zsh autoloads each alias parameter independently. An unset before
+// Zsh autoloads each special parameter independently. An unset before
 // the first lookup addresses the placeholder, not the underlying hash.
-type aliasParamState uint8
+type lazyParamState uint8
 
 const (
-	aliasUnloaded aliasParamState = iota
-	aliasLoaded
-	aliasDetached
-	aliasRemoved
+	paramUnloaded lazyParamState = iota
+	paramLoaded
+	paramDetached
+	paramRemoved
 )
 
 func (m *machine) aliasParameter(k string) bool {
-	return (k == "aliases" || k == "galiases" || k == "saliases") && !m.localParameter(k) && m.aliasParams[k] != aliasRemoved
+	return (k == "aliases" || k == "galiases" || k == "saliases") && !m.localParameter(k) && m.lazyParams[k] != paramRemoved
 }
 
-func (m *machine) markAliasParameter(k string, state aliasParamState) {
-	if m.aliasParams == nil {
-		m.aliasParams = map[string]aliasParamState{}
+func (m *machine) markLazyParameter(k string, state lazyParamState) {
+	if m.lazyParams == nil {
+		m.lazyParams = map[string]lazyParamState{}
 	}
-	m.aliasParams[k] = state
+	m.lazyParams[k] = state
 }
 
 func (m *machine) unsetAliasEntry(k, sub string) error {
-	switch m.aliasParams[k] {
-	case aliasUnloaded:
+	switch m.lazyParams[k] {
+	case paramUnloaded:
 		return invalidScalarIndex(k)
-	case aliasDetached:
+	case paramDetached:
 		return nil
 	}
 	switch k {
@@ -404,7 +404,7 @@ func (m *machine) unsetAliasEntry(k, sub string) error {
 }
 
 func (m *machine) writeAliasParameter(k string, pairs map[string]string, order assocOrder, indexed, appendAll bool) {
-	m.markAliasParameter(k, aliasLoaded)
+	m.markLazyParameter(k, paramLoaded)
 	if !indexed {
 		// For these special hashes Zsh ignores an empty replacement and
 		// clears just the selected table on a whole-association append.
@@ -440,7 +440,7 @@ func (m *machine) writeAliasParameter(k string, pairs map[string]string, order a
 
 type aliasSnapshot struct {
 	Regular, Global, Suffix map[string]string
-	Params                  map[string]aliasParamState
+	Params                  map[string]lazyParamState
 	Order, SuffixOrder      assocOrder
 }
 
@@ -450,7 +450,7 @@ func (m *machine) snapshotAliases() aliasSnapshot {
 
 // Internal children inherit definitions as data for future reads and eval.
 func (m *machine) childAliases() string {
-	b, _ := json.Marshal(aliasSnapshot{Regular: m.aliasText, Global: m.globalAliases, Suffix: m.suffixAliases, Params: m.aliasParams, Order: m.aliasOrder, SuffixOrder: m.suffixOrder})
+	b, _ := json.Marshal(aliasSnapshot{Regular: m.aliasText, Global: m.globalAliases, Suffix: m.suffixAliases, Params: m.lazyParams, Order: m.aliasOrder, SuffixOrder: m.suffixOrder})
 	return string(b)
 }
 
@@ -459,7 +459,7 @@ func (m *machine) loadAliases(raw string) error {
 	if err := json.Unmarshal([]byte(raw), &aliases); err != nil {
 		return err
 	}
-	m.aliasParams = aliases.Params
+	m.lazyParams = aliases.Params
 	m.aliasText, m.globalAliases, m.suffixAliases = aliases.Regular, aliases.Global, aliases.Suffix
 	// Profile argv aliases are deliberately not inherited as shell text.
 	for _, t := range []struct {

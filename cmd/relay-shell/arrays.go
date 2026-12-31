@@ -784,6 +784,13 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			}
 		} else if assoc {
 			value, set = v.Map[idx]
+			// Zsh returns a set, empty scalar for an unknown source key,
+			// without adding the key to the enumerated function table.
+			if !set && name == "functions_source" {
+				if e, ok := env.(wordEnv); ok && e.machine != nil && e.machine.functionSourceParameter(name) {
+					set = true
+				}
+			}
 		} else {
 			i, err := arrayOffset(idx, count)
 			if err != nil {
@@ -971,8 +978,9 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		// with [@]. Only the (@) flag splits the elements independently.
 		// Tokenization (z) follows the usual quoted-array rules instead.
 		joinBeforeSplit := flags.split != nil && !flags.has("@")
-		joinQuoted := quoted && !preserveFields && !flags.has("@") && idx != "@" && name != "@" &&
-			!flags.forceSplit && (!assoc || search != "" || flags.has("z"))
+		// Associative keys and values join just like an indexed array.
+		// Sorting, deduplication and quoting see the resulting scalar.
+		joinQuoted := quotedArray && !preserveFields && !flags.forceSplit
 		if flags.join == nil && !length && !single && !scalar && (joinBeforeSplit || joinQuoted) {
 			list = []string{strings.Join(list, sep)}
 		}

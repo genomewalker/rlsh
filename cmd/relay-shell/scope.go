@@ -92,7 +92,7 @@ type readonlyError string
 
 func (k readonlyError) Error() string { return "read-only variable: " + string(k) }
 func (m *machine) checkWritable(k string) error {
-	if m.readonly[k] || k == "parameters" && !m.localParameter(k) {
+	if m.readonly[k] || k == "parameters" && !m.localParameter(k) || m.functionSourceParameter(k) {
 		return readonlyError(k)
 	}
 	return nil
@@ -249,7 +249,10 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 	}
 	for _, it := range items {
 		k := it.name
-		if k == "parameters" && !scoped && !m.localParameter(k) {
+		if !scoped && (k == "parameters" && !m.localParameter(k) || m.functionSourceParameter(k)) {
+			if k == "functions_source" && m.lazyParams[k] == paramUnloaded && it.naked && it.assoc != nil {
+				return declarationError{variant, k + ": can't change type of autoloaded parameter"}
+			}
 			if opts.readonly < 0 {
 				return declarationError{variant, k + ": can't change type of a special parameter"}
 			}
@@ -403,7 +406,7 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 			return nil
 		}
 		if m.aliasParameter(k) {
-			if m.aliasParams[k] == aliasUnloaded {
+			if m.lazyParams[k] == paramUnloaded {
 				return declarationError{variant, k + ": can't change type of autoloaded parameter"}
 			}
 			if !it.naked {

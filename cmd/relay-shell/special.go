@@ -61,23 +61,27 @@ func bracePresence(src string, list []*syntax.Stmt) string {
 	return out.String()
 }
 
+func (m *machine) functionSourceParameter(k string) bool {
+	return k == "functions_source" && !m.localParameter(k) && m.lazyParams[k] != paramRemoved
+}
+
 func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 	m := e.machine
 	if m == nil {
 		return nil, false
 	}
 	switch name {
-	case "galiases", "saliases", "aliases", "builtins", "commands", "functions", "parameters":
+	case "galiases", "saliases", "aliases", "builtins", "commands", "functions", "functions_source", "parameters":
 	default:
 		return nil, false
 	}
 	table := map[string]string{}
 	switch name {
 	case "galiases", "saliases", "aliases":
-		if !m.aliasParameter(name) || m.aliasParams[name] == aliasDetached {
+		if !m.aliasParameter(name) || m.lazyParams[name] == paramDetached {
 			return nil, false
 		}
-		m.markAliasParameter(name, aliasLoaded)
+		m.markLazyParameter(name, paramLoaded)
 		switch name {
 		case "aliases":
 			return m.regularAliases(), true
@@ -93,6 +97,24 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 	case "builtins":
 		for _, k := range strings.Fields(nativeBuiltins) {
 			table[k] = "defined"
+		}
+	case "functions_source":
+		if !m.functionSourceParameter(name) {
+			return nil, false
+		}
+		m.markLazyParameter(name, paramLoaded)
+		for _, k := range m.functionNames() {
+			if spec, lazy := m.lazy[k]; lazy && m.procedures[k] == nil {
+				// An unresolved autoload is listed with an empty source.
+				table[k] = ""
+				if spec.dir != "" {
+					table[k] = spec.dir + "/" + k
+				}
+			} else if file := m.functionFiles[k].File; file != "" {
+				table[k] = file
+			} else {
+				table[k] = "zsh"
+			}
 		}
 	case "functions":
 		for _, k := range m.functionNames() {
