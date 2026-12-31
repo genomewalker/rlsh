@@ -177,6 +177,8 @@ func (m parameterModifier) apply(s string, bytes bool) (string, error) {
 		return "", errors.New("modifier result too large")
 	}
 	switch m.kind {
+	case 'q':
+		return quoteParameterLocale(s, 0, bytes), nil
 	case 'u':
 		return parameterCase(s, 'U', bytes), nil
 	case 'l':
@@ -277,8 +279,6 @@ func restoreModifiers(p *syntax.ParamExp, src string, masked map[int]bool) error
 
 func modifyPath(s string, mod rune, count int) string {
 	switch mod {
-	case 'q':
-		return quoteParameter(s, 0)
 	case 'a', 'A':
 		if s == "" {
 			return ""

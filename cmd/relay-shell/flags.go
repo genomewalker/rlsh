@@ -78,7 +78,7 @@ func flagPrefix(s string) string {
 				}
 				continue
 			default:
-				if !strings.ContainsRune("bkvVULCoOu@fFMRBENSzQtP%inacwmWp-#", rune(c)) {
+				if !strings.ContainsRune("bkvVULCoOu@fFMRBENSzQtP%inacwmWp-#D", rune(c)) {
 					return ""
 				}
 				continue
@@ -347,6 +347,15 @@ func (f paramFlags) apply(values []string) ([]string, error) {
 			}
 		}
 	}
+	// Directory abbreviation needs the modified path. Defer the
+	// final transformations until the caller has resolved it.
+	if f.has("D") {
+		return out, nil
+	}
+	return f.finish(out)
+}
+
+func (f paramFlags) finish(out []string) ([]string, error) {
 	if f.has("V") {
 		for i, s := range out {
 			out[i] = visibleParameter(s, f.byteMode)

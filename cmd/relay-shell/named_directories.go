@@ -232,3 +232,30 @@ func hashFields(cfg *expand.Config, args []*syntax.Word) ([]string, error) {
 	}
 	return out, nil
 }
+
+// (D) abbreviates only complete path components. Prefer the directory
+// that saves the most bytes, retaining HOME on a tie. Quote the suffix
+// separately so the generated tilde still denotes a directory.
+func (m *machine) directoryParameter(s string, byteMode bool) string {
+	home, _ := m.lookupVar("HOME")
+	best, name, saved := 0, "", 0
+	if strings.HasPrefix(s, "/") {
+		match := func(dir, key string) {
+			score := len(dir) - len(key)
+			if len(dir) < 2 || score < saved || score == saved && key >= name || !strings.HasPrefix(s, dir) || len(s) > len(dir) && s[len(dir)] != '/' {
+				return
+			}
+			best, name, saved = len(dir), key, score
+		}
+		match(home, "")
+		for key, dir := range m.namedDirectories() {
+			if key != "" && strings.Trim(key, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.") == "" {
+				match(dir, key)
+			}
+		}
+	}
+	if best > 0 {
+		return "~" + name + quoteParameterLocale(s[best:], 0, byteMode)
+	}
+	return quoteParameterLocale(s, 0, byteMode)
+}

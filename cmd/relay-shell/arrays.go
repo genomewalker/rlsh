@@ -770,7 +770,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 				flags.prompt.Percent, flags.prompt.Bang = true, false
 			}
 		}
-		if flags.quoteStyle == '+' || strings.ContainsAny(flags.opts, "ULCqVg") {
+		if flags.quoteStyle == '+' || strings.ContainsAny(flags.opts, "ULCqVgD") {
 			flags.byteMode = bytes
 		}
 		if flags.forceSplit && flags.split == nil && !length && (ifs != "" || len(list) == 1) {
@@ -814,6 +814,17 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		}
 		if (single || scalar) && len(list) > 0 {
 			count = padLength(list[0], bytes)
+		}
+	}
+	if flags.has("D") && countMode == 0 {
+		e, _ := env.(wordEnv)
+		for i, s := range list {
+			list[i] = e.machine.directoryParameter(s, bytes)
+		}
+		var err error
+		list, err = flags.finish(list)
+		if err != nil {
+			return nil, 0, false, err
 		}
 	}
 	switch countMode {
