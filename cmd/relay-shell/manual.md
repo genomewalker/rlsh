@@ -1196,8 +1196,9 @@ New shells define `run-help=man` and `which-command=whence`. Use
 `unalias` to remove either one or `unalias -a` to remove all aliases.
 Script and profile files expand these aliases as each command is read.
 A single `-c` program uses the aliases available at its start. Quote a
-command name to skip expansion. Global and suffix aliases and compound
-replacement commands are unsupported. Use `command -v`, `type`, `which`
+command name to skip expansion. Use `alias -g` to expand a word anywhere
+in a command or `alias -s` to select a command by filename suffix. Alias
+replacements support simple command words only. Use `command -v`, `type`, `which`
 or `whence` for lookup. Use `command NAME` to run an executable or
 `builtin NAME` to bypass a function with the same name.
 
@@ -1206,6 +1207,11 @@ to restore it. Functions and external programs with the same name remain
 available. Run `disable` or `enable` alone to list the corresponding builtins.
 Use `-m` with quoted patterns to change several names at once. Subshells
 inherit the selection and can change it independently.
+
+Use `disable -a NAME` for a regular or global alias and `disable -s EXT` for
+a suffix alias. List disabled aliases with `disable -a` or `disable -s`.
+Use the same flags with `enable` to restore them. The `dis_aliases`,
+`dis_galiases` and `dis_saliases` tables retain the disabled definitions.
 
 Use `print -r -- =cat` to print the executable path or `tools==cat:=ls`
 to store two paths separated by a colon. Arrays also accept executable

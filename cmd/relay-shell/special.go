@@ -71,29 +71,18 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 		return nil, false
 	}
 	switch name {
-	case "galiases", "saliases", "aliases", "builtins", "dis_builtins", "commands", "functions", "functions_source", "parameters":
+	case "galiases", "saliases", "aliases", "dis_aliases", "dis_galiases", "dis_saliases", "builtins", "dis_builtins", "commands", "functions", "functions_source", "parameters":
 	default:
 		return nil, false
 	}
 	table := map[string]string{}
 	switch name {
-	case "galiases", "saliases", "aliases":
+	case "galiases", "saliases", "aliases", "dis_aliases", "dis_galiases", "dis_saliases":
 		if !m.aliasParameter(name) || m.lazyParams[name] == paramDetached {
 			return nil, false
 		}
 		m.markLazyParameter(name, paramLoaded)
-		switch name {
-		case "aliases":
-			return m.regularAliases(), true
-		case "galiases":
-			for k, v := range m.globalAliases {
-				table[k] = v
-			}
-		case "saliases":
-			for k, v := range m.suffixAliases {
-				table[k] = v
-			}
-		}
+		return m.aliasEntries(name), true
 	case "builtins", "dis_builtins":
 		for _, k := range m.builtinNames(name == "dis_builtins") {
 			table[k] = "defined"

@@ -47,10 +47,11 @@ func (m *machine) expandAliases(stmts []*syntax.Stmt) error {
 				if !found && (command || next) {
 					body, found = m.aliasText[name]
 				}
+				found = found && !m.disabledAliases[name]
 				next = false
 				if !found && command {
 					if ext := aliasSuffix(name); ext != "" {
-						body, found = m.suffixAliases[ext]
+						body, found = m.activeSuffix(ext)
 						k = key{ext, true}
 					}
 				}
@@ -109,6 +110,18 @@ func aliasSuffix(name string) string {
 	return ""
 }
 
+func (m *machine) aliasMask(suffix bool) *map[string]bool {
+	if suffix {
+		return &m.disabledSuffixes
+	}
+	return &m.disabledAliases
+}
+
+func (m *machine) activeSuffix(name string) (string, bool) {
+	v, ok := m.suffixAliases[name]
+	return v, ok && !m.disabledSuffixes[name]
+}
+
 func (m *machine) aliasValue(name string) (string, bool) {
 	if v, ok := m.globalAliases[name]; ok {
 		return v, true
@@ -128,6 +141,7 @@ const (
 )
 
 func (m *machine) forgetSuffix(name string) {
+	delete(m.disabledSuffixes, name)
 	m.suffixOrder.removeKey(name)
 	delete(m.suffixAliases, name)
 }
@@ -138,6 +152,7 @@ func (m *machine) forgetAlias(name string) {
 }
 
 func (m *machine) clearAliasValue(name string) {
+	delete(m.disabledAliases, name)
 	delete(m.aliasText, name)
 	delete(m.globalAliases, name)
 	delete(m.aliases, name)
@@ -198,10 +213,12 @@ func (m *machine) aliasCommand(argv []string) error {
 		}
 		if suffix {
 			m.suffixOrder.Keys = nil
+			clear(m.disabledSuffixes)
 			clear(m.suffixAliases)
 		} else {
 			m.aliasOrder.Keys = nil
 			clear(m.aliasText)
+			clear(m.disabledAliases)
 			clear(m.globalAliases)
 			clear(m.aliases)
 		}
@@ -230,8 +247,8 @@ func (m *machine) aliasCommand(argv []string) error {
 		if suffix {
 			value, ok = m.suffixAliases[name]
 		}
-		if !ok {
-			if !pattern {
+		if !ok || (!remove && (*m.aliasMask(suffix))[name]) {
+			if !pattern && len(args) > 0 {
 				if remove {
 					m.reportCommandError(cmd, fmt.Errorf("no such hash table element: %s", name))
 				}
@@ -318,6 +335,7 @@ func (m *machine) aliasCommand(argv []string) error {
 func (m *machine) defineAlias(name, value string, global, suffix bool) {
 	dst := &m.aliasText
 	if suffix {
+		delete(m.disabledSuffixes, name)
 		dst = &m.suffixAliases
 		if _, ok := m.suffixAliases[name]; !ok {
 			m.suffixOrder.addKey(name, suffixBuckets)
@@ -358,7 +376,8 @@ const (
 )
 
 func (m *machine) aliasParameter(k string) bool {
-	return (k == "aliases" || k == "galiases" || k == "saliases") && !m.localParameter(k) && m.lazyParams[k] != paramRemoved
+	base := strings.TrimPrefix(k, "dis_")
+	return (base == "aliases" || base == "galiases" || base == "saliases") && !m.localParameter(k) && m.lazyParams[k] != paramRemoved
 }
 
 func (m *machine) markLazyParameter(k string, state lazyParamState) {
@@ -375,40 +394,35 @@ func (m *machine) unsetAliasEntry(k, sub string) error {
 	case paramDetached:
 		return nil
 	}
-	switch k {
-	case "aliases":
-		if _, global := m.globalAliases[sub]; !global {
-			m.forgetAlias(sub)
-		}
-	case "galiases":
-		if _, global := m.globalAliases[sub]; global {
-			m.forgetAlias(sub)
-		}
-	case "saliases":
+	base, disabled := strings.CutPrefix(k, "dis_")
+	if (*m.aliasMask(base == "saliases"))[sub] != disabled {
+		return nil
+	}
+	if base == "saliases" {
 		m.forgetSuffix(sub)
+	} else if _, global := m.globalAliases[sub]; global == (base == "galiases") {
+		m.forgetAlias(sub)
 	}
 	return nil
 }
 
 func (m *machine) writeAliasParameter(k string, pairs map[string]string, order assocOrder, indexed, appendAll bool) {
 	m.markLazyParameter(k, paramLoaded)
+	base, disabled := strings.CutPrefix(k, "dis_")
+	suffix := base == "saliases"
 	if !indexed {
 		// For these special hashes Zsh ignores an empty replacement and
 		// clears just the selected table on a whole-association append.
 		if !appendAll && len(pairs) == 0 {
 			return
 		}
-		switch k {
-		case "aliases":
-			m.aliasOrder.Keys = slices.DeleteFunc(m.aliasOrder.Keys, func(name string) bool { _, keep := m.globalAliases[name]; return !keep })
-			clear(m.aliasText)
-			clear(m.aliases)
-		case "galiases":
-			m.aliasOrder.Keys = slices.DeleteFunc(m.aliasOrder.Keys, func(name string) bool { _, drop := m.globalAliases[name]; return drop })
-			clear(m.globalAliases)
-		case "saliases":
-			m.suffixOrder.Keys = nil
-			clear(m.suffixAliases)
+		table := m.aliasEntries(k)
+		for name := range table {
+			if suffix {
+				m.forgetSuffix(name)
+			} else {
+				m.forgetAlias(name)
+			}
 		}
 		if appendAll {
 			return
@@ -421,23 +435,47 @@ func (m *machine) writeAliasParameter(k string, pairs map[string]string, order a
 		order.sortKeys(keys, 17)
 	}
 	for _, name := range keys {
-		m.defineAlias(name, pairs[name], k == "galiases", k == "saliases")
+		m.defineAlias(name, pairs[name], base == "galiases", suffix)
+		setDisabled(m.aliasMask(suffix), name, disabled)
 	}
 }
 
+// All alias parameters are filtered views of the same two ordered hashes.
+// Keep disabled entries in place so enabling preserves traversal order.
+func (m *machine) aliasEntries(k string) map[string]string {
+	base, disabled := strings.CutPrefix(k, "dis_")
+	var table map[string]string
+	switch base {
+	case "aliases":
+		table = m.regularAliases()
+	case "galiases":
+		table = maps.Clone(m.globalAliases)
+	case "saliases":
+		table = maps.Clone(m.suffixAliases)
+	}
+	mask := *m.aliasMask(base == "saliases")
+	maps.DeleteFunc(table, func(name, _ string) bool { return mask[name] != disabled })
+	return table
+}
+
 type aliasSnapshot struct {
-	Regular, Global, Suffix map[string]string
-	Params                  map[string]lazyParamState
-	Order, SuffixOrder      assocOrder
+	Disabled, DisabledSuffix map[string]bool
+	Regular, Global, Suffix  map[string]string
+	Params                   map[string]lazyParamState
+	Order, SuffixOrder       assocOrder
 }
 
 func (m *machine) snapshotAliases() aliasSnapshot {
-	return aliasSnapshot{Regular: maps.Clone(m.aliasText), Global: maps.Clone(m.globalAliases), Suffix: maps.Clone(m.suffixAliases)}
+	regular := maps.Clone(m.aliasText)
+	for k := range m.disabledAliases {
+		delete(regular, k)
+	}
+	return aliasSnapshot{Regular: regular, Global: m.aliasEntries("galiases"), Suffix: m.aliasEntries("saliases")}
 }
 
 // Internal children inherit definitions as data for future reads and eval.
 func (m *machine) childAliases() string {
-	b, _ := json.Marshal(aliasSnapshot{Regular: m.aliasText, Global: m.globalAliases, Suffix: m.suffixAliases, Params: m.lazyParams, Order: m.aliasOrder, SuffixOrder: m.suffixOrder})
+	b, _ := json.Marshal(aliasSnapshot{Regular: m.aliasText, Global: m.globalAliases, Suffix: m.suffixAliases, Disabled: m.disabledAliases, DisabledSuffix: m.disabledSuffixes, Params: m.lazyParams, Order: m.aliasOrder, SuffixOrder: m.suffixOrder})
 	return string(b)
 }
 
@@ -446,6 +484,7 @@ func (m *machine) loadAliases(raw string) error {
 	if err := json.Unmarshal([]byte(raw), &aliases); err != nil {
 		return err
 	}
+	m.disabledAliases, m.disabledSuffixes = aliases.Disabled, aliases.DisabledSuffix
 	m.lazyParams = aliases.Params
 	m.aliasText, m.globalAliases, m.suffixAliases = aliases.Regular, aliases.Global, aliases.Suffix
 	// Profile argv aliases are deliberately not inherited as shell text.

@@ -42,9 +42,9 @@ func (m *machine) resolveName(name string, pathOnly, all, system bool) []resolut
 		return found
 	}
 	if !pathOnly {
-		if v, ok := m.aliasValue(name); ok {
+		if v, ok := m.aliasValue(name); ok && !m.disabledAliases[name] {
 			add("alias", v)
-		} else if v, ok := m.suffixAliases[aliasSuffix(name)]; ok {
+		} else if v, ok := m.activeSuffix(aliasSuffix(name)); ok {
 			add("suffix alias", v)
 		}
 		if listed(reservedWords, name) {
@@ -215,6 +215,9 @@ func (m *machine) whencePatterns(whenceName string, args []string, pathOnly, all
 	var functions []string
 	if !pathOnly {
 		aliases = m.aliasTable(false)
+		for k := range m.disabledAliases {
+			delete(aliases, k)
+		}
 		functions = m.functionNames()
 	}
 	var delayed []zMatcher

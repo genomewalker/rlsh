@@ -7656,6 +7656,42 @@ for op in ('pushln', 'pushln --', 'pushln -', 'pushln -n x', 'pushln -- -n x',
                   '; print -r -- "$?:<$REPLY><$reply><$arr><$x><$y>"'
                   '; getln; print -r -- "$?:<$REPLY>"; read -rz; print -r -- "$?:<$REPLY>"'))
 
+alias_setup = "alias zzhi='print hello' zzother=yes; alias -g ZZGLOBAL='one two'; alias -s zzext='print suffix'; "
+for op in (
+    'enable -a; enable -s', 'disable -a zzhi; alias; alias zzhi', 'disable -a ZZGLOBAL; alias -g ZZGLOBAL',
+    'disable -s zzext; alias -s; alias -s zzext', 'disable -a zzhi; enable -a zzhi; eval "zzhi world"',
+    'disable -a ZZGLOBAL; eval "print ZZGLOBAL"; enable -a ZZGLOBAL; eval "print ZZGLOBAL"',
+    'disable -s zzext; whence -w file.zzext; enable -s zzext; eval "file.zzext"',
+    'disable -a zzhi; whence -w zzhi; whence -wm "zzhi"', 'disable -a zzhi; eval zzhi',
+    'disable -a zzhi; unalias zzhi', 'disable -a zzhi; unalias -m "zzh*"',
+    'disable -s zzext; unalias -s zzext', 'disable -a zzhi; unhash -a zzhi',
+    'disable -am "*"; unalias -a', 'disable -sm "*"; unalias -as',
+    'disable -a zzhi; alias zzhi=new; alias zzhi', 'disable -s zzext; alias -s zzext=new; alias -s',
+    'disable -a ZZGLOBAL; alias ZZGLOBAL=new; alias',
+    'disable -a zzhi; alias -g zzhi=new; alias -g', 'disable -a zzhi; disable -a zzhi',
+    'enable -a zzhi', 'disable -a missing zzhi', 'disable -as zzext', 'disable -sa zzhi',
+    'disable -am "zz*"; enable -am "*hi"; alias', 'disable -sm "zz*"; enable -sm "missing*"',
+    'disable -am "[" zzhi', 'disable -am "missing*"', 'disable -am "*"; enable -a',
+    'disable -a zzhi; (enable -a zzhi; eval zzhi); disable -a | cat',
+    'disable -a ZZGLOBAL; print "$(disable -a)"; (eval "print ZZGLOBAL")',
+    'disable -s zzext; (enable -s zzext; eval "file.zzext"); alias -s | cat',
+    'disable -a zzhi; print $+aliases[zzhi] $dis_aliases[zzhi]; enable -a zzhi; print $+dis_aliases[zzhi]',
+    'disable -a ZZGLOBAL; print $+galiases[ZZGLOBAL] $dis_galiases[ZZGLOBAL]',
+    'disable -s zzext; print $+saliases[zzext] $dis_saliases[zzext]',
+    'disable -am "*"; print ${(kv)dis_aliases} ${(kv)dis_galiases}; print ${(kv)aliases}',
+    'disable -am "*"; aliases=(a b); alias', 'disable -a zzhi; dis_aliases=(test ok); alias',
+    'dis_aliases[zzhi]=new; alias; enable -a zzhi; alias zzhi',
+    'dis_galiases[ZZGLOBAL]=new; alias; enable -a ZZGLOBAL; eval "print ZZGLOBAL"',
+    'dis_saliases[zzext]=new; alias -s; enable -s zzext; alias -s',
+    'disable -a zzhi; print $+aliases[zzhi]; unset "aliases[zzhi]"',
+    'disable -a zzhi; print $+dis_aliases[zzhi]; unset "dis_aliases[zzhi]"',
+    'disable -am "*"; alias -Lm "*"; alias +m "*"; alias -L',
+    'disable -a run-help; whence -w run-help; enable -a run-help; alias run-help',
+    'alias -s zzhi=ext; disable -a zzhi; alias -s; disable -s zzhi; enable -a zzhi; alias zzhi',
+):
+    cases.append((f'alias availability {len(cases)}', alias_setup+op+'; echo rc=$?; disable -a; disable -s'))
+
+
 for op in (
     'disable builtin; whence -w builtin | cat', 'disable builtin print; whence -w print | cat',
     'whence -w enable disable', 'disable', 'enable | grep -Ex "disable|enable|print|echo"',
@@ -8847,7 +8883,7 @@ with tempfile.TemporaryDirectory() as d:
                     stdout=stdout.replace(os.fsencode(Path(cwd).resolve()), b'<work>')
                 out.append((p.returncode,stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("builtin availability ", "ttyctl builtin ", "line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("alias availability ", "builtin availability ", "ttyctl builtin ", "line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

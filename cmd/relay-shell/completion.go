@@ -53,7 +53,9 @@ func (m *machine) complete(line []rune, pos int) ([][]rune, int) {
 			add(name)
 		}
 		for name := range m.aliasText {
-			add(name)
+			if !m.disabledAliases[name] {
+				add(name)
+			}
 		}
 		for name := range m.lazy {
 			add(name)
@@ -62,7 +64,9 @@ func (m *machine) complete(line []rune, pos int) ([][]rune, int) {
 			add(name)
 		}
 		for name := range m.aliases {
-			add(name)
+			if !m.disabledAliases[name] {
+				add(name)
+			}
 		}
 		for name := range m.functions {
 			add(name)

@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -19,10 +21,10 @@ func (m *machine) builtinNames(disabled bool) []string {
 	return sortedKeys(names)
 }
 
-func (m *machine) changeBuiltins(a []string) int {
+func (m *machine) changeAvailability(a []string) int {
 	disable := a[0] == "disable"
 	args := a[1:]
-	patterns := false
+	var patterns, aliases, suffix bool
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		arg := args[0]
 		args = args[1:]
@@ -30,30 +32,45 @@ func (m *machine) changeBuiltins(a []string) int {
 			break
 		}
 		for _, opt := range arg[1:] {
-			if opt != 'm' {
+			switch opt {
+			case 'm':
+				patterns = true
+			case 'a':
+				aliases = true
+			case 's':
+				suffix = true
+			default:
 				m.reportCommandError(a[0], fmt.Errorf("bad option: -%c", opt))
 				return 1
 			}
-			patterns = true
 		}
+	}
+	disabled := &m.disabledBuiltins
+	names := strings.Fields(nativeBuiltins)
+	var table map[string]string
+	if aliases || suffix {
+		disabled = m.aliasMask(suffix)
+		table = m.aliasTable(suffix)
+		names = slices.Sorted(maps.Keys(table))
 	}
 	if len(args) == 0 {
-		for _, name := range m.builtinNames(disable) {
-			fmt.Println(name)
+		if !aliases && !suffix {
+			for _, name := range m.builtinNames(disable) {
+				fmt.Println(name)
+			}
+		} else {
+			for _, name := range names {
+				if (*disabled)[name] == disable {
+					fmt.Printf("%s=%s\n", declarationQuote(name), declarationQuote(table[name]))
+				}
+			}
 		}
 		return 0
-	}
-	if m.disabledBuiltins == nil {
-		m.disabledBuiltins = map[string]bool{}
 	}
 	matched, failed := false, false
 	change := func(name string) {
 		matched = true
-		if disable {
-			m.disabledBuiltins[name] = true
-		} else {
-			delete(m.disabledBuiltins, name)
-		}
+		setDisabled(disabled, name, disable)
 	}
 	for _, arg := range args {
 		if patterns {
@@ -63,12 +80,12 @@ func (m *machine) changeBuiltins(a []string) int {
 				failed = true
 				continue
 			}
-			for _, name := range strings.Fields(nativeBuiltins) {
+			for _, name := range names {
 				if matcher.matches(name) {
 					change(name)
 				}
 			}
-		} else if listed(nativeBuiltins, arg) {
+		} else if slices.Contains(names, arg) {
 			change(arg)
 		} else {
 			m.reportCommandError(a[0], fmt.Errorf("no such hash table element: %s", arg))
@@ -79,4 +96,15 @@ func (m *machine) changeBuiltins(a []string) int {
 		return 1
 	}
 	return 0
+}
+
+func setDisabled(mask *map[string]bool, name string, disabled bool) {
+	if !disabled {
+		delete(*mask, name)
+		return
+	}
+	if *mask == nil {
+		*mask = map[string]bool{}
+	}
+	(*mask)[name] = true
 }

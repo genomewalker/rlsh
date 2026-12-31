@@ -53,6 +53,8 @@ type machine struct {
 	commandAliases                   aliasSnapshot
 	lazyParams                       map[string]lazyParamState
 	globalAliases, suffixAliases     map[string]string
+	disabledAliases                  map[string]bool
+	disabledSuffixes                 map[string]bool
 	aliasOrder, suffixOrder          assocOrder
 	commandText, stdinScript         bool
 	lazy                             map[string]autoloadSpec
@@ -1895,7 +1897,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			c.persist = true
 			continue
 		}
-		if prefix, ok := m.aliases[a[0]]; c.anonymous == nil && ok && !m.extra.noAliases && !m.suppressAliases {
+		if prefix, ok := m.aliases[a[0]]; c.anonymous == nil && ok && !m.disabledAliases[a[0]] && !m.extra.noAliases && !m.suppressAliases {
 			a = append(append([]string{}, prefix...), a[1:]...)
 			c.argv = a
 		}
@@ -2328,7 +2330,7 @@ func (m *machine) builtin(a, previousPipe []string) error {
 	case "break", "continue":
 		return m.jumpLoop(a)
 	case "enable", "disable":
-		m.status = m.changeBuiltins(a)
+		m.status = m.changeAvailability(a)
 	case "ttyctl":
 		return m.ttyControl(a[1:])
 	case "pushln":

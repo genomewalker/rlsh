@@ -58,7 +58,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		kind = "association"
 	}
 	switch name {
-	case "galiases", "saliases", "aliases", "commands", "functions", "functions_source", "options", "builtins", "dis_builtins", "parameters":
+	case "galiases", "saliases", "aliases", "dis_aliases", "dis_galiases", "dis_saliases", "commands", "functions", "functions_source", "options", "builtins", "dis_builtins", "parameters":
 		if v.Kind == expand.Associative && e.assoc[name] == nil {
 			special, hidden, readonly = true, true, name == "builtins" || name == "dis_builtins" || name == "parameters" || name == "functions_source"
 		}
@@ -171,7 +171,7 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 		}
 		var v expand.Variable
 		switch k {
-		case "galiases", "saliases", "aliases":
+		case "galiases", "saliases", "aliases", "dis_aliases", "dis_galiases", "dis_saliases":
 			if !single && e.machine.aliasParameter(k) && e.machine.lazyParams[k] != paramDetached {
 				v = expand.Variable{Set: true, Kind: expand.Associative}
 			} else {
@@ -218,7 +218,7 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 		k, _, _ := strings.Cut(pair, "=")
 		add(k)
 	}
-	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv status pipestatus funcstack funcfiletrace funcsourcetrace functrace aliases galiases saliases builtins dis_builtins commands functions functions_source options parameters LINENO OPTIND OPTARG") {
+	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv status pipestatus funcstack funcfiletrace funcsourcetrace functrace aliases galiases saliases dis_aliases dis_galiases dis_saliases builtins dis_builtins commands functions functions_source options parameters LINENO OPTIND OPTARG") {
 		add(k)
 	}
 	return table

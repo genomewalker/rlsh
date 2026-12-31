@@ -467,9 +467,9 @@ func (f paramFlags) entries(env expand.Environ, name string, a map[string]string
 	// Special tables without insertion history use deterministic ties.
 	buckets := uint32(17)
 	switch name {
-	case "aliases", "galiases":
+	case "aliases", "galiases", "dis_aliases", "dis_galiases":
 		buckets = aliasBuckets
-	case "saliases":
+	case "saliases", "dis_saliases":
 		buckets = suffixBuckets
 	case "functions", "functions_source":
 		buckets = functionBuckets
@@ -484,7 +484,7 @@ func (f paramFlags) entries(env expand.Environ, name string, a map[string]string
 		m := e.machine
 		if m.aliasParameter(name) {
 			order = m.aliasOrder
-			if name == "saliases" {
+			if name == "saliases" || name == "dis_saliases" {
 				order = m.suffixOrder
 			}
 		} else if (name == "functions" || m.functionSourceParameter(name)) && len(m.functionOrder.Keys) == len(keys) {
