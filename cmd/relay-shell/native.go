@@ -1435,6 +1435,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return
 			}
 			if len(words) == 0 {
+				c.replace, c.execOpts = false, nil
 				if len(c.redirects) == 0 || len(cmds) > 1 || s.Background {
 					a = []string{":"}
 					c.argv = a
@@ -1445,6 +1446,15 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				break
 			}
 			a, c.argv = words, words
+			// Repeated exec prefixes accumulate flags. The last explicit
+			// argv[0] takes precedence over login-shell spelling.
+			if prev := c.execOpts; prev != nil {
+				opts.clear = opts.clear || prev.clear
+				opts.login = opts.login || prev.login
+				if opts.name == nil {
+					opts.name = prev.name
+				}
+			}
 			c.execOpts = &opts
 			c.execName = a[0]
 			c.replace = !s.Background && i == len(cmds)-1

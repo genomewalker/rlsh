@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"strings"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 type execOptions struct {
@@ -96,17 +98,54 @@ func (m *machine) execFailure(out *os.File, name string, err error) int {
 	return code
 }
 
-func programStreams(files [10]*os.File) bool {
-	for fd, f := range files {
-		if fd < 3 {
-			if f == nil || f.Fd() != uintptr(fd) {
-				return false
-			}
-		} else if f != nil {
+// Descriptors above stderr can belong to the Go runtime. Leave remapping
+// those to StartProcess, which operates on the child side of fork.
+func standardOnly(files [10]*os.File) bool {
+	for _, f := range files[3:] {
+		if f != nil {
 			return false
 		}
 	}
 	return true
+}
+
+// Only the final, unsupervised exec may change real standard descriptors.
+// Save changed destinations before touching any of them. The originals
+// serve both as sources for swaps and as rollback if exec fails.
+func execWithStreams(program string, argv, env []string, files [10]*os.File) error {
+	var saved [3]int
+	for fd, f := range files[:3] {
+		if f != nil && f.Fd() == uintptr(fd) {
+			continue
+		}
+		n, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 3)
+		if err != nil {
+			return err
+		}
+		defer unix.Close(n)
+		saved[fd] = n
+	}
+	for fd, n := range saved {
+		if n == 0 {
+			continue
+		}
+		f := files[fd]
+		if f == nil {
+			if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFD, unix.FD_CLOEXEC); err != nil {
+				return err
+			}
+		} else {
+			src := int(f.Fd())
+			if src >= 0 && src < len(saved) && saved[src] != 0 {
+				src = saved[src]
+			}
+			if err := unix.Dup2(src, fd); err != nil {
+				return err
+			}
+		}
+		defer unix.Dup2(n, fd)
+	}
+	return syscall.Exec(program, argv, env)
 }
 
 func usesScratch(c command, dir string) bool {
