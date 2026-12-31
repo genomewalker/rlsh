@@ -1558,7 +1558,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		if _, lazy := m.lazy[a[0]]; !forceBuiltin && (lazy || m.procedures[a[0]] != nil) {
 			body := m.procedures[a[0]]
 			if canInline && !single && i == len(cmds)-1 && len(c.env) == 0 {
-				c.inline = func() { m.callWithPipes(c.processPipes, body, a, src) }
+				c.inline = func() { m.callWithPipes(c.processPipes, body, a, src, nil) }
 				continue
 			}
 			if len(cmds) > 1 || s.Background {
@@ -1579,7 +1579,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				m.fail(errors.New("run standalone functions in the foreground without redirects or assignment prefixes"))
 				return
 			}
-			m.callWithPipes(c.processPipes, body, a, src)
+			m.callWithPipes(c.processPipes, body, a, src, scratch)
 			return
 		}
 		if f, ok := m.functions[a[0]]; ok && !forceBuiltin {

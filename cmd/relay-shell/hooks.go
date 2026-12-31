@@ -14,7 +14,7 @@ func (m *machine) runHooks(event string, args ...string) {
 			}
 		}
 		if body := m.procedures[name]; body != nil {
-			m.callFunction(body, append([]string{name}, args...), name)
+			m.callFunction(body, append([]string{name}, args...), name, nil)
 		}
 		if !m.done && !m.interrupted {
 			m.status, m.pipe = status, pipe

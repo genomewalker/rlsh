@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/genomewalker/rlsh/internal/housekeeping"
 	"mvdan.cc/sh/v3/syntax"
 	"strconv"
 )
@@ -16,6 +17,9 @@ type savedLocal struct {
 }
 
 type callFrame struct {
+	// Only standalone calls can release their expansion scratch before
+	// exec. A nil entry indicates a hook or a supervised pipeline stage.
+	scratch   *housekeeping.Scratch
 	parent    *callFrame
 	locals    map[string]savedLocal
 	returning bool
@@ -38,7 +42,7 @@ func (m *machine) declareFunction(f *syntax.FuncDecl, s *syntax.Stmt) {
 
 // Ordinary shell functions share the current directory and globals. Only
 // positional parameters and declarations explicitly marked local unwind.
-func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string) {
+func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scratch *housekeeping.Scratch) {
 	depth := 1
 	if m.frame != nil {
 		depth += m.frame.depth
@@ -57,7 +61,7 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string) {
 	savedOpts := m.options()
 	m.stack = append([]string{argv[0]}, m.stack...)
 	prev, args, zero := m.frame, m.args, m.zero
-	m.frame = &callFrame{parent: prev, locals: make(map[string]savedLocal), depth: depth}
+	m.frame = &callFrame{scratch: scratch, parent: prev, locals: make(map[string]savedLocal), depth: depth}
 	m.args, m.zero = argv[1:], argv[0]
 	savedAliases := m.suppressAliases
 	m.suppressAliases = m.lazy[argv[0]]

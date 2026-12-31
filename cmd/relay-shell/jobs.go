@@ -225,10 +225,10 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 		// that will disappear at replacement. Keep supervision when an
 		// extra descriptor, active job or journal entry still needs the shell.
 		direct := c.replace && c.execOpts != nil && !c.printBuiltin && len(cmds) == 1 &&
-			!m.tty && m.runRef == "" && m.frame == nil && m.textDepth == 0 &&
+			!m.tty && m.runRef == "" && m.textDepth == 0 &&
 			len(m.background.active) == 0 && len(m.jobs) == 0 && len(m.streamCopies) == 0 &&
 			len(c.processPipes) == 0 && len(copies) == 0 && len(m.functionPipes) == 0 &&
-			standardOnly(files[i]) &&
+			standardOnly(files[i]) && m.canReplaceFrames(c) &&
 			!usesScratch(c, scratch.Path)
 		env := os.Environ()
 		if !direct {
@@ -264,6 +264,9 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 			}
 			c.argv[0] = c.execName
 			if direct {
+				for frame := m.frame; frame != nil; frame = frame.parent {
+					frame.scratch.Finish()
+				}
 				scratch.Finish()
 				return m.execFailure(files[i][2], program, execWithStreams(program, c.argv, attr.Env, files[i]))
 			}

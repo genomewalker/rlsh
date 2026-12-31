@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/genomewalker/rlsh/internal/housekeeping"
 	"os"
 	"os/exec"
 
@@ -71,11 +72,11 @@ func unsupportedProcessSubstitution(*syntax.ProcSubst) (string, error) {
 
 // A function receives paths as ordinary arguments. Its nested commands
 // borrow the matching descriptors until the function returns.
-func (m *machine) callWithPipes(pipes []*processPipe, body *syntax.Stmt, a []string, src string) {
+func (m *machine) callWithPipes(pipes []*processPipe, body *syntax.Stmt, a []string, src string, scratch *housekeeping.Scratch) {
 	saved := m.functionPipes
 	m.functionPipes = append(saved, pipes...)
 	defer func() { m.functionPipes = saved }()
-	m.callFunction(body, a, src)
+	m.callFunction(body, a, src, scratch)
 }
 
 // Pipe endpoints are live, distinct descriptors allocated above the ten
