@@ -90,6 +90,25 @@ with tempfile.TemporaryDirectory() as tmp:
                 check(b"vared -cp EDIT value\r$(touch vared-bad)\r", ok)
                 data = check(b'print -r -- "$value"\r', ok)
                 assert b'133;C\a$(touch vared-bad)\r' in data and not Path("vared-bad").exists(), data[-350:]
+                check(b"arr=(a 'b c' 'd\\f'); vared arr\r x\\ y z\\q  \r", ok)
+                data = check(b'print -rl -- "$arr[@]"\r', ok)
+                assert b'133;C\aa\r\nb c\r\nd\\f\r\nx y\r\nz\\q\r' in data, data[-350:]
+                check(b"vared 'arr[-1]'\r!\r", ok)
+                assert b'133;C\az\\q!\r' in check(b"print -r -- $arr[5]\r", ok)
+                check(b"vared -cA colors\rsky pale\\ blue sky deep\\ blue\r", ok)
+                check(b"vared 'colors[sky]'\r!\r", ok)
+                data = check(b"vared colors\r orphan\r", [C,b'133;D;1',cwd,A,B])
+                assert b'bad set of key/value pairs' in data, data[-350:]
+                assert b'133;C\adeep blue!\r' in check(b'print $colors[sky]\r', ok)
+                check(b"vared -ca colors\r\x03", [C,b'133;D;130',cwd,A,B])
+                assert b'133;C\adeep blue!\r' in check(b'print $colors[sky]\r', ok)
+                check(b"vared 'val[2]'\r++\r", ok)
+                assert b'133;C\aba++s!e\r' in check(b'print $val\r', ok)
+                check(b"IFS=:; vared -ca parts\ra\\:b::c:\r", ok)
+                data = check(b'unset IFS; print -rl -- "$parts[@]"\r', ok)
+                assert b'133;C\aa:b\r\n\r\nc\r\n\r' in data, data[-350:]
+                check(b"vared 'arr[$(touch index-bad)]'\r", [C,b'133;D;1',cwd,A,B])
+                assert not Path('index-bad').exists()
                 check(b"zle -D demo; unset BUFFER CURSOR\r", ok)
                 check(b"zle -D left\r", ok)
                 assert b'133;C\aDFE\r' in check(b'print DF\x18bE\r', ok)

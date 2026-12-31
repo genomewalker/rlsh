@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -57,14 +59,18 @@ func (m *machine) vared(args []string) error {
 			}
 		}
 	}
-	name := args[0]
+	ref := args[0]
+	name, sub, element := strings.Cut(ref, "[")
 	if !namePattern.MatchString(name) {
-		return fmt.Errorf("not an identifier: %c%s'", 96, name)
+		return fmt.Errorf("not an identifier: %c%s'", 96, ref)
 	}
-	draft, ok := m.lookupVar(name)
-	_, indexed := m.arrays[name]
-	if !ok && !indexed && m.assoc[name] == nil && !flags['c'] {
-		return fmt.Errorf("no such variable: %s", name)
+	st := m.declarationState(name)
+	exists := st.set || st.indexed || st.assoc != nil
+	if element && flags['c'] && (!exists || flags['a'] || flags['A']) {
+		return fmt.Errorf("invalid parameter name: %s", ref)
+	}
+	if !exists && !flags['c'] {
+		return fmt.Errorf("no such variable: %s", ref)
 	}
 	b := m.editor
 	if b == nil {
@@ -73,9 +79,6 @@ func (m *machine) vared(args []string) error {
 	if m.editing != nil {
 		return fmt.Errorf("ZLE already active")
 	}
-	if indexed || m.assoc[name] != nil || flags['a'] || flags['A'] {
-		return fmt.Errorf("array editing requires Zsh")
-	}
 	for k := range values {
 		if k != 'p' {
 			return fmt.Errorf("-%c requires Zsh", k)
@@ -83,6 +86,49 @@ func (m *machine) vared(args []string) error {
 	}
 	if err := m.checkWritable(name); err != nil {
 		return err
+	}
+	ifs, set := m.lookupVar("IFS")
+	if !set {
+		ifs = " \t\n\x00"
+	}
+	if !utf8.ValidString(ifs) || !utf8.ValidString(st.value) {
+		return fmt.Errorf("expected valid UTF-8")
+	}
+	draft := st.value
+	if element {
+		var ok bool
+		sub, ok = strings.CutSuffix(sub, "]")
+		if !ok || sub == "" || strings.ContainsAny(sub, "[]") {
+			return fmt.Errorf("invalid parameter name: %s", ref)
+		}
+		if st.assoc != nil {
+			draft = st.assoc[sub]
+		} else {
+			pos, err := varedOffset(st, sub)
+			if err != nil {
+				return err
+			}
+			draft = ""
+			if st.indexed {
+				if pos < len(st.array) {
+					draft = st.array[pos]
+				}
+			} else if chars := []rune(st.value); pos < len(chars) {
+				draft = string(chars[pos])
+			}
+		}
+	} else if st.indexed || st.assoc != nil {
+		for _, v := range st.array {
+			if !utf8.ValidString(v) {
+				return fmt.Errorf("expected valid UTF-8")
+			}
+		}
+		for k, v := range st.assoc {
+			if !utf8.ValidString(k) || !utf8.ValidString(v) {
+				return fmt.Errorf("expected valid UTF-8")
+			}
+		}
+		draft = varedJoin(st, ifs)
 	}
 	if !utf8.ValidString(draft) || strings.IndexFunc(draft, unicode.IsControl) >= 0 {
 		return fmt.Errorf("expected a single line of printable text")
@@ -102,8 +148,145 @@ func (m *machine) vared(args []string) error {
 		m.status = 1
 		return nil
 	case nil:
-		return m.assign(name, line, m.types[name])
+		if element {
+			return m.varedElement(name, sub, line, st)
+		}
+		assoc := flags['A'] || st.assoc != nil && !flags['a']
+		if !assoc && !flags['a'] && !st.indexed {
+			return m.assign(name, line, m.types[name])
+		}
+		fields := varedFields(line, ifs)
+		if len(fields) > maxArraySize {
+			return fmt.Errorf("array too large")
+		}
+		if !assoc {
+			return m.setArray(name, fields)
+		}
+		if len(fields)%2 != 0 {
+			return declarationError{"", "bad set of key/value pairs for associative array"}
+		}
+		pairs := make(map[string]string, len(fields)/2)
+		var order assocOrder
+		for i := 0; i < len(fields); i += 2 {
+			k := fields[i]
+			if _, found := pairs[k]; !found {
+				order.insert(k)
+			}
+			pairs[k] = fields[i+1]
+		}
+		return m.setOrderedAssoc(name, pairs, order)
 	default:
 		return err
 	}
+}
+
+// A subscript is data, never shell source. Accept bounded integer positions
+// for indexed arrays and scalars, and literal keys for associations.
+func varedOffset(st varState, sub string) (int, error) {
+	size := len(st.array)
+	if !st.indexed {
+		size = utf8.RuneCountInString(st.value)
+	}
+	i, err := arrayOffset(sub, size)
+	if err != nil || i < 0 {
+		return 0, fmt.Errorf("invalid subscript: %s", sub)
+	}
+	return i, nil
+}
+
+func (m *machine) varedElement(name, sub, line string, original varState) error {
+	// A user widget may have updated another element during the edit.
+	st := m.declarationState(name)
+	if st.indexed != original.indexed || (st.assoc != nil) != (original.assoc != nil) || st.set != original.set {
+		return fmt.Errorf("parameter changed during edit: %s", name)
+	}
+	if st.assoc != nil {
+		pairs := maps.Clone(st.assoc)
+		order := st.order
+		if _, ok := pairs[sub]; !ok {
+			order.Keys = slices.Clone(order.Keys)
+			order.insert(sub)
+		}
+		pairs[sub] = line
+		return m.setOrderedAssoc(name, pairs, order)
+	}
+	i, err := varedOffset(st, sub)
+	if err != nil {
+		return err
+	}
+	if st.indexed {
+		list := make([]string, max(len(st.array), i+1))
+		copy(list, st.array)
+		list[i] = line
+		return m.setArray(name, list)
+	}
+	if !utf8.ValidString(st.value) {
+		return fmt.Errorf("expected valid UTF-8")
+	}
+	chars := []rune(st.value)
+	value := string(chars[:min(i, len(chars))]) + line + string(chars[min(i+1, len(chars)):])
+	return m.assign(name, value, m.types[name])
+}
+
+func varedJoin(st varState, ifs string) string {
+	var b strings.Builder
+	_, width := utf8.DecodeRuneInString(ifs)
+	first := true
+	add := func(word string) {
+		if !first {
+			b.WriteString(ifs[:width])
+		}
+		first = false
+		for _, r := range word {
+			if r == '\\' || strings.ContainsRune(ifs, r) {
+				b.WriteByte('\\')
+			}
+			b.WriteRune(r)
+		}
+	}
+	if st.assoc != nil {
+		keys := slices.Collect(maps.Keys(st.assoc))
+		st.order.sortKeys(keys, 17)
+		for _, k := range keys {
+			add(k)
+			add(st.assoc[k])
+		}
+	} else {
+		for _, word := range st.array {
+			add(word)
+		}
+	}
+	return b.String()
+}
+
+// Unlike read, vared quotes only separators and backslashes. Protect other
+// backslashes before splitting. A final IFS space ends the previous field
+// without starting another one, unlike a non-whitespace separator.
+func varedFields(line, ifs string) []string {
+	var b strings.Builder
+	quoted, lastWasData := false, false
+	for _, r := range line {
+		if !quoted && r == '\\' {
+			quoted = true
+			continue
+		}
+		sep := strings.ContainsRune(ifs, r)
+		if quoted {
+			if r != '\\' && !sep {
+				b.WriteByte('\\')
+			}
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+		if !quoted && sep && ifsSpace(ifs, r) {
+			continue
+		}
+		lastWasData = quoted || !sep
+		quoted = false
+	}
+	fields := ifsFields(b.String(), ifs, false, false, maxArraySize+2, true)
+	if fields[len(fields)-1] == "" && (lastWasData || len(fields) == 1) {
+		fields = fields[:len(fields)-1]
+	}
+	return fields
 }

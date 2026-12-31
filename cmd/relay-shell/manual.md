@@ -560,13 +560,20 @@ The registry lists Zsh 5.9 names even when Readline has no matching
 action. Use explicit Zsh for completion widgets (`zle -C`), nested
 user widgets, file descriptor handlers and custom vi command maps.
 
-Use `vared -p 'Title> ' title` to edit the current value of a scalar
-at the interactive prompt. Add `-c` to create a missing parameter.
-Press Enter to store the text literally or Ctrl-C to cancel the
-command line and keep the original value. Widgets see `CONTEXT=vared`.
-The native editor supports printable single-line values and uses
-the main keymap. Use explicit Zsh for arrays, subscripts, alternate
-terminals, right prompts and custom start and finish widgets.
+Use `vared -p 'Title> ' title` to edit a parameter at the prompt.
+Press Enter to store the edit or Ctrl-C to keep the original value.
+Use `-c` to create a scalar, `-ca` for an indexed array and `-cA`
+for an associative array. Array edits use `IFS` separators. Escape
+a separator or a backslash with a backslash. Quotes are literal.
+An associative array needs alternating keys and values.
+
+To keep spaces or empty values intact, edit one entry with
+`vared 'items[-1]'` or `vared 'colors[sky]'`. Integer subscripts
+also select characters in scalars. The native editor accepts
+printable single-line values and uses the main keymap. Widgets
+see `CONTEXT=vared`. Use explicit Zsh for computed subscripts,
+ranges, alternate terminals, right prompts and custom start and
+finish widgets.
 
 Set `PROMPT` (also `PS1` or `prompt`) to customize the native prompt.
 Use `PROMPT2` or `PS2` for continuation lines. For example, put

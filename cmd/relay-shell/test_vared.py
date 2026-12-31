@@ -9,6 +9,9 @@ cases = [
     "vared -ca list", "vared -cA map", "vared -egh missing", "vared -r",
     "x=ok; vared x", "x=ok; vared -p hi x", "x=(); vared x",
     "readonly x=1; vared x", "vared -M no -c x", "vared -t /no/such/file -c x",
+    "vared 'x[1]'", "vared -c 'x[1]'", "x=(a b); vared 'x[-1]'",
+    "x=abc; vared 'x[2]'", "typeset -A x; vared 'x[key]'",
+    "x=(a b); vared -ca 'x[1]'", "x=(a b); vared -c 'x[1]'",
     "whence -w vared; print $builtins[vared]; vared missing; print $builtins[vared]",
 ]
 
