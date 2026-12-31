@@ -6626,6 +6626,23 @@ for n in (33,34,35,68,135,136,137):
     ]):
         cases.append(("assoc collision resize %d %d"%(n,i), declaration+op))
 
+cases.extend(("search position "+str(i), src) for i,src in enumerate([
+    'a=(aa b ab c ac); print ${a[(in:2:)a*]} ${a[(Rn:2:)a*]} ${a[(rn:-1:)a*]}',
+    'a=(aa b ab c ac); print ${a[(ib:-2:)a*]} ${a[(Ib:2:)a*]} ${a[(ib:-6:)a*]}',
+    'a=(a b a c a); num=2; print $a[(n:num:i)a] ${a[(In[1+1])a]} ${a[(ib:2:n:2:)a]}',
+    'a=(); print ${a[(in:2:)*]} ${a[(Ib:-2:)*]}',
+    'x=ababa; print ${x[(in:2:)aba]} ${x[(In:2:)aba]} ${x[(Ib:1:)aba]}',
+    'x=ababa; print ${x[(In:2:)*]} ${x[(in:2:)*b]} ${x[(Rb:2:)*b]} ${x[(Ib:6:)*]}',
+    'LC_ALL=en_US.UTF-8; x=éabéa; print ${x[(in:2:)é]} ${x[(Ib:-2:)a]} ${x[(n:2:r)é]}',
+    'LC_ALL=C; x=éabéa; print ${x[(in:2:)é]} ${x[(Ib:-2:)a]}',
+    'x=; print ${x[(in:1:)*]} ${x[(I)z]} ${+x[(r)*]}',
+    'typeset -A h=(aa abc ab ab ac ac); print -r -- "${(o)h[(Rn:2:)a*]}" ${(o)h[(Rb:4:)a*]}',
+    'a=(aa b ab c ac); a[(rn:2:)a*]=X; a[(Ib:2:)z]=Y; print -r -- "$a"',
+    'x=ababa; x[(in:2:)aba]=X; print -r -- "$x"',
+    'a=(a a b a); nr=2; a[(n:nr:r)a]+=X; print -r -- "$a"',
+    'LC_ALL=en_US.UTF-8; x=éaéab; x[(n:2:r)a]=X; print -r -- "$x"',
+]))
+
 cases.extend(("search assignment "+str(i), src) for i,src in enumerate([
     'alias a=x; aliases[(i)a]=foo; alias a',
     'alias a=x; aliases[(i)*]=foo; alias a',

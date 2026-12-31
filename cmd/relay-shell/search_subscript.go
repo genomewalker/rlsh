@@ -10,18 +10,101 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// Search subscripts use patterns, not arithmetic. Keep the brackets in
+// The search operand is a pattern. Keep the brackets in
 // the parser so the word retains its original position and boundaries.
 func searchSubscript(s string) string {
 	return flaggedSubscript(s, "iIrR")
 }
 
+type searchFlags struct {
+	mode       byte
+	nth, begin int
+	from       bool
+	pattern    string
+}
+
+// Parse the same bounded grammar during syntax recovery and expansion.
+// Only evaluate the arithmetic once the expansion environment is available.
+func parseSearch(raw, modes string, cfg *expand.Config) (searchFlags, error) {
+	f := searchFlags{nth: 1}
+	if len(raw) < 3 || raw[0] != '(' {
+		return f, errIndex
+	}
+	raw = raw[1:]
+	for len(raw) > 0 {
+		c := raw[0]
+		raw = raw[1:]
+		switch {
+		case c == ')' && f.mode != 0:
+			f.pattern = raw
+			if f.nth < 0 {
+				f.nth = -f.nth
+				f.mode ^= 'a' - 'A' // A negative occurrence reverses the search.
+			}
+			f.nth = max(1, f.nth)
+			return f, nil
+		case strings.IndexByte(modes, c) >= 0 && f.mode == 0:
+			f.mode = c
+		case c == 'n' || c == 'b':
+			arg, rest, ok := flagArgument(raw, numericFlagText)
+			if !ok || strings.Contains(arg, "$") {
+				return f, errIndex
+			}
+			raw = rest
+			if cfg == nil {
+				continue
+			}
+			var n int64
+			if strings.TrimSpace(arg) != "" {
+				expr, err := syntax.NewParser().Arithmetic(strings.NewReader(arg))
+				if err != nil {
+					return f, errIndex
+				}
+				n, err = indexNumber(cfg, expr, 0)
+				if err != nil {
+					return f, err
+				}
+			}
+			if c == 'n' {
+				f.nth = int(n)
+			} else {
+				f.from = true
+				f.begin = int(n)
+			}
+		default:
+			return f, errIndex
+		}
+	}
+	return f, errIndex
+}
+
+func (f searchFlags) start(size int, last bool) int {
+	if !f.from {
+		if last {
+			return size - 1
+		}
+		return 0
+	}
+	if f.begin < 0 {
+		return size + f.begin
+	}
+	return max(0, f.begin-1)
+}
+
 func flaggedSubscript(s, flags string) string {
-	if len(s) < 5 || s[0] != '[' || s[1] != '(' || s[3] != ')' || !strings.ContainsRune(flags, rune(s[2])) {
+	if len(s) < 5 || s[0] != '[' {
+		return ""
+	}
+	f, err := parseSearch(s[1:min(len(s), 4097)], flags, nil)
+	if err != nil {
+		return ""
+	}
+	start := min(len(s), 4097) - len(f.pattern)
+	if start != 4 && !strings.ContainsRune("iIrR", rune(f.mode)) {
 		return ""
 	}
 	depth := 0
-	for i := 4; i < len(s) && i <= 4096; i++ {
+	for i := start; i < len(s) && i <= 4096; i++ {
 		switch s[i] {
 		case '[':
 			depth++
@@ -109,7 +192,11 @@ func searchPattern(cfg *expand.Config, p *syntax.ParamExp, raw string) (string, 
 // Associative i/I match keys, r/R match values. Uppercase
 // requests all matches. Use the same key order as ordinary expansion.
 func searchAssoc(cfg *expand.Config, p *syntax.ParamExp, table map[string]string, sub string) ([]string, error) {
-	pat, err := searchPattern(cfg, p, sub[3:])
+	f, err := parseSearch(sub, "iIrR", cfg)
+	if err != nil {
+		return nil, err
+	}
+	pat, err := searchPattern(cfg, p, f.pattern)
 	if err != nil {
 		return nil, err
 	}
@@ -121,12 +208,12 @@ func searchAssoc(cfg *expand.Config, p *syntax.ParamExp, table map[string]string
 	var values []string
 	for _, key := range (paramFlags{opts: "k"}).entries(env, p.Param.Value, table) {
 		value := key
-		if sub[1] == 'r' || sub[1] == 'R' {
+		if f.mode == 'r' || f.mode == 'R' {
 			value = table[key]
 		}
 		if matcher.matches(value) {
 			values = append(values, value)
-			if sub[1] == 'r' || sub[1] == 'i' {
+			if f.mode == 'r' || f.mode == 'i' {
 				break
 			}
 		}
@@ -135,12 +222,20 @@ func searchAssoc(cfg *expand.Config, p *syntax.ParamExp, table map[string]string
 }
 
 func searchValue(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, sub string) (string, bool, error) {
-	pat, err := searchPattern(cfg, p, sub[3:])
+	f, err := parseSearch(sub, "iIrR", cfg)
 	if err != nil {
 		return "", false, err
 	}
-	last := sub[1] == 'I' || sub[1] == 'R'
-	index := sub[1] == 'I' || sub[1] == 'i'
+	return findSearch(cfg, p, v, f)
+}
+
+func findSearch(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, f searchFlags) (string, bool, error) {
+	pat, err := searchPattern(cfg, p, f.pattern)
+	if err != nil {
+		return "", false, err
+	}
+	last := f.mode == 'I' || f.mode == 'R'
+	index := f.mode == 'I' || f.mode == 'i'
 	if !v.IsSet() {
 		return "", false, nil
 	}
@@ -152,48 +247,42 @@ func searchValue(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, sub 
 		if err != nil {
 			return "", false, err
 		}
-		for j := 0; j < size; j++ {
-			i := j
-			if last {
-				i = size - 1 - j
-			}
+		start, step := f.start(size, last), 1
+		// An overly negative array offset gives a zero index in either direction.
+		if start < 0 && size > 0 {
+			last = true
+		}
+		if last {
+			step = -1
+		}
+		for i := start; i >= 0 && i < size; i += step {
 			if matcher.matches(v.List[i]) {
+				f.nth--
+				if f.nth != 0 {
+					continue
+				}
 				pos, value = i, v.List[i]
 				break
 			}
 		}
 	} else {
 		// Scalars search for a substring and return the starting character.
-		// Don't scan each suffix with a regexp (quadratic on long strings).
 		subject := v.Str
 		bytes := byteLocale(cfg.Env)
 		if bytes {
 			subject, pat = searchBytes(subject), searchBytes(pat)
 		}
 		size = utf8.RuneCountInString(subject)
-		at := -1
-		if strings.ContainsAny(pat, "*?[]()^~#|"+string(rune(92))) {
-			// A greedy prefix chooses the rightmost possible start, even
-			// when matches overlap. Search once instead of testing every suffix.
-			env, _ := cfg.Env.(wordEnv)
-			prefix := ""
-			if last {
-				prefix = "^.*"
+		if size == 0 {
+			if index {
+				return "0", true, nil
 			}
-			m, err := compilePatternExpr(pat, env.opts.extendedGlob, false, prefix+"(", ")")
-			if err != nil {
-				return "", false, err
-			}
-			if m.negate || len(m.exclude) > 0 {
-				return "", false, errors.New("unsupported search subscript")
-			}
-			if match := m.include.FindStringSubmatchIndex(subject); len(match) >= 4 {
-				at = match[2]
-			}
-		} else if last {
-			at = strings.LastIndex(subject, pat)
-		} else {
-			at = strings.Index(subject, pat)
+			return "", false, nil
+		}
+		env, _ := cfg.Env.(wordEnv)
+		at, err := f.scalarOffset(subject, pat, size, last, env.opts.extendedGlob)
+		if err != nil {
+			return "", false, err
 		}
 		if at >= 0 {
 			pos = utf8.RuneCountInString(subject[:at])
@@ -214,6 +303,97 @@ func searchValue(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, sub 
 		return strconv.Itoa(pos + 1), true, nil
 	}
 	return value, pos >= 0, nil
+}
+
+// A start position limits the start of the match, not its end. In
+// particular, a reverse search at position 1 can match a whole word.
+func (f searchFlags) scalarOffset(subject, pat string, size int, last, extended bool) (int, error) {
+	glob := strings.ContainsAny(pat, "*?[]()^~#|"+string(rune(92)))
+	if f.nth == 1 && !f.from {
+		at := -1
+		if glob {
+			// A greedy prefix chooses the rightmost possible start, even
+			// when matches overlap. Search once instead of testing every suffix.
+			prefix := ""
+			if last {
+				prefix = "^.*"
+			}
+			m, err := compilePatternExpr(pat, extended, false, prefix+"(", ")")
+			if err != nil {
+				return -1, err
+			}
+			if m.negate || len(m.exclude) > 0 {
+				return -1, errors.New("unsupported search subscript")
+			}
+			if match := m.include.FindStringSubmatchIndex(subject); len(match) >= 4 {
+				at = match[2]
+			}
+		} else if last {
+			at = strings.LastIndex(subject, pat)
+		} else {
+			at = strings.Index(subject, pat)
+		}
+		return at, nil
+	}
+	start := f.start(size, last)
+	if f.from && (start < 0 || start >= size) {
+		return -1, nil
+	}
+	if last && !f.from {
+		start = size
+	}
+	if f.nth > size+1 {
+		return -1, nil
+	}
+	// Test overlapping starts one character apart. Limit the cumulative
+	// input to repeated regexp scans and long literal comparisons.
+	matches := func(s string) bool { return strings.HasPrefix(s, pat) }
+	if glob {
+		m, err := compilePatternExpr(pat, extended, false, "^(?:", ")")
+		if err != nil {
+			return -1, err
+		}
+		if m.negate || len(m.exclude) > 0 {
+			return -1, errors.New("unsupported search subscript")
+		}
+		matches = m.include.MatchString
+	}
+	budget := 64 << 20
+	at := 0
+	for i := 0; i < start; i++ {
+		_, n := utf8.DecodeRuneInString(subject[at:])
+		at += n
+	}
+	for {
+		cost := len(subject) - at
+		if !glob {
+			cost = min(cost, len(pat))
+		}
+		budget -= cost
+		if budget < 0 {
+			return -1, errors.New("pattern search too large")
+		}
+		if matches(subject[at:]) {
+			f.nth--
+			if f.nth == 0 {
+				return at, nil
+			}
+		}
+		if last {
+			if at == 0 {
+				break
+			}
+			_, n := utf8.DecodeLastRuneInString(subject[:at])
+			at -= n
+		} else {
+			if at == len(subject) {
+				break
+			}
+			_, n := utf8.DecodeRuneInString(subject[at:])
+			at += n
+		}
+	}
+	return -1, nil
 }
 
 // Only recover a direct NAME[(flag)pattern]= or +=. The caller also
@@ -260,10 +440,10 @@ func assignmentSearch(a *syntax.Assign) string {
 
 // For indexed writes both value searches and index searches select
 // the matching position. A failed backward value search cannot assign.
-func searchPosition(cfg *expand.Config, a *syntax.Assign, v expand.Variable, sub string) (string, error) {
+func searchPosition(cfg *expand.Config, a *syntax.Assign, v expand.Variable, f searchFlags) (string, error) {
 	p := &syntax.ParamExp{Param: a.Name}
-	if sub[1] == 'e' || sub[1] == 'w' {
-		v, err := searchPattern(cfg, p, sub[3:])
+	if f.mode == 'e' || f.mode == 'w' {
+		v, err := searchPattern(cfg, p, f.pattern)
 		if err != nil {
 			return "", err
 		}
@@ -279,16 +459,16 @@ func searchPosition(cfg *expand.Config, a *syntax.Assign, v expand.Variable, sub
 		}
 		return strconv.FormatInt(n, 10), nil
 	}
-	flag := "i"
-	if strings.ContainsRune("IRK", rune(sub[1])) {
-		flag = "I"
+	mode := f.mode
+	f.mode = 'i'
+	if strings.ContainsRune("IRK", rune(mode)) {
+		f.mode = 'I'
 	}
-	pattern := sub[3:]
-	idx, _, err := searchValue(cfg, p, v, "("+flag+")"+pattern)
+	idx, _, err := findSearch(cfg, p, v, f)
 	if err != nil {
 		return "", err
 	}
-	if idx == "0" && sub[1] != 'I' {
+	if idx == "0" && mode != 'I' {
 		return "", invalidScalarIndex(a.Name.Value)
 	}
 	return idx, nil
@@ -303,17 +483,22 @@ func assocWriteKey(cfg *expand.Config, a *syntax.Assign) (string, error) {
 		}
 	} else {
 		p := &syntax.ParamExp{Param: a.Name}
-		pat, err := searchPattern(cfg, p, sub[3:])
+		f, err := parseSearch(sub, "iIrRkKew", cfg)
 		if err != nil {
 			return "", err
 		}
-		switch sub[1] {
+
+		pat, err := searchPattern(cfg, p, f.pattern)
+		if err != nil {
+			return "", err
+		}
+		switch f.mode {
 		case 'e', 'w':
 			return pat, nil
 		case 'r', 'i', 'k':
 			env, _ := cfg.Env.(wordEnv)
 			matched := false
-			if sub[1] == 'k' {
+			if f.mode == 'k' {
 				// Keys are patterns in a reverse lookup.
 				for key := range cfg.Env.Get(a.Name.Value).Map {
 					matcher, e := compileZPattern(key, env.opts.extendedGlob)
@@ -328,7 +513,7 @@ func assocWriteKey(cfg *expand.Config, a *syntax.Assign) (string, error) {
 					return "", e
 				}
 				for key, val := range cfg.Env.Get(a.Name.Value).Map {
-					if sub[1] == 'r' {
+					if f.mode == 'r' {
 						key = val
 					}
 					if matcher.matches(key) {

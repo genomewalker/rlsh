@@ -159,14 +159,18 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string
 	sub := assignmentSearch(a)
 	var idx string
 	if sub != "" {
-		idx, err = searchPosition(cfg, a, expand.Variable{Set: true, Kind: expand.Indexed, List: list}, sub)
+		f, e := parseSearch(sub, "iIrRkKew", cfg)
+		if e != nil {
+			return nil, e
+		}
+		idx, err = searchPosition(cfg, a, expand.Variable{Set: true, Kind: expand.Indexed, List: list}, f)
 	} else {
 		idx, err = arrayIndexText(cfg, a.Index)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if idx == "0" && strings.HasPrefix(sub, "(I)") {
+	if idx == "0" && sub != "" {
 		if len(list) >= maxArraySize {
 			return nil, errors.New("array too large")
 		}
@@ -215,13 +219,19 @@ func scalarAssignment(cfg *expand.Config, a *syntax.Assign, raw string) (string,
 	// Use the bounded numeric evaluator for each end of the range.
 	// In particular, never execute a subscript obtained from a variable.
 	left, right := a.Index, syntax.ArithmExpr(nil)
+	indexSearch := false
 	sub := assignmentSearch(a)
 	if sub != "" {
-		idx, e := searchPosition(cfg, a, expand.Variable{Set: true, Kind: expand.String, Str: raw}, sub)
+		f, e := parseSearch(sub, "iIrRkKew", cfg)
 		if e != nil {
 			return "", e
 		}
-		if idx == "0" && sub[1] == 'I' {
+		indexSearch = f.mode == 'i' || f.mode == 'I'
+		idx, e := searchPosition(cfg, a, expand.Variable{Set: true, Kind: expand.String, Str: raw}, f)
+		if e != nil {
+			return "", e
+		}
+		if idx == "0" {
 			// Zsh treats a missing reverse index as the range -1,0.
 			prefix := ""
 			if !a.Append && len(raw) > 0 {
@@ -251,7 +261,7 @@ func scalarAssignment(cfg *expand.Config, a *syntax.Assign, raw string) (string,
 	}
 	// Zsh writes an index search result as a byte offset even when
 	// the search itself counts multibyte characters.
-	bytes := byteLocale(cfg.Env) || sub != "" && (sub[1] == 'i' || sub[1] == 'I')
+	bytes := byteLocale(cfg.Env) || indexSearch
 	size := len(raw)
 	if !bytes {
 		size = utf8.RuneCountInString(raw)
@@ -787,7 +797,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		// Tokenization (z) follows the usual quoted-array rules instead.
 		joinBeforeSplit := flags.split != nil && !flags.has("@")
 		joinQuoted := quoted && !preserveFields && !flags.has("@") && idx != "@" && name != "@" &&
-			!flags.forceSplit && (!assoc || flags.has("z"))
+			!flags.forceSplit && (!assoc || search != "" || flags.has("z"))
 		if flags.join == nil && !length && !single && !scalar && (joinBeforeSplit || joinQuoted) {
 			list = []string{strings.Join(list, sep)}
 		}
