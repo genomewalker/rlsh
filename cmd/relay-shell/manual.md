@@ -195,6 +195,12 @@ A temporary PATH assignment controls lookup for that command only.
 Some Zsh versions stop there with status 0. The native options errexit,
 nounset and pipefail also accept `setopt` and `unsetopt`.
 
+Use `umask` to print the file creation mask or `umask -S` to show the
+permissions it allows. Set it with an octal value or a symbolic mode
+such as `umask u=rwx,go=`. To restrict only one command's new files,
+use a subshell, for example `(umask 077; print private >new-file)`.
+Changing the mask leaves existing files' permissions unchanged.
+
 Use `emulate -L zsh` inside a function to reset the supported options and
 restore the caller's settings on return. `setopt localoptions` keeps the
 incoming settings until you change them. Test options with

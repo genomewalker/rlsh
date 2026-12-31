@@ -25,6 +25,7 @@ import (
 // The native evaluator owns process creation, terminal control and the journal.
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
+	fileMask                         int
 	inheritedLocals                  map[string]bool // names local to an enclosing native stage
 	contextLocals                    map[string]bool // local dynamic parameter -> export attribute
 	replaced                         bool
@@ -131,7 +132,7 @@ func (m *machine) runPrintStage(args []string) error {
 }
 
 func native(home string, args []string) error {
-	m := &machine{stateHome: home, zero: "rlsh", args: []string{}, jobs: make(map[int]*job)}
+	m := &machine{fileMask: inheritedUmask(), stateHome: home, zero: "rlsh", args: []string{}, jobs: make(map[int]*job)}
 	in, out, errOut := os.Stdin, os.Stdout, os.Stderr
 	defer func() { os.Stdin, os.Stdout, os.Stderr = in, out, errOut }()
 	m.inheritDescriptors()
@@ -690,7 +691,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 		}
 	} else {
 		switch cmd {
-		case "alias", "unalias", "[", "test", "whence", "type", "which", "where", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
+		case "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
 			prefix += cmd + ":"
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -1911,14 +1912,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			continue
 		}
 		switch a[0] {
-		case "float", "integer", "unset", "functions", "unfunction", "whence", "which", "where", "type", "command", "alias", "unalias", "read", "setopt", "unsetopt":
+		case "float", "integer", "unset", "functions", "unfunction", "whence", "which", "where", "umask", "type", "command", "alias", "unalias", "read", "setopt", "unsetopt":
 			if canInline && i == len(cmds)-1 {
 				c.inline = func() {
 					if a[0] == "unset" {
 						m.status = m.unsetCommand(cfg, a[1:])
 					} else if a[0] == "functions" || a[0] == "unfunction" {
 						m.status = m.functionCommand(a[0], a[1:])
-					} else if a[0] == "float" || a[0] == "integer" || a[0] == "setopt" || a[0] == "unsetopt" {
+					} else if a[0] == "umask" || a[0] == "float" || a[0] == "integer" || a[0] == "setopt" || a[0] == "unsetopt" {
 						if err := m.builtin(a, env.pipeline); err != nil {
 							m.failCommand(a[0], err)
 						}
@@ -2312,6 +2313,8 @@ func (m *machine) builtin(a, previousPipe []string) error {
 			m.interrupted = true
 			return err
 		}
+	case "umask":
+		return m.umaskCommand(a[1:])
 	case "setopt", "unsetopt":
 		return m.optionCommand(a[0], a[1:])
 	case "set":

@@ -7621,6 +7621,27 @@ for mode in ('-Uz', '-r', '-R', '+X', '-k'):
 cases.append(('autoload path source nested', """mkdir lib; print 'foo(){ bar(){ :; }; }; foo' >lib/foo; fpath=(lib); autoload foo; foo; type foo bar; foo; type bar"""))
 cases.append(('autoload path source file', """print 'foo(){ :; }; (type foo)' >defs; . ./defs; type foo; functions -c foo bar; unfunction foo; (type bar); foo(){ :; }; type foo"""))
 cases.append(('autoload path source quoted', """d='a $(touch marker)'; mkdir "$d"; print 'print safe' >"$d/foo"; fpath=("$d"); autoload -r foo; type foo; foo; functions -c foo bar; (type foo bar); [[ ! -e marker ]]"""))
+for mode in ('', '-S', '-SS', '--', '0', '007', '077', '0100', '777', '0777',
+             '-- 002', '-S 022', 'u=rwx,go=', 'a=rw,u+x', 'o+r,g-w', 'g=', 'u-x',
+             'u=r,u+w', '+x', '-- -w', "'=rw'", '08', '0o22', '022 077',
+             'u+r,g=Z', 'u+r,', 'u+x-w', 'u', "''", '-p', '-x', 'g=u', 'u+X',
+             '777777777777777777777712', '1111111111111111111111122'):
+    cases.append((f'umask mode {mode}', f'umask 027; umask {mode}; print rc=$?; umask; umask -S'))
+for op in (
+    'whence -w umask; builtin umask; umask -S | cat',
+    'umask 077; : >one; touch two; mkdir sub',
+    'umask 077; (umask 002; : >inside); : >outside',
+    'umask 077; print "$(umask 002; umask)"; : >outside',
+    'umask 077 | cat; : >one; true | umask 007; : >two',
+    'umask 077 & wait; : >one',
+    'f() { umask 077; }; f; : >one',
+    'umask 002; umask 077 >first; : >second',
+    'umask 077; umask u=rw,go=bad; print $?; : >one',
+    'umask 077; print old >one; umask 002; print new >one; : >two',
+    '(umask 077; set -C; print private >packet); : >outside',
+):
+    cases.append((f'umask scope {len(cases)}', 'umask 022; '+op+'; umask'))
+
 for op in ('where where', 'builtin where echo', 'where echo | cat', '(where print)', 'print "$(where -w cat)"', 'whence -w where', 'where echo >out; cat out'):
     cases.append((f'where builtin {len(cases)}', op))
 trace_cases=[]
@@ -8700,13 +8721,16 @@ with tempfile.TemporaryDirectory() as d:
                 if k in access_globs:
                     check_access_dates(cwd)
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
+                if k.startswith('umask scope '):
+                    # Compare actual file and directory permissions, including child writes.
+                    files = (files, {f.name: f.stat().st_mode & 0o777 for f in Path(cwd).iterdir()})
                 stdout=p.stdout
                 if k.startswith(('autoload path source ', 'function trace ')):
                     # Each shell runs in a fresh directory. Compare every path component below it.
                     stdout=stdout.replace(os.fsencode(Path(cwd).resolve()), b'<work>')
                 out.append((p.returncode,stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:
