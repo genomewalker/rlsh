@@ -727,6 +727,12 @@ children. Setting the soft limit also applies that ceiling to the shell.
 An unprivileged shell cannot raise a ceiling once the kernel applies it.
 Keep enough descriptors available for the shell's scratch files and pipes.
 
+Use `limit` to list resources by name. For example, `limit cputime 2:30`
+sets a CPU budget of 150 seconds for child commands. Size limits default
+to KiB and accept `k`, `m` and `g` suffixes. Use `limit -h` for ceilings,
+`unlimit cputime` to restore the soft limit to its ceiling, and `limit -s`
+to apply all pending limits to the current shell.
+
 Use `wait` without arguments to join all background jobs. Native scripts
 retain up to 4,096 completed statuses for later PID waits. Use `jobs`
 to list running jobs. Use `kill -0 %1` to check a job, `kill -TERM %1` to

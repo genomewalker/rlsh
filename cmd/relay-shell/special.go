@@ -170,5 +170,5 @@ func presenceNumber(cfg *expand.Config, p *syntax.ParamExp) (int, error) {
 
 // These autoloaded entries change from undefined to defined on first use.
 func lazyBuiltin(k string) bool {
-	return k == "ulimit" || k == "zformat" || k == "zstyle" || k == "zparseopts"
+	return k == "limit" || k == "unlimit" || k == "ulimit" || k == "zformat" || k == "zstyle" || k == "zparseopts"
 }
