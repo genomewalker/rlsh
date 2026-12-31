@@ -6,6 +6,44 @@ import (
 	"unicode/utf8"
 )
 
+// In the C and POSIX locales each byte is a character. Preserve high
+// bytes verbatim, including ill-formed sequences that strings.Map replaces.
+func byteCase(s string, mode byte) string {
+	b := []byte(s)
+	initial := true
+	for i, c := range b {
+		upper := mode == 'U' || (mode == 'C' && initial)
+		switch {
+		case c >= 'A' && c <= 'Z':
+			if !upper {
+				b[i] += 'a' - 'A'
+			}
+		case c >= 'a' && c <= 'z':
+			if upper {
+				b[i] -= 'a' - 'A'
+			}
+		case c < '0' || c > '9':
+			initial = true
+			continue
+		}
+		initial = false
+	}
+	return string(b)
+}
+
+func parameterCase(s string, mode byte, bytes bool) string {
+	if bytes {
+		return byteCase(s, mode)
+	}
+	switch mode {
+	case 'U':
+		return strings.ToUpper(s)
+	case 'L':
+		return strings.ToLower(s)
+	}
+	return capitalizeWords(s)
+}
+
 // Digits continue a word, while punctuation (including _) starts another.
 func capitalizeWords(s string) string {
 	initial := true

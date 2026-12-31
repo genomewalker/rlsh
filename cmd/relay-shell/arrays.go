@@ -628,7 +628,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 				flags.prompt.Percent, flags.prompt.Bang = true, false
 			}
 		}
-		if flags.quoteStyle == '+' {
+		if flags.quoteStyle == '+' || strings.ContainsAny(flags.opts, "ULC") {
 			flags.byteMode = byteLocale(cfg.Env)
 		}
 		if flags.forceSplit && flags.split == nil && !length && (ifs != "" || len(list) == 1) {
@@ -660,10 +660,11 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			// Do not modify the array shared with the caller.
 			list = append([]string(nil), list...)
 		}
+		bytes := byteLocale(cfg.Env)
 		for i, s := range list {
 			for _, mod := range mods {
 				var err error
-				s, err = mod.apply(s)
+				s, err = mod.apply(s, bytes)
 				if err != nil {
 					return nil, 0, false, err
 				}
@@ -713,7 +714,15 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 
 func byteLocale(env expand.Environ) bool {
 	for _, key := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
-		if value := env.Get(key).String(); value != "" {
+		// Looking up the case attribute of a locale variable would
+		// recurse through displayScalar. Read its assigned spelling.
+		var value string
+		if w, ok := env.(wordEnv); ok {
+			value = w.rawVariable(key).String()
+		} else {
+			value = env.Get(key).String()
+		}
+		if value != "" {
 			return value == "C" || value == "POSIX"
 		}
 	}

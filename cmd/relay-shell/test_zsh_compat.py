@@ -4364,6 +4364,19 @@ unset_cases+=['setopt extendedglob; ua=a; ub=b; unset -m "u(a|b)"; print "$?:$+u
 for i, script in enumerate(unset_cases):
     cases.append((f'unset command {i}', script))
 
+locale_cases=[]
+for x in ('ÉaÇ_äz 2abc','abcÅb_def','üSão æß','ЛюБЛю','foo-ß_9Σ','ëç漢z'):
+ for f in ('u','l'):
+  locale_cases.append('typeset -'+f+' vx="'+x+'"; print -r -- "$vx"; (print -r -- "$vx")')
+  locale_cases.append('typeset -x'+f+' vx="'+x+'"; printenv vx; (typeset +'+f+' vx; print -r -- "$vx")')
+ locale_cases.append('vx="'+x+'"; print -r -- "${(U)vx}" "${(L)vx}" "${(C)vx}" "${vx:u}" "${vx:l}" "${vx:u:l}"')
+ locale_cases.append('vx=("'+x+'" "ßABC"); print -rl -- "${(U)vx[@]}" "${(L)vx[@]}" "${(C)vx[@]}"')
+locale_cases.append('typeset -u LC_ALL=C; typeset -l vx=AbÉ; print "$vx:$LC_ALL"')
+for i, script in enumerate(locale_cases):
+    cases.append((f'case locale C {i}', script))
+    if 'printenv' not in script and 'LC_ALL' not in script:
+        cases.append((f'case locale UTF-8 {i}', script))
+
 scalar_writes=[]
 for decl in ('vx=AbCd','vx=','export vx=AbCd','typeset -l vx=AbCd'):
  for idx in ('1','2','0','-1','-2','-4','-5','-7','6','1,2','2,3','3,1','2,-1','-3,-2','1,0','0,0','0,2','3,9','1+1','i','i,i+1','$i','*','@'):
@@ -4544,14 +4557,14 @@ with tempfile.TemporaryDirectory() as d:
                     # reads the whole program before it runs definitions.
                     Path(cwd,'job').write_text(s+'\n')
                     invocation=[*argv[:-1],'./job']
-                # Unicode escape handling depends on the active locale.
-                run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith(('dollar quote UTF-8 ', 'scalar write UTF-8 ')) else env
+                # Unicode handling depends on the active locale.
+                run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith(('dollar quote UTF-8 ', 'scalar write UTF-8 ', 'case locale UTF-8 ')) else env
                 p=sp.run([*invocation,'two words','','$(echo injected)'],env=run_env,cwd=cwd,timeout=10,capture_output=True,
                          input=b'input\n' if k.startswith(("standard streams ", "script background ")) else None)
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

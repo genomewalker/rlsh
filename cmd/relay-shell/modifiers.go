@@ -153,11 +153,15 @@ func resolveSubstitutions(mods []parameterModifier, shell *machine) error {
 	return nil
 }
 
-func (m parameterModifier) apply(s string) (string, error) {
+func (m parameterModifier) apply(s string, bytes bool) (string, error) {
 	if len(s) > 16<<20 {
 		return "", errors.New("modifier result too large")
 	}
 	switch m.kind {
+	case 'u':
+		return parameterCase(s, 'U', bytes), nil
+	case 'l':
+		return parameterCase(s, 'L', bytes), nil
 	case '&':
 		return s, nil
 	case 'Q':
@@ -276,10 +280,6 @@ func modifyPath(s string, mod rune) string {
 			return resolveExistingPrefix(path)
 		}
 		return path
-	case 'u':
-		return strings.ToUpper(s)
-	case 'l':
-		return strings.ToLower(s)
 	case 'h', 't':
 		path := strings.TrimRight(s, "/")
 		last := strings.LastIndexByte(path, '/')

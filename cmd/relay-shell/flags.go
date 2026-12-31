@@ -135,14 +135,7 @@ func (f paramFlags) apply(values []string) ([]string, error) {
 	}
 	if last := strings.LastIndexAny(f.opts, "ULC"); last >= 0 {
 		for i, s := range out {
-			switch f.opts[last] {
-			case 'U':
-				out[i] = strings.ToUpper(s)
-			case 'L':
-				out[i] = strings.ToLower(s)
-			case 'C':
-				out[i] = capitalizeWords(s)
-			}
+			out[i] = parameterCase(s, f.opts[last], f.byteMode)
 		}
 	}
 	if f.prompt != nil {

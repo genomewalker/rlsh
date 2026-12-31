@@ -390,9 +390,9 @@ func (m *machine) storeEnv(k, raw, v string) error {
 func (m *machine) displayScalar(k, v string) string {
 	switch m.caseFlags[k] {
 	case "l":
-		return strings.ToLower(v)
+		return parameterCase(v, 'L', byteLocale(wordEnv{machine: m, shell: m.vars}))
 	case "u":
-		return strings.ToUpper(v)
+		return parameterCase(v, 'U', byteLocale(wordEnv{machine: m, shell: m.vars}))
 	}
 	return v
 }
@@ -568,7 +568,7 @@ func (m *machine) loadShellVars() {
 		}
 	}
 	for k, raw := range in.Raw {
-		if v, ok := os.LookupEnv(k); ok && namePattern.MatchString(k) && (v == strings.ToLower(raw) || v == strings.ToUpper(raw)) {
+		if v, ok := os.LookupEnv(k); ok && namePattern.MatchString(k) && (v == strings.ToLower(raw) || v == strings.ToUpper(raw) || v == byteCase(raw, 'L') || v == byteCase(raw, 'U')) {
 			if m.rawExports == nil {
 				m.rawExports = make(map[string]string)
 			}
