@@ -586,7 +586,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 		}
 	} else {
 		switch cmd {
-		case "trap", "unset", "functions", "unfunction", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
+		case "shift", "trap", "unset", "functions", "unfunction", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
 			prefix += cmd + ":"
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -2106,18 +2106,7 @@ func (m *machine) builtin(a, previousPipe []string) error {
 			return fmt.Errorf("zparseopts: %w", err)
 		}
 	case "shift":
-		n := 1
-		if len(a) == 2 {
-			v, err := strconv.Atoi(a[1])
-			if err != nil {
-				return err
-			}
-			n = v
-		}
-		if len(a) > 2 || n < 0 || n > len(m.args) {
-			return errors.New("invalid shift count")
-		}
-		m.args = m.args[n:]
+		return m.shift(a[1:], previousPipe, prev)
 	case "autoload":
 		return m.autoload(a[1:])
 	case "emulate":
