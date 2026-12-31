@@ -6626,6 +6626,27 @@ for n in (33,34,35,68,135,136,137):
     ]):
         cases.append(("assoc collision resize %d %d"%(n,i), declaration+op))
 
+cases.extend(("search range "+str(i), src) for i,src in enumerate([
+    'x=(é b c 界 d); print "${x[(r)[b],(r)[d]]}"; x[(r)[b],(r)界]=X; print "$x"',
+    'x=ébc界déc界; n=2; print "${x[$n,(r)界]}:${x[(r)[éb],(rn:2:)界]}"',
+    'x=(a b c d e); print "${x[(r)b,(r)d]}"; x[(r)b,(r)d]=X; print "$x"',
+    'x=(a b c d e); x[1,(r)[cd]]=(X Y); print "$x"',
+    'x=(a b c d e); x[(r)b,4]=(); print "$x"',
+    'x=(a b c d e); x[(r)b,(R)d]+=(X Y); print "$x"',
+    'x=(a b c d b); print "$x[(r)b,(R)b]:${#x[(r)b,(R)b]}"',
+    'x=(a b c d e); print "${x[(R)z,4]}:${x[2,(R)z]}:${x[(r)b,(r)z]}"',
+    'x=abcdebcd; print "${x[(r)bc,(r)de]}:${x[2,(R)cd]}"',
+    'x=abcdebcd; x[(r)bc,(r)de]=Z; print "$x"',
+    'x=abcdebcd; print "${x[(r)b,(rn:2:)bc]}:${x[1,(rb:3:)b]}"',
+    'x=abcdebcd; print "${x[1,(r)??]}:${x[2,(r)b*d]}"',
+    'x=abcdebcd; x[(r)b,(r)c?]+=Z; print "$x"',
+    'x=(a b c d e); l=b; r=d; x[(r)$l,(r)$r]=(Z); print "$x"',
+    'x=(a b c d e); i=1; print "${x[i+1,(r)d]}:${x[(r)b,i+2]}"',
+    'x=(a b c d e); x[(R)z,(R)z]=X; print bad',
+    'x=(a b c d e); x[(i)b,4]=X; print bad',
+    'x=(a b c d e); print "${x[1,(r)[cd]]}"',
+]))
+
 cases.extend(("array slice write "+str(i), src) for i,src in enumerate([
     'x=(a b c d); x[2,3]=(Y Z); x[1]+=("" "two words"); print -r -- "$#x:${(j:,:)x}"',
     'x=(a b c d); x[-3,-2]=(); print "$x"; x[-1]=(z w); print "$x"',

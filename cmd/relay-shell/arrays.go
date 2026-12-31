@@ -267,11 +267,19 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string
 	sub := assignmentSearch(a)
 	var idx string
 	if sub != "" {
-		f, e := parseSearch(sub, "iIrRkKew", cfg)
-		if e != nil {
-			return nil, e
+		v := expand.Variable{Set: true, Kind: expand.Indexed, List: list}
+		if l, r, ok := searchRange(sub); ok {
+			idx, err = searchBounds(cfg, &syntax.ParamExp{Param: a.Name}, v, l, r)
+			if err == nil && idx == "0,0" {
+				return nil, invalidScalarIndex(a.Name.Value)
+			}
+		} else {
+			f, e := parseSearch(sub, "iIrRkKew", cfg)
+			if e != nil {
+				return nil, e
+			}
+			idx, err = searchPosition(cfg, a, v, f)
 		}
-		idx, err = searchPosition(cfg, a, expand.Variable{Set: true, Kind: expand.Indexed, List: list}, f)
 	} else {
 		idx, err = writeIndex(cfg, a.Index)
 	}
@@ -314,12 +322,19 @@ func scalarAssignment(cfg *expand.Config, a *syntax.Assign, raw string) (string,
 	indexSearch := false
 	sub := assignmentSearch(a)
 	if sub != "" {
-		f, e := parseSearch(sub, "iIrRkKew", cfg)
-		if e != nil {
-			return "", e
+		v := expand.Variable{Set: true, Kind: expand.String, Str: raw}
+		var idx string
+		var e error
+		if l, r, ok := searchRange(sub); ok {
+			idx, e = searchBounds(cfg, &syntax.ParamExp{Param: a.Name}, v, l, r)
+		} else {
+			f, err := parseSearch(sub, "iIrRkKew", cfg)
+			if err != nil {
+				return "", err
+			}
+			indexSearch = f.mode == 'i' || f.mode == 'I'
+			idx, e = searchPosition(cfg, a, v, f)
 		}
-		indexSearch = f.mode == 'i' || f.mode == 'I'
-		idx, e := searchPosition(cfg, a, expand.Variable{Set: true, Kind: expand.String, Str: raw}, f)
 		if e != nil {
 			return "", e
 		}
@@ -574,7 +589,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	}
 	var search string
 	literalKey := false
-	if w, ok := p.Index.(*syntax.Word); ok && strings.HasPrefix(w.Lit(), "(") {
+	if w, ok := p.Index.(*syntax.Word); ok && w.Lit() != "" {
 		if sub := searchSubscript("[" + w.Lit() + "]"); sub == w.Lit() {
 			search = sub
 		}
@@ -587,7 +602,14 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		}
 		// A standalone (e) selects a single map entry even for * and @.
 		// On arrays and strings its operand is still an arithmetic index.
-		if raw, ok := strings.CutPrefix(search, "(e)"); ok {
+		if l, r, pair := searchRange(search); pair && !assoc {
+			var err error
+			idx, err = searchBounds(cfg, p, v, l, r)
+			if err != nil {
+				return nil, 0, false, err
+			}
+			search = ""
+		} else if raw, ok := strings.CutPrefix(search, "(e)"); ok {
 			var err error
 			if assoc {
 				literalKey = true

@@ -104,12 +104,23 @@ func flaggedSubscript(s, flags string) string {
 	if len(s) < 5 || s[0] != '[' {
 		return ""
 	}
-	f, err := parseSearch(s[1:min(len(s), 4097)], flags, nil)
+	limit := min(len(s), 4097)
+	operand := s[1:limit]
+	f, err := parseSearch(operand, flags, nil)
 	if err != nil {
-		return ""
+		// An arithmetic left endpoint can precede a flagged right one.
+		left, right, ok := strings.Cut(operand, ",")
+		if !ok || left == "" || !numericFlagText.MatchString(left) || strings.Contains(left, "$(") {
+			return ""
+		}
+		if _, err := parseSearch(right, "iIrR", nil); err != nil {
+			return ""
+		}
 	}
-	start := min(len(s), 4097) - len(f.pattern)
-	if start != 4 && !strings.ContainsRune("iIrR", rune(f.mode)) {
+	start := limit - len(f.pattern)
+	if err != nil {
+		start = 1
+	} else if start != 4 && !strings.ContainsRune("iIrR", rune(f.mode)) {
 		return ""
 	}
 	depth := 0
@@ -138,11 +149,29 @@ func flaggedSubscript(s, flags string) string {
 	return ""
 }
 
+// A bracket in a pattern class may also appear before the parser error.
+// Prefer a flagged opening bracket, then try the arithmetic-first form.
+func searchOpen(src string, start, end int) int {
+	part := src[start:end]
+	i := strings.LastIndex(part, "[(")
+	if comma := strings.LastIndex(part, ",("); comma > i {
+		if j := strings.LastIndexByte(part[:comma], '['); j > i && numericFlagText.MatchString(part[j+1:comma]) {
+			return j
+		}
+	}
+	// If the error occurs before the comma (for example at $n), check
+	// the entire candidate. A partial class such as [b also looks numeric.
+	if j := strings.LastIndexByte(part, '['); j > i && flaggedSubscript(src[start+j:], "iIrRkKew") != "" {
+		return j
+	}
+	return i
+}
+
 func searchAt(src string, at int) (int, string) {
 	// Only repair a parser error within a plausible parameter read.
 	// A plain assignment or a standalone glob must not gain this syntax.
 	start := max(0, at-4096)
-	open := strings.LastIndex(src[start:at+1], "[(")
+	open := searchOpen(src, start, at+1)
 	if strings.HasPrefix(src[at:], "[(") {
 		open = at - start
 	}
@@ -242,15 +271,84 @@ func searchAssoc(cfg *expand.Config, p *syntax.ParamExp, table map[string]string
 	return values, nil
 }
 
+// Only source commas outside pattern classes split endpoints. In particular,
+// a comma in the expanded pattern must remain part of the pattern.
+func searchRange(sub string) (string, string, bool) {
+	depth := 0
+	start := 0
+	if f, err := parseSearch(sub, "iIrR", nil); err == nil {
+		start = len(sub) - len(f.pattern)
+	}
+	for i := start; i < len(sub); i++ {
+		switch sub[i] {
+		case '\\':
+			i++
+		case '[':
+			depth++
+		case ']':
+			depth--
+		case ',':
+			if depth == 0 {
+				return sub[:i], sub[i+1:], true
+			}
+		}
+	}
+	return "", "", false
+}
+
+// Resolve both endpoints against the original value before splicing. The
+// search on the right selects an inclusive end, even on a multicharacter match.
+func searchBounds(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, left, right string) (string, error) {
+	bound := func(raw string, end bool) (string, error) {
+		f, err := parseSearch(raw, "iIrR", cfg)
+		if err != nil {
+			raw = strings.TrimPrefix(raw, "(e)")
+			if raw == "" {
+				return "", declarationError{"", "bad math expression: empty string"}
+			}
+			if !numericFlagText.MatchString(raw) {
+				return "", errIndex
+			}
+			expr, err := syntax.NewParser().Arithmetic(strings.NewReader(raw))
+			if err != nil || expr == nil || int(expr.End().Offset()) != len(strings.TrimRight(raw, " \t")) {
+				return "", errIndex
+			}
+			return arrayIndexText(cfg, expr)
+		}
+		if !end && (f.mode == 'i' || f.mode == 'I') {
+			return "", declarationError{"", "invalid subscript"}
+		}
+		if _, _, extra := searchRange(f.pattern); extra {
+			return "", declarationError{"", "bad substitution"}
+		}
+		if f.mode == 'r' {
+			f.mode = 'i'
+		} else if f.mode == 'R' {
+			f.mode = 'I'
+		}
+		idx, _, err := findSearch(cfg, p, v, f, end)
+		if idx == "" && err == nil {
+			idx = "0"
+		}
+		return idx, err
+	}
+	l, err := bound(left, false)
+	if err != nil {
+		return "", err
+	}
+	r, err := bound(right, true)
+	return l + "," + r, err
+}
+
 func searchValue(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, sub string) (string, bool, error) {
 	f, err := parseSearch(sub, "iIrR", cfg)
 	if err != nil {
 		return "", false, err
 	}
-	return findSearch(cfg, p, v, f)
+	return findSearch(cfg, p, v, f, false)
 }
 
-func findSearch(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, f searchFlags) (string, bool, error) {
+func findSearch(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, f searchFlags, end bool) (string, bool, error) {
 	pat, err := searchPattern(cfg, p, f.pattern)
 	if err != nil {
 		return "", false, err
@@ -301,12 +399,15 @@ func findSearch(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, f sea
 			return "", false, nil
 		}
 		env, _ := cfg.Env.(wordEnv)
-		at, err := f.scalarOffset(subject, pat, size, last, env.opts.extendedGlob)
+		at, err := f.scalarOffset(subject, pat, size, last, env.opts.extendedGlob, end)
 		if err != nil {
 			return "", false, err
 		}
 		if at >= 0 {
 			pos = utf8.RuneCountInString(subject[:at])
+			if end {
+				return strconv.Itoa(pos), true, nil
+			}
 			_, n := utf8.DecodeRuneInString(subject[at:])
 			if bytes {
 				if pos < len(v.Str) {
@@ -328,11 +429,21 @@ func findSearch(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, f sea
 
 // A start position limits the start of the match, not its end. In
 // particular, a reverse search at position 1 can match a whole word.
-func (f searchFlags) scalarOffset(subject, pat string, size int, last, extended bool) (int, error) {
+func (f searchFlags) scalarOffset(subject, pat string, size int, last, extended, end bool) (int, error) {
 	glob := !f.literal && strings.ContainsAny(pat, "*?[]()^~#|"+string(rune(92)))
 	if f.nth == 1 && !f.from {
-		at := -1
-		if glob {
+		if !glob {
+			locate := strings.Index
+			if last {
+				locate = strings.LastIndex
+			}
+			at := locate(subject, pat)
+			if end && at >= 0 {
+				at += len(pat)
+			}
+			return at, nil
+		}
+		if !end {
 			// A greedy prefix chooses the rightmost possible start, even
 			// when matches overlap. Search once instead of testing every suffix.
 			prefix := ""
@@ -347,14 +458,10 @@ func (f searchFlags) scalarOffset(subject, pat string, size int, last, extended 
 				return -1, errors.New("unsupported search subscript")
 			}
 			if match := m.include.FindStringSubmatchIndex(subject); len(match) >= 4 {
-				at = match[2]
+				return match[2], nil
 			}
-		} else if last {
-			at = strings.LastIndex(subject, pat)
-		} else {
-			at = strings.Index(subject, pat)
+			return -1, nil
 		}
-		return at, nil
 	}
 	start := f.start(size, last)
 	if f.from && (start < 0 || start >= size) {
@@ -369,8 +476,15 @@ func (f searchFlags) scalarOffset(subject, pat string, size int, last, extended 
 	// Test overlapping starts one character apart. Limit the cumulative
 	// input to repeated regexp scans and long literal comparisons.
 	matches := func(s string) bool { return strings.HasPrefix(s, pat) }
+	if end {
+		matches = func(s string) bool { return strings.HasSuffix(s, pat) }
+	}
 	if glob {
-		m, err := compilePatternExpr(pat, extended, false, "^(?:", ")")
+		before, after := "^(?:", ")"
+		if end {
+			before, after = "(?:", ")$"
+		}
+		m, err := compilePatternExpr(pat, extended, false, before, after)
 		if err != nil {
 			return -1, err
 		}
@@ -386,7 +500,11 @@ func (f searchFlags) scalarOffset(subject, pat string, size int, last, extended 
 		at += n
 	}
 	for {
-		cost := len(subject) - at
+		candidate := subject[at:]
+		if end {
+			candidate = subject[:at]
+		}
+		cost := len(candidate)
 		if !glob {
 			cost = min(cost, len(pat))
 		}
@@ -394,7 +512,7 @@ func (f searchFlags) scalarOffset(subject, pat string, size int, last, extended 
 		if budget < 0 {
 			return -1, errors.New("pattern search too large")
 		}
-		if matches(subject[at:]) {
+		if matches(candidate) {
 			f.nth--
 			if f.nth == 0 {
 				return at, nil
@@ -427,7 +545,7 @@ func assignmentSearchAt(src string, at int) (int, string) {
 	for end < len(src) && end-at < 4096 && strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789", rune(src[end])) {
 		end++
 	}
-	open := strings.LastIndex(src[start:min(len(src), end+2)], "[(")
+	open := searchOpen(src, start, min(len(src), end+2))
 	if open < 0 {
 		return 0, ""
 	}
@@ -452,7 +570,7 @@ func assignmentSearchAt(src string, at int) (int, string) {
 
 func assignmentSearch(a *syntax.Assign) string {
 	if w, ok := a.Index.(*syntax.Word); ok {
-		if lit := w.Lit(); strings.HasPrefix(lit, "(") && flaggedSubscript("["+lit+"]", "iIrRkKew") == lit {
+		if lit := w.Lit(); lit != "" && flaggedSubscript("["+lit+"]", "iIrRkKew") == lit {
 			return lit
 		}
 	}
@@ -493,7 +611,7 @@ func searchPosition(cfg *expand.Config, a *syntax.Assign, v expand.Variable, f s
 	if strings.ContainsRune("IRK", rune(mode)) {
 		f.mode = 'I'
 	}
-	idx, _, err := findSearch(cfg, p, v, f)
+	idx, _, err := findSearch(cfg, p, v, f, false)
 	if err != nil {
 		return "", err
 	}
