@@ -530,7 +530,7 @@ func native(home string, args []string) error {
 			break
 		}
 		if strings.Contains(strings.TrimSuffix(args[1], "\n"), "\n") {
-			if err := checkCommandString(args[1]); err != nil {
+			if err := checkCommandString(args[1], m.parseDisabled); err != nil {
 				return err
 			}
 		}
@@ -604,10 +604,87 @@ func native(home string, args []string) error {
 	return nil
 }
 
+func trailingQuery(s string) string {
+	rest := strings.TrimLeft(s, " \t")
+	if !strings.HasPrefix(rest, ",") || (len(rest) > 1 && rest[1] != ' ' && rest[1] != '\t') {
+		return ""
+	}
+	return rest
+}
+
+// A standalone comma after a top-level semicolon consumes the remainder
+// of this physical line as data. Probe only the shell prefix, without
+// reading continuations: even unmatched quotes in a query are literal.
+// Require the parser to confirm the exact separator, so comments, escaped
+// semicolons and nested lists do not introduce a query.
+func parseInputLine(line string, next func() (string, error), disabled map[string]bool) ([]*syntax.Stmt, string, string, error) {
+	if strings.Contains(line, ",") {
+		budget := 64 * len(line)
+		for start := 0; start < len(line); {
+			n := strings.IndexByte(line[start:], ';')
+			if n < 0 {
+				break
+			}
+			start += n + 1
+			rest := trailingQuery(line[start:])
+			if rest == "" {
+				continue
+			}
+			// Bound repeated probes on long strings with many lookalikes.
+			budget -= start
+			if budget < 0 {
+				// Skip dense lookalikes in quoted text in one pass. Stop
+				// at the separator without parsing the query or reading
+				// the next physical line. Recheck with the native grammar.
+				start = 0
+				err := syntax.NewParser().Stmts(strings.NewReader(line), func(stmt *syntax.Stmt) bool {
+					if stmt.Semicolon.IsValid() {
+						at := int(stmt.Semicolon.Offset())
+						if at < len(line) && line[at] == ';' && trailingQuery(line[at+1:]) != "" {
+							start = at + 1
+							return false
+						}
+					}
+					return true
+				})
+				if start == 0 {
+					if err != nil {
+						return nil, "", "", err
+					}
+					break
+				}
+				rest = trailingQuery(line[start:])
+			}
+			list, full, err := parseInput(line[:start], func() (string, error) { return "", io.EOF }, true, disabled)
+			if err == nil && len(list) > 0 && strings.HasSuffix(full, ";") {
+				semi := list[len(list)-1].Semicolon
+				if semi.IsValid() && int(semi.Offset()) == len(full)-1 {
+					return list, full + line[start:], rest, nil
+				}
+			}
+			if budget < 0 {
+				return nil, "", "", errors.New("ambiguous query separator")
+			}
+		}
+	}
+	list, full, err := parseInput(line, next, true, disabled)
+	return list, full, "", err
+}
+
+func (m *machine) runQuery(src string) {
+	m.pipe = nil
+	q := strings.TrimSpace(src[1:])
+	if q == "" {
+		q = "help"
+	}
+	m.status = m.spawn([]command{{argv: []string{filepath.Join(filepath.Dir(m.exe), "relay-sh"), q}}}, false, false, src, nil)
+	m.checkFailure()
+}
+
 // Zsh parses -c as a unit. Check multiline strings before running any
 // command, including an early exit. Files, stdin and interactive input
 // still execute incrementally. Never expand or execute during this pass.
-func checkCommandString(src string) error {
+func checkCommandString(src string, disabled map[string]bool) error {
 	n := 0
 	next := func() (string, error) {
 		if src == "" {
@@ -634,7 +711,7 @@ func checkCommandString(src string) error {
 		if strings.HasPrefix(line, ",") {
 			continue
 		}
-		if _, _, err := parseCommand(line, next); err != nil {
+		if _, _, _, err := parseInputLine(line, next, disabled); err != nil {
 			return fmt.Errorf("line %d: %w", n, err)
 		}
 	}
@@ -910,18 +987,13 @@ func (m *machine) inputLine(events *terminalEvents, src string, next func() (str
 	start := time.Now()
 	if strings.HasPrefix(src, ",") {
 		events.start()
-		m.pipe = nil
-		q := strings.TrimSpace(src[1:])
-		if q == "" {
-			q = "help"
-		}
-		m.status = m.spawn([]command{{argv: []string{filepath.Join(filepath.Dir(m.exe), "relay-sh"), q}}}, false, false, src, nil)
+		m.runQuery(src)
 	} else {
 		disabled := m.disabledReserved
 		if m.fixedGrammar {
 			disabled = m.parseDisabled
 		}
-		stmts, full, err := parseInput(src, next, true, disabled)
+		stmts, full, query, err := parseInputLine(src, next, disabled)
 		if err != nil {
 			return err
 		}
@@ -941,7 +1013,7 @@ func (m *machine) inputLine(events *terminalEvents, src string, next func() (str
 				return err
 			}
 		}
-		if label != "" && (len(stmts) != 1 || stmts[0].Background || strings.Contains(src, "\n")) {
+		if label != "" && (query != "" || len(stmts) != 1 || stmts[0].Background || strings.Contains(src, "\n")) {
 			return errors.New("record one single-line foreground command or pipeline")
 		}
 		if m.tty && m.textDepth == 0 && m.frame == nil && len(stmts) > 0 {
@@ -953,7 +1025,7 @@ func (m *machine) inputLine(events *terminalEvents, src string, next func() (str
 		}
 		// Zsh can run a trailing subshell in the -c process itself.
 		// Mark that exact node so only its jobs update the current selector.
-		if m.commandEnd != 0 && m.textDepth == 0 && len(stmts) > 0 {
+		if query == "" && m.commandEnd != 0 && m.textDepth == 0 && len(stmts) > 0 {
 			tail := stmts[len(stmts)-1]
 			for {
 				bin, ok := tail.Cmd.(*syntax.BinaryCmd)
@@ -968,6 +1040,9 @@ func (m *machine) inputLine(events *terminalEvents, src string, next func() (str
 			}
 		}
 		m.statements(stmts, src)
+		if query != "" && !m.stopList() {
+			m.runQuery(query)
+		}
 	}
 	if label != "" {
 		if len(m.pipe) == 0 {

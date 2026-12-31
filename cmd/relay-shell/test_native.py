@@ -9,6 +9,45 @@ def program(src, code=0):
     p = subprocess.run([binary, '-c', src], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
     assert p.returncode == code, (src, p)
     return p.stdout.decode()
+# The comma query consumes literal data through the physical end of line.
+# A sibling stand-in checks argv, including syntax that a shell would reject.
+with tempfile.TemporaryDirectory() as query_dir:
+    import shutil
+    shell = Path(query_dir) / 'relay-shell'
+    shutil.copy2(binary, shell)
+    query = shell.with_name('relay-sh')
+    query.write_text("""#!/bin/sh
+[ "$#" = 1 ] || exit 99
+printf '<%s>\\n' "$1"
+if [ "$1" = fail ]; then exit 23; fi
+""")
+    query.chmod(0o755)
+    def check_query(src, expected, code=0):
+        proc = subprocess.run([shell, '-c', src], capture_output=True, text=True, timeout=5)
+        assert (proc.returncode, proc.stdout) == (code, expected), (src, proc)
+        assert not Path('injected').exists()
+    for data in ['files | count', '$(touch injected) `touch injected` $HOME *',
+                 'files > injected; touch injected', "unclosed '", 'x && touch injected',
+                 'x |', 'x <<EOF', 'x # a; , b']:
+        check_query('print before; , '+data+'\nprint after', 'before\n<'+data+'>\nafter\n')
+    check_query("print 'a; , b';\t,\tfiles", 'a; , b\n<files>\n')
+    dense = '; , ' * 200
+    check_query(f"print '{dense}'; print ok", dense+'\nok\n')
+    check_query(f"print '{dense}'; , files | count", dense+'\n<files | count>\n')
+    check_query(f"print '{dense}'; , unmatched '", dense+"\n<unmatched '>\n")
+    check_query("print ok # ; , files", 'ok\n')
+    check_query(r"print x\; , files", 'x; , files\n')
+    shell.with_name(',').symlink_to(query)
+    check_query(f"PATH={query_dir}:$PATH; {{ true; , nested; print end; }}", '<nested>\nend\n')
+    check_query("cat <<EOF\ntext; , files\nEOF", 'text; , files\n')
+    check_query("true;,", '<help>\n')
+    check_query("exit 7; , files", '', 7)
+    check_query("set -e; false; , files", '', 1)
+    check_query("false; , files", '<files>\n')
+    check_query("set -e; , fail\nprint unsafe", '<fail>\n', 23)
+    check_query("set -e\n, fail\nprint unsafe", '<fail>\n', 23)
+    check_query("true; , fail\nprint $?", '<fail>\n23\n')
+
 assert program("""bind n:int 3
 n=bad
 fn rep x = print "$x-$n" | tr a-z A-Z

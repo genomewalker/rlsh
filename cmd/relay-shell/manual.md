@@ -1208,7 +1208,11 @@ Activation changes the current shell. Use `print $CONDA_PREFIX` to verify.
 ## Query language
 
 Use `, SOURCE | STAGE | STAGE` interactively. Enter submits the query as
-data. There is no shell expansion in that query. In scripts use the sibling
+data. You can also put a standalone comma after a top-level semicolon
+on the same line, as in `cd logs; , files | count`. Everything after that
+comma through the end of the line is query text, including any further
+semicolons. Shell expansions and redirections do not run in that text.
+Use a new line for the next command. In scripts use the sibling
 program `relay-sh 'SOURCE | STAGE'`. The `flow` function invokes that program
 inside rlsh. Quote the whole expression in normal shell commands. For pipes
 to and from external tools, use this quoted form. For example,

@@ -66,7 +66,11 @@ article{padding-top:28px}
 <div id="results" hidden></div>
 <main class="layout"><nav><strong>Manual</strong><a href="index.html">rlsh</a><a href="install.html">Installation</a><a href="guide.html">Comparing JSON snapshots</a><a href="modes.html">Choose a shell</a><strong>Shell reference</strong><a href="work.html">Goals and attempts</a><a href="flow.html" aria-current="page">Flow queries</a><a class="sub" href="#sources">Sources</a><a class="sub" href="#stages">Stages</a><a href="native.html">Native scripts</a><a href="daily.html">Interactive Zsh</a><a href="startup.html">Profiles and short runs</a><strong>Remote work</strong><a href="timeline.html">Goal history in Relay</a><a href="jobs.html">Recover a job</a><a href="remote.html">SSH and adapters</a><a href="handoff.html">Chitta handoffs</a><a href="agents.html">Supervise an agent</a><strong>Local state</strong><a href="plan.html">Bounded automation</a><a href="storage.html">Storage and recovery</a><a href="scratch.html">Scratch files</a></nav><article><h1 id="query-language">Query language</h1>
 <p>Use <code>, SOURCE | STAGE | STAGE</code> interactively. Enter submits the query as
-data. There is no shell expansion in that query. In scripts use the sibling
+data. You can also put a standalone comma after a top-level semicolon
+on the same line, as in <code>cd logs; , files | count</code>. Everything after that
+comma through the end of the line is query text, including any further
+semicolons. Shell expansions and redirections do not run in that text.
+Use a new line for the next command. In scripts use the sibling
 program <code>relay-sh 'SOURCE | STAGE'</code>. The <code>flow</code> function invokes that program
 inside rlsh. Quote the whole expression in normal shell commands. For pipes
 to and from external tools, use this quoted form. For example,</p>
