@@ -150,7 +150,7 @@ const help = `Relay Shell   ·   rlsh
   rlsh --profile -c PROGRAM   native script with personal startup
   rlsh          native prompt or stdin   rlsh zsh   compatibility prompt
   rlsh --zsh [ARG ...]   run Zsh with its own startup files and options
-  rlsh -lc PROGRAM    shorthand for --profile -c PROGRAM
+  rlsh -lc PROGRAM    load the native profile and set the login option
   rlsh -c 'program' [NAME ARG ...]   or   rlsh run FILE [ARG ...]
   rlsh [-feu] [-o OPTION] ./FILE [ARG ...]   or   rlsh -s [ARG ...]
   agent doctor | list | show ID | status ID | watch ID

@@ -1143,8 +1143,14 @@ Use regular files owned by you and not writable by group or others. Set
 RLSH_NO_PROFILE=1 to bypass both modes’ profiles. Neither sources Bash startup
 files. For a native script, use rlsh --profile -c 'll' or rlsh --profile run FILE.
 Plain `-c`, `run` and piped input inherit the parent environment and skip both files.
-`rlsh -lc PROGRAM` is shorthand for `rlsh --profile -c PROGRAM`. It loads
-the native profile only. It does not start a system login shell.
+`rlsh -lc PROGRAM` loads the same native profile as `rlsh --profile -c PROGRAM`
+and sets the shell's `login` option. Use `-flc` to set it without loading the
+profile. Neither invocation reads system Zsh login files.
+
+Use `exit` or `bye` to leave the shell. The `logout` builtin requires the
+`login` option. An optional status argument is an arithmetic expression.
+Functions and EXIT traps see the signed result. The parent process receives
+its low eight bits.
 
 Use `rlsh ./check.rlsh arg` to run a script by path or `rlsh -- FILE`
 to mark an explicit filename. An executable script can start with

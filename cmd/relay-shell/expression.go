@@ -373,6 +373,12 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 				}
 				return n, err
 			}
+			// A numeric prefix cannot turn the rest of the token into
+			// an implicit variable reference.
+			if startsWithDigit(raw) {
+				suffix := strings.TrimLeft(raw, "0123456789_")
+				return 0, fmt.Errorf("bad math expression: operator expected at `%s'", suffix)
+			}
 		}
 		if len(x.Parts) == 1 {
 			if p, ok := x.Parts[0].(*syntax.ParamExp); ok {

@@ -7642,6 +7642,20 @@ for op in (
 ):
     cases.append((f'umask scope {len(cases)}', 'umask 022; '+op+'; umask'))
 
+for op in ('exit', 'bye', 'setopt login; logout', 'return'):
+    for arg in ('', '--', '-- -7', '257', '99999999999', '010', 'x++', 'x+3', 'status', '0x10', '1/0', '1z', '4 5', '3.7'):
+        cases.append((f'completion status {len(cases)}',
+                      "x=8; trap 'print trap:$?:$x' EXIT; false; "+op+' '+arg+'; print rc=$?'))
+for op in (
+    'whence -w bye logout exit', 'builtin bye 9', 'print hello | bye 8',
+    'bye 6 | cat; print $pipestatus', 'f(){ return 321; }; f; print $? $pipestatus',
+    'f(){ return 1/0; }; f; print after', "trap 'print bad' EXIT; logout 4",
+    'set -l; print $options[login] $-; (logout 4); print $?',
+    'f(){ setopt localoptions login; }; f; print $options[login]',
+    'setopt login; emulate zsh; print $options[login]; logout -- 5',
+):
+    cases.append((f'completion status {len(cases)}', op+'; print rc=$?'))
+
 for op in ('-', 'builtin -', '- noglob print *', '"-" print hi', '- print hi | cat',
            'whence -wa -- -', 'print $builtins[-]', 'function - { print custom; }; - print hi',
            '-() { print custom; }; - print hi', 'f() { print "$@"; }; - f hi'):
@@ -8761,7 +8775,7 @@ with tempfile.TemporaryDirectory() as d:
                     stdout=stdout.replace(os.fsencode(Path(cwd).resolve()), b'<work>')
                 out.append((p.returncode,stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

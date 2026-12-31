@@ -444,20 +444,43 @@ func (m *machine) saveLocal(k string) {
 	delete(m.types, k)
 }
 
+// Shell functions and EXIT traps see a signed int. Only the process
+// boundary truncates a status to its low eight bits.
+func (m *machine) completionStatus(argv []string, previous int) (int, error) {
+	args := argv[1:]
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
+	}
+	switch len(args) {
+	case 0:
+		return previous, nil
+	case 1:
+		env := wordEnv{machine: m, status: previous, shell: m.vars, arrays: m.arrays, assoc: m.assoc, opts: m.options()}
+		n, err := letValue(m, env, strings.TrimSpace(args[0]))
+		if err != nil {
+			m.reportCommandError("", err)
+			if argv[0] == "return" && m.returnTarget() != nil {
+				m.interrupted = true
+			}
+			return 0, nil
+		}
+		return int(int32(n)), nil
+	default:
+		return 0, fmt.Errorf("too many arguments")
+	}
+}
+
 func (m *machine) returnFrom(argv []string, status int) error {
 	target := m.returnTarget()
 	if target == nil && !m.tty {
 		target = &m.done
 	}
-	if target == nil || len(argv) > 2 {
+	if target == nil {
 		return fmt.Errorf("use return [status] inside a function or sourced file")
 	}
-	if len(argv) == 2 {
-		n, err := strconv.Atoi(argv[1])
-		if err != nil {
-			return fmt.Errorf("invalid return status")
-		}
-		status = n & 255
+	status, err := m.completionStatus(argv, status)
+	if err != nil {
+		return err
 	}
 	m.status = status
 	*target = true

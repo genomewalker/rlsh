@@ -11,7 +11,7 @@ type optionState struct {
 	rcExpandParam, kshAutoload                                                          bool
 	autoPushd, pushdMinus, pushdIgnoreDups, pushdSilent, pushdToHome                    bool
 	noCaseGlob, casePaths, numericGlobSort, noClobber, chaseDots, chaseLinks            bool
-	extendedGlob, noPromptPercent, promptBang, noMultios                                bool
+	login, extendedGlob, noPromptPercent, promptBang, noMultios                         bool
 	allowUnmatched, nullGlob, noGlob, errexit, nounset, pipefail                        bool
 	localOptions, localTraps, localPatterns, globDots, noEquals, shWordSplit, noAliases bool
 }
@@ -28,7 +28,7 @@ func (m *machine) applyOptions(o optionState) {
 	m.extra = o
 }
 
-var optionNames = strings.Fields("aliases allexport autopushd bashrematch caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots hashcmds hashdirs kshautoload localoptions localpatterns localtraps multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shwordsplit unset")
+var optionNames = strings.Fields("aliases allexport autopushd bashrematch caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots hashcmds hashdirs kshautoload localoptions localpatterns localtraps login multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shwordsplit unset")
 
 func optionKey(name string) string {
 	return strings.ReplaceAll(strings.ToLower(name), "_", "")
@@ -85,6 +85,8 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 		return &o.noFunctionArgZero, !neg
 	case "kshautoload":
 		return &o.kshAutoload, neg
+	case "login":
+		return &o.login, neg
 	case "localoptions":
 		return &o.localOptions, neg
 	case "localpatterns":
@@ -127,7 +129,7 @@ func (o optionState) enabled(name string) bool {
 // writable flags in optionLetters so unsupported settings still fail.
 var fixedOptionLetters = map[byte]string{
 	'd': "noglobalrcs", 'g': "histignorespace", 'h': "histignoredups",
-	'i': "interactive", 'k': "interactivecomments", 'l': "login", 'm': "monitor", 'n': "noexec",
+	'i': "interactive", 'k': "interactivecomments", 'm': "monitor", 'n': "noexec",
 	'p': "privileged", 'r': "restricted", 's': "shinstdin", 't': "singlecommand",
 	'v': "verbose", 'x': "xtrace", 'B': "nobeep", 'H': "rmstarsilent", 'I': "ignorebraces",
 	'J': "autocd", 'K': "nobanghist", 'L': "sunkeyboardhack", 'M': "singlelinezle",
@@ -253,6 +255,6 @@ func (m *machine) emulate(args []string) error {
 	if len(args) != 1 || args[0] != "zsh" {
 		return fmt.Errorf("use emulate [-LR] zsh")
 	}
-	m.applyOptions(optionState{localOptions: local, localPatterns: local, localTraps: local})
+	m.applyOptions(optionState{login: m.extra.login, localOptions: local, localPatterns: local, localTraps: local})
 	return nil
 }

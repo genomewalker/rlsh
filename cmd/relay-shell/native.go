@@ -380,6 +380,7 @@ func native(home string, args []string) error {
 		return e
 	}
 	if len(args) > 0 && args[0] == "-lc" {
+		m.extra.login = true
 		args = append([]string{"--profile", "-c"}, args[1:]...)
 	}
 	if !child {
@@ -691,7 +692,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 		}
 	} else {
 		switch cmd {
-		case "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
+		case "exit", "bye", "logout", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
 			prefix += cmd + ":"
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -886,7 +887,7 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 		value = strconv.Itoa(len(e.args))
 	case "@", "*", "argv":
 		return expand.Variable{Set: true, Kind: expand.Indexed, List: e.args}
-	case "?":
+	case "?", "status":
 		value = strconv.Itoa(e.status)
 	case "!":
 		value = "0"
@@ -2108,7 +2109,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "exit":
+		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "exit", "bye", "logout":
 			if !canInline || i != len(cmds)-1 {
 				var program bytes.Buffer
 				if err := m.childOptions(&program); err != nil {
@@ -2259,17 +2260,19 @@ func (m *machine) builtin(a, previousPipe []string) error {
 		return m.returnFrom(a, prev)
 	case "break", "continue":
 		return m.jumpLoop(a)
-	case "exit":
-		if len(a) > 2 {
-			return errors.New("exit [code]")
+	case "exit", "bye", "logout":
+		code, err := m.completionStatus(a, prev)
+		if err != nil {
+			return err
 		}
-		if len(a) == 2 {
-			n, e := strconv.Atoi(a[1])
-			if e != nil || n < 0 || n > 255 {
-				return errors.New("invalid exit code")
+		if a[0] == "logout" && !m.extra.login {
+			// A rejected logout aborts a script without running EXIT traps.
+			if !m.tty {
+				m.done, m.interrupted, m.shellTrapRan = true, true, true
 			}
-			prev = n
+			return errors.New("not login shell")
 		}
+		prev = code
 		m.done = true
 		m.status, m.pipe = prev, previousPipe
 		if m.frame != nil && !m.shellTrapRan {
