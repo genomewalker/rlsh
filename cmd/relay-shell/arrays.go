@@ -159,6 +159,82 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string
 	return list, nil
 }
 
+type invalidScalarIndex string
+
+func (e invalidScalarIndex) Error() string {
+	return string(e) + ": assignment to invalid subscript range"
+}
+
+// Subscripts on an existing scalar replace text. Keep the assigned
+// spelling even when a case attribute changes the expanded value.
+func scalarAssignment(cfg *expand.Config, a *syntax.Assign, raw string) (string, error) {
+	value, err := assignmentLiteral(cfg, a.Value)
+	if err != nil {
+		return "", err
+	}
+	if w, ok := a.Index.(*syntax.Word); ok && (w.Lit() == "*" || w.Lit() == "@") {
+		if a.Append {
+			return raw + value, nil
+		}
+		return value, nil
+	}
+	// Use the bounded numeric evaluator for each end of the range.
+	// In particular, never execute a subscript obtained from a variable.
+	left, right := a.Index, syntax.ArithmExpr(nil)
+	if pair, ok := left.(*syntax.BinaryArithm); ok && pair.Op.String() == "," {
+		left, right = pair.X, pair.Y
+	}
+	start, err := indexNumber(cfg, left, 0)
+	if err != nil {
+		return "", err
+	}
+	end := start
+	if right != nil {
+		end, err = indexNumber(cfg, right, 0)
+		if err != nil {
+			return "", err
+		}
+	}
+	if start == 0 && end == 0 {
+		return "", invalidScalarIndex(a.Name.Value)
+	}
+	bytes := byteLocale(cfg.Env)
+	size := len(raw)
+	if !bytes {
+		size = utf8.RuneCountInString(raw)
+	}
+	lo, hi := int(start), int(end)
+	if lo < 0 {
+		lo += size
+	} else if lo > 0 {
+		lo--
+	}
+	if hi < 0 {
+		hi += size + 1
+	}
+	if a.Append {
+		lo = hi
+		if end == 0 {
+			lo, hi = size, size
+		} else if hi == 0 && end < 0 {
+			hi = 1
+		}
+	}
+	offset := func(n int) int {
+		n = min(size, max(0, n))
+		if bytes {
+			return n
+		}
+		i := 0
+		for ; n > 0; n-- {
+			_, width := utf8.DecodeRuneInString(raw[i:])
+			i += width
+		}
+		return i
+	}
+	return raw[:offset(lo)] + value + raw[offset(hi):], nil
+}
+
 func positionalName(name string) bool {
 	if name == "@" || name == "*" {
 		return true

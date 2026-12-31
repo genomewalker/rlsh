@@ -434,7 +434,8 @@ func (m *machine) failCommand(cmd string, e error) {
 	var unmatched noMatch
 	var decl declarationError
 	var direct badDirectIndex
-	if errors.As(e, &decl) || errors.As(e, &direct) || errors.As(e, &unset) || errors.As(e, &unmatched) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) {
+	var sub invalidScalarIndex
+	if errors.As(e, &decl) || errors.As(e, &direct) || errors.As(e, &sub) || errors.As(e, &unset) || errors.As(e, &unmatched) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) {
 		m.interrupted = true
 	}
 	m.pipe = nil
@@ -1137,6 +1138,16 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			if a.Name != nil && (a.Index != nil || a.Array != nil || a.Append && (values.Env.Get(a.Name.Value).Kind == expand.Indexed || values.Env.Get(a.Name.Value).Kind == expand.Associative)) {
 				if _, ok := st.Cmd.(*syntax.CallExpr); !ok || st != s || len(args) != 0 || len(assignments) != 1 || st.Background || len(st.Redirs) != 0 {
 					return errors.New("use a standalone array assignment")
+				}
+				if a.Index != nil && a.Array == nil && !isIntegerKind(m.types[a.Name.Value]) {
+					if old := local.rawVariable(a.Name.Value); old.Kind == expand.String && old.IsSet() {
+						v, err := scalarAssignment(&values, a, old.Str)
+						if err != nil {
+							return err
+						}
+						c.env = append(c.env, a.Name.Value+"="+v)
+						continue
+					}
 				}
 				if values.Env.Get(a.Name.Value).Kind == expand.Associative {
 					var err error

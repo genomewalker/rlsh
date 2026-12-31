@@ -4364,6 +4364,22 @@ unset_cases+=['setopt extendedglob; ua=a; ub=b; unset -m "u(a|b)"; print "$?:$+u
 for i, script in enumerate(unset_cases):
     cases.append((f'unset command {i}', script))
 
+scalar_writes=[]
+for decl in ('vx=AbCd','vx=','export vx=AbCd','typeset -l vx=AbCd'):
+ for idx in ('1','2','0','-1','-2','-4','-5','-7','6','1,2','2,3','3,1','2,-1','-3,-2','1,0','0,0','0,2','3,9','1+1','i','i,i+1','$i','*','@'):
+  for op in ('=','+='):
+   scalar_writes.append('i=2; '+decl+'; vx['+idx+']'+op+'"Y z"; typeset -p vx; print -r -- "$vx:${(t)vx}"')
+for val in ('','"$(print Ab)"','"$vx"','"a=b"'):
+ scalar_writes.append('vx=abcd; vx[2,3]='+val+'; print -r -- "$vx"')
+
+for i, script in enumerate(scalar_writes):
+    cases.append((f'scalar write {i}', script))
+for i, assignment in enumerate(('vx[2]=X','vx[-2]+=X','vx[1,2]=X')):
+    for locale in ('C','UTF-8'):
+        cases.append((f'scalar write {locale} {i}', 'vx=Éañ; '+assignment+'; print -r -- "$vx"'))
+cases.append(('scalar write export', 'export vx=abc; vx[2]=Y; printenv vx'))
+cases.append(('scalar write unset', 'vx[2]=Y; typeset -p vx'))
+
 case_attr_tests=[]
 for opt in ('l','u'):
  for decl in ('typeset -','local -','declare -','export -','typeset -x'):
@@ -4512,6 +4528,12 @@ with tempfile.TemporaryDirectory() as d:
         p=sp.run([exe,'-c','sh -c "sleep .12; echo hi" >a >b &','job','two words','','$(echo injected)'],env=env,cwd=cwd,timeout=10,capture_output=True,input=b'input\n')
         files={f.name:f.read_bytes() for f in Path(cwd).iterdir() if f.is_file()}
         assert (p.returncode,p.stdout,p.stderr,files)==(0,b'',b'',{'a':b'hi\n','b':b'hi\n'}),(p,files)
+    # Never expand untrusted scalar assignment indices as commands.
+    for idx in ('$(touch marker)', 'i', '2,i', '1,2147483648', '1,2,3', 'i++'):
+        with tempfile.TemporaryDirectory(dir=d) as cwd:
+            script = "vx=abc; i='$(touch marker)'; vx["+idx+"]=Y"
+            p=sp.run([exe,'-fc',script],env=env,cwd=cwd,timeout=4,capture_output=True)
+            assert p.returncode==1 and b'invalid or oversized array index' in p.stderr and not Path(cwd,'marker').exists(), (idx,p)
     for k,s in cases:
         out=[]
         for argv in ([exe,'-c'],[zsh,'-f','-c']):
@@ -4523,13 +4545,13 @@ with tempfile.TemporaryDirectory() as d:
                     Path(cwd,'job').write_text(s+'\n')
                     invocation=[*argv[:-1],'./job']
                 # Unicode escape handling depends on the active locale.
-                run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith('dollar quote UTF-8 ') else env
+                run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith(('dollar quote UTF-8 ', 'scalar write UTF-8 ')) else env
                 p=sp.run([*invocation,'two words','','$(echo injected)'],env=run_env,cwd=cwd,timeout=10,capture_output=True,
                          input=b'input\n' if k.startswith(("standard streams ", "script background ")) else None)
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:
