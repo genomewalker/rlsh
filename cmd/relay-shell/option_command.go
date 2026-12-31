@@ -9,7 +9,7 @@ import (
 var optionLetters = map[rune]string{
 	'3': "nonomatch", '4': "globdots", 'C': "noclobber",
 	'D': "pushdtohome", 'E': "pushdsilent", 'F': "noglob", 'G': "nullglob",
-	'N': "autopushd", 'P': "rcexpandparam", 'e': "errexit", 'f': "norcs", 'u': "nounset",
+	'N': "autopushd", 'P': "rcexpandparam", 'a': "allexport", 'e': "errexit", 'f': "norcs", 'u': "nounset",
 	'w': "chaselinks", 'y': "shwordsplit",
 }
 

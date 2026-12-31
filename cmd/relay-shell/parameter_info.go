@@ -129,7 +129,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	} else if m != nil && m.tiedPeer(name) != "" {
 		out.WriteString("-tied")
 	}
-	if m != nil && (kind == "scalar" || kind == "integer") {
+	if m != nil && (kind == "scalar" || kind == "integer" || m.pending[name]) {
 		if st := m.varState(name); st.exported || st.pending || (name == contextScalar || name == subshellLevel) && (contextExported(name) || m.contextLocals[name]) {
 			out.WriteString("-export")
 		}

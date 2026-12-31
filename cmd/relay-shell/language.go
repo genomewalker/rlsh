@@ -22,6 +22,10 @@ func (m *machine) assign(k, v, kind string) error {
 }
 
 func (m *machine) assignBase(k, v, kind string, base int) error {
+	return m.assignValue(k, v, kind, base, m.extra.allExport)
+}
+
+func (m *machine) assignValue(k, v, kind string, base int, autoExport bool) error {
 	old := m.types[k]
 	if old != "" && old != kind && !(isIntegerKind(old) && isIntegerKind(kind)) {
 		return errors.New("unset before changing type")
@@ -69,6 +73,11 @@ func (m *machine) assignBase(k, v, kind string, base int) error {
 		m.types = map[string]string{}
 	}
 	m.types[k] = kind
+	// Apply ALL_EXPORT to user assignments, leaving internal writes and
+	// restoration of private variables independent of the current option.
+	if autoExport && k != "argv" && pathScalar(k) == "" && m.ties[k].Array != k {
+		return m.exportVar(k)
+	}
 	return nil
 }
 

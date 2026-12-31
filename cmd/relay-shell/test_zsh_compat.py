@@ -4871,6 +4871,35 @@ conditions += [
 conditions += ['-v '+v for v in ('a[1]', 'a[2]', 'a[3]', 'a[-1]', 'a[*]', 'a[@]', 'RANDOM', 'status')]
 conditions += ['-o '+v for v in ('interactive', 'i', 'm', 's', 'f', 'nomatch', 'no_nomatch', 'NO_INTERACTIVE', 'shinstdin')]
 conditions += ['-'+op+' .' for op in 'bcgGkOu']
+cases.extend(("all export "+str(i), "observe(){ print -r -- \"${(t)a}:${(t)b}:${(t)c}:$-\"; /usr/bin/env | /usr/bin/grep -E '^[abc]=' | /usr/bin/sort; }; "+src+"; observe") for i,src in enumerate([
+    'a=Z; set -a; a=x; b=y; set +a; c=z',
+    'a=secret; setopt all_export; b="two words"; unsetopt allexport; c=late',
+    'set -a; typeset a; typeset -i b; typeset c=',
+    'set -a; typeset -i a=42; typeset -U b=hello; readonly c=value',
+    'set -a; ((a=3)); read b <<<ok; for c in y; do :; done',
+    'set -a; : ${a:=default}; printf -v b test; c=3',
+    'a=private; set -a; f(){ local a=new; typeset b=bar; c=global; observe; }; f',
+    'a=private; f(){ setopt localoptions allexport; local a=x; b=global; observe; }; f; c=late',
+    'a=private; set -a; b=bb; (a=local; c=sub; observe); c=parent',
+    'set -a; a=foo; set +a; a+=bar; b=hidden; unset a; a=again',
+    'set -a; a=foo; unsetopt allexport; a=bar; unset a; a=private',
+    'a=hidden; set -a; a=visible /usr/bin/printenv a; b=two; set +a; c=hidden',
+    'set -a; a=; b="* ?"; c="x=y"; set +a',
+    'set -a; a=public; set +a; b=secret; set -a; c=$(print -r -- "${(t)b}")',
+    'setopt -a; a=7; unsetopt -a; b=8; [[ -o a ]]; print $?',
+    'set -o allexport; a=A; set +o allexport; b=B; print "$options[allexport]"',
+    'set -a; a=(x y); typeset -A b=(x y); typeset -a c; set +a',
+    'a=(xx); set -a; a+=(yy); b=(z); set +a; b+=(q); c=private',
+    'set -a; a=(x y); set +a; a=again; b=now',
+    'set -a; f(){ /usr/bin/printenv OPTIND; :; }; f; a=hello; /usr/bin/printenv ZSH_ARGZERO; :',
+    'set -a; a=(x y); typeset -A b=(x y); typeset -a c; set +a; typeset -p a b c; (observe)',
+    'set -a; typeset a; typeset -i b; typeset c=; typeset -p a b c; set +a; b=4; a=x',
+    'set -a; f(){ local -a a=(x); local -A b=(k x); local -i c; typeset -p a b c; observe; }; f',
+    'export a; a=(1); set -a; typeset -aU b=(x); set +a; typeset -p a b',
+    'a=(x); set -a; (observe); f(){ local a=hello; observe; }; f; set +a',
+    'a=old; b=private; set -a; typeset a; typeset -i c; set +a; typeset -p a b c',
+    'set -a; path+=(/tmp); print -r -- "${(t)path}"; a=(x); set +a; a[1]=y; typeset -p a',
+]))
 cases.extend(("double bracket option "+str(i), src) for i,src in enumerate([
     'print -r -- "$-" "${-}" "${#-}" "${(t)-}" "${(U)-}" "${(t)!}" "${(U)!}" "${(U):-foo}" "${:-ok}"',
     'set -34CDEFGNPuwy; print -r -- "$-"; set +34CDEFGNPuwy; print -r -- "$-"',

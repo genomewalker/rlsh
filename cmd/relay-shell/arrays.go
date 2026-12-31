@@ -49,7 +49,7 @@ func (m *machine) setArray(name string, list []string) error {
 			return err
 		}
 	}
-	if err := m.unsetVar(name); err != nil {
+	if err := m.prepareArray(name); err != nil {
 		return err
 	}
 	if m.arrays == nil {

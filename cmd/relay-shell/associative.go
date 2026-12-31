@@ -17,7 +17,7 @@ func (m *machine) setAssoc(name string, pairs map[string]string) error {
 	if m.ties[name].Scalar != "" || m.types[name] != "" || name == "pipestatus" || name == "PIPESTATUS" {
 		return fmt.Errorf("cannot assign array to %s", name)
 	}
-	if err := m.unsetVar(name); err != nil {
+	if err := m.prepareArray(name); err != nil {
 		return err
 	}
 	if m.assoc == nil {

@@ -14,7 +14,7 @@ import (
 // environment, which every child receives. Shell-only scalars stay in
 // m.vars and reach only native child shells, ( ... ) and $( ... ), through
 // shellVarsKey. A name is never in both places. m.pending records names
-// marked by export without a value; their first assignment is exported.
+// with export metadata only (arrays and scalars awaiting a first value).
 const shellVarsKey = "RLSH_SHELL_VARS"
 
 type varState struct {
@@ -34,10 +34,10 @@ func (m *machine) lookupVar(k string) (string, bool) {
 
 func (m *machine) varState(k string) varState {
 	if a := m.assoc[k]; a != nil {
-		return varState{assoc: a}
+		return varState{assoc: a, pending: m.pending[k]}
 	}
 	if list, ok := m.arrays[k]; ok {
-		return varState{indexed: true, array: list}
+		return varState{indexed: true, array: list, pending: m.pending[k]}
 	}
 	if v, ok := m.vars[k]; ok {
 		return varState{value: v, set: true, pending: m.pending[k]}
@@ -51,6 +51,9 @@ func (m *machine) varState(k string) varState {
 
 func (m *machine) restoreVar(k string, st varState) {
 	m.unsetVar(k)
+	if st.pending {
+		m.markPending(k)
+	}
 	if st.assoc != nil {
 		m.assoc[k] = st.assoc
 		return
@@ -58,9 +61,6 @@ func (m *machine) restoreVar(k string, st varState) {
 	if st.indexed {
 		m.arrays[k] = st.array
 		return
-	}
-	if st.pending {
-		m.markPending(k)
 	}
 	if !st.set {
 		return
@@ -135,6 +135,10 @@ func (m *machine) setVar(k, v string) error {
 
 // A write through the array side uses its own -U attribute, not the scalar's.
 func (m *machine) storeScalar(k, v string) error {
+	// An array's export attribute does not transfer to a new scalar.
+	if _, indexed := m.arrays[k]; indexed || m.assoc[k] != nil {
+		delete(m.pending, k)
+	}
 	delete(m.arrays, k)
 	delete(m.assoc, k)
 	if _, ok := os.LookupEnv(k); ok || m.pending[k] {
@@ -159,6 +163,23 @@ func (m *machine) exportVar(k string) error {
 		// zsh: an exported name without a value is set but empty and
 		// stays out of the environment until it is assigned.
 		m.setShell(k, "")
+		m.markPending(k)
+	}
+	return nil
+}
+
+// Arrays retain their export attribute across updates, but never enter
+// the process environment. Replacing a scalar starts a new array.
+func (m *machine) prepareArray(k string) error {
+	_, indexed := m.arrays[k]
+	exported := m.pending[k]
+	if !indexed && m.assoc[k] == nil {
+		exported = m.extra.allExport && pathScalar(k) == ""
+	}
+	if err := m.unsetVar(k); err != nil {
+		return err
+	}
+	if exported {
 		m.markPending(k)
 	}
 	return nil
@@ -255,6 +276,14 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 
 func (m *machine) declareItem(variant string, opts declOptions, it declItem, scoped, isLocal bool) error {
 	k, export := it.name, opts.export
+	// Declarations without a value have the export attribute but no
+	// environment entry until their first assignment.
+	autoPending := false
+	if it.naked && m.extra.allExport && !it.indexed && it.assoc == nil {
+		st := m.varState(k)
+		autoPending = scoped && !isLocal || !st.set && !st.indexed && st.assoc == nil
+		export = export || autoPending
+	}
 	caseChange := opts.lower != 0 || opts.upper != 0
 	if caseChange {
 		if scoped && !isLocal {
@@ -372,7 +401,7 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 			it.value, _ = m.lookupVar(k)
 		}
 		if export && it.naked && (fresh || !existed) {
-			if err := m.assignBase(k, "0", arithmeticKind, opts.base); err != nil {
+			if err := m.assignValue(k, "0", arithmeticKind, opts.base, false); err != nil {
 				return err
 			}
 			m.markPending(k)
@@ -408,6 +437,10 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 		if _, set := m.lookupVar(k); !set {
 			m.setShell(k, "")
 		}
+	}
+	if autoPending {
+		m.markPending(k)
+		return nil
 	}
 	if !it.naked {
 		if err := m.assign(k, it.value, m.types[k]); err != nil {

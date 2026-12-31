@@ -6,7 +6,7 @@ import (
 )
 
 type optionState struct {
-	noFunctionArgZero                                                                   bool
+	allExport, noFunctionArgZero                                                        bool
 	rcExpandParam                                                                       bool
 	autoPushd, pushdMinus, pushdIgnoreDups, pushdSilent, pushdToHome                    bool
 	noCaseGlob, casePaths, numericGlobSort, noClobber, chaseDots, chaseLinks            bool
@@ -27,7 +27,7 @@ func (m *machine) applyOptions(o optionState) {
 	m.extra = o
 }
 
-var optionNames = strings.Fields("aliases autopushd caseglob casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots hashdirs localoptions localpatterns localtraps multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shwordsplit unset")
+var optionNames = strings.Fields("aliases allexport autopushd caseglob casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots hashdirs localoptions localpatterns localtraps multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shwordsplit unset")
 
 func optionKey(name string) string {
 	return strings.ReplaceAll(strings.ToLower(name), "_", "")
@@ -40,6 +40,8 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 		name = name[2:]
 	}
 	switch name {
+	case "allexport":
+		return &o.allExport, neg
 	case "aliases":
 		return &o.noAliases, !neg
 	case "autopushd":
@@ -115,7 +117,7 @@ func (o optionState) enabled(name string) bool {
 // These option names are available for inspection only. Keep the
 // writable flags in optionLetters so unsupported settings still fail.
 var fixedOptionLetters = map[byte]string{
-	'a': "allexport", 'd': "noglobalrcs", 'g': "histignorespace", 'h': "histignoredups",
+	'd': "noglobalrcs", 'g': "histignorespace", 'h': "histignoredups",
 	'i': "interactive", 'k': "interactivecomments", 'l': "login", 'm': "monitor", 'n': "noexec",
 	'p': "privileged", 'r': "restricted", 's': "shinstdin", 't': "singlecommand",
 	'v': "verbose", 'x': "xtrace", 'B': "nobeep", 'H': "rmstarsilent", 'I': "ignorebraces",

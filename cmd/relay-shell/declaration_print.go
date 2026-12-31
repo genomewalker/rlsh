@@ -188,7 +188,9 @@ func (m *machine) formatDeclaration(k string, st varState) string {
 func (m *machine) declarationParts(k string, st varState) (string, string) {
 	_, local := m.frameLocal(k)
 	prefix, flags := "typeset", ""
-	if (st.exported || st.pending) && !local {
+	exported := st.exported || st.pending
+	array := st.indexed || st.assoc != nil
+	if exported && !array && !local {
 		prefix = "export"
 	} else if m.frame != nil && !local {
 		prefix += " -g"
@@ -238,11 +240,11 @@ func (m *machine) declarationParts(k string, st varState) (string, string) {
 		}
 		flags += flag
 	}
+	if exported && (local || array) {
+		flags += "x"
+	}
 	if m.unique[k] {
 		flags += "U"
-	}
-	if st.exported && local {
-		flags += "x"
 	}
 	if m.tiedPeer(k) != "" {
 		flags += "T"
