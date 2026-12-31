@@ -743,6 +743,7 @@ func (m *machine) line(src string, next func() (string, error)) error {
 }
 
 type command struct {
+	anonymous    *syntax.Stmt
 	replace      bool
 	execOpts     *execOptions
 	execName     string
@@ -1170,7 +1171,18 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			if st != last || s.Background {
 				defer m.enterStage()()
 			}
-			args = x.Args
+			if body := anonymousBody(x.Args); body != nil {
+				if st != last || !canInline {
+					if err := childStage(); err != nil {
+						return err
+					}
+					break
+				}
+				c.anonymous = body
+				args = append([]*syntax.Word{x.Args[0]}, x.Args[2:]...)
+			} else {
+				args = x.Args
+			}
 			assignments = x.Assigns
 		case *syntax.DeclClause:
 			switch x.Variant.Value {
@@ -1524,7 +1536,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		// External programs expand redirections after the fork in Zsh.
 		if len(st.Redirs) > 0 && len(c.argv) > 0 && env.stageWrites == nil {
 			name := c.argv[0]
-			if !listed(nativeBuiltins, name) && name != "exec" && m.procedures[name] == nil && !m.lazy[name] {
+			if c.anonymous == nil && !listed(nativeBuiltins, name) && name != "exec" && m.procedures[name] == nil && !m.lazy[name] {
 				isolate()
 			}
 		}
@@ -1757,7 +1769,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			c.persist = true
 			continue
 		}
-		if prefix, ok := m.aliases[a[0]]; ok && !m.extra.noAliases && !m.suppressAliases {
+		if prefix, ok := m.aliases[a[0]]; c.anonymous == nil && ok && !m.extra.noAliases && !m.suppressAliases {
 			a = append(append([]string{}, prefix...), a[1:]...)
 			c.argv = a
 		}
@@ -1842,8 +1854,12 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return
 			}
 		}
-		if _, lazy := m.lazy[a[0]]; !forceBuiltin && (lazy || m.procedures[a[0]] != nil) {
+		if _, lazy := m.lazy[a[0]]; !forceBuiltin && (c.anonymous != nil || lazy || m.procedures[a[0]] != nil) {
 			body := m.procedures[a[0]]
+			if c.anonymous != nil {
+				body = c.anonymous
+				a[0] = "(anon)"
+			}
 			prefix := c.env
 			if single {
 				m.withCommandPrefix(prefix, c.integerBases, true, func() {
