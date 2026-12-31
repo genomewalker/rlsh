@@ -101,6 +101,11 @@ func (m *machine) stackIndex(s string, bare bool) (int, bool) {
 func (m *machine) stackPrefix(word string) (string, string, bool, error) {
 	key, _, _ := strings.Cut(word[1:], "/")
 	suffix := word[len(key)+1:]
+	if key == "" {
+		// An unset HOME still expands a leading ~ to the empty string.
+		_, set := m.lookupVar("HOME")
+		return "", suffix, !set, nil
+	}
 	if key == "+" || key == "-" {
 		name := "PWD"
 		if key == "-" {

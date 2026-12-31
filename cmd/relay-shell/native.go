@@ -166,6 +166,13 @@ func native(home string, args []string) error {
 	// Native children inherit the parent's shell variables, including
 	// deliberately unset redirection defaults.
 	if !child {
+		// Only a fresh shell supplies an absent HOME. A subshell
+		// must preserve an explicit unset, even with a state directory.
+		if _, present := os.LookupEnv("HOME"); !present {
+			if err := os.Setenv("HOME", home); err != nil {
+				return err
+			}
+		}
 		// Zsh starts its option cursor at one regardless of an inherited
 		// OPTIND. OPTARG, in contrast, may come from the environment.
 		if err := m.unsetVar("OPTIND"); err != nil {

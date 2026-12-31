@@ -4898,6 +4898,23 @@ cases.extend([
     ('function prefix indexed child', 'x=(one two); f(){ env | grep ^x=; }; x=val f; print $x ${(t)x}; env | grep ^x='),
     ('function prefix assoc child', 'typeset -A x; x[k]=old; f(){ env | grep ^x=; }; x=val f; print $x[k] ${(t)x}; env | grep ^x='),
 ])
+cases.extend(("home parameter "+str(i), src) for i,src in enumerate([
+    'print "$+HOME:$HOME:$parameters[HOME]"; print ~; env | grep ^HOME=',
+    'print "$+HOME:$HOME:$parameters[HOME]"; print ~; env | grep ^HOME=',
+    'unset HOME; print "$+HOME:$HOME:$parameters[HOME]"; print ~ ~/hi',
+    'unset HOME; HOME=/tmp; env | grep ^HOME=; print $parameters[HOME]',
+    'unset HOME; (print $+HOME $parameters[HOME]; print ~; HOME=x; print $parameters[HOME])',
+    'HOME=; cd; print $?; [[ $PWD = $OLDPWD ]]; print $?',
+    'unset HOME; cd; print $?; [[ $PWD = $OLDPWD ]]; print $?',
+    'unset HOME; set -- ~ ~/hi; print $# "x$1" "x$2"',
+    'HOME=; set -- ~ ~/hi; print $# "x$1" "x$2"',
+    'unset HOME; print -r -- "~" \\~ "~/safe" ~/',
+    'unset HOME; x=~/here; print "$x"',
+    'unset HOME; f(){ local HOME=/usr; print $parameters[HOME] $HOME; }; f; print $+HOME',
+    'HOME=/usr; (unset HOME; print $+HOME); print $HOME',
+    'unset HOME; unset HOME; HOME=/usr; print $parameters[HOME]',
+    'unset HOME; print "$+HOME:${HOME-unset}:${(t)HOME}"',
+]))
 cases.extend(("option cursor "+str(i), src) for i,src in enumerate([
     'print "$OPTIND:$+OPTIND:$parameters[OPTIND]:$OPTARG:$+OPTARG:$parameters[OPTARG]"',
     'OPTIND=2+2; print $OPTIND',
@@ -6087,6 +6104,11 @@ with tempfile.TemporaryDirectory() as d:
                     invocation=[*argv[:-1],'./job']
                 # Unicode handling depends on the active locale.
                 run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith(('dollar quote UTF-8 ', 'scalar write UTF-8 ', 'case locale UTF-8 ')) else env
+                if k == 'home parameter 0':
+                    run_env = dict(env)
+                    run_env.pop('HOME')
+                if k == 'home parameter 1':
+                    run_env = dict(env, HOME='')
                 if k == 'option cursor 37':
                     run_env = dict(env, OPTIND='77', OPTARG='inherited')
                 if k == 'shell level 0':

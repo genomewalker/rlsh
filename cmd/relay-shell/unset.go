@@ -138,7 +138,7 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 					m.optPosition, m.optOffset = m.optionCursor(raw)
 				}
 			}
-			if k == "SHLVL" || k == "OPTIND" || k == "OPTARG" {
+			if k == "HOME" || k == "SHLVL" || k == "OPTIND" || k == "OPTARG" {
 				state := m.varState(k)
 				keepExport = state.exported || state.pending
 			} else {

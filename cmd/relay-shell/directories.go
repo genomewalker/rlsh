@@ -158,7 +158,7 @@ func (m *machine) changeDirectory(cmd string, args []string, prev int, previousP
 		case 0:
 			dir, _ = m.lookupVar("HOME")
 			if dir == "" {
-				return errors.New("cd: HOME is unset")
+				dir = "."
 			}
 		case 1:
 			dir = args[0]

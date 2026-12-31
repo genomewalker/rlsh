@@ -90,7 +90,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	if m != nil && (m.types[name] == "int" || isIntegerKind(m.types[name])) {
 		kind = "integer"
 	}
-	if !v.IsSet() && !(m != nil && m.pending[name] && name != "SHLVL" && name != "OPTIND" && name != "OPTARG") {
+	if !v.IsSet() && !(m != nil && m.pending[name] && name != "HOME" && name != "SHLVL" && name != "OPTIND" && name != "OPTARG") {
 		switch name {
 		case "argv", "status", "IFS":
 		default:

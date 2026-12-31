@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -227,6 +228,13 @@ func run(args []string) error {
 		return nil
 	}
 	home, err := os.UserHomeDir()
+	if err != nil && (len(args) == 0 || shellInvocation(args[0]) || args[0] == "native" || args[0] == "run") {
+		// Keep the journal rooted in the account directory even when
+		// a native command starts with an explicitly empty HOME.
+		if account, e := user.Current(); e == nil && filepath.IsAbs(account.HomeDir) {
+			home, err = account.HomeDir, nil
+		}
+	}
 	if len(args) >= 5 && args[0] == "native" && args[1] == "--state-home" && (args[3] == "--child" || args[3] == "-c") {
 		if !filepath.IsAbs(args[2]) {
 			return errors.New("absolute home required for shell state")
