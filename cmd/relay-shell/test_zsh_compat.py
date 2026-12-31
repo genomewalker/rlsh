@@ -4910,6 +4910,35 @@ cases.extend([
     ('function prefix indexed child', 'x=(one two); f(){ env | grep ^x=; }; x=val f; print $x ${(t)x}; env | grep ^x='),
     ('function prefix assoc child', 'typeset -A x; x[k]=old; f(){ env | grep ^x=; }; x=val f; print $x[k] ${(t)x}; env | grep ^x='),
 ])
+# Alias views filter one shared hash, except for the separate suffix hash.
+for opt, table, keys, threshold in (("", "aliases", "a x b y", 44),
+                                    ("-g", "galiases", "a x b y", 44),
+                                    ("-s", "saliases", "a l w b", 22)):
+    show = "print ${(kv)"+table+"}"
+    remove = "unalias "+("-s " if opt == "-s" else "")
+    for names in (keys.split(), keys.split()[::-1]):
+        first = names[0]
+        define = "alias "+opt+" "+" ".join(n+"="+str(i) for i,n in enumerate(names))
+        pairs = " ".join(n+" "+str(i) for i,n in enumerate(names))
+        for i, script in enumerate((
+            define, define+"; ("+show+")", define+"; alias "+opt+" "+first+"=changed",
+            define+"; "+remove+first+"; alias "+opt+" "+first+"=new",
+            define+"; "+table+"["+first+"]=new",
+            define+"; "+show+"; unset '"+table+"["+first+"]'; "+table+"["+first+"]=new",
+            table+"=("+pairs+")", define+"; "+table+"=("+pairs+")",
+            define+"; "+remove+"-a; "+define,
+        )):
+            cases.append(("alias order "+table+" "+first+" "+str(i), script+"; "+show))
+    for n in (threshold-1, threshold, threshold+1):
+        make = "alias "+opt+" "+" ".join("k"+str(j)+"=v" for j in range(n))
+        for i, tail in enumerate((show, "("+show+")", remove+"-a; "+define+"; "+show)):
+            cases.append(("alias order "+table+" "+str(n)+" "+str(i), make+"; "+tail))
+for i, script in enumerate(("alias -g a=G; alias a=R", "alias -g a=G x=X; alias a=R; alias -g a=H",
+                            "alias -g z=G; aliases=(x 1 a 2)", "alias -g z=G; galiases=(a 1 x 2)",
+                            "alias -g "+" ".join("g"+str(j)+"=global" for j in range(41)))):
+    cases.append(("alias order mixed "+str(i),
+                  "alias a=1 x=2 b=3 y=4; "+script+"; print ${(kv)aliases}; print ${(kv)galiases}"))
+
 for i, keys in enumerate(("二一三", "ÁËÇÆÑěíú", "咔口漢字☆明才", "ÂÃâã")):
     pairs = " ".join(k+" v" for k in keys+"abcdefghijklmnopq")
     cases.append(("assoc unicode "+str(i), "typeset -A t=("+pairs+"); print ${(k)t}"))

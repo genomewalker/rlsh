@@ -392,7 +392,7 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 				return declarationError{variant, k + ": can't change type of autoloaded parameter"}
 			}
 			if !it.naked {
-				m.writeAliasParameter(k, it.assoc, false, false)
+				m.writeAliasParameter(k, it.assoc, it.order, false, false)
 			}
 			return nil
 		}

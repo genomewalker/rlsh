@@ -180,9 +180,9 @@ func assocAssignment(cfg *expand.Config, a *syntax.Assign, src string, order *as
 
 // Keep indexed writes separate from a replacement. Copying all entries
 // back would turn unrelated literal profile aliases into parsed shell text.
-func aliasAssignment(cfg *expand.Config, a *syntax.Assign, src string) (map[string]string, error) {
+func aliasAssignment(cfg *expand.Config, a *syntax.Assign, src string, order *assocOrder) (map[string]string, error) {
 	if a.Index == nil || a.Array != nil {
-		pairs, err := assocAssignment(cfg, a, src, nil)
+		pairs, err := assocAssignment(cfg, a, src, order)
 		if err == errMissingPair {
 			return nil, declarationError{"", "bad set of key/value pairs for associative array"}
 		}
@@ -205,10 +205,14 @@ func aliasAssignment(cfg *expand.Config, a *syntax.Assign, src string) (map[stri
 // A child may receive malformed shell state. Only use an order that is
 // a permutation of this table with a reachable bucket count.
 func (o assocOrder) valid(a map[string]string) bool {
+	return o.validFor(a, 17)
+}
+
+func (o assocOrder) validFor(a map[string]string, initial uint32) bool {
 	if len(o.Keys) != len(a) || len(a) >= int(o.Buckets)*2 {
 		return false
 	}
-	for n := uint32(17); n <= maxArraySize*2; n *= 4 {
+	for n := initial; n <= maxArraySize*2; n *= 4 {
 		if n != o.Buckets {
 			continue
 		}

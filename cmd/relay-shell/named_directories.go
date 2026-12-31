@@ -102,7 +102,7 @@ func (m *machine) hashBuiltin(cmd string, args []string) error {
 			m.removeFunction(key)
 			delete(table, key)
 		} else if suffix {
-			delete(table, key)
+			m.forgetSuffix(key)
 		} else if aliases {
 			m.forgetAlias(key)
 			delete(table, key)

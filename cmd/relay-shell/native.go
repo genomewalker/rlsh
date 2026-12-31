@@ -46,6 +46,7 @@ type machine struct {
 	commandAliases                   aliasSnapshot
 	aliasParams                      map[string]aliasParamState
 	globalAliases, suffixAliases     map[string]string
+	aliasOrder, suffixOrder          assocOrder
 	commandText, stdinScript         bool
 	lazy, lazyZ                      map[string]bool
 	suppressAliases                  bool
@@ -323,7 +324,8 @@ func native(home string, args []string) error {
 	} else {
 		// Children inherit the caller's actual aliases, including an
 		// empty set after unalias -a. Seed only a new shell.
-		m.aliasText = map[string]string{"run-help": "man", "which-command": "whence"}
+		m.defineAlias("run-help", "man", false, false)
+		m.defineAlias("which-command", "whence", false, false)
 	}
 	args, e = m.invocation(args)
 	if e != nil {
@@ -1393,7 +1395,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					var err error
 					if m.aliasParameter(a.Name.Value) {
 						aliasIndexed, aliasAppend = a.Index != nil, a.Append
-						pairs, err = aliasAssignment(&values, a, src)
+						pairs, err = aliasAssignment(&values, a, src, &pairOrder)
 					} else {
 						pairs, err = assocAssignment(&values, a, src, &pairOrder)
 					}
@@ -1651,7 +1653,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 						m.fail(err)
 						return
 					}
-					m.writeAliasParameter(arrayName, pairs, aliasIndexed, aliasAppend)
+					m.writeAliasParameter(arrayName, pairs, pairOrder, aliasIndexed, aliasAppend)
 				} else if arrayName == "commands" && m.assoc[arrayName] == nil {
 					if err := m.checkWritable(arrayName); err != nil {
 						m.fail(err)

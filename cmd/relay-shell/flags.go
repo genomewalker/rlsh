@@ -202,22 +202,49 @@ func (f paramFlags) entries(env expand.Environ, name string, a map[string]string
 	// Special tables without insertion history use deterministic ties.
 	buckets := uint32(17)
 	switch name {
-	case "aliases", "galiases", "saliases":
-		buckets = 23
+	case "aliases", "galiases":
+		buckets = aliasBuckets
+	case "saliases":
+		buckets = suffixBuckets
 	case "parameters":
 		buckets = 151
 	}
 	for len(keys) >= int(buckets)*2 {
 		buckets *= 4
 	}
-	var rank map[string]int
+	var order assocOrder
 	if e, ok := env.(wordEnv); ok && e.machine != nil {
-		if o, ok := e.machine.assocOrders[name]; ok && len(o.Keys) == len(keys) {
-			buckets = o.Buckets
-			rank = make(map[string]int, len(keys))
-			for i, k := range o.Keys {
-				rank[k] = i + 1
+		m := e.machine
+		if m.aliasParameter(name) {
+			order = m.aliasOrder
+			if name == "saliases" {
+				order = m.suffixOrder
 			}
+		} else if o := m.assocOrders[name]; len(o.Keys) == len(keys) {
+			order = o
+		}
+	}
+	order.sortKeys(keys, buckets)
+	if f.has("k") && !f.has("v") {
+		return keys
+	}
+	var values []string
+	for _, k := range keys {
+		if f.has("k") {
+			values = append(values, k)
+		}
+		values = append(values, a[k])
+	}
+	return values
+}
+
+func (o assocOrder) sortKeys(keys []string, buckets uint32) {
+	var rank map[string]int
+	if o.Buckets != 0 {
+		buckets = o.Buckets
+		rank = make(map[string]int, len(o.Keys))
+		for i, k := range o.Keys {
+			rank[k] = i + 1
 		}
 	}
 	sort.Slice(keys, func(i, j int) bool {
@@ -231,17 +258,6 @@ func (f paramFlags) entries(env expand.Environ, name string, a map[string]string
 		}
 		return a < b
 	})
-	if f.has("k") && !f.has("v") {
-		return keys
-	}
-	var values []string
-	for _, k := range keys {
-		if f.has("k") {
-			values = append(values, k)
-		}
-		values = append(values, a[k])
-	}
-	return values
 }
 
 func defaultOperator(e *syntax.Expansion) bool {
