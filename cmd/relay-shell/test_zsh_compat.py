@@ -1305,8 +1305,12 @@ cases = [
 ('script background wait 3', "sh -c 'exit 9' & p=$!; sh -c 'exit 8' & q=$!; sh -c 'exit 7' & r=$!; wait; wait 999999 $q 2>/dev/null; print $?; wait $q 2>/dev/null; print $?"),
 ('script background wait 5', "sh -c 'exit 9' & p=$!; sh -c 'exit 8' & q=$!; sh -c 'exit 7' & r=$!; wait; wait $p $p $q 2>/dev/null; print $?; wait $q 2>/dev/null; print $?"),
 ('script background wait 6', "sh -c 'exit 9' & p=$!; sh -c 'exit 8' & q=$!; sh -c 'exit 7' & r=$!; wait; wait foo $q 2>/dev/null; print $?; wait $q 2>/dev/null; print $?"),
-('script background wait 9', "sh -c 'exit 9' & p=$!; sh -c 'sleep .2;exit 8' & q=$!; sh -c 'exit 7' & r=$!; sleep .07; wait $p $q $r 2>/dev/null; print $?; wait $q 2>/dev/null; print $?; wait $r 2>/dev/null; print $?"),
-('script background wait 10', "sh -c 'exit 9' & p=$!; sh -c 'sleep .2;exit 8' & q=$!; sh -c 'exit 7' & r=$!; sleep .07; wait $p $r $q 2>/dev/null; print $?; wait $q 2>/dev/null; print $?; wait $r 2>/dev/null; print $?"),
+# Keep the middle PID blocked until after the first multi-PID wait.
+# Bare wait saves the completed statuses. Exercise both possible states
+# of the third PID explicitly, independently of process startup latency.
+('script background wait 9', "mkfifo gate; sh -c 'exit 9' & p=$!; sh -c 'exit 7' & r=$!; wait; sh -c 'read x <gate; exit 8' & q=$!; wait $p $q $r 2>/dev/null; print $?; print go >gate; wait $q 2>/dev/null; print $?; wait $r 2>/dev/null; print $?"),
+('script background wait 10', "mkfifo gate; sh -c 'exit 9' & p=$!; sh -c 'exit 7' & r=$!; wait; sh -c 'read x <gate; exit 8' & q=$!; wait $p $r $q 2>/dev/null; print $?; print go >gate; wait $q 2>/dev/null; print $?; wait $r 2>/dev/null; print $?"),
+('script background wait 10 pending', "mkfifo gate other; sh -c 'exit 9' & p=$!; wait; sh -c 'read x <gate; exit 8' & q=$!; sh -c 'read x <other; exit 7' & r=$!; wait $p $r $q 2>/dev/null; print $?; print go >gate; print go >other; wait $q 2>/dev/null; print $?; wait $r 2>/dev/null; print $?"),
 ('script background wait 12', "sh -c 'exit 9' & p=$!; sh -c 'sleep .2;exit 8' & q=$!; sh -c 'exit 7' & r=$!; sleep .07; wait $p %2 2>/dev/null; print $?; wait $q 2>/dev/null; print $?; wait $r 2>/dev/null; print $?"),
 ('script background wait 13', "sh -c 'exit 0' & p=$!; sh -c 'sleep .1;exit 8' & q=$!; wait $p $q; print $?; wait $q 2>/dev/null; print $?"),
 ('script background wait 14', "sh -c 'exit 9' & p=$!; sh -c 'sleep .2;exit 8' & q=$!; wait $p $q; print $?; wait $q; print $?"),
@@ -4360,6 +4364,22 @@ unset_cases+=['setopt extendedglob; ua=a; ub=b; unset -m "u(a|b)"; print "$?:$+u
 for i, script in enumerate(unset_cases):
     cases.append((f'unset command {i}', script))
 
+case_attr_tests=[]
+for opt in ('l','u'):
+ for decl in ('typeset -','local -','declare -','export -','typeset -x'):
+  for end in ('','vx+=Xy','vx=bAr','typeset +l vx','typeset +u vx','typeset -l vx','typeset -u vx','typeset vx','unset vx; vx=AbCd','print "$vx[2]" "${vx/b/x}" "${(L)vx}"','(typeset -p vx; print "$vx"); print "$(print "$vx")"','export vx','f(){ local vx=AbC; print "$vx"; }; f','f(){ local -lx vx=AbC; print "$vx:${(t)vx}"; typeset -p vx; printenv vx; }; f','printf -v vx %s HeLLo'):
+   case_attr_tests.append(decl+opt+' vx=AbCd; '+(end+'; ' if end else '')+'typeset -p vx; print "$vx:${(t)vx}"; printenv vx || :')
+ for flag in ('a','aU','A'):
+  case_attr_tests.append('typeset -'+flag+opt+' vx=(Ab Cd); typeset -p vx; print "$vx:${(t)vx}"; typeset +'+opt+' vx; typeset -p vx')
+ for flag in ('-','+','-p'):
+  case_attr_tests.append('typeset -'+opt+' vx=AbCd; typeset vy=Cd; typeset '+flag+opt+' | grep "vx"')
+ for flag in ('-l','-u','-lu','-ul','+ul','-u +u','+l -l','+u -u','+l','+u'):
+  case_attr_tests.append('typeset -'+opt+' vx=AbCd; typeset '+flag+' vx; typeset -p vx; print "$vx:${(t)vx}"')
+ for decl in ('typeset -'+opt+'i16 vx=255','typeset -i16 vx=255; typeset -'+opt+' vx','typeset -'+opt+' vx','true | typeset -'+opt+' vx=AbCd'):
+  case_attr_tests.append(decl+'; typeset -p vx; print "$vx:${(t)vx}"')
+for i, script in enumerate(case_attr_tests):
+    cases.append((f'case attribute {i}', script))
+
 decl_cases=[]
 for decl in ('typeset','local','export','declare','integer','typeset -i','typeset -a','typeset -A'):
  for word in ('vx+=2','"vx+=2"','"3bad"','"2bad=3"','"bad-name"','"bad-name=abc"','"vx=3"','"vx="','vx=2','"vx"','"$arg"'):
@@ -4509,7 +4529,7 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

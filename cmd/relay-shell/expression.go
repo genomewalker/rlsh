@@ -41,7 +41,7 @@ func (e arithmeticEnv) Set(name string, v expand.Variable) error {
 		for _, k := range []string{name, pathPeer(name)} {
 			if _, saved := e.stageWrites[k]; k != "" && !saved {
 				kind, typed := e.shell.types[k]
-				e.stageWrites[k] = savedLocal{e.shell.varState(k), kind, typed, e.shell.unique[k]}
+				e.stageWrites[k] = savedLocal{e.shell.varState(k), kind, typed, e.shell.unique[k], e.shell.caseFlags[k]}
 			}
 		}
 	}

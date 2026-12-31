@@ -109,6 +109,14 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	if pathPeer(name) != "" {
 		out.WriteString("-tied")
 	}
+	if m != nil {
+		switch m.caseFlags[name] {
+		case "l":
+			out.WriteString("-lower")
+		case "u":
+			out.WriteString("-upper")
+		}
+	}
 	if m != nil && (kind == "scalar" || kind == "integer") {
 		if st := m.varState(name); st.exported || st.pending {
 			out.WriteString("-export")

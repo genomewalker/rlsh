@@ -7,10 +7,11 @@ import (
 )
 
 type savedLocal struct {
-	state  varState
-	kind   string
-	typed  bool
-	unique bool
+	state    varState
+	kind     string
+	typed    bool
+	unique   bool
+	caseFlag string
 }
 
 type callFrame struct {
@@ -78,6 +79,7 @@ func (m *machine) restoreLocals(locals map[string]savedLocal) {
 	for k, old := range locals {
 		m.restoreVar(k, old.state)
 		m.markUnique(k, old.unique)
+		m.markCase(k, old.caseFlag)
 		if old.typed {
 			m.types[k] = old.kind
 		} else {
@@ -91,7 +93,8 @@ func (m *machine) saveLocal(k string) {
 		return
 	}
 	kind, typed := m.types[k]
-	m.frame.locals[k] = savedLocal{m.varState(k), kind, typed, m.unique[k]}
+	m.frame.locals[k] = savedLocal{m.varState(k), kind, typed, m.unique[k], m.caseFlags[k]}
+	delete(m.caseFlags, k)
 	delete(m.unique, k)
 	delete(m.types, k)
 	if peer := pathPeer(k); peer != "" {

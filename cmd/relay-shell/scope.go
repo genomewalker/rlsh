@@ -21,7 +21,7 @@ type varState struct {
 	assoc                  map[string]string
 	array                  []string
 	indexed                bool
-	value                  string
+	value, environment     string
 	set, exported, pending bool
 }
 
@@ -29,7 +29,7 @@ func (m *machine) lookupVar(k string) (string, bool) {
 	if v, ok := m.vars[k]; ok {
 		return v, true
 	}
-	return os.LookupEnv(k)
+	return m.rawEnv(k)
 }
 
 func (m *machine) varState(k string) varState {
@@ -43,7 +43,8 @@ func (m *machine) varState(k string) varState {
 		return varState{value: v, set: true, pending: m.pending[k]}
 	}
 	if v, ok := os.LookupEnv(k); ok {
-		return varState{value: v, set: true, exported: true}
+		raw, _ := m.rawEnv(k)
+		return varState{value: raw, environment: v, set: true, exported: true}
 	}
 	return varState{pending: m.pending[k]}
 }
@@ -65,7 +66,7 @@ func (m *machine) restoreVar(k string, st varState) {
 		return
 	}
 	if st.exported {
-		_ = os.Setenv(k, st.value)
+		_ = m.storeEnv(k, st.value, st.environment)
 		return
 	}
 	m.setShell(k, st.value)
@@ -106,7 +107,7 @@ func (m *machine) storeScalar(k, v string) error {
 	if _, ok := os.LookupEnv(k); ok || m.pending[k] {
 		delete(m.vars, k)
 		delete(m.pending, k)
-		return os.Setenv(k, v)
+		return m.storeEnv(k, v, m.displayScalar(k, v))
 	}
 	m.setShell(k, v)
 	return nil
@@ -119,7 +120,7 @@ func (m *machine) exportVar(k string) error {
 	if v, ok := m.vars[k]; ok {
 		delete(m.vars, k)
 		delete(m.pending, k)
-		return os.Setenv(k, v)
+		return m.storeEnv(k, v, m.displayScalar(k, v))
 	}
 	if _, ok := os.LookupEnv(k); !ok {
 		// zsh: an exported name without a value is set but empty and
@@ -135,6 +136,7 @@ func (m *machine) unsetVar(k string) error {
 	delete(m.assoc, k)
 	delete(m.vars, k)
 	delete(m.pending, k)
+	delete(m.rawExports, k)
 	return os.Unsetenv(k)
 }
 
@@ -175,6 +177,30 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 	scoped := !opts.global && m.frame != nil && (variant == "local" || (variant != "export" && !export))
 	for _, it := range items {
 		k := it.name
+		_, isLocal := m.frameLocal(k)
+		caseChange := opts.lower != 0 || opts.upper != 0
+		if caseChange {
+			if scoped && !isLocal {
+				m.saveLocal(k)
+			}
+			flag := m.caseFlags[k]
+			if opts.lower < 0 && flag == "l" || opts.upper < 0 && flag == "u" {
+				flag = ""
+			}
+			if opts.lower > 0 {
+				flag = "l"
+			}
+			if opts.upper > 0 {
+				flag = "u"
+			}
+			m.markCase(k, flag)
+			if it.naked && !export && variant != "export" && (!scoped || isLocal) && !opts.integer && !opts.clearInteger && !opts.unique && !opts.clearUnique && !it.indexed && it.assoc == nil {
+				st := m.varState(k)
+				if st.set || st.indexed || st.assoc != nil {
+					continue
+				}
+			}
+		}
 		if variant == "export" {
 			if !it.naked {
 				if err := m.assign(k, it.value, m.types[k]); err != nil {
@@ -186,7 +212,6 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 			}
 			continue
 		}
-		_, isLocal := m.frameLocal(k)
 		if opts.unique || opts.clearUnique {
 			fresh := scoped && !isLocal
 			if fresh {
@@ -340,7 +365,50 @@ func (m *machine) markUnique(name string, enabled bool) {
 	m.unique[name] = true
 }
 
+// Keep the assigned spelling for declarations, appends and removal of
+// the case attribute. Exported values are rendered at assignment time.
+func (m *machine) rawEnv(k string) (string, bool) {
+	v, ok := os.LookupEnv(k)
+	if raw, exists := m.rawExports[k]; exists && ok {
+		return raw, true
+	}
+	return v, ok
+}
+func (m *machine) storeEnv(k, raw, v string) error {
+	if err := os.Setenv(k, v); err != nil {
+		return err
+	}
+	delete(m.rawExports, k)
+	if raw != v {
+		if m.rawExports == nil {
+			m.rawExports = make(map[string]string)
+		}
+		m.rawExports[k] = raw
+	}
+	return nil
+}
+func (m *machine) displayScalar(k, v string) string {
+	switch m.caseFlags[k] {
+	case "l":
+		return strings.ToLower(v)
+	case "u":
+		return strings.ToUpper(v)
+	}
+	return v
+}
+func (m *machine) markCase(k, flag string) {
+	if flag == "" {
+		delete(m.caseFlags, k)
+		return
+	}
+	if m.caseFlags == nil {
+		m.caseFlags = make(map[string]string)
+	}
+	m.caseFlags[k] = flag
+}
+
 type declOptions struct {
+	lower, upper                                                                     int
 	base                                                                             int
 	global, unique, clearUnique, export, indexed, associative, integer, clearInteger bool
 }
@@ -374,6 +442,22 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 			opts.clearUnique = true
 			continue
 		}
+		if len(f) > 1 && (f[0] == '-' || f[0] == '+') {
+			on := 1
+			if f[0] == '+' {
+				on = -1
+			}
+			if strings.Contains(f, "l") {
+				opts.lower = on
+			}
+			if strings.Contains(f, "u") {
+				opts.upper = on
+			}
+			f = f[:1] + strings.NewReplacer("l", "", "u", "").Replace(f[1:])
+			if len(f) == 1 {
+				continue
+			}
+		}
 		if variant == "export" || len(f) < 2 || f[0] != '-' || strings.Trim(f[1:], "aAxgUi") != "" {
 			return opts, errors.New("use " + variant + " [-aAgiUx] NAME[=value]")
 		}
@@ -393,6 +477,12 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 		}
 		opts.export = opts.export || strings.Contains(f, "x")
 	}
+	if opts.lower > 0 && opts.upper > 0 {
+		opts.lower, opts.upper = 0, 0
+	}
+	if opts.integer && opts.upper > 0 {
+		opts.upper = 0
+	}
 	return opts, nil
 }
 
@@ -409,10 +499,12 @@ func (m *machine) shellVarsEnv() []string {
 		}
 	}
 	sort.Strings(integers)
-	if len(integers) == 0 && len(m.unique) == 0 && len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 {
+	if len(m.caseFlags) == 0 && len(m.rawExports) == 0 && len(integers) == 0 && len(m.unique) == 0 && len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 {
 		return nil
 	}
 	b, err := json.Marshal(struct {
+		Cases    map[string]string            `json:"cases,omitempty"`
+		Raw      map[string]string            `json:"raw,omitempty"`
 		Bases    map[string]int               `json:"bases,omitempty"`
 		Integers []string                     `json:"integers,omitempty"`
 		Assoc    map[string]map[string]string `json:"assoc,omitempty"`
@@ -420,7 +512,7 @@ func (m *machine) shellVarsEnv() []string {
 		Vars     map[string]string            `json:"vars,omitempty"`
 		Pending  []string                     `json:"pending,omitempty"`
 		Unique   []string                     `json:"unique,omitempty"`
-	}{bases, integers, m.assoc, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
+	}{m.caseFlags, m.rawExports, bases, integers, m.assoc, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
@@ -434,13 +526,14 @@ func (m *machine) loadShellVars() {
 	}
 	_ = os.Unsetenv(shellVarsKey)
 	var in struct {
-		Bases    map[string]int `json:"bases,omitempty"`
-		Integers []string
-		Unique   []string
-		Assoc    map[string]map[string]string `json:"assoc,omitempty"`
-		Arrays   map[string][]string          `json:"arrays,omitempty"`
-		Vars     map[string]string            `json:"vars"`
-		Pending  []string                     `json:"pending"`
+		Cases, Raw map[string]string
+		Bases      map[string]int `json:"bases,omitempty"`
+		Integers   []string
+		Unique     []string
+		Assoc      map[string]map[string]string `json:"assoc,omitempty"`
+		Arrays     map[string][]string          `json:"arrays,omitempty"`
+		Vars       map[string]string            `json:"vars"`
+		Pending    []string                     `json:"pending"`
 	}
 	if json.Unmarshal([]byte(raw), &in) != nil {
 		return
@@ -467,6 +560,19 @@ func (m *machine) loadShellVars() {
 			if _, exported := os.LookupEnv(k); !exported {
 				m.setShell(k, v)
 			}
+		}
+	}
+	for k, flag := range in.Cases {
+		if namePattern.MatchString(k) && (flag == "u" || flag == "l") {
+			m.markCase(k, flag)
+		}
+	}
+	for k, raw := range in.Raw {
+		if v, ok := os.LookupEnv(k); ok && namePattern.MatchString(k) && (v == strings.ToLower(raw) || v == strings.ToUpper(raw)) {
+			if m.rawExports == nil {
+				m.rawExports = make(map[string]string)
+			}
+			m.rawExports[k] = raw
 		}
 	}
 	for _, k := range in.Integers {

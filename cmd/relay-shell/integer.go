@@ -363,7 +363,7 @@ func decimalBaseArg(s string) bool {
 func startsWithDigit(s string) bool { return len(s) > 0 && s[0] >= '0' && s[0] <= '9' }
 
 func integerBaseFlag(f string) bool {
-	return strings.HasPrefix(f, "-") && strings.Contains(f, "i") && strings.Trim(f[1:], "ixg") == ""
+	return strings.HasPrefix(f, "-") && strings.Contains(f, "i") && strings.Trim(f[1:], "ixglu") == ""
 }
 
 func integerListFlag(f string) bool {

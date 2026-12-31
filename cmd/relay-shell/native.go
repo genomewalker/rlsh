@@ -61,6 +61,7 @@ type machine struct {
 	vars                             map[string]string
 	pending                          map[string]bool
 	unique                           map[string]bool
+	caseFlags, rawExports            map[string]string
 	exe, goal, draft, runRef         string
 	status                           int
 	interrupted                      bool
@@ -609,6 +610,14 @@ type wordEnv struct {
 }
 
 func (e wordEnv) Get(name string) expand.Variable {
+	v := e.rawVariable(name)
+	if e.machine != nil && v.Kind == expand.String {
+		v.Str = e.machine.displayScalar(name, v.Str)
+	}
+	return v
+}
+
+func (e wordEnv) rawVariable(name string) expand.Variable {
 	var value string
 	if (name == "OPTIND" || name == "OPTARG") && e.machine != nil {
 		if _, set := e.machine.lookupVar(name); !set {
@@ -678,7 +687,11 @@ func (e wordEnv) Get(name string) expand.Variable {
 		}
 		v, ok := e.shell[name]
 		if !ok {
-			v, ok = os.LookupEnv(name)
+			if e.machine != nil {
+				v, ok = e.machine.rawEnv(name)
+			} else {
+				v, ok = os.LookupEnv(name)
+			}
 		}
 		if !ok {
 			return expand.Variable{}
@@ -1051,8 +1064,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					break
 				}
 				for _, f := range flags {
-					if strings.Trim(f[1:], "pmgaAixU") != "" {
+					if strings.Trim(f[1:], "pmgaAixUlu") != "" {
 						return errors.New("unsupported declaration flag")
+					}
+					if strings.Contains(f, "l") {
+						query.caseFlag = "l"
+					}
+					if strings.Contains(f, "u") {
+						query.caseFlag = "u"
 					}
 					query.match = query.match || strings.ContainsRune(f, 'm')
 				}
@@ -1066,6 +1085,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			var e error
 			if c.declOptions, e = declFlags(c.variant, flags); e != nil {
 				return e
+			}
+			if len(assignments) == 0 && len(flags) == 1 && len(flags[0]) == 2 && strings.ContainsAny(flags[0], "lu") {
+				c.inline = func() { m.listCase(flags[0]); m.status = 0 }
+				break
 			}
 			c.declaration = len(assignments) > 0
 		default:
@@ -1173,7 +1196,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 				v = formatInteger(n, base)
 			} else if a.Append {
-				v = values.Env.Get(a.Name.Value).Str + v
+				v = local.rawVariable(a.Name.Value).Str + v
 			}
 			if c.variant != "" {
 				c.decls = append(c.decls, declItem{name: a.Name.Value, value: v})
@@ -1282,6 +1305,23 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		a := c.argv
 		single := len(cmds) == 1 && !s.Background && len(c.redirects) == 0
 		if len(a) == 0 {
+			if c.variant != "" && c.declaration {
+				// Like integer, a foreground declaration at the tail of a
+				// pipeline updates the calling shell under the stage redirects.
+				c.env = nil
+				c.inline = func() {
+					if err := m.declare(c.variant, c.declOptions, c.decls); err != nil {
+						m.fail(err)
+						return
+					}
+					m.status = subStatus
+				}
+				if single {
+					c.inline()
+					return
+				}
+				continue
+			}
 			if !single || (len(c.env) == 0 && !c.declaration) {
 				m.fail(errors.New("use standalone assignments"))
 				return
@@ -1296,14 +1336,6 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					m.fail(err)
 					return
 				}
-			}
-			if c.variant != "" {
-				if err := m.declare(c.variant, c.declOptions, c.decls); err != nil {
-					m.fail(err)
-					return
-				}
-				m.status = subStatus
-				return
 			}
 			for _, v := range c.env {
 				k, val, _ := strings.Cut(v, "=")

@@ -11,9 +11,10 @@ import (
 // Keep inspection distinct from declaration. In particular, typeset -p
 // inside a function must not introduce a local binding.
 type declQuery struct {
-	variant string
-	names   []string
-	match   bool
+	caseFlag string
+	variant  string
+	names    []string
+	match    bool
 }
 
 // Clean Zsh 5.9 lists parameters in hash bucket order. Its usual
@@ -55,7 +56,11 @@ func (m *machine) declarationNames() []string {
 func (m *machine) printDeclarations(q declQuery) int {
 	names := q.names
 	if len(names) == 0 {
-		names = m.declarationNames()
+		for _, k := range m.declarationNames() {
+			if q.caseFlag == "" || m.caseFlags[k] == q.caseFlag {
+				names = append(names, k)
+			}
+		}
 	} else if q.match {
 		all := m.declarationNames()
 		names = nil
@@ -103,7 +108,27 @@ func declarationQuote(v string) string {
 	return quoteParameter(v, 2)
 }
 
+func (m *machine) listCase(flag string) {
+	for _, k := range m.declarationNames() {
+		if m.caseFlags[k] != flag[1:] {
+			continue
+		}
+		if flag[0] == '+' {
+			fmt.Println(k)
+			continue
+		}
+		fmt.Println(m.declarationValue(k, m.varState(k)))
+	}
+}
+func (m *machine) declarationValue(k string, st varState) string {
+	_, value := m.declarationParts(k, st)
+	return k + "=" + value
+}
 func (m *machine) formatDeclaration(k string, st varState) string {
+	prefix, value := m.declarationParts(k, st)
+	return prefix + " " + k + "=" + value
+}
+func (m *machine) declarationParts(k string, st varState) (string, string) {
 	_, local := m.frameLocal(k)
 	prefix, flags := "typeset", ""
 	if (st.exported || st.pending) && !local {
@@ -146,6 +171,12 @@ func (m *machine) formatDeclaration(k string, st varState) string {
 	default:
 		value = declarationQuote(st.value)
 	}
+	if flag := m.caseFlags[k]; flag != "" {
+		if strings.HasPrefix(flags, "i") && len(flags) > 1 {
+			flags += " -"
+		}
+		flags += flag
+	}
 	if m.unique[k] {
 		flags += "U"
 	}
@@ -155,5 +186,5 @@ func (m *machine) formatDeclaration(k string, st varState) string {
 	if flags != "" {
 		prefix += " -" + flags
 	}
-	return prefix + " " + k + "=" + value
+	return prefix, value
 }
