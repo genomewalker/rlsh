@@ -304,6 +304,11 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			if mask == "" {
 				mask = flagPrefix(src[at:])
 			}
+			// A group here can only introduce parameter flags. Do not
+			// let glob recovery mask malformed flags followed by # or *.
+			if mask == "" && src[at] == '(' {
+				break
+			}
 			// A special parameter next to a masked flag would otherwise
 			// parse as an operator on the placeholder variable.
 			if pos := at + len(mask); mask != "" && !strings.HasSuffix(mask, "}") && pos < len(src) && (strings.ContainsRune("@*?$#!", rune(src[pos])) || src[pos] == '-' && mask != ":" || src[pos] == '+' && strings.HasPrefix(mask, "(")) {

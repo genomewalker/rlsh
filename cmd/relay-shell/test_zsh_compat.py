@@ -5,6 +5,15 @@ zsh=shutil.which('zsh')
 if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 cases = [
+('invalid parameter flags 0', 'a=(ab cd); print -r -- "${(w:t)#a}"'),
+('invalid parameter flags 1', 'a=(ab cd); print -r -- "${(Y)#a}"'),
+('invalid parameter flags 2', 'a=(ab cd); print -r -- "${(j:bad)#a}"'),
+('invalid parameter flags 3', 'a=(ab cd); print -r -- "${(?#)#a}"'),
+('invalid parameter flags 4', 'a=(ab cd); print -r -- "${(s:bad)#a}"'),
+('invalid parameter flags 5', 'a=(ab cd); print -r -- "${(Y)*}"'),
+('invalid parameter flags 6', 'a=(ab cd); print -r -- "${(Y)?}"'),
+('invalid parameter flags 7', 'a=(ab cd); print -r -- "${(Y)#a[1]}"'),
+('invalid parameter flags 8', 'a=(ab cd); print -r -- "${(Y)#a:-fallback}"'),
 ('character count 0', 'LC_ALL=en_US.UTF-8; a=(x \'ab cd\' 界); print -r -- "${(c)#a}" "|" "${(cm)#a}" "|" "${(mc)#a}" "|" "${(cmm)#a}" "|" "${(c@)#a}"'),
 ('character count 1', 'LC_ALL=en_US.UTF-8; a=(x \'ab cd\' 界); print -r -- "${(cj:--:)#a}" "|" "${(j:--:c)#a}" "|" "${(mj:--:)#a}" "|" "${(cmj:--:)#a}" "|" "${(cj::)#a}"'),
 ('character count 2', 'LC_ALL=en_US.UTF-8; a=(x \'ab cd\' 界); print -r -- "${(cw)#a}" "|" "${(wc)#a}" "|" "${(cW)#a}" "|" "${(Wc)#a}"'),
