@@ -5198,12 +5198,14 @@ cases.extend(('user tie '+str(i),c) for i,c in enumerate(dict.fromkeys(user_ties
 
 
 # Startup and child snapshots need the same clean environment and HOME.
-def check_context(args, extra=None):
+def check_context(args, extra=None, fixture=None):
     with tempfile.TemporaryDirectory() as cwd:
         env=dict(HOME=cwd,PATH='/bin:/usr/bin',LC_ALL='C')
         env.update(extra or {})
         script=b'print -r -- "$ZSH_EVAL_CONTEXT" "$zsh_eval_context[@]"; f(){ print "$ZSH_EVAL_CONTEXT"; }; f\n'
         Path(cwd,'script').write_bytes(script)
+        if fixture:
+            Path(cwd,'test').write_text(fixture+'; f(){ '+fixture+'; }; f\n')
         outputs=[]
         for shell in (zsh,exe):
             r=sp.run([shell,*args],input=script,capture_output=True,timeout=5,cwd=cwd,env=env)
@@ -5319,6 +5321,42 @@ for op in ('local ZSH_SUBSHELL', 'local -x ZSH_SUBSHELL', 'local ZSH_SUBSHELL; e
     for prefix in ('', 'export ZSH_SUBSHELL ZSH_EVAL_CONTEXT; '):
         command = prefix + 'g(){ local ZSH_SUBSHELL; @; }; f(){ ' + op + '; @; (@); g; @; }; (f); f; @'
         check_context(['-fc', command.replace('@', context_detail)])
+
+# The invocation name belongs to the shell, while $0 may track a
+# function or source file. Do not initialize a fresh scalar in children.
+argzero_show = 'print -r -- "$0|${+ZSH_ARGZERO}|$ZSH_ARGZERO|${(t)ZSH_ARGZERO}"'
+argzero_checks = [
+    '@',
+    'typeset -p ZSH_ARGZERO; print $?',
+    'typeset ZSH_ARGZERO; print $?',
+    'export ZSH_ARGZERO; @; env|grep ARGZERO',
+    'ZSH_ARGZERO=x; @; f(){ @; }; f; @',
+    'unset ZSH_ARGZERO; @; ZSH_ARGZERO=new; @',
+    'f(){ local ZSH_ARGZERO=x; @; }; f; @',
+    'f(){ @; (@); print $(@); }; f; @',
+    'source ./test; @',
+    'setopt nofunctionargzero; f(){ @; }; f; source ./test; @',
+    'ZSH_ARGZERO=x; source ./test; @',
+    '@ | cat; (@); @ & wait',
+    'f(){ local ZSH_ARGZERO; @; }; f; @',
+    'typeset -T ZSH_ARGZERO aa; @',
+    'ZSH_ARGZERO=x print "$ZSH_ARGZERO"; @',
+    'readonly ZSH_ARGZERO; @',
+    'typeset +r ZSH_ARGZERO; @',
+    'unset ZSH_ARGZERO; (@); print $(@)',
+    'unsetopt functionargzero; f(){ @; }; (f); f | cat; f & wait',
+    'print $options[functionargzero]; unsetopt function_arg_zero; print $options[functionargzero]',
+    'f(){ unsetopt functionargzero; @; }; f; @; f',
+    'unsetopt functionargzero; f(){ setopt functionargzero; @; }; f; @; f',
+    'ZSH_ARGZERO=new; (@); @',
+    'unsetopt functionargzero; source ./test; setopt functionargzero; source ./test',
+    'setopt nofunctionargzero; f(){ emulate -L zsh; g(){ @; }; g; @; }; f; @',
+]
+for command in argzero_checks:
+    check_context(['-fc', command.replace('@', argzero_show), 'job', 'two words'], fixture=argzero_show)
+for command in ('@; env |grep ARGZERO','@; env |grep ARGZERO; (@)'):
+    check_context(['-fc', command.replace('@', argzero_show), 'job'], dict(ZSH_ARGZERO='envvalue'))
+check_context(['-f', 'test', 'arg'], fixture=argzero_show)
 
 with tempfile.TemporaryDirectory() as d:
     env=dict(os.environ, HOME=d,LC_ALL="C",PWD=d,GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',RLSH_NO_PROFILE="1")

@@ -66,7 +66,10 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scr
 	m.stack = append([]string{argv[0]}, m.stack...)
 	prev, args, zero := m.frame, m.args, m.zero
 	m.frame = &callFrame{scratch: scratch, parent: prev, locals: make(map[string]savedLocal), depth: depth}
-	m.args, m.zero = argv[1:], argv[0]
+	m.args = argv[1:]
+	if !savedOpts.noFunctionArgZero {
+		m.zero = argv[0]
+	}
 	savedAliases := m.suppressAliases
 	m.suppressAliases = m.lazy[argv[0]]
 	source, base := m.sourceName, m.sourceBase
@@ -86,7 +89,10 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scr
 	} else {
 		m.extra.localOptions = savedOpts.localOptions
 	}
-	m.frame, m.args, m.zero = prev, args, zero
+	m.frame, m.args = prev, args
+	if !savedOpts.noFunctionArgZero {
+		m.zero = zero
+	}
 	localTrap := m.exitTrap
 	m.exitTrap = outerTrap
 	// An explicit exit unwinds functions before shell cleanup. Keep its

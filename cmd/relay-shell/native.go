@@ -288,6 +288,23 @@ func native(home string, args []string) error {
 	if len(args) > 0 && args[0] == "-lc" {
 		args = append([]string{"--profile", "-c"}, args[1:]...)
 	}
+	if !child {
+		// ZSH_ARGZERO starts as the invocation name and is then an ordinary
+		// scalar. Internal children inherit changes, including an explicit unset.
+		initial := m.zero
+		invocation := args
+		if len(invocation) > 0 && invocation[0] == "--profile" {
+			invocation = invocation[1:]
+		}
+		if len(invocation) > 2 && invocation[0] == "-c" {
+			initial = invocation[2]
+		} else if len(invocation) > 1 && invocation[0] == "run" {
+			initial = invocation[1]
+		}
+		if err := m.setVar("ZSH_ARGZERO", initial); err != nil {
+			return err
+		}
+	}
 	if len(args) > 0 && args[0] == "--profile" {
 		if len(args) < 3 || (args[1] != "-c" && args[1] != "run") {
 			return errors.New("use --profile -c PROGRAM or --profile run FILE")
@@ -1691,11 +1708,13 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return
 			}
 			start := program.Len()
-			program.WriteString(`"$0" "$@"`)
+			// Keep the caller’s $0 for NO_FUNCTION_ARG_ZERO. The function
+			// name travels as the first positional word, without reparsing.
+			program.WriteString(`"$@"`)
 			if !m.snapshotPrefix(c, true) {
 				return
 			}
-			c.argv = m.childCommand(&program, start, a[0], a[1:])
+			c.argv = m.childCommand(&program, start, m.zero, a)
 			continue
 		}
 		if f, ok := m.functions[a[0]]; ok && !forceBuiltin {

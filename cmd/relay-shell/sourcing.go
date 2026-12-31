@@ -103,8 +103,12 @@ func (m *machine) runContextText(argv []string, frame string) error {
 		m.sourceName = name
 		defer func() { m.sourceName = source }()
 		previous, zero := m.source, m.zero
-		m.source, m.zero = &sourceFrame{caller: m.frame}, name
-		defer func() { m.source, m.zero = previous, zero }()
+		m.source = &sourceFrame{caller: m.frame}
+		defer func() { m.source = previous }()
+		if !m.extra.noFunctionArgZero {
+			m.zero = name
+			defer func() { m.zero = zero }()
+		}
 		if len(args) > 1 {
 			saved := m.args
 			m.args = args[1:]
