@@ -6652,6 +6652,10 @@ cases.extend(("word subscript "+str(i), src) for i,src in enumerate([
     r"""x=$'aa\tbb\tcc'; print -r -- "${x[(wps.\t.)2,(wps.\t.)3]}" """,
     r"""x=$'aa\0bb'; print -r -- "${x[(wps.\x83\x20.)2]}" """,
 ]))
+cases.append(("word subscript escaped byte", r"""x=$'aa\0dd\0bb'; print -r -- "${x[(wps.\x83.)2]}:${x[(wps.\x83.i)*b*]}"; x[(wps.\x83.)2]=X; print -r -- "$x" """))
+cases.append(("word subscript escaped range", r"""x=$'aa\0bb'; print -r -- "${x[(wps.\x83.)2,-1]}"; x[(wps.\x83.)2,(wps.\x83.)2]=X; print -r -- "$x" """))
+cases.append(("word subscript UTF-8 continuation", r"""x='aa界bb'; print -r -- "${x[(wps.\x83\xac.)1]}:${x[(wps.\xe7.i)*b*]}"; x[(wps.\xe7.)2]=X; print -r -- "$x" """))
+cases.append(("word subscript UTF-8 partial", r"""x='aaébb'; print -r -- "${x[(wps.\xa9.)1]}:${x[(wps.\xc3.)2,-1]}"; x[(wps.\xc3.)2]+=X; print -r -- "$x" """))
 cases.append(("word subscript UTF-8 unicode", r"""x='aa界bb'; print -r -- "${x[(ws.界.)2]}:${x[(wps.\u754c.)2]}:${x[(wps.\0.)2]}" """))
 
 

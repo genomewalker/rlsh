@@ -325,7 +325,8 @@ func searchRange(sub string) (string, string, bool) {
 
 // Resolve both endpoints against the original value before splicing. The
 // search on the right selects an inclusive end, even on a multicharacter match.
-func searchBounds(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, left, right string) (string, error) {
+func searchBounds(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, left, right string) (string, *wordCut, error) {
+	var cut *wordCut
 	bound := func(raw string, end bool) (string, error) {
 		f, err := parseSearch(raw, "iIrR", cfg)
 		if err != nil {
@@ -346,7 +347,17 @@ func searchBounds(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, lef
 			return "", declarationError{"", "invalid subscript"}
 		}
 		if f.mode == 'w' || (f.words && v.Kind != expand.Indexed) {
-			idx, err := wordIndex(cfg, p, v, f)
+			idx, part, err := wordIndex(cfg, p, v, f)
+			if part != nil {
+				if cut == nil {
+					cut = &wordCut{part.source, wordSpan{-1, -1}}
+				}
+				if end {
+					cut.hi = part.hi
+				} else {
+					cut.lo = part.lo
+				}
+			}
 			if err != nil {
 				return "", err
 			}
@@ -372,10 +383,10 @@ func searchBounds(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, lef
 	}
 	l, err := bound(left, false)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	r, err := bound(right, true)
-	return l + "," + r, err
+	return l + "," + r, cut, err
 }
 
 func searchValue(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, sub string) (string, bool, error) {
@@ -663,20 +674,7 @@ func searchPosition(cfg *expand.Config, a *syntax.Assign, v expand.Variable, f s
 // splices at that offset in its escaped byte representation. A cut
 // between an escape and its payload can change the adjacent byte.
 func spliceSearchIndex(raw, value string, pos int, appendValue bool) string {
-	encode := func(s string) string {
-		var b strings.Builder
-		b.Grow(len(s))
-		for i := 0; i < len(s); i++ {
-			c := s[i]
-			if c == 0 || c >= 0x83 && c <= 0xa2 {
-				b.WriteByte(0x83)
-				c ^= 0x20
-			}
-			b.WriteByte(c)
-		}
-		return b.String()
-	}
-	encoded := encode(raw)
+	encoded := metaEncode(raw)
 	hi := min(pos, len(encoded))
 	lo := pos - 1
 	if pos == 0 { // A missing reverse index denotes the range -1,0.
@@ -685,7 +683,25 @@ func spliceSearchIndex(raw, value string, pos int, appendValue bool) string {
 	if appendValue {
 		lo = hi
 	}
-	joined := encoded[:min(len(encoded), max(0, lo))] + encode(value) + encoded[hi:]
+	joined := encoded[:min(len(encoded), max(0, lo))] + metaEncode(value) + encoded[hi:]
+	return metaDecode(joined)
+}
+
+func metaEncode(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == 0 || c >= 0x83 && c <= 0xa2 {
+			b.WriteByte(0x83)
+			c ^= 0x20
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+func metaDecode(joined string) string {
 	var out strings.Builder
 	out.Grow(len(joined))
 	for i := 0; i < len(joined); i++ {

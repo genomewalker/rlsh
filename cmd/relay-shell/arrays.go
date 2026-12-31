@@ -269,7 +269,7 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string
 	if sub != "" {
 		v := expand.Variable{Set: true, Kind: expand.Indexed, List: list}
 		if l, r, ok := searchRange(sub); ok {
-			idx, err = searchBounds(cfg, &syntax.ParamExp{Param: a.Name}, v, l, r)
+			idx, _, err = searchBounds(cfg, &syntax.ParamExp{Param: a.Name}, v, l, r)
 			if err == nil && idx == "0,0" {
 				return nil, invalidScalarIndex(a.Name.Value)
 			}
@@ -328,13 +328,14 @@ func scalarAssignment(cfg *expand.Config, a *syntax.Assign, raw string) (string,
 	// In particular, never execute a subscript obtained from a variable.
 	left, right := a.Index, syntax.ArithmExpr(nil)
 	indexSearch := false
+	var cut *wordCut
 	sub := assignmentSearch(a)
 	if sub != "" {
 		v := expand.Variable{Set: true, Kind: expand.String, Str: raw}
 		var idx string
 		var e error
 		if l, r, ok := searchRange(sub); ok {
-			idx, e = searchBounds(cfg, &syntax.ParamExp{Param: a.Name}, v, l, r)
+			idx, cut, e = searchBounds(cfg, &syntax.ParamExp{Param: a.Name}, v, l, r)
 		} else {
 			f, err := parseSearch(sub, "iIrRkKew", cfg)
 			if err != nil {
@@ -342,7 +343,7 @@ func scalarAssignment(cfg *expand.Config, a *syntax.Assign, raw string) (string,
 			}
 			indexSearch = f.mode == 'i' || f.mode == 'I'
 			if f.words || f.mode == 'w' {
-				idx, e = wordIndex(cfg, &syntax.ParamExp{Param: a.Name}, v, f)
+				idx, cut, e = wordIndex(cfg, &syntax.ParamExp{Param: a.Name}, v, f)
 				if e == nil && (idx == "0,0" || idx == "0" && !indexSearch) {
 					return "", invalidScalarIndex(a.Name.Value)
 				}
@@ -404,6 +405,13 @@ func scalarAssignment(cfg *expand.Config, a *syntax.Assign, raw string) (string,
 		} else if hi == 0 && end < 0 {
 			hi = 1
 		}
+	}
+	if cut != nil {
+		begin, finish := cut.bounds(lo, hi, bytes)
+		if a.Append {
+			begin = finish
+		}
+		return metaDecode(cut.source[:begin] + metaEncode(value) + cut.source[finish:]), nil
 	}
 	offset := func(n int) int {
 		n = min(size, max(0, n))
@@ -607,6 +615,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	} else if p.Short {
 		search = searchSubscript(suffix)
 	}
+	var cut *wordCut
 	if search != "" {
 		if p.Short {
 			used += len(search) + 2
@@ -615,7 +624,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		// On arrays and strings its operand is still an arithmetic index.
 		if l, r, pair := searchRange(search); pair && !assoc {
 			var err error
-			idx, err = searchBounds(cfg, p, v, l, r)
+			idx, cut, err = searchBounds(cfg, p, v, l, r)
 			if err != nil {
 				return nil, 0, false, err
 			}
@@ -625,7 +634,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 				literalKey = true
 				idx, err = searchPattern(cfg, p, f.pattern)
 			} else {
-				idx, err = wordIndex(cfg, p, v, f)
+				idx, cut, err = wordIndex(cfg, p, v, f)
 				if f.mode == 'i' || f.mode == 'I' {
 					v = expand.Variable{Set: true, Kind: expand.String, Str: idx}
 					idx = "@"
@@ -755,7 +764,13 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		if start < 0 && !scalar && strings.HasPrefix(left, "-") {
 			end = -1
 		}
-		list, count = subsequence(list, scalar, bytes, count, start, end+1)
+		if cut != nil {
+			lo, hi := cut.bounds(start, end+1, bytes)
+			value := metaDecode(cut.source[lo:max(lo, hi)])
+			list, count = []string{value}, padLength(value, bytes)
+		} else {
+			list, count = subsequence(list, scalar, bytes, count, start, end+1)
+		}
 		set = set && count > 0
 		single = false
 	}

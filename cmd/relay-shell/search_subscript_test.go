@@ -21,7 +21,7 @@ func TestSearchFlagBounds(t *testing.T) {
 
 func TestSearchRangeGuards(t *testing.T) {
 	for _, raw := range []string{"1/0", "n++", "n=1", "2147483647+1", "$(echo bad)"} {
-		if _, err := searchBounds(&expand.Config{Env: wordEnv{}}, nil, expand.Variable{}, raw, "(r)b"); err == nil {
+		if _, _, err := searchBounds(&expand.Config{Env: wordEnv{}}, nil, expand.Variable{}, raw, "(r)b"); err == nil {
 			t.Errorf("accepted invalid endpoint %q", raw)
 		}
 	}
@@ -38,6 +38,10 @@ func TestWordSubscriptLimits(t *testing.T) {
 		if _, _, err := f.spans(cfg, strings.Repeat("x ", maxArraySize+1)); err == nil {
 			t.Errorf("unbounded word list for %+v", f)
 		}
+	}
+	f := searchFlags{words: true, custom: true, separator: "\x83"}
+	if _, _, err := f.spans(cfg, strings.Repeat("x\x83 ", maxArraySize)); err == nil {
+		t.Error("unbounded escaped word list")
 	}
 	if got := spliceSearchIndex("é界ab界界bb界cd界", "X", 10, false); got != "é界abX\x95\x8c界bb界cd界" {
 		t.Errorf("escaped index write got %q", got)
