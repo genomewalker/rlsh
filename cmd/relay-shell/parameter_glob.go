@@ -83,7 +83,7 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, flags pa
 		before = "^.*(" + before
 		after += ")"
 	}
-	m, err := compilePatternExpr(expr, env.opts.extendedGlob, false, before, after)
+	m, err := compilePatternExpr(expr, env.opts.extendedGlob, false, false, before, after)
 	if err != nil {
 		return nil, err
 	}

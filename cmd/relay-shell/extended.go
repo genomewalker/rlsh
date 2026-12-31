@@ -215,10 +215,10 @@ func compileZPattern(s string, extended bool) (zMatcher, error) {
 }
 
 func compilePathPattern(s string, extended, fold bool) (zMatcher, error) {
-	return compilePatternExpr(s, extended, fold, "^(?:", ")$")
+	return compilePatternExpr(s, extended, fold, false, "^(?:", ")$")
 }
 
-func compilePatternExpr(s string, extended, fold bool, before, after string) (zMatcher, error) {
+func compilePatternExpr(s string, extended, fold, search bool, before, after string) (zMatcher, error) {
 	var m zMatcher
 	flags := "(?s)"
 	if fold {
@@ -311,7 +311,8 @@ func compilePatternExpr(s string, extended, fold bool, before, after string) (zM
 			}
 			s = s[1:]
 			continue
-		case s[0] == '|' && depth > 0:
+			// Search subscripts allow alternatives without a surrounding group.
+		case s[0] == '|' && (depth > 0 || search):
 			b.WriteByte('|')
 			s = s[1:]
 			continue

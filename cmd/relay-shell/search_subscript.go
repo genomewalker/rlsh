@@ -209,15 +209,15 @@ func flaggedSubscript(s, flags string) string {
 func searchOpen(src string, start, end int) int {
 	part := src[start:end]
 	i := strings.LastIndex(part, "[(")
-	if comma := strings.LastIndex(part, ",("); comma > i {
-		if j := strings.LastIndexByte(part[:comma], '['); j > i && numericFlagText.MatchString(part[j+1:comma]) {
-			return j
-		}
-	}
 	// If the error occurs before the comma (for example at $n), check
 	// the entire candidate. A partial class such as [b also looks numeric.
 	if j := strings.LastIndexByte(part, '['); j > i && flaggedSubscript(src[start+j:], "iIrRkKew") != "" {
 		return j
+	}
+	if comma := strings.LastIndex(part, ",("); comma > i {
+		if j := strings.LastIndexByte(part[:comma], '['); j > i && numericFlagText.MatchString(part[j+1:comma]) {
+			return j
+		}
 	}
 	return i
 }
@@ -239,7 +239,12 @@ func searchAt(src string, at int) (int, string) {
 		i--
 	}
 	if i == 0 || !strings.ContainsRune("$#{})+", rune(src[i-1])) {
-		return 0, ""
+		// In arithmetic a bare name is also a parameter. The printer
+		// emits this form when forwarding a function to a child.
+		// Require the final parse to consume the mask as an index.
+		if i == 0 || !namePattern.MatchString(src[i:open]) {
+			return 0, ""
+		}
 	}
 	sub := searchSubscript(src[open:])
 	if src[i-1] != '$' {
@@ -290,7 +295,7 @@ func (f searchFlags) matcher(pat string, opts optionState) (func(string) bool, e
 	if f.literal {
 		return func(s string) bool { return s == pat }, nil
 	}
-	m, err := opts.compilePattern(pat)
+	m, err := compilePatternExpr(opts.disabledPatterns.quote(pat), opts.extendedGlob, false, true, "^(?:", ")$")
 	if err != nil {
 		return nil, err
 	}
@@ -564,6 +569,12 @@ func (f searchFlags) scalarOffset(subject, pat string, size int, last bool, opts
 		pat = opts.disabledPatterns.quote(pat)
 	}
 	glob := !f.literal && strings.ContainsAny(pat, "*?[]()^~#|"+string(rune(92)))
+	// Zsh adds a trailing wildcard for a start search and a leading
+	// wildcard for an end search. Only the adjacent alternative gets it.
+	after := ")"
+	if strings.Contains(pat, "|") {
+		after = ".*)$"
+	}
 	if f.nth == 1 && !f.from {
 		if !glob {
 			locate := strings.Index
@@ -583,7 +594,7 @@ func (f searchFlags) scalarOffset(subject, pat string, size int, last bool, opts
 			if last {
 				prefix = "^.*"
 			}
-			m, err := compilePatternExpr(pat, extended, false, prefix+"(", ")")
+			m, err := compilePatternExpr(pat, extended, false, true, prefix+"(", after)
 			if err != nil {
 				return -1, err
 			}
@@ -613,11 +624,14 @@ func (f searchFlags) scalarOffset(subject, pat string, size int, last bool, opts
 		matches = func(s string) bool { return strings.HasSuffix(s, pat) }
 	}
 	if glob {
-		before, after := "^(?:", ")"
+		before := "^(?:"
 		if end {
 			before, after = "(?:", ")$"
+			if strings.Contains(pat, "|") {
+				before = "^(?:.*"
+			}
 		}
-		m, err := compilePatternExpr(pat, extended, false, before, after)
+		m, err := compilePatternExpr(pat, extended, false, true, before, after)
 		if err != nil {
 			return -1, err
 		}
