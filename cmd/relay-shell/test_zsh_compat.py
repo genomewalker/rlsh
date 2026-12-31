@@ -6,6 +6,22 @@ if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 cases = [
+('array split 0', 'a=(\'\' \'x,y\' \'\' z \'\'); IFS=:; print -rl -- "<${(s:,:)a}>" "<${(@s:,:)a}>" "<${(s:,:)a[@]}>"'),
+('array split 1', "a=('' 'x,y' '' z ''); IFS=:; print -rl -- PRE${(s:,:)a}POST PRE${(@s:,:)a}POST"),
+('array split 2', 'a=(\'\' \'x,y\' \'\' z \'\'); IFS=:; print -rl -- "<${(s:,:l:4::x:)a}>" "<${(f)a}>" "<${(z)a}>"'),
+('array split 3', 'a=(x,y z,x); IFS=:; print -rl -- "${(s:,:)a/x/Q}" "${(@s:,:)a/x/Q}" ${(s:,:)a/x/Q}'),
+('array split 4', 'a=(x,y z,x); IFS=; print -rl -- "${(s:,:)a[*]}" "${(j:+:s:,:)a}" "${(z)a}"'),
+('array split 5', 'set -- x,y z,x; IFS=:; print -rl -- "${(s:,:)@}" "${(@s:,:)*}" "${(s:,:)*}"'),
+('array split 6', 'typeset -A h=(k \'x,y\' q \'z\'); IFS=:; print -rl -- "${(s:,:)h}" "${(z)h}"'),
+('array split 7', 'x=\'\'; set -- "${(s:,:)x}" "${(@s::)x}" "${(f)x}"; print -r -- $# "$@"'),
+('array split 8', 'a=(); set -- "${(@s:,:)a}" "${(@s::q)a}"; print -r -- $# "$@"'),
+('array split 9', 'a=(\'\'); set -- "${(@s:,:)a:-a,b}" "${(s:,:)a:-a,b}" ${(s:,:)a:-a,b}; print -rl -- $# "$@"'),
+('array split 10', 'x=,; set -- "${(@s:,:u)x}" "${(s:,:u)x}" "${(@s:,:)x}"; print -rl -- $# "$@"'),
+('array split 11', 'x=,x,,y,; print -rl -- PRE${(s:,:)x}POST PRE${(@s:,:)x}POST'),
+('array split 12', 'a=(\'\' \'\'); set -- "${(@s::)a}" "${(@s::q)a}" "${(@s:,:u)a}"; print -rl -- $# "$@"'),
+('array split 13', 'a=(\'\' \'\'); IFS=; print -rl -- "${a:-fallback}" "${(j:+:)a:-fallback}" "${(@)a:-fallback}"'),
+('array split 14', 'a=(a b); IFS=:; print -r -- "${(j:+:)a/:/Q}" "${(j:+:)a/+/Q}"'),
+('array split 15', 'a=(\'\' \'\'); set -- "${(@u)a}"; print -r -- $#; a=(\'\'); set -- "${(@u)a}"; print -r -- $#'),
 ('numeric flag 0', 'n=2; x=aaaaaaaaaa; v=ab; print -rl -- "<${(I:${n}:)x/a/X}>" "<${(l:${n}:)v}>" "<${(r[${n}])v}>"'),
 ('numeric flag 4', 'n=2; x=aaaaaaaaaa; v=ab; print -rl -- "<${(I:(n+1)*2:)x/a/X}>" "<${(l:(n+1)*2:)v}>" "<${(r[(n+1)*2])v}>"'),
 ('numeric flag 5', 'n=2; x=aaaaaaaaaa; v=ab; print -rl -- "<${(I:(n+1)*(n-1):)x/a/X}>" "<${(l:(n+1)*(n-1):)v}>" "<${(r[(n+1)*(n-1)])v}>"'),

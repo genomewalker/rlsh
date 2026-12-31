@@ -347,6 +347,11 @@ func (f paramFlags) apply(values []string) ([]string, error) {
 			}
 			parts = append(parts, fields...)
 		}
+		// With no fields the expansion remains an empty scalar. Later
+		// quoting flags still see that value.
+		if len(parts) == 0 {
+			parts = []string{""}
+		}
 		out = parts
 	}
 	if last := strings.LastIndexAny(f.opts, "ULC"); last >= 0 {
@@ -429,7 +434,13 @@ func (f paramFlags) finish(out []string) ([]string, error) {
 		out = fields
 	}
 	if f.has("u") {
+		multiple := len(out) > 1
 		out = uniqueValues(out)
+		// Removing duplicates from a multi-field expansion drops
+		// the result when every field was empty.
+		if multiple && len(out) == 1 && out[0] == "" {
+			out = nil
+		}
 	}
 	f.sortValues(out)
 	return out, nil
@@ -537,12 +548,12 @@ func defaultWord(w *syntax.Word, quoted bool) *syntax.Word {
 // Evaluate only the chosen branch. A substitution in the other branch
 // must never run. Keep an existing array as separate fields until quoting
 // and flags have been applied. Assign the original value before conversion.
-func parameterDefault(cfg *expand.Config, p *syntax.ParamExp, name string, values []string, set, assignable, quoted bool) ([]string, bool, error) {
+func parameterDefault(cfg *expand.Config, p *syntax.ParamExp, name string, values []string, set, arraySubject, assignable, quoted bool) ([]string, bool, error) {
 	e := p.Exp
 	missing := !set
 	switch e.Op {
 	case syntax.DefaultUnsetOrNull, syntax.AlternateUnsetOrNull, syntax.ErrorUnsetOrNull, syntax.AssignUnsetOrNull:
-		missing = missing || len(values) == 0 || len(values) == 1 && values[0] == ""
+		missing = missing || len(values) == 0 || !arraySubject && len(values) == 1 && values[0] == ""
 	}
 	if e.Op == syntax.AlternateUnset || e.Op == syntax.AlternateUnsetOrNull {
 		if missing {

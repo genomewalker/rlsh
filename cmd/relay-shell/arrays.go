@@ -630,6 +630,9 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		list, count = subsequence(list, scalar || single, bytes, count, start, end)
 	}
 	preserveFields := false
+	// In quotes, ordinary arrays become scalar subjects before defaults
+	// and substitutions. Explicit field selection keeps the array intact.
+	quotedArray := quoted && !length && !single && !scalar && idx != "@" && name != "@" && !flags.has("@")
 	if zip {
 		ref, _ := arrayOperand(filter)
 		other := env.Get(ref)
@@ -683,8 +686,12 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	} else if p.Repl != nil || p.Exp != nil && !hasDefault {
 		var err error
 		// Quoted arrays are one subject unless fields are explicitly preserved.
-		if quoted && !scalar && !single && !length && idx != "@" && name != "@" && !flags.has("@") && !flags.splits() {
-			list = []string{strings.Join(list, sep)}
+		if quotedArray && !flags.forceSplit {
+			joined, err := flags.joinFields(list, sep)
+			if err != nil {
+				return nil, 0, false, err
+			}
+			list = []string{joined}
 			scalar = true
 		}
 		list, err = transformElements(cfg, p, flags, list)
@@ -699,7 +706,18 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	if hasDefault {
 		var replaced bool
 		var err error
-		list, replaced, err = parameterDefault(cfg, p, name, list, set && !forceAssign, scalar && !single && p.Index == nil && namePattern.MatchString(name), quoted)
+		// An array containing an empty element is nonnull. A quoted
+		// array is tested as a scalar with its selected join separator.
+		if quotedArray {
+			joined, err := flags.joinFields(list, sep)
+			if err != nil {
+				return nil, 0, false, err
+			}
+			list = []string{joined}
+		}
+		arraySubject := !single && !scalar && !quotedArray
+		assignable := scalar && !single && p.Index == nil && namePattern.MatchString(name)
+		list, replaced, err = parameterDefault(cfg, p, name, list, set && !forceAssign, arraySubject, assignable, quoted)
 		if err != nil {
 			return nil, 0, false, err
 		}
@@ -764,7 +782,13 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		count = flags.measure(bytes).length(list[0])
 	}
 	if flagged && countMode == 0 {
-		if quoted && !preserveFields && !flags.has("@") && idx != "@" && name != "@" && flags.join == nil && !flags.splits() && !length && !single && !scalar && !assoc {
+		// Explicit s and f split a single string even outside quotes and
+		// with [@]. Only the (@) flag splits the elements independently.
+		// Tokenization (z) follows the usual quoted-array rules instead.
+		joinBeforeSplit := flags.split != nil && !flags.has("@")
+		joinQuoted := quoted && !preserveFields && !flags.has("@") && idx != "@" && name != "@" &&
+			!flags.forceSplit && (!assoc || flags.has("z"))
+		if flags.join == nil && !length && !single && !scalar && (joinBeforeSplit || joinQuoted) {
 			list = []string{strings.Join(list, sep)}
 		}
 		var err error
@@ -864,7 +888,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			nested.array = false
 		}
 	}
-	if quoted && flags.has("z") && len(list) == 0 {
+	if quoted && (flags.has("z") && len(list) == 0 || flags.split != nil && len(list) == 1 && list[0] == "") {
 		return []string{""}, used, true, nil
 	}
 	if quoted && !preserveFields && name != "@" && idx != "@" && !flags.has("@") && !flags.splits() {
@@ -873,7 +897,9 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	e, _ := env.(wordEnv)
 	c.rc = c.fields && (flags.rc || e.opts.rcExpandParam && !flags.noRC) &&
 		(flags.splits() || !scalar && !single && flags.join == nil)
-	c.array = c.fields && nested == nil && !quoted && !scalar && !single && flags.join == nil && !flags.splits()
+	// Keep split boundaries until adjacent word parts have been attached.
+	c.array = c.fields && nested == nil && !quoted &&
+		(flags.split != nil || !scalar && !single && flags.join == nil && !flags.splits())
 	if c.rc || c.array {
 		return list, used, true, nil
 	}
