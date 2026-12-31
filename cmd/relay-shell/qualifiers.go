@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"os"
+	"os/user"
 	"regexp"
 	"slices"
 	"strconv"
@@ -16,7 +17,49 @@ import (
 )
 
 // Restrict parser recovery to a trailing qualifier on an existing word.
-const qualifierSyntax = "\\((?:#q|(?:#q)?(?:[ND./@*^-]|[oO][nmLacN]|\\[-?[0-9]{1,9}(?:,-?[0-9]{1,9})?\\])+)\\)"
+const (
+	qualifierParam  = `\$\{[a-zA-Z_][a-zA-Z0-9_]*\}`
+	qualifierID     = `[ug](?:[0-9]+|:[a-zA-Z0-9_.-]+:)`
+	qualifierTest   = `[ND./@*,^-]|[oO][nmLacN]|\[-?[0-9]{1,9}(?:,-?[0-9]{1,9})?\]|f:(?:[ug]\+[rwxs]+|o\+[rwxt]+):|` + qualifierID
+	qualifierSyntax = `\((?:#q|(?:#q)?(?:` + qualifierTest + `|` + qualifierParam + `|[ug](?:` + qualifierParam + `|:` + qualifierParam + `:))+)\)`
+)
+
+var qualifierReference = regexp.MustCompile(qualifierParam)
+var qualifierData = regexp.MustCompile(`^(?:[ug][0-9]+)+$`)
+var qualifierLabel = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
+var qualifierToken = regexp.MustCompile("^(?:" + qualifierTest + ")")
+
+// Only simple scalar references written in a qualifier can supply IDs,
+// account names or a list of ownership tests. Never reparse them as shell.
+func resolveQualifier(q string, env wordEnv) (string, error) {
+	var b strings.Builder
+	for {
+		pos := qualifierReference.FindStringIndex(q)
+		if pos == nil {
+			break
+		}
+		i, j := pos[0], pos[1]
+		v := env.Get(q[i+2 : j-1]).Str
+		switch {
+		case i > 0 && q[i-1] == ':':
+			if !qualifierLabel.MatchString(v) {
+				return "", fmt.Errorf("invalid account name")
+			}
+		case i > 0 && (q[i-1] == 'u' || q[i-1] == 'g'):
+			if _, err := strconv.ParseUint(v, 10, 32); err != nil {
+				return "", fmt.Errorf("invalid account ID")
+			}
+		default:
+			if !qualifierData.MatchString(v) {
+				return "", fmt.Errorf("invalid ownership qualifier")
+			}
+		}
+		b.WriteString(q[:i])
+		b.WriteString(v)
+		q = q[j:]
+	}
+	return b.String() + q, nil
+}
 
 var qualifierPrefix = regexp.MustCompile("^" + qualifierSyntax)
 var qualifierSuffix = regexp.MustCompile(qualifierSyntax + "$")
@@ -67,21 +110,125 @@ func splitQualifier(w *syntax.Word) (*syntax.Word, string) {
 	return &syntax.Word{Parts: parts}, suffix
 }
 
-// Apply the file tests before sorting and slicing. A range that selects
-// nothing from existing matches is not a NOMATCH error.
-var qualifierModifier = regexp.MustCompile("\\[[^]]+\\]|[oO][nmLacN]")
+type qualifierError struct{ error }
 
-func parseGlobModifiers(q string) (tests, order, span string) {
-	var keys strings.Builder
-	tests = qualifierModifier.ReplaceAllStringFunc(strings.TrimPrefix(q[1:len(q)-1], "#q"), func(s string) string {
-		if s[0] == '[' {
-			span = s[1 : len(s)-1]
+type fileTest struct {
+	kind           byte
+	follow, negate bool
+	id             uint32
+	mask           os.FileMode
+}
+
+type globModifiers struct {
+	clauses     [][]fileTest
+	dots, null  bool
+	order, span string
+}
+
+func accountID(token string) (uint32, error) {
+	id := token[1:]
+	if id[0] == ':' {
+		name := id[1 : len(id)-1]
+		if token[0] == 'u' {
+			u, err := user.Lookup(name)
+			if err != nil {
+				return 0, fmt.Errorf("unknown username '%s'", name)
+			}
+			id = u.Uid
 		} else {
-			keys.WriteString(s)
+			g, err := user.LookupGroup(name)
+			if err != nil {
+				return 0, fmt.Errorf("unknown group")
+			}
+			id = g.Gid
 		}
-		return ""
-	})
-	return tests, keys.String(), span
+	}
+	n, err := strconv.ParseUint(id, 10, 32)
+	return uint32(n), err
+}
+
+func permissionMask(token string) os.FileMode {
+	var bits os.FileMode
+	for _, r := range token[4 : len(token)-1] {
+		switch r {
+		case 'r':
+			bits |= 4
+		case 'w':
+			bits |= 2
+		case 'x':
+			bits |= 1
+		}
+	}
+	switch token[2] {
+	case 'u':
+		bits <<= 6
+		if strings.Contains(token, "s") {
+			bits |= os.ModeSetuid
+		}
+	case 'g':
+		bits <<= 3
+		if strings.Contains(token, "s") {
+			bits |= os.ModeSetgid
+		}
+	}
+	if strings.Contains(token, "t") {
+		bits |= os.ModeSticky
+	}
+	return bits
+}
+
+// Commas start alternative lists of tests. Negation and symlink
+// following apply to subsequent tests in the same list.
+func parseGlobModifiers(q string) (globModifiers, error) {
+	var mods globModifiers
+	var keys strings.Builder
+	var clause []fileTest
+	var negate, follow bool
+	for rest := strings.TrimPrefix(q[1:len(q)-1], "#q"); rest != ""; {
+		token := qualifierToken.FindString(rest)
+		if token == "" {
+			return mods, fmt.Errorf("invalid glob qualifier")
+		}
+		rest = rest[len(token):]
+		switch token[0] {
+		case 'N':
+			mods.null = true
+		case 'D':
+			mods.dots = true
+		case '[':
+			mods.span = token[1 : len(token)-1]
+		case 'o', 'O':
+			keys.WriteString(token)
+		case '^':
+			negate = !negate
+		case '-':
+			follow = !follow
+		case ',':
+			if len(clause) > 0 {
+				mods.clauses = append(mods.clauses, clause)
+			}
+			clause = nil
+			negate, follow = false, false
+		default:
+			t := fileTest{kind: token[0], negate: negate, follow: follow}
+			switch t.kind {
+			case 'u', 'g':
+				id, err := accountID(token)
+				if err != nil {
+					return mods, err
+				}
+				t.id = id
+			case 'f':
+				t.mask = permissionMask(token)
+			}
+			clause = append(clause, t)
+		}
+	}
+	if len(clause) > 0 {
+		mods.clauses = append(mods.clauses, clause)
+	}
+	mods.order = keys.String()
+	return mods, nil
 }
 
 // File.ReadDir preserves filesystem order for oN and for equal sort keys.
@@ -166,45 +313,53 @@ func orderGlob(values []string, order, span string, numeric bool) []string {
 	return values[start-1 : stop]
 }
 
-func qualifies(path, suffix string) bool {
+func (t fileTest) matches(info os.FileInfo) bool {
+	mode := info.Mode()
+	switch t.kind {
+	case '.':
+		return mode.IsRegular()
+	case '/':
+		return mode.IsDir()
+	case '@':
+		return mode&os.ModeSymlink != 0
+	case '*':
+		return mode.IsRegular() && mode.Perm()&0111 != 0
+	case 'f':
+		return mode&t.mask == t.mask
+	case 'u':
+		return info.Sys().(*syscall.Stat_t).Uid == t.id
+	case 'g':
+		return info.Sys().(*syscall.Stat_t).Gid == t.id
+	}
+	return false
+}
+
+func (m globModifiers) qualifies(path string) bool {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return false
 	}
-	negate, follow := false, false
-	for _, flag := range suffix {
-		switch flag {
-		case 'N', 'D':
-			continue
-		case '^':
-			negate = !negate
-			continue
-		case '-':
-			follow = !follow
-			continue
-		}
-		mode := info.Mode()
-		if follow && mode&os.ModeSymlink != 0 {
-			if target, e := os.Stat(path); e == nil {
-				mode = target.Mode()
+	var target os.FileInfo
+clauses:
+	for _, clause := range m.clauses {
+		for _, t := range clause {
+			entry := info
+			if t.follow && info.Mode()&os.ModeSymlink != 0 {
+				if target == nil {
+					target, err = os.Stat(path)
+					if err != nil {
+						target = info
+					}
+				}
+				entry = target
+			}
+			if t.matches(entry) == t.negate {
+				continue clauses
 			}
 		}
-		ok := false
-		switch flag {
-		case '.':
-			ok = mode.IsRegular()
-		case '/':
-			ok = mode.IsDir()
-		case '@':
-			ok = mode&os.ModeSymlink != 0
-		case '*':
-			ok = mode.IsRegular() && mode.Perm()&0111 != 0
-		}
-		if ok == negate {
-			return false
-		}
+		return true
 	}
-	return true
+	return len(m.clauses) == 0
 }
 
 func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
@@ -216,6 +371,13 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 		return nil, fmt.Errorf("bad pattern: [[")
 	}
 	pattern, q := splitQualifier(w)
+	if strings.Contains(q, "$") {
+		resolved, err := resolveQualifier(q, env)
+		if err != nil {
+			return nil, qualifierError{err}
+		}
+		q = resolved
+	}
 	if cfg.ReadDir2 == nil && q != "" {
 		literal, err := expand.Literal(&opts, pattern)
 		return []string{literal + q}, err
@@ -238,20 +400,24 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 			}
 		}
 	}
-	var tests, order, span string
+	var mods globModifiers
 	if q != "" {
-		tests, order, span = parseGlobModifiers(q)
-		if order != "" {
+		var err error
+		mods, err = parseGlobModifiers(q)
+		if err != nil {
+			return nil, qualifierError{err}
+		}
+		if mods.order != "" {
 			opts.ReadDir2 = readDirectoryOrder
 		}
 	}
-	values, err := expandGlob(&opts, pattern, env.opts.globDots || strings.Contains(tests, "D"), q != "", order != "")
+	values, err := expandGlob(&opts, pattern, env.opts.globDots || mods.dots, q != "", mods.order != "")
 	if err != nil {
 		return nil, err
 	}
 	// Sort a single expansion before applying qualifier spans and
 	// reverse order. Equal numeric runs use their original spelling.
-	if order == "" && env.opts.numericGlobSort && len(values) > 1 {
+	if mods.order == "" && env.opts.numericGlobSort && len(values) > 1 {
 		slices.SortFunc(values, func(a, b string) int { return compareNumbered(a, b, false) })
 	}
 	if q != "" {
@@ -260,16 +426,16 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 		}
 		kept := values[:0]
 		for _, name := range values {
-			if qualifies(name, tests) {
+			if mods.qualifies(name) {
 				kept = append(kept, name)
 			}
 		}
 		if len(kept) > 0 {
-			return orderGlob(kept, order, span, env.opts.numericGlobSort), nil
+			return orderGlob(kept, mods.order, mods.span, env.opts.numericGlobSort), nil
 		}
 		values = kept
 	}
-	if len(values) > 0 || cfg.NullGlob || strings.Contains(tests, "N") {
+	if len(values) > 0 || cfg.NullGlob || mods.null {
 		return values, nil
 	}
 	literal, err := expand.Literal(&opts, original)

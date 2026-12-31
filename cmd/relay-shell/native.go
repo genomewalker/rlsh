@@ -886,12 +886,13 @@ func (m *machine) failCommand(cmd string, e error) {
 	var unset expand.UnsetParameterError
 	var missing missingCommand
 	var unknown unknownDirectory
+	var invalidQualifier qualifierError
 	var unmatched noMatch
 	var decl declarationError
 	var ro readonlyError
 	var direct badDirectIndex
 	var sub invalidScalarIndex
-	if errors.As(e, &ro) || errors.As(e, &decl) || errors.As(e, &direct) || errors.As(e, &sub) || errors.As(e, &unset) || errors.As(e, &unmatched) || errors.As(e, &unknown) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) || errors.Is(e, errSplitLimit) {
+	if errors.As(e, &ro) || errors.As(e, &decl) || errors.As(e, &direct) || errors.As(e, &sub) || errors.As(e, &unset) || errors.As(e, &invalidQualifier) || errors.As(e, &unmatched) || errors.As(e, &unknown) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) || errors.Is(e, errSplitLimit) {
 		m.interrupted = true
 	}
 	// An explicit error expansion requests shell exit. An implicit
@@ -1155,6 +1156,14 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 		if e.machine != nil {
 			value = strconv.Itoa(e.machine.lastBG)
 		}
+	case "UID":
+		value = strconv.Itoa(os.Getuid())
+	case "EUID":
+		value = strconv.Itoa(os.Geteuid())
+	case "GID":
+		value = strconv.Itoa(os.Getgid())
+	case "EGID":
+		value = strconv.Itoa(os.Getegid())
 	case "$":
 		value = strconv.Itoa(e.pid)
 	case "pipestatus", "PIPESTATUS":
@@ -1403,9 +1412,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			if e := add(b.X); e != nil {
 				// Expansion fails in the producer's process in Zsh. Keep its
 				// slot and status without retrying any evaluated substitutions.
+				var invalidQualifier qualifierError
 				var unmatched noMatch
 				var unknown unknownDirectory
-				if !errors.Is(e, errCharacterRange) && !errors.As(e, &unmatched) && !errors.As(e, &unknown) && !errors.Is(e, errStackIndex) {
+				if !errors.Is(e, errCharacterRange) && !errors.As(e, &invalidQualifier) && !errors.As(e, &unmatched) && !errors.As(e, &unknown) && !errors.Is(e, errStackIndex) {
 					return e
 				}
 				m.reportCommandError("", e)

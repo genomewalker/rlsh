@@ -13,13 +13,20 @@ import (
 // data and patterns separate through the subsequent glob pass.
 func braceWords(w *syntax.Word) ([]*syntax.Word, error) {
 	var tokens []syntax.WordPart
-	for _, p := range w.Parts {
+	for index, p := range w.Parts {
 		lit, ok := p.(*syntax.Lit)
 		if !ok {
 			tokens = append(tokens, p)
 			continue
 		}
 		s := lit.Value
+		// References and commas in trailing file tests belong to the
+		// qualifier, even when the path itself contains brace alternatives.
+		var suffix string
+		if index == len(w.Parts)-1 {
+			suffix = qualifierSuffix.FindString(s)
+			s = strings.TrimSuffix(s, suffix)
+		}
 		for {
 			i := strings.IndexAny(s, "{},")
 			if i < 0 {
@@ -31,6 +38,7 @@ func braceWords(w *syntax.Word) ([]*syntax.Word, error) {
 			tokens = append(tokens, &syntax.Lit{Value: s[i : i+1]})
 			s = s[i+1:]
 		}
+		s += suffix
 		if s != "" {
 			tokens = append(tokens, &syntax.Lit{Value: s})
 		}
