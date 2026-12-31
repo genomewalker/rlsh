@@ -225,11 +225,8 @@ func scalarAssignment(cfg *expand.Config, a *syntax.Assign, raw string) (string,
 			// Zsh treats a missing reverse index as the range -1,0.
 			prefix := ""
 			if !a.Append && len(raw) > 0 {
-				n := 1
-				if !byteLocale(cfg.Env) {
-					_, n = utf8.DecodeLastRuneInString(raw)
-				}
-				prefix = raw[:len(raw)-n]
+				// Like a successful (I) write, this offset counts bytes.
+				prefix = raw[:len(raw)-1]
 			}
 			return prefix + value + raw, nil
 		}

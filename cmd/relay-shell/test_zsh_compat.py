@@ -4910,6 +4910,15 @@ cases.extend([
     ('function prefix indexed child', 'x=(one two); f(){ env | grep ^x=; }; x=val f; print $x ${(t)x}; env | grep ^x='),
     ('function prefix assoc child', 'typeset -A x; x[k]=old; f(){ env | grep ^x=; }; x=val f; print $x[k] ${(t)x}; env | grep ^x='),
 ])
+for i, keys in enumerate(("二一三", "ÁËÇÆÑěíú", "咔口漢字☆明才", "ÂÃâã")):
+    pairs = " ".join(k+" v" for k in keys+"abcdefghijklmnopq")
+    cases.append(("assoc unicode "+str(i), "typeset -A t=("+pairs+"); print ${(k)t}"))
+for flag in ("i", "I", "r", "R"):
+    for pat in ("?é", "é", "z"):
+        for op in ("=", "+="):
+            cases.append(("scalar write UTF-8 search "+flag+pat+op,
+                          "a=été; a[("+flag+")"+pat+"]"+op+"X; print $a"))
+
 # Colliding keys exercise both insertion directions, replacement in place,
 # local restoration, child snapshots and the first match of a search.
 for keys in ("a r b s", "r a s b", "x g y h", "g x h y"):

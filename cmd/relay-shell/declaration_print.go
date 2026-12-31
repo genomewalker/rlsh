@@ -28,7 +28,14 @@ func parameterBucket(s string) uint32 {
 func parameterHash(s string) uint32 {
 	var h uint32
 	for i := 0; i < len(s); i++ {
-		h = h*33 + uint32(s[i])
+		// Zsh hashes the internal representation. A byte reserved
+		// for a token is escaped with Meta and its bit 5 flipped.
+		c := s[i]
+		if c == 0 || c >= 0x83 && c <= 0xa2 {
+			h = h*33 + 0x83
+			c ^= 0x20
+		}
+		h = h*33 + uint32(c)
 	}
 	return h
 }
