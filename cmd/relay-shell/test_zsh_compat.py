@@ -7614,6 +7614,16 @@ for mode in ('-Uz', '-r', '-R', '+X'):
         for tail in ('($f sub); $f pipe | cat; $f arg', '$f arg; fpath=(); ($f sub); $f pipe | cat', 'functions -c "$f" bar; bar copy; $f orig'):
             cases.append((f'autoload path {len(cases)}', f"""mkdir -p lib/one one; print 'print good:$0:$1' >lib/one/foo; print 'print wrong' >one/foo; fpath=(lib); f={key}; autoload {mode} "$f"; print rc:$?; """+tail))
     cases.append((f'autoload path {len(cases)}', f"""fpath=(.); autoload {mode} one/foo/; print rc:$?; functions -u; (functions -u); one/foo/; print done:$?"""))
+for mode in ('-Uz', '-r', '-R', '+X', '-k'):
+    for operand, name in (('foo','foo'), ('"$PWD/lib/foo"','foo'), ('./foo','./foo')):
+        for tail in ('type "$f"; "$f"; cd lib; whence -v "$f"; (type "$f"); type "$f" | cat', 'functions -c "$f" bar; type "$f" bar; (type bar); bar(){ :; }; type bar'):
+            cases.append((f'autoload path source {len(cases)}', f"""mkdir lib; print 'foo(){{ print ok; }}' >lib/foo; fpath=(lib); f={name}; autoload {mode} {operand}; """+tail))
+cases.append(('autoload path source nested', """mkdir lib; print 'foo(){ bar(){ :; }; }; foo' >lib/foo; fpath=(lib); autoload foo; foo; type foo bar; foo; type bar"""))
+cases.append(('autoload path source file', """print 'foo(){ :; }; (type foo)' >defs; . ./defs; type foo; functions -c foo bar; unfunction foo; (type bar); foo(){ :; }; type foo"""))
+cases.append(('autoload path source quoted', """d='a $(touch marker)'; mkdir "$d"; print 'print safe' >"$d/foo"; fpath=("$d"); autoload -r foo; type foo; foo; functions -c foo bar; (type foo bar); [[ ! -e marker ]]"""))
+for opt in ('-x0 f','-x 2 f','-x-1 f','+x 1 f','-mx2 f','-x bad f','-x2a f','-x'):
+    cases.append(('autoload path width '+opt, 'f(){ sub(){ :; }; sub; }; functions '+opt))
+cases.append(('autoload path nested listing', """outer(){ foo(){ bar(){ print ok; }; bar; }; foo; }; functions -x 2 outer; functions outer >defs; unfunction outer; . ./defs; outer"""))
 cases.append(('autoload path quoted', """d='a $(touch marker)'; mkdir "$d"; print 'print ok' >"$d/foo"; fpath=("$d"); autoload -r foo; fpath=(); (foo); foo | cat; [[ ! -e marker ]]"""))
 
 unset_cases=[]
@@ -8626,7 +8636,11 @@ with tempfile.TemporaryDirectory() as d:
                 if k in access_globs:
                     check_access_dates(cwd)
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
-                out.append((p.returncode,p.stdout,files))
+                stdout=p.stdout
+                if k.startswith('autoload path source '):
+                    # Each shell runs in a fresh directory. Compare every path component below it.
+                    stdout=stdout.replace(os.fsencode(Path(cwd).resolve()), b'<work>')
+                out.append((p.returncode,stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
                 if k.startswith(("search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:

@@ -31,6 +31,24 @@ type callFrame struct {
 	depth     int
 }
 
+// Zsh quotes an autoload directory separately from its lookup key.
+// A copy or nested declaration instead records the full filename.
+type functionOrigin struct {
+	File     string
+	Autoload bool
+}
+
+func (m *machine) setFunctionFile(name string, origin functionOrigin) {
+	if origin.File == "" {
+		delete(m.functionFiles, name)
+		return
+	}
+	if m.functionFiles == nil {
+		m.functionFiles = make(map[string]functionOrigin)
+	}
+	m.functionFiles[name] = origin
+}
+
 func (m *machine) declareFunction(f *syntax.FuncDecl, s *syntax.Stmt) {
 	if !functionName.MatchString(f.Name.Value) || s.Background || len(s.Redirs) != 0 {
 		m.fail(fmt.Errorf("expected a foreground function definition"))
@@ -44,6 +62,7 @@ func (m *machine) declareFunction(f *syntax.FuncDecl, s *syntax.Stmt) {
 		delete(m.lazy, f.Name.Value)
 	}
 	m.procedures[f.Name.Value] = f.Body
+	m.setFunctionFile(f.Name.Value, functionOrigin{File: m.definitionFile})
 	m.status = 0
 }
 
@@ -123,7 +142,14 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scr
 			context = "evalautofunc"
 		}
 		pop := m.pushContext(context)
+		// Only a first lazy Zsh call defines nested functions in the file.
+		// Ksh setup and later calls use the caller's current script.
+		file := m.definitionFile
+		if !spec.init {
+			m.definitionFile = m.functionFiles[name].File
+		}
 		m.eval(body, src)
+		m.definitionFile = file
 		pop()
 	} else {
 		m.eval(body, src)

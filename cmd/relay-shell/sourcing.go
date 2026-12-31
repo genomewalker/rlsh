@@ -105,6 +105,9 @@ func (m *machine) runContextText(argv []string, frame string) error {
 		}
 		text = string(data)
 		source := m.sourceName
+		file := m.definitionFile
+		m.definitionFile = name
+		defer func() { m.definitionFile = file }()
 		m.sourceName = name
 		defer func() { m.sourceName = source }()
 		previous, zero := m.source, m.zero

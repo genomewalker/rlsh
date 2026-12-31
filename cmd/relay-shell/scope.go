@@ -784,28 +784,30 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		}
 	}
 	b, err := json.Marshal(struct {
-		Autoloads     map[string]childAutoload     `json:"autoloads,omitempty"`
-		OptPosition   int                          `json:"optPosition,omitempty"`
-		OptOffset     int                          `json:"optOffset,omitempty"`
-		Locals        []string                     `json:"locals,omitempty"`
-		ContextLocals map[string]bool              `json:"contextLocals,omitempty"`
-		Ties          []parameterTie               `json:"ties,omitempty"`
-		Readonly      []string                     `json:"readonly,omitempty"`
-		Widths        map[string]justification     `json:"widths,omitempty"`
-		Cases         map[string]string            `json:"cases,omitempty"`
-		Raw           map[string]string            `json:"raw,omitempty"`
-		Bases         map[string]int               `json:"bases,omitempty"`
-		Floats        map[string]string            `json:"floats,omitempty"`
-		Integers      []string                     `json:"integers,omitempty"`
-		Assoc         map[string]map[string]string `json:"assoc,omitempty"`
-		Orders        map[string]assocOrder        `json:"orders,omitempty"`
-		CmdHash       commandHashes
-		DetachedDirs  map[string]string   `json:"detachedDirs,omitempty"`
-		Arrays        map[string][]string `json:"arrays,omitempty"`
-		Vars          map[string]string   `json:"vars,omitempty"`
-		Pending       []string            `json:"pending,omitempty"`
-		Unique        []string            `json:"unique,omitempty"`
-	}{m.childAutoloads(), m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, m.assoc, m.assocOrders, m.cmdHash.snapshot(), m.detachedDirs, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
+		DefinitionFile string                       `json:"definitionFile,omitempty"`
+		FunctionFiles  map[string]functionOrigin    `json:"functionFiles,omitempty"`
+		Autoloads      map[string]childAutoload     `json:"autoloads,omitempty"`
+		OptPosition    int                          `json:"optPosition,omitempty"`
+		OptOffset      int                          `json:"optOffset,omitempty"`
+		Locals         []string                     `json:"locals,omitempty"`
+		ContextLocals  map[string]bool              `json:"contextLocals,omitempty"`
+		Ties           []parameterTie               `json:"ties,omitempty"`
+		Readonly       []string                     `json:"readonly,omitempty"`
+		Widths         map[string]justification     `json:"widths,omitempty"`
+		Cases          map[string]string            `json:"cases,omitempty"`
+		Raw            map[string]string            `json:"raw,omitempty"`
+		Bases          map[string]int               `json:"bases,omitempty"`
+		Floats         map[string]string            `json:"floats,omitempty"`
+		Integers       []string                     `json:"integers,omitempty"`
+		Assoc          map[string]map[string]string `json:"assoc,omitempty"`
+		Orders         map[string]assocOrder        `json:"orders,omitempty"`
+		CmdHash        commandHashes
+		DetachedDirs   map[string]string   `json:"detachedDirs,omitempty"`
+		Arrays         map[string][]string `json:"arrays,omitempty"`
+		Vars           map[string]string   `json:"vars,omitempty"`
+		Pending        []string            `json:"pending,omitempty"`
+		Unique         []string            `json:"unique,omitempty"`
+	}{m.definitionFile, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, m.assoc, m.assocOrders, m.cmdHash.snapshot(), m.detachedDirs, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
@@ -819,6 +821,8 @@ func (m *machine) loadShellVars(child bool) {
 	}
 	_ = os.Unsetenv(shellVarsKey)
 	var in struct {
+		DefinitionFile         string
+		FunctionFiles          map[string]functionOrigin
 		Autoloads              map[string]childAutoload
 		OptPosition, OptOffset int
 		Locals                 []string
@@ -844,6 +848,7 @@ func (m *machine) loadShellVars(child bool) {
 	}
 	if child {
 		m.restoreAutoloads(in.Autoloads)
+		m.definitionFile, m.functionFiles = in.DefinitionFile, in.FunctionFiles
 	}
 	// Grouped options can straddle the native child boundary.
 	if child && in.OptPosition > 0 && in.OptOffset >= 0 {

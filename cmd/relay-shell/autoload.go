@@ -273,6 +273,7 @@ func (m *machine) reloadFunction(name string, spec autoloadSpec) error {
 		m.lazy = map[string]autoloadSpec{}
 	}
 	delete(m.procedures, name)
+	delete(m.functionFiles, name)
 	m.lazy[name] = spec
 	if err := m.loadFunction(name); err != nil {
 		return err
@@ -397,6 +398,14 @@ func (m *machine) prepareFunction(name string, eager, copying bool) error {
 	if m.procedures == nil {
 		m.procedures = map[string]*syntax.Stmt{}
 	}
+	// Resolve the directory once. Preserve any ./ prefix on the key.
+	if !filepath.IsAbs(dir) {
+		dir, err = filepath.Abs(dir)
+		if err != nil {
+			return err
+		}
+	}
+	m.setFunctionFile(name, functionOrigin{File: dir + "/" + name, Autoload: true})
 	m.lazy[name] = spec
 	m.procedures[name] = body
 	return nil

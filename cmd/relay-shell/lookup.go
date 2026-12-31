@@ -333,27 +333,11 @@ func (m *machine) whence(a []string) int {
 					mode = 'v'
 				}
 			case 'x':
-				n := flag[2+i:]
-				if n == "" {
-					if len(args) == 0 {
-						return fail("argument expected: -x")
-					}
-					n, args = args[0], args[1:]
-				}
-				if n == "-" || n == "+" || n == "" {
-					n = "0"
-				}
-				v, err := strconv.Atoi(n)
+				var err error
+				width, args, err = functionTabWidth(flag[2+i:], args)
 				if err != nil {
-					return fail("number expected after -x")
+					return fail("%s", err)
 				}
-				if v < 0 {
-					v = 0
-				}
-				if v > 4096 {
-					return fail("tab width too large")
-				}
-				width = v
 			}
 			if ch == 'x' {
 				break
@@ -391,13 +375,20 @@ func (m *machine) whence(a []string) int {
 			case "global alias", "suffix alias":
 				desc = "a " + r.kind + " for " + r.value
 			case "function":
-				source := m.zero
-				if m.sourceName == "" {
-					source = "zsh"
-				}
-				desc = "a shell function from " + source
-				if _, ok := m.lazy[name]; ok && m.procedures[name] == nil {
+				if spec, ok := m.lazy[name]; ok && m.procedures[name] == nil {
 					desc = "an autoload shell function"
+					if spec.dir != "" {
+						desc += " from " + declarationQuote(spec.dir) + "/" + name
+					}
+				} else {
+					origin := m.functionFiles[name]
+					source := "zsh"
+					if origin.Autoload {
+						source = declarationQuote(strings.TrimSuffix(origin.File, "/"+name)) + "/" + name
+					} else if origin.File != "" {
+						source = declarationQuote(origin.File)
+					}
+					desc = "a shell function from " + source
 				}
 			case "builtin":
 				desc = "a shell builtin"
@@ -463,4 +454,27 @@ func (m *machine) whence(a []string) int {
 		return 1
 	}
 	return rc
+}
+
+func functionTabWidth(n string, args []string) (int, []string, error) {
+	if n == "" {
+		if len(args) == 0 {
+			return 0, args, fmt.Errorf("argument expected: -x")
+		}
+		n, args = args[0], args[1:]
+	}
+	if n == "-" || n == "+" || n == "" {
+		n = "0"
+	}
+	v, err := strconv.Atoi(n)
+	if err != nil {
+		return 0, args, fmt.Errorf("number expected after -x")
+	}
+	if v < 0 {
+		v = 0
+	}
+	if v > 4096 {
+		return 0, args, fmt.Errorf("tab width too large")
+	}
+	return v, args, nil
 }

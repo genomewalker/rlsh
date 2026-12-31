@@ -37,6 +37,8 @@ type machine struct {
 	optPosition, optOffset           int
 	lastSub                          [2]string
 	sourceName                       string
+	definitionFile                   string // file currently defining functions, independent of $0 and diagnostic frames
+	functionFiles                    map[string]functionOrigin
 	sourceBase, sourceLine           int
 	commandEnd                       int
 	finalSub                         *syntax.Subshell
@@ -327,9 +329,13 @@ func native(home string, args []string) error {
 			}
 			args[3] = prelude
 		}
+		// Replaying declarations recreates bodies, not their source locations.
+		files := m.functionFiles
+		m.functionFiles = nil
 		if err := m.program(args[3], false); err != nil {
 			return err
 		}
+		m.functionFiles = files
 		m.status = status
 		args = args[4:]
 	} else {
@@ -413,6 +419,7 @@ func native(home string, args []string) error {
 		}
 		m.zero, m.args = args[1], args[2:]
 		m.sourceName = args[1]
+		m.definitionFile = args[1]
 		if err := m.program(string(b), false); err != nil {
 			return err
 		}

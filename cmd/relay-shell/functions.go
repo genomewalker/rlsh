@@ -20,24 +20,41 @@ func (m *machine) functionNames() []string {
 	return sortedKeys(names)
 }
 
+// Render nested declarations with Zsh's indentation. Leave compound
+// statements with their own redirects or modifiers to the shell printer.
+func printFunctionBody(b *strings.Builder, printer *syntax.Printer, stmt *syntax.Stmt, indent string) error {
+	list := []*syntax.Stmt{stmt}
+	if block, ok := stmt.Cmd.(*syntax.Block); ok {
+		list = block.Stmts
+	}
+	if len(list) == 0 {
+		b.WriteString(indent)
+	}
+	for i, s := range list {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(indent)
+		if f, ok := s.Cmd.(*syntax.FuncDecl); ok && !s.Background && !s.Negated && !s.Coprocess && len(s.Redirs) == 0 && len(f.Body.Redirs) == 0 {
+			b.WriteString(f.Name.Value + " () {\n")
+			if err := printFunctionBody(b, printer, f.Body, indent+"\t"); err != nil {
+				return err
+			}
+			b.WriteString("\n" + indent + "}")
+		} else if err := printer.Print(b, s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // This rendering is for introspection only. Copies retain the parsed
 // definition and never execute a string produced by the display printer.
 func (m *machine) functionBody(name string) (string, bool) {
 	if stmt := m.procedures[name]; stmt != nil {
-		list := []*syntax.Stmt{stmt}
-		if block, ok := stmt.Cmd.(*syntax.Block); ok {
-			list = block.Stmts
-		}
 		var b strings.Builder
-		printer := syntax.NewPrinter()
-		for i, s := range list {
-			if i > 0 {
-				b.WriteByte('\n')
-			}
-			b.WriteByte('\t')
-			if err := printer.Print(&b, s); err != nil {
-				return "", false
-			}
+		if err := printFunctionBody(&b, syntax.NewPrinter(), stmt, "\t"); err != nil {
+			return "", false
 		}
 		if m.lazy[name].pendingCall() {
 			if b.Len() > 0 {
@@ -129,6 +146,7 @@ func (m *machine) copyFunction(from, to string) int {
 		return 1
 	}
 	m.procedures[to] = body
+	m.setFunctionFile(to, functionOrigin{File: m.functionFiles[from].File})
 	if spec, ok := m.lazy[from]; ok {
 		m.lazy[to] = spec
 	} else {
@@ -154,6 +172,7 @@ func (m *machine) listAutoloads(undefined, unalias, style, brief bool) {
 }
 
 func (m *machine) functionCommand(cmd string, args []string) int {
+	width := -1
 	remove := cmd == "unfunction"
 	var undefined, unalias, clearAlias bool
 	var style string
@@ -166,7 +185,8 @@ func (m *machine) functionCommand(cmd string, args []string) int {
 			brief = brief || flag == "+"
 			break
 		}
-		for _, ch := range flag[1:] {
+	flags:
+		for i, ch := range flag[1:] {
 			switch {
 			case !remove && ch == 'u' && flag[0] == '-':
 				undefined = true
@@ -177,6 +197,13 @@ func (m *machine) functionCommand(cmd string, args []string) int {
 					return fail("invalid option(s)")
 				}
 				style = string(ch)
+			case ch == 'x' && cmd == "functions":
+				var err error
+				width, args, err = functionTabWidth(flag[2+i:], args)
+				if err != nil {
+					return fail("%s", err)
+				}
+				break flags
 			case ch == 'm':
 				match = true
 			case !remove && ch == 'c' && cmd == "functions":
@@ -269,7 +296,7 @@ func (m *machine) functionCommand(cmd string, args []string) int {
 			m.lazy[name] = spec
 		} else if brief {
 			fmt.Println(name)
-		} else if !m.showFunction(name) {
+		} else if !m.showFunctionWidth(name, width) {
 			rc = 1
 		}
 	}
@@ -279,5 +306,6 @@ func (m *machine) functionCommand(cmd string, args []string) int {
 func (m *machine) removeFunction(name string) {
 	delete(m.lazy, name)
 	delete(m.procedures, name)
+	delete(m.functionFiles, name)
 	delete(m.functions, name)
 }
