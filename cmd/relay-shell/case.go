@@ -73,7 +73,7 @@ func matchWord(cfg *expand.Config, w *syntax.Word, subject string) (bool, error)
 		if byteLocale(env) {
 			subject, expr = matchBytes(subject), matchBytes(expr)
 		}
-		m, err := compileZPattern(expr, env.opts.extendedGlob)
+		m, err := env.opts.compilePattern(expr)
 		if err != nil {
 			return false, err
 		}
@@ -96,7 +96,7 @@ func matchWord(cfg *expand.Config, w *syntax.Word, subject string) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	return caseMatch(pat, subject), nil
+	return caseMatch(env.opts.disabledPatterns.quote(pat), subject), nil
 }
 
 func patternOperand(cfg *expand.Config, w *syntax.Word) (*syntax.Word, error) {

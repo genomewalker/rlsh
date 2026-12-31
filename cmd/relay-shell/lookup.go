@@ -221,7 +221,7 @@ func (m *machine) whencePatterns(whenceName string, args []string, pathOnly, all
 	var delayed []zMatcher
 	seen, invalid := false, false
 	for _, pat := range args {
-		matcher, err := compileZPattern(pat, m.options().extendedGlob)
+		matcher, err := m.options().compilePattern(pat)
 		if err != nil {
 			invalid = true
 			m.reportCommandError(whenceName, fmt.Errorf("bad pattern : %s", pat))

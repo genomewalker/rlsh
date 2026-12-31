@@ -233,7 +233,7 @@ func wordIndex(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, f sear
 			return "", nil, err
 		}
 		env, _ := cfg.Env.(wordEnv)
-		match, err := f.matcher(pat, env.opts.extendedGlob)
+		match, err := f.matcher(pat, env.opts)
 		if err != nil {
 			return "", nil, err
 		}

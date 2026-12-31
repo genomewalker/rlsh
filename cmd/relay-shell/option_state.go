@@ -6,6 +6,7 @@ import (
 )
 
 type optionState struct {
+	disabledPatterns                                                                    patternMask
 	bashRematch, noCaseMatch                                                            bool
 	allExport, noFunctionArgZero, noHashCmds                                            bool
 	rcExpandParam, kshAutoload                                                          bool

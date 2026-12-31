@@ -109,7 +109,7 @@ func (m *machine) printDeclarations(q declQuery) int {
 		all := m.declarationNames()
 		names = nil
 		for _, pat := range q.names {
-			matcher, err := compileZPattern(pat, m.options().extendedGlob)
+			matcher, err := m.options().compilePattern(pat)
 			if err != nil {
 				m.fail(err)
 				return 1

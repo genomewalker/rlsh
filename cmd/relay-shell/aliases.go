@@ -293,7 +293,7 @@ func (m *machine) aliasCommand(argv []string) error {
 		}
 		matched := false
 		for _, pat := range args {
-			match, err := compileZPattern(pat, m.options().extendedGlob)
+			match, err := m.options().compilePattern(pat)
 			if err != nil {
 				m.reportCommandError(cmd, fmt.Errorf("bad pattern : %s", pat))
 				m.status = 1

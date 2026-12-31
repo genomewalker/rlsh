@@ -168,7 +168,7 @@ func filterElements(cfg *expand.Config, p *syntax.ParamExp, list []string, op st
 			}
 			pattern = s
 		}
-		m, err := compileZPattern(pattern, env.opts.extendedGlob)
+		m, err := env.opts.compilePattern(pattern)
 		if err != nil {
 			return nil, err
 		}

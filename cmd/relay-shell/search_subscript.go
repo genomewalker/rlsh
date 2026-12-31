@@ -255,11 +255,11 @@ func searchPattern(cfg *expand.Config, p *syntax.ParamExp, raw string) (string, 
 }
 
 // With (e), metacharacters in both source and expanded operands are literal.
-func (f searchFlags) matcher(pat string, extended bool) (func(string) bool, error) {
+func (f searchFlags) matcher(pat string, opts optionState) (func(string) bool, error) {
 	if f.literal {
 		return func(s string) bool { return s == pat }, nil
 	}
-	m, err := compileZPattern(pat, extended)
+	m, err := opts.compilePattern(pat)
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +278,7 @@ func searchAssoc(cfg *expand.Config, p *syntax.ParamExp, table map[string]string
 		return nil, err
 	}
 	env, _ := cfg.Env.(wordEnv)
-	matcher, err := f.matcher(pat, env.opts.extendedGlob)
+	matcher, err := f.matcher(pat, env.opts)
 	if err != nil {
 		return nil, err
 	}
@@ -411,7 +411,7 @@ func findSearch(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, f sea
 	var value string
 	if v.Kind == expand.Indexed {
 		env, _ := cfg.Env.(wordEnv)
-		matcher, err := f.matcher(pat, env.opts.extendedGlob)
+		matcher, err := f.matcher(pat, env.opts)
 		if err != nil {
 			return "", false, err
 		}
@@ -448,7 +448,7 @@ func findSearch(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, f sea
 			return "", false, nil
 		}
 		env, _ := cfg.Env.(wordEnv)
-		at, err := f.scalarOffset(subject, pat, size, last, env.opts.extendedGlob, end)
+		at, err := f.scalarOffset(subject, pat, size, last, env.opts, end)
 		if err != nil {
 			return "", false, err
 		}
@@ -478,7 +478,11 @@ func findSearch(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, f sea
 
 // A start position limits the start of the match, not its end. In
 // particular, a reverse search at position 1 can match a whole word.
-func (f searchFlags) scalarOffset(subject, pat string, size int, last, extended, end bool) (int, error) {
+func (f searchFlags) scalarOffset(subject, pat string, size int, last bool, opts optionState, end bool) (int, error) {
+	extended := opts.extendedGlob
+	if !f.literal {
+		pat = opts.disabledPatterns.quote(pat)
+	}
 	glob := !f.literal && strings.ContainsAny(pat, "*?[]()^~#|"+string(rune(92)))
 	if f.nth == 1 && !f.from {
 		if !glob {
@@ -742,14 +746,14 @@ func assocWriteKey(cfg *expand.Config, a *syntax.Assign) (string, error) {
 			if f.mode == 'k' {
 				// Keys are patterns in a reverse lookup.
 				for key := range cfg.Env.Get(a.Name.Value).Map {
-					matcher, e := compileZPattern(key, env.opts.extendedGlob)
+					matcher, e := env.opts.compilePattern(key)
 					if e == nil && matcher.matches(pat) {
 						matched = true
 						break
 					}
 				}
 			} else {
-				matcher, e := f.matcher(pat, env.opts.extendedGlob)
+				matcher, e := f.matcher(pat, env.opts)
 				if e != nil {
 					return "", e
 				}

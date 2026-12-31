@@ -371,6 +371,14 @@ func native(home string, args []string) error {
 			}
 			args[3] = prelude
 		}
+		var disabledPatterns patternMask
+		if header, ok := strings.CutPrefix(args[3], "@disabled-patterns:"); ok {
+			raw, prelude, found := strings.Cut(header, "\n")
+			if !found || json.Unmarshal([]byte(raw), &disabledPatterns) != nil || disabledPatterns >= 1<<len(patternOperators) {
+				return errors.New("invalid child patterns")
+			}
+			args[3] = prelude
+		}
 		var disabledReserved []string
 		if header, ok := strings.CutPrefix(args[3], "@disabled-reserved:"); ok {
 			raw, prelude, found := strings.Cut(header, "\n")
@@ -395,6 +403,7 @@ func native(home string, args []string) error {
 			return err
 		}
 		m.sourceName = childSource
+		m.extra.disabledPatterns = disabledPatterns
 		// Child setup uses builtins such as setopt even when disabled by the caller.
 		if len(disabled) > 0 {
 			m.disabledBuiltins = map[string]bool{}

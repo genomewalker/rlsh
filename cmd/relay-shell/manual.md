@@ -1215,6 +1215,13 @@ a new interactive command, or the next command read from a file. A single
 List the names with `disable -r` or `enable -r`. The arrays `dis_reswords` and
 `reswords` expose the same names in table order.
 
+Use `disable -p '*'` to make the star literal in patterns. The question
+mark still matches one character. List disabled operators with `disable -p`
+and restore the star with `enable -p '*'`. A function can set
+`LOCAL_PATTERNS` to restore the caller's pattern settings when it returns.
+The operator list includes KSH_GLOB forms for compatibility. Listing a
+form does not enable its syntax.
+
 Use `disable -f NAME` to hide a function or autoload and `enable -f NAME`
 to restore it. A builtin or executable of the same name can then run while
 the function is disabled. List hidden definitions with `disable -f` or read

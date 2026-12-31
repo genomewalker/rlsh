@@ -14,6 +14,7 @@ import (
 // later alternative could match more characters. # and % instead choose
 // the shortest matching prefix and suffix, respectively.
 func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, flags paramFlags, expr string, list []string) ([]string, error) {
+	expr = env.opts.disabledPatterns.quote(expr)
 	bytes := byteLocale(env)
 	if bytes {
 		expr = matchBytes(expr)

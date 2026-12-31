@@ -93,7 +93,7 @@ func (m *machine) optionCommand(cmd string, args []string) error {
 			continue
 		}
 		key := optionKey(name)
-		matcher, err := compileZPattern(key, opts.extendedGlob)
+		matcher, err := opts.compilePattern(key)
 		if err != nil {
 			warn(fmt.Errorf("bad pattern: %s", name))
 			continue

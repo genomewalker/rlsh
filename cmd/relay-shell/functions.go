@@ -285,7 +285,7 @@ func (m *machine) functionCommand(cmd string, args []string) int {
 		}
 		var names []string
 		for _, pat := range args {
-			matcher, err := compileZPattern(pat, m.options().extendedGlob)
+			matcher, err := m.options().compilePattern(pat)
 			if err != nil {
 				return fail("bad pattern : %s", pat)
 			}

@@ -190,6 +190,10 @@ func (m *machine) childWithHeader(body *bytes.Buffer, start int, zero string, ar
 		raw, _ := json.Marshal(sortedKeys(m.disabledReserved))
 		prelude = "@disabled-reserved:" + string(raw) + "\n" + prelude
 	}
+	if m.extra.disabledPatterns != 0 {
+		raw, _ := json.Marshal(m.extra.disabledPatterns)
+		prelude = "@disabled-patterns:" + string(raw) + "\n" + prelude
+	}
 	if m.sourceName != "" {
 		raw, _ := json.Marshal(m.sourceName)
 		prelude = "@source-name:" + string(raw) + "\n" + prelude

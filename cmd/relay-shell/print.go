@@ -220,7 +220,7 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 		if len(args) == 0 {
 			err = fmt.Errorf("no pattern specified")
 		} else {
-			pattern, patternErr := compileZPattern(args[0], m.options().extendedGlob)
+			pattern, patternErr := m.options().compilePattern(args[0])
 			if patternErr != nil {
 				err = patternErr
 			} else {

@@ -135,7 +135,7 @@ func (m *machine) hashBuiltin(cmd string, args []string) error {
 		}
 		matched := false
 		for _, arg := range args {
-			match, err := compileZPattern(arg, m.options().extendedGlob)
+			match, err := m.options().compilePattern(arg)
 			if err != nil {
 				if remove {
 					m.reportCommandError(cmd, fmt.Errorf("bad pattern : %s", arg))

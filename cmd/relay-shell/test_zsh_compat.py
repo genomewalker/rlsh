@@ -7742,6 +7742,64 @@ for op in (
     cases.append((f'reserved parse {len(cases)}', op))
 
 for op in (
+    'disable -p',
+    'enable -p',
+    'disable -p "*" "?"; enable -p',
+    'disable -p "*" "?"; disable -p; enable -p "*"; disable -p',
+    'disable -p "*"; disable -p "*"; disable -p; enable -p "*"; enable -p "*"',
+    'disable -p foo; print after',
+    'enable -p bad; print after',
+    'disable -p "*" bad; print after',
+    'disable -pm "*"; disable -p',
+    'disable -paf "*"; disable -p',
+    'disable -p "*"; (disable -p; enable -p "*"; disable -p); disable -p',
+    'disable -p "?"; disable -p | cat; print $(disable -p)',
+    'disable -p "*"; f(){ enable -p "*"; }; f; disable -p',
+    'disable -p "*"; f(){ setopt localpatterns; enable -p "*"; }; f; print $options[localpatterns]; disable -p',
+    'disable -p "*"; f(){ setopt localoptions; enable -p "*"; }; f; disable -p',
+    'disable -p "*"; f(){ emulate -L zsh; disable -p; }; f; disable -p',
+    'disable -p "*"; emulate zsh; disable -p',
+    'disable -p "*"; print -- x*; [[ abc = a* ]]; print $?; enable -p "*"; [[ abc = a* ]]; print $?',
+    'disable -p "?"; print -- x?; [[ abc = a?c ]]; print $?',
+    'disable -p "["; print -- [abc]; [[ c = [abc] ]]; print $?',
+    'disable -p "("; [[ abc = (abc|d) ]]; print $?',
+    'disable -p "|"; [[ abc = (abc|d) ]]; print $?',
+    'disable -p "*"; print -m "a*" abc "a*"',
+    'disable -p "*"; x=asdf; print -- ${x#a*} ${x/a*/x}',
+    'disable -p "?"; x=abcd; print -- ${x//?/Z}',
+    'disable -p "*"; case abc in a*) print bad;; abc) print yes;; esac',
+    'disable -p "*"; [[ "*" = * ]]; print $?; [[ "*" = [*] ]]; print $?',
+    'disable -p "*"; print -- "x*" x\\* \'x*\'; print -- x*y?(N)',
+    'disable -p "*"; print -rl -- *(N)',
+    'setopt extendedglob; disable -p "#"; [[ aaa = a# ]]; print $?',
+    'setopt extendedglob; disable -p "^"; [[ b = ^a ]]; print $?',
+    'setopt extendedglob; disable -p "~"; [[ abc = a*~ad ]]; print $?',
+    'disable -p "*"; a=(abc "a*" xyz); print -- ${a[(r)a*]}',
+    'disable -p "*"; a=abc; print -- ${a[(r)a*]}',
+    'disable -p "*"; print -- "a*" >"a*1"; print -- a*?',
+    'disable -p "*"; print -- "a*" >"a*1"; print -- a*?(N)',
+    'disable -p "*"; [[ abc = a?c ]]; print $?; [[ abc = a\\* ]]; print $?',
+    'disable -p "*"; [[ abc = "a*" ]]; print $?; [[ a\\* = "a*" ]]; print $?',
+    "disable -p '|'; disable -p; enable -p '|'; disable -p",
+    "disable -p '~'; disable -p; enable -p '~'; disable -p",
+    "disable -p '('; disable -p; enable -p '('; disable -p",
+    "disable -p '?'; disable -p; enable -p '?'; disable -p",
+    "disable -p '*'; disable -p; enable -p '*'; disable -p",
+    "disable -p '['; disable -p; enable -p '['; disable -p",
+    "disable -p '<'; disable -p; enable -p '<'; disable -p",
+    "disable -p '^'; disable -p; enable -p '^'; disable -p",
+    "disable -p '#'; disable -p; enable -p '#'; disable -p",
+    "disable -p '?('; disable -p; enable -p '?('; disable -p",
+    "disable -p '*('; disable -p; enable -p '*('; disable -p",
+    "disable -p '+('; disable -p; enable -p '+('; disable -p",
+    "disable -p '!('; disable -p; enable -p '!('; disable -p",
+    "disable -p '\\!('; disable -p; enable -p '\\!('; disable -p",
+    "disable -p '@('; disable -p; enable -p '@('; disable -p",
+    ):
+    cases.append((f'pattern availability {len(cases)}', op))
+
+
+for op in (
     'enable -f', 'disable -f', 'disable -f zzhi', 'enable -f zzhi', 'disable -f missing',
     'disable -f zzhi missing zzlazy', 'disable -fm "zz*"', 'disable -fm "missing*"',
     'disable -fm "zz*"; enable -fm "*hi"', 'disable -fm "["', 'disable -f zzhi; disable -f zzhi',
@@ -8969,7 +9027,7 @@ with tempfile.TemporaryDirectory() as d:
                     stdout=stdout.replace(os.fsencode(Path(cwd).resolve()), b'<work>')
                 out.append((p.returncode,stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("reserved parse ", "reserved availability ", "function availability ", "alias availability ", "builtin availability ", "ttyctl builtin ", "line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("pattern availability ", "reserved parse ", "reserved availability ", "function availability ", "alias availability ", "builtin availability ", "ttyctl builtin ", "line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

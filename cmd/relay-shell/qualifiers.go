@@ -212,7 +212,7 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 	env, _ := cfg.Env.(wordEnv)
 	// Without its reserved-word meaning, [[ opens an incomplete
 	// character class. The single [ test builtin remains a literal.
-	if cfg.ReadDir2 != nil && w.Lit() == "[[" {
+	if cfg.ReadDir2 != nil && env.opts.disabledPatterns.quote(w.Lit()) == "[[" {
 		return nil, fmt.Errorf("bad pattern: [[")
 	}
 	pattern, q := splitQualifier(w)
@@ -222,6 +222,22 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 	}
 	// Distinguish zero matches from a file literally named like the pattern.
 	opts.NullGlob = true
+	original := pattern
+	if mask := env.opts.disabledPatterns; mask != 0 && cfg.ReadDir2 != nil {
+		pattern = mask.globWord(pattern)
+		// A word with no remaining operators is data, except when an
+		// explicit qualifier requests a filesystem lookup even for a literal.
+		if q == "" {
+			expr, err := expand.Pattern(&opts, pattern)
+			if err != nil {
+				return nil, err
+			}
+			if !patternHasOperators(expr, env.opts.extendedGlob) {
+				literal, err := expand.Literal(&opts, original)
+				return []string{literal}, err
+			}
+		}
+	}
 	var tests, order, span string
 	if q != "" {
 		tests, order, span = parseGlobModifiers(q)
@@ -256,7 +272,7 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 	if len(values) > 0 || cfg.NullGlob || strings.Contains(tests, "N") {
 		return values, nil
 	}
-	literal, err := expand.Literal(&opts, pattern)
+	literal, err := expand.Literal(&opts, original)
 	if err != nil {
 		return nil, err
 	}

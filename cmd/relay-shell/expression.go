@@ -194,7 +194,11 @@ func testTerm(cfg *expand.Config, expr syntax.TestExpr) (bool, error) {
 		return pass, p.err
 	case *syntax.BinaryTest:
 		op := x.Op.String()
-		a, err := testWord(cfg, x.X)
+		subject := x.X
+		if w, ok := subject.(*syntax.Word); ok && (op == "=" || op == "==" || op == "!=") {
+			subject = literalEscapes(w)
+		}
+		a, err := testWord(cfg, subject)
 		if err != nil {
 			return false, err
 		}

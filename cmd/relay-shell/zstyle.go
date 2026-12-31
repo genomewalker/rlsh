@@ -127,7 +127,7 @@ func (m *machine) listStyles(list bool, args []string) error {
 	var filter zMatcher
 	if len(args) > 0 {
 		var err error
-		filter, err = compileZPattern(args[0], m.options().extendedGlob)
+		filter, err = m.options().compilePattern(args[0])
 		if err != nil {
 			return err
 		}
@@ -305,7 +305,7 @@ func (m *machine) zstyle(a []string) error {
 			}
 		}
 	case "-m":
-		match, err := compileZPattern(a[2], m.options().extendedGlob)
+		match, err := m.options().compilePattern(a[2])
 		if err != nil {
 			return err
 		}

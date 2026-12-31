@@ -297,6 +297,12 @@ func (m *machine) invokeFunction(body *syntax.Stmt, argv []string, src string, s
 	m.restoreLocals(m.frame.locals)
 	m.restoreContexts()
 	popTrace()
+	// LOCAL_PATTERNS and LOCAL_OPTIONS restore independent state.
+	if m.extra.localPatterns {
+		m.extra.disabledPatterns = savedOpts.disabledPatterns
+	} else {
+		savedOpts.disabledPatterns = m.extra.disabledPatterns
+	}
 	if m.extra.localOptions {
 		m.applyOptions(savedOpts)
 	} else {

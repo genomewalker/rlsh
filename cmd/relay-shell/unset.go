@@ -44,7 +44,7 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 		var names []string
 		seen := map[string]bool{}
 		for _, pat := range args {
-			matcher, err := compileZPattern(pat, m.options().extendedGlob)
+			matcher, err := m.options().compilePattern(pat)
 			if err != nil {
 				rc = fail("bad pattern : %s", pat)
 				continue

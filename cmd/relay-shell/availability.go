@@ -35,7 +35,7 @@ func (m *machine) reservedNames(disabled bool) []string {
 func (m *machine) changeAvailability(a []string) int {
 	disable := a[0] == "disable"
 	args := a[1:]
-	var patterns, aliases, suffix, functions, reserved bool
+	var patterns, aliases, suffix, functions, reserved, operators bool
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		arg := args[0]
 		args = args[1:]
@@ -44,6 +44,8 @@ func (m *machine) changeAvailability(a []string) int {
 		}
 		for _, opt := range arg[1:] {
 			switch opt {
+			case 'p':
+				operators = true
 			case 'm':
 				patterns = true
 			case 'r':
@@ -59,6 +61,9 @@ func (m *machine) changeAvailability(a []string) int {
 				return 1
 			}
 		}
+	}
+	if operators {
+		return m.changePatterns(a[0], args)
 	}
 	disabled := &m.disabledBuiltins
 	names := strings.Fields(nativeBuiltins)
@@ -108,7 +113,7 @@ func (m *machine) changeAvailability(a []string) int {
 	}
 	for _, arg := range args {
 		if patterns {
-			matcher, err := compileZPattern(arg, m.options().extendedGlob)
+			matcher, err := m.options().compilePattern(arg)
 			if err != nil {
 				m.reportCommandError(a[0], fmt.Errorf("bad pattern : %s", arg))
 				failed = true
