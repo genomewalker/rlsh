@@ -4898,6 +4898,57 @@ cases.extend([
     ('function prefix indexed child', 'x=(one two); f(){ env | grep ^x=; }; x=val f; print $x ${(t)x}; env | grep ^x='),
     ('function prefix assoc child', 'typeset -A x; x[k]=old; f(){ env | grep ^x=; }; x=val f; print $x[k] ${(t)x}; env | grep ^x='),
 ])
+cases.extend(("directory reference "+str(i), src) for i,src in enumerate([
+    't="/tmp/x x"; print -r -- ~t ~"t" ~t/xy ~t"/xy"',
+    'root=/override; print ~root ~"root"',
+    'print ~root ~ro"ot" ~"root"/x',
+    't=/dir; a=t; print ~${a}/ok ~"$a" ~$(print t)/end',
+    't=/a; tail=/b; a=ail; print ~t$a ~t"ail" ~t\\ail',
+    't=/a; print ~{t,root} ~t/{a,b}',
+    't=/tmp; v="~t"; print -r -- $v ${~v} \\~t "~t"',
+    'unset HOME; print ~"rlsh_unknown_dir_152"; print no',
+    'print ~rlsh_unknown_dir_152; print no',
+    'print ~rlsh_unknown_dir_152/abc',
+    'print ~rlsh_unknown_dir_152 | cat; print $pipestatus',
+    'print ~7 | cat; print $pipestatus',
+    't=rel; print ~t; print no',
+    't=(/tmp); print ~t',
+    't=/tmp; unset t; print ~t',
+    't=/tmp; f(){ local t=/usr; print ~t; }; f; print ~t',
+    't=/tmp; print ~t; t=/usr; print ~t',
+    'setopt nonomatch; print ~7 ~rlsh_unknown_dir_152 ~rlsh_unknown_dir_152/xx',
+    'setopt nullglob; print ~rlsh_unknown_dir_152',
+    'set -f; print ~rlsh_unknown_dir_152',
+    't=/usr; print ~t:~root ~t:xx ~t,xx ~t=xx ~t+xx ~"t x" ~@',
+    't=/usr; x=~t:~root; print "$x"',
+    't=/usr; x=pre:~t/foo:~t; print "$x"',
+    't=/usr; x=~"t":"~t":~t; print "$x"',
+    't=/usr; sep=:; x=p${sep}~t; print "$x"',
+    't=/tmp; export x=~t; print "$x"',
+    't=/tmp; x=(~t:~root ~t/abc); print -l $x',
+    't=/tmp; [[ ~t = /tmp ]]; print $?',
+    't=/tmp; [[ /tmp = ~t ]]; print $?',
+    't=/tmp; case ~t in /tmp) print ok;; esac',
+    't=/tmp; a=t; x=~$a/one; print "$x"',
+    't=/xx; a="~t"; x=$a; print "$x"',
+    't=/tmp; print x=~t ~t/../',
+    'unset OLDPWD; [[ ~- = "$PWD" ]]; print $?',
+    'OLDPWD=; [[ ~- = "$PWD" ]]; print $?',
+    'HOME=/home; print ~"" ~"/x" ~"/"xx',
+    "t='/$(touch marker) * $HOME [x]'; print -r -- ~t/foo; [[ ! -e marker ]]",
+    't=/tmp; print ~$(print side >>count; print t)/foo; cat count',
+    't=/tmp; a=/ab; print ~t${a} ~t$(print /xx)',
+    't=/tmp; print ~"t/"x ~t"/xx" ~t/\\*',
+    't="$PWD/foo"; mkdir foo; touch foo/a foo/b; a=(~t/*); print $#a',
+    't=/tmp; print ~t ~/xx; print ~t$((1+1))',
+    't=/tmp; x=~rlsh_unknown_dir_152; print no',
+    't=/tmp; v="~t"; x=${~v}; print "$x"',
+    "t=/tmp; print ~t/$'a\\nb'",
+    't=/tmp; print ~"t"/"$HOME"',
+    't=/tmp; HOME=/z; print ~t/abc ~ ~"t"/abc',
+    'HOME=/z; print ~-xx',
+    't=/tmp; print ~t/xx$((1+1))',
+]))
 cases.extend(("home parameter "+str(i), src) for i,src in enumerate([
     'print "$+HOME:$HOME:$parameters[HOME]"; print ~; env | grep ^HOME=',
     'print "$+HOME:$HOME:$parameters[HOME]"; print ~; env | grep ^HOME=',
@@ -6129,7 +6180,7 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

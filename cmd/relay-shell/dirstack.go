@@ -98,36 +98,6 @@ func (m *machine) stackIndex(s string, bare bool) (int, bool) {
 	return i, true
 }
 
-func (m *machine) stackPrefix(word string) (string, string, bool, error) {
-	key, _, _ := strings.Cut(word[1:], "/")
-	suffix := word[len(key)+1:]
-	if key == "" {
-		// An unset HOME still expands a leading ~ to the empty string.
-		_, set := m.lookupVar("HOME")
-		return "", suffix, !set, nil
-	}
-	if key == "+" || key == "-" {
-		name := "PWD"
-		if key == "-" {
-			name = "OLDPWD"
-		}
-		val, ok := m.lookupVar(name)
-		return val, suffix, ok, nil
-	}
-	i, ok := m.stackIndex(key, true)
-	if !ok {
-		return "", "", false, nil
-	}
-	if i < 0 {
-		return "", "", false, errStackIndex
-	}
-	if i == 0 {
-		dir, err := os.Getwd()
-		return dir, suffix, true, err
-	}
-	return m.arrays["dirstack"][i-1], suffix, true, nil
-}
-
 type stackPlan struct {
 	destination string
 	selected    bool

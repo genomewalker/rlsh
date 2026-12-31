@@ -573,12 +573,13 @@ func (m *machine) fail(e error) { m.failCommand("", e) }
 func (m *machine) failCommand(cmd string, e error) {
 	var unset expand.UnsetParameterError
 	var missing missingCommand
+	var unknown unknownDirectory
 	var unmatched noMatch
 	var decl declarationError
 	var ro readonlyError
 	var direct badDirectIndex
 	var sub invalidScalarIndex
-	if errors.As(e, &ro) || errors.As(e, &decl) || errors.As(e, &direct) || errors.As(e, &sub) || errors.As(e, &unset) || errors.As(e, &unmatched) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) {
+	if errors.As(e, &ro) || errors.As(e, &decl) || errors.As(e, &direct) || errors.As(e, &sub) || errors.As(e, &unset) || errors.As(e, &unmatched) || errors.As(e, &unknown) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) {
 		m.interrupted = true
 	}
 	// An explicit error expansion requests shell exit. An implicit
@@ -1059,7 +1060,8 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				// Expansion fails in the producer's process in Zsh. Keep its
 				// slot and status without retrying any evaluated substitutions.
 				var unmatched noMatch
-				if !errors.Is(e, errCharacterRange) && !errors.As(e, &unmatched) {
+				var unknown unknownDirectory
+				if !errors.Is(e, errCharacterRange) && !errors.As(e, &unmatched) && !errors.As(e, &unknown) && !errors.Is(e, errStackIndex) {
 					return e
 				}
 				m.reportCommandError("", e)

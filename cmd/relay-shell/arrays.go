@@ -814,24 +814,6 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 					part = &syntax.SglQuoted{Value: value.String()}
 					changed = true
 				}
-				if lit, ok := part.(*syntax.Lit); ok && !quoted && i == 0 && strings.HasPrefix(lit.Value, "~") {
-					if env, ok := cfg.Env.(wordEnv); ok && env.machine != nil {
-						dir, suffix, matched, err := env.machine.stackPrefix(lit.Value)
-						if err != nil {
-							return err
-						}
-						if matched {
-							changed = true
-							parts = append(parts, &syntax.SglQuoted{Value: dir})
-							if suffix != "" {
-								rest := *lit
-								rest.Value = suffix
-								parts = append(parts, &rest)
-							}
-							continue
-						}
-					}
-				}
 				if ar, ok := part.(*syntax.ArithmExp); ok {
 					n, err := expandArithmetic(cfg, ar.X)
 					if err != nil {
@@ -991,14 +973,14 @@ func arrayFields(cfg *expand.Config, words ...*syntax.Word) ([]string, error) {
 }
 
 func arrayLiteral(cfg *expand.Config, w *syntax.Word) (string, error) {
-	return literalWords(cfg, w, expand.Literal)
+	return literalWords(cfg, w, false)
 }
 
 func assignmentLiteral(cfg *expand.Config, w *syntax.Word) (string, error) {
-	return literalWords(cfg, w, assignmentValue)
+	return literalWords(cfg, w, true)
 }
 
-func literalWords(cfg *expand.Config, w *syntax.Word, literal func(*expand.Config, *syntax.Word) (string, error)) (string, error) {
+func literalWords(cfg *expand.Config, w *syntax.Word, assignment bool) (string, error) {
 	if w == nil {
 		return "", nil
 	}
@@ -1008,6 +990,14 @@ func literalWords(cfg *expand.Config, w *syntax.Word, literal func(*expand.Confi
 	}
 	var values []string
 	for _, word := range words {
+		word, err := directoryWord(cfg, word, assignment)
+		if err != nil {
+			return "", err
+		}
+		literal := expand.Literal
+		if assignment {
+			literal = assignmentValue
+		}
 		v, err := literal(cfg, word)
 		if err != nil {
 			return "", err

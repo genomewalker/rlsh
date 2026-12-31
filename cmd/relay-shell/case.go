@@ -105,7 +105,7 @@ func patternOperand(cfg *expand.Config, w *syntax.Word) (*syntax.Word, error) {
 			parts = append(parts, part)
 		}
 	}
-	return &syntax.Word{Parts: parts}, nil
+	return directoryWord(cfg, &syntax.Word{Parts: parts}, false)
 }
 
 // Keep braces in parameter data out of brace expansion. Leave
