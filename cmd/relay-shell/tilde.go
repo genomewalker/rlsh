@@ -151,10 +151,18 @@ func (env wordEnv) directoryName(key string) (string, bool, error) {
 		}
 		return env.machine.arrays["dirstack"][i-1], true, nil
 	}
+	return env.lookupNamedDirectory(key)
+}
+
+// hash -d resolves names without the stack-index syntax used by tilde.
+func (env wordEnv) lookupNamedDirectory(key string) (string, bool, error) {
 	for _, r := range key {
 		if r != '_' && r != '.' && r != '-' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
 			return "", false, nil
 		}
+	}
+	if dir, ok := env.machine.namedDirectories()[key]; ok {
+		return dir, true, nil
 	}
 	if v := env.Get(key); v.Kind == expand.String && strings.HasPrefix(v.Str, "/") {
 		return v.Str, true, nil

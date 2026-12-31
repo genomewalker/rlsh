@@ -4821,9 +4821,21 @@ glob_dates = (
     "touch -mt 201901010000 x2; touch -mt 202001010000 x1; touch -mt 202101010000 x10; "
     "touch -at 201901010000 x1; touch -at 202001010000 x10; touch -at 202101010000 x2; "
 )
+# Background readers on macOS can update the access time of nonempty files
+# between touch and the glob. Use empty files only for access-time sorts.
+access_dates = {"x1": 1546300800, "x10": 1577836800, "x2": 1609459200}
+access_globs = set()
+def check_access_dates(cwd):
+    actual = {name: Path(cwd, name).stat().st_atime for name in access_dates}
+    assert actual == access_dates, (actual, access_dates)
+
 for key in "oa Oa om Om oL OL on On oLon oLOn omon Omon oaon Oaon".split():
     for span in ("", "[1]", "[-1]", "[1,2]"):
-        cases.append((f"glob order {key}{span}", glob_dates + f"print -r -- x*({key}{span})"))
+        label = f"glob order {key}{span}"
+        if "a" in key:
+            access_globs.add(label)
+        setup = "" if label in access_globs else glob_dates
+        cases.append((label, setup + f"print -r -- x*({key}{span})"))
 for key in "oLon oLOn OLon OLOn omon omOn Omon OmOn".split():
     cases.append((f"glob order tied {key}",
                   "touch -t 202002020202 x1 x2 x10 x11 x3 x4 x5 x8 x6 x0 x9 x7; "
@@ -4898,6 +4910,89 @@ cases.extend([
     ('function prefix indexed child', 'x=(one two); f(){ env | grep ^x=; }; x=val f; print $x ${(t)x}; env | grep ^x='),
     ('function prefix assoc child', 'typeset -A x; x[k]=old; f(){ env | grep ^x=; }; x=val f; print $x[k] ${(t)x}; env | grep ^x='),
 ])
+cases.extend(("directory hash "+str(i), src) for i,src in enumerate([
+    "hash -d a='/tmp/a b' z=/z b=/b; hash -d; hash -dL; hash -dm 'a*'; print $?",
+    "hash -d a=/a b=/b; unhash -dm 'a*'; hash -d",
+    'hash -d a=/a; unhash -d; print $?',
+    'hash -d a=/a; hash -d +; print $?',
+    'hash -d a=/a; hash -d a; print $?; hash -d',
+    'a=/aa; print ~a; hash -d; print $nameddirs[a]; a=/bb; hash -d',
+    "hash -d a=/a; nameddirs[a]=/b; print ~a; unset 'nameddirs[a]'; hash -d",
+    'nameddirs[a]=/b; print ~a; hash -d',
+    'hash -d t=; print ~t; hash -d',
+    'hash -d t=/tmp; hash -dr a=/a; print $?; hash -d',
+    "hash -d t=/a; unhash -dm 'z*'; print $?",
+    "hash -d a=/a; hash -dv b=/b; hash -dm 'z*'; print $?",
+    'hash -d t=/a; hash -d root; hash -d; print $+nameddirs[root]',
+    'hash -d t=/a; unhash -d t x y; print $?; hash -d',
+    'hash -d a=/a; hash -dL a; print $?',
+    'hash -d t=/tmp; hash -d -m; print $?',
+    'hash -d t=/tmp; hash -d -x; print $?',
+    't=/ab; hash -d t; print $?; hash -d',
+    'hash -d; print $? $+nameddirs $parameters[nameddirs]',
+    'hash -d t=/tmp; (hash -d t=/sub; print ~t); print ~t $(print ~t)',
+    'hash -d t=/tmp; hash -d | cat; hash -d t=/sub | cat; print ~t',
+    'hash -d t=/tmp; hash -d >out; cat out; print ~t',
+    'hash -d t=/dir; print ~t/abc; unhash -d t; print ~t',
+    't=/scalar; hash -d t=/name; print ~t; unhash -d t; print ~t',
+    'hash -d t=/name; t=/scalar; print ~t; unset t; print ~t',
+    'hash -d f=rel; print ~f/foo',
+    'hash -d t=/dir; hash -dr; print $#nameddirs; print ~t',
+    'hash -d t=/d; print ${(t)nameddirs}; print $parameters[nameddirs]',
+    "hash -d t='/x $(touch marker) * $HOME'; print -r -- ~t; hash -d; [[ ! -e marker ]]",
+    'hash -d t=/dir; builtin hash -d; builtin unhash -d t; hash -d',
+    'hash -d t=/dir; f(){ print ~t; hash -d u=/new; }; f; print ~u',
+    'hash -d t=/dir; hash -d badname_153 x=/new; print $?; hash -d',
+    'hash -d t=/dir; unhash -d badname_153 t; print $?; hash -d',
+    'hash -d t=/dir; unhash -d -r; print $?',
+    'hash -d t=/dir; hash -d t=/a; hash -d',
+    'hash -d t=/dir; hash -d -- tt=/usr; hash -d',
+    'hash -d t=/dir; print ${(ok)nameddirs}; print ~t',
+    'hash -d a=/aa; print $(hash -d); print ~a',
+    'hash -d q=/a=b; hash -dL',
+    'hash -d t=/tmp; hash -d t; print $?; whence -w hash unhash',
+    'hash -d foo=~; print ~foo',
+    'hash -d a=/ab/; print ~a/x',
+    "hash -d t=/a; hash -dv t; hash -dm 't' 't'",
+    'hash -d t=/a; hash -d t u=/u; hash -dL',
+    'hash -d t=/tmp; hash -d t=/p; print ~t; print ${nameddirs[t]}',
+    'hash -d t=~/abc; print ~t',
+    "hash -d t='~'; print ~t",
+    'hash -d t=~root; print ~t',
+    'hash -d t=~+; [[ ~t = "$PWD" ]]; print $?',
+    'hash -d t=~nosuch153; print ~t',
+    'hash -d t=~:~root; print ~t',
+    "x='~'; hash -d t=$x; print ~t",
+    'hash -d t=/dir; hash -d u=~t/bar; print ~u',
+    'hash -d t=/dir; hash -d u=~t/bar v=~t; print ~u ~v',
+    'hash -d 0; print $?',
+    'hash -d -- +0 -0 1; print $?',
+    'set -- /one; hash -d 1; print $?',
+    'hash -d 0=/zero; hash -dv 0; print $?',
+    'hash -d -; print $?',
+    'hash -d t=; print $+nameddirs[t]',
+    'hash -d a=/a; unset nameddirs; print $+nameddirs; print ~a; hash -d',
+    'hash -d a=/a; unset nameddirs; hash -d b=/b; print $+nameddirs; hash -d',
+    'hash -d -v a=~root; hash -d',
+    "hash -d -m 'a*'; print $?",
+    "hash -d 'a.b=/a'; print ~a.b",
+    'hash -d v=~$(print root); print ~v',
+    'hash -d t=/test; hash -d t=~t; print ~t',
+    "hash -d 'a=/a' 'b=/b'; hash -dL",
+    "hash -d -m 'x*'; unhash -dm 'x*'; print $?",
+    "hash -d 'a=/a' 'b=/b'; unhash -dm 'x*' 'a*'; print $?; hash -d",
+    "hash -d 't=/tmp/x x'; hash -d u=~t; print ~u",
+    'hash -d x=~root:abc; print ~x',
+    'hash -d x=/ab:~root; print ~x',
+    'hash -d x==sh; print ~x',
+    'hash -d t=/tmp; hash -d a=~t b=~t; print ~a ~b',
+    "hash -d 'foo=~root'; print ~foo",
+    'hash -d x=~root; (unset nameddirs; print ~x); print ~x',
+    'hash -d t=~$(print side >>count; print root); cat count; print ~t',
+    'hash -d a=/a; unset nameddirs; (hash -d; print ~a); print ~a',
+    'hash -d a=/a; unset nameddirs; unhash -d a; hash -d; print ~a',
+    'hash -d t=/dir; print ~t; unhash -d t; hash -d; print $+nameddirs[t]',
+]))
 cases.extend(("directory reference "+str(i), src) for i,src in enumerate([
     't="/tmp/x x"; print -r -- ~t ~"t" ~t/xy ~t"/xy"',
     'root=/override; print ~root ~"root"',
@@ -6175,12 +6270,20 @@ with tempfile.TemporaryDirectory() as d:
                     run_env.pop(name, None)
                     if " inherited " in k:
                         run_env[name] = ("", "a::b:")[int(k[-1])]
+                if k in access_globs:
+                    for name, atime in access_dates.items():
+                        path = Path(cwd, name)
+                        path.touch()
+                        os.utime(path, (atime, 1577836800))
+                    check_access_dates(cwd)
                 p=sp.run([*invocation,'two words','','$(echo injected)'],env=run_env,cwd=cwd,timeout=10,capture_output=True,
                          input=b'input\n' if k.startswith(("standard streams ", "script background ")) else None)
+                if k in access_globs:
+                    check_access_dates(cwd)
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

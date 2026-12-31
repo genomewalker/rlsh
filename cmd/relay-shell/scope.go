@@ -692,11 +692,12 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		Bases         map[string]int               `json:"bases,omitempty"`
 		Integers      []string                     `json:"integers,omitempty"`
 		Assoc         map[string]map[string]string `json:"assoc,omitempty"`
+		DetachedDirs  map[string]string            `json:"detachedDirs,omitempty"`
 		Arrays        map[string][]string          `json:"arrays,omitempty"`
 		Vars          map[string]string            `json:"vars,omitempty"`
 		Pending       []string                     `json:"pending,omitempty"`
 		Unique        []string                     `json:"unique,omitempty"`
-	}{m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.caseFlags, m.rawExports, bases, integers, m.assoc, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
+	}{m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.caseFlags, m.rawExports, bases, integers, m.assoc, m.detachedDirs, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
@@ -720,6 +721,7 @@ func (m *machine) loadShellVars(child bool) {
 		Integers               []string
 		Unique                 []string
 		Assoc                  map[string]map[string]string `json:"assoc,omitempty"`
+		DetachedDirs           map[string]string            `json:"detachedDirs,omitempty"`
 		Arrays                 map[string][]string          `json:"arrays,omitempty"`
 		Vars                   map[string]string            `json:"vars"`
 		Pending                []string                     `json:"pending"`
@@ -746,6 +748,9 @@ func (m *machine) loadShellVars(child bool) {
 			}
 			m.contextLocals[k] = flag
 		}
+	}
+	if len(in.DetachedDirs) <= maxArraySize {
+		m.detachedDirs = in.DetachedDirs
 	}
 	for k, a := range in.Assoc {
 		if _, exported := os.LookupEnv(k); !exported && namePattern.MatchString(k) && a != nil && len(a) <= maxArraySize {

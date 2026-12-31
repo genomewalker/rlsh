@@ -119,6 +119,10 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 			m.args = nil
 			continue
 		}
+		// Removing the parameter does not remove the directory hash.
+		if name == "nameddirs" && m.assoc[name] != nil {
+			m.detachedDirs = m.assoc[name]
+		}
 		if name == "functions" {
 			for _, k := range m.functionNames() {
 				m.removeFunction(k)

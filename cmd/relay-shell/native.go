@@ -51,6 +51,7 @@ type machine struct {
 	extra                            optionState
 	stack                            []string
 	bufferStack                      [][]byte
+	detachedDirs                     map[string]string
 	assoc                            map[string]map[string]string
 	descriptors                      [10]*os.File
 	stdoutFailed                     bool
@@ -224,6 +225,12 @@ func native(home string, args []string) error {
 		if _, ok := m.lookupVar("READNULLCMD"); !ok {
 			m.setShell("READNULLCMD", "more")
 		}
+	}
+	if !child && m.assoc["nameddirs"] == nil {
+		if m.assoc == nil {
+			m.assoc = make(map[string]map[string]string)
+		}
+		m.assoc["nameddirs"] = map[string]string{}
 	}
 	if _, ok := m.arrays["dirstack"]; !ok {
 		if m.arrays == nil {
@@ -622,7 +629,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 		}
 	} else {
 		switch cmd {
-		case "[", "test", "whence", "type", "which", "shift", "trap", "unset", "functions", "unfunction", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
+		case "[", "test", "whence", "type", "which", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
 			prefix += cmd + ":"
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -1473,7 +1480,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			if len(args) == 0 && len(assignments) == 0 {
 				c.argv = []string{":"}
 			} else {
-				c.argv, e = arrayFields(&fields, jobWords(args)...)
+				if len(args) > 0 && (args[0].Lit() == "hash" || len(args) > 1 && args[0].Lit() == "builtin" && args[1].Lit() == "hash") {
+					c.argv, e = hashFields(&fields, args)
+				} else {
+					c.argv, e = arrayFields(&fields, jobWords(args)...)
+				}
 			}
 		}
 		if e != nil {
@@ -1943,7 +1954,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "wait", "jobs", "disown", "trap", "cd", "chdir", "pushd", "popd":
+		case "hash", "unhash", "wait", "jobs", "disown", "trap", "cd", "chdir", "pushd", "popd":
+			if (a[0] == "hash" || a[0] == "unhash") && !directoryHashArgs(a[1:]) {
+				if forceBuiltin {
+					m.failCommand(a[0], errors.New("expected -d"))
+					return
+				}
+				continue
+			}
 			if (a[0] == "trap" || a[0] == "wait" || a[0] == "jobs" || a[0] == "disown") && (!canInline || i != len(cmds)-1) {
 				line := m.sourceLine
 				if m.tty {
@@ -2156,6 +2174,8 @@ func (m *machine) builtin(a, previousPipe []string) error {
 			m.interrupted = true
 			return err
 		}
+	case "hash", "unhash":
+		return m.directoryHash(a[0], a[1:])
 	case "dirs":
 		opt, err := parseDirs(a[1:])
 		if err != nil {
