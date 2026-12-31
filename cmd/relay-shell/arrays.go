@@ -527,7 +527,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			}
 		}
 	}
-	if assoc && nested != nil && !single && p.Index == nil && flags.opts == "P" && flags.join == nil && flags.split == nil && filter == "" && p.Exp == nil && p.Repl == nil && p.Slice == nil && !length {
+	if assoc && nested != nil && !single && p.Index == nil && flags.opts == "P" && flags.left == nil && flags.right == nil && flags.join == nil && flags.split == nil && filter == "" && p.Exp == nil && p.Repl == nil && p.Slice == nil && !length {
 		nested.assoc = &v
 		return nil, used, true, nil
 	}
@@ -733,6 +733,19 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		}
 		if (single || scalar) && len(list) > 0 {
 			count = utf8.RuneCountInString(list[0])
+		}
+	}
+	if flags.left != nil || flags.right != nil {
+		if length {
+			list = []string{strconv.Itoa(count)}
+		}
+		var err error
+		list, err = flags.pad(cfg, sep, list)
+		if err != nil {
+			return nil, 0, false, err
+		}
+		if length {
+			return list, used, true, nil
 		}
 	}
 	if length {

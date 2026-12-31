@@ -16,9 +16,13 @@ import (
 const separatorEscape = `\\[a-zA-Z0-9\\]`
 const separatorArg = `:(?:[^:\n()$\x60\\]|` + separatorEscape + `)*:|/(?:[^/\n()$\x60\\]|` + separatorEscape + `)*/|[.](?:[^.\n()$\x60\\]|` + separatorEscape + `)*[.]`
 
-var flagPrefix = regexp.MustCompile(`^([+]|[(](q[+-]|[bkvULCoOu@fFMzQqtP%inawWp-]|[js](` + separatorArg + `))+[)])[~=^]*|^[~=^]+`)
+const padWidth = `[a-zA-Z0-9_ +*%~-]*`
+const padArg = `[lr](?::` + padWidth + `:|/` + padWidth + `/|[.]` + padWidth + `[.])(?:` + separatorArg + `){0,2}`
+
+var flagPrefix = regexp.MustCompile(`^([+]|[(](q[+-]|` + padArg + `|[bkvULCoOu@fFMzQqtP%inawWp-]|[js](` + separatorArg + `))+[)])[~=^]*|^[~=^]+`)
 
 type paramFlags struct {
+	left, right         *paddingFlag
 	rc, noRC            bool
 	prompt              *promptContext
 	opts                string
@@ -59,6 +63,17 @@ func parseFlags(s string) (paramFlags, string) {
 				f.quoteStyle = 'b'
 			}
 			f.opts += "b"
+		case 'l', 'r':
+			var pad *paddingFlag
+			pad, raw = parsePadding(raw, decode)
+			if pad == nil {
+				return paramFlags{}, s
+			}
+			if c == 'l' {
+				f.left = pad
+			} else {
+				f.right = pad
+			}
 		case 'p':
 			decode = true
 		case 'j', 's', 'f', 'F':
