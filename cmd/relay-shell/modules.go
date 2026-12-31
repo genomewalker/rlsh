@@ -13,7 +13,7 @@ var moduleFeatures = map[string][]string{
 	"zsh/main":         nil,
 	"zsh/termcap":      {"b:echotc", "p:termcap"},
 	"zsh/terminfo":     {"b:echoti", "p:terminfo"},
-	"zsh/zle":          {"b:bindkey", "b:zle"},
+	"zsh/zle":          {"b:bindkey", "b:vared", "b:zle"},
 	"zsh/zleparameter": {"p:widgets"},
 	"zsh/complete":     nil,
 	"zsh/rlimits":      {"b:limit", "b:ulimit", "b:unlimit"},

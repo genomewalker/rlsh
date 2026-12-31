@@ -78,6 +78,18 @@ with tempfile.TemporaryDirectory() as tmp:
                 check(b"g(){ zle && BUFFER='print done'; CURSOR=999; zle backward-char; RBUFFER='E'; zle accept-line; }; zle -N demo g\r", ok)
                 data = check(b'$(touch widget-bad)\x18f', ok)
                 assert b'133;C\adonE\r' in data and not Path('widget-bad').exists(), data[-350:]
+                check(b"val=base; vared -p EDIT val\r\x02!\r", ok)
+                data = check(b'print $val\r', ok)
+                assert b'133;C\abas!e\r' in data, data[-350:]
+                check(b"vared -p EDIT val; val=bad\r\x03", [C,b'133;D;130',cwd,A,B])
+                data = check(b'print $? $val\r', ok)
+                assert b'133;C\a130 bas!e\r' in data, data[-350:]
+                check(b"ctx(){ LBUFFER+=$CONTEXT; }; zle -N demo ctx; vared -cp EDIT xxx\r\x18f\r", ok)
+                data = check(b'print $xxx\r', ok)
+                assert b'133;C\avared\r' in data, data[-350:]
+                check(b"vared -cp EDIT value\r$(touch vared-bad)\r", ok)
+                data = check(b'print -r -- "$value"\r', ok)
+                assert b'133;C\a$(touch vared-bad)\r' in data and not Path("vared-bad").exists(), data[-350:]
                 check(b"zle -D demo; unset BUFFER CURSOR\r", ok)
                 check(b"zle -D left\r", ok)
                 assert b'133;C\aDFE\r' in check(b'print DF\x18bE\r', ok)

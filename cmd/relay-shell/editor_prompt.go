@@ -42,21 +42,25 @@ var promptSGR = regexp.MustCompile("\x1b\\[[0-9;]*m")
 func (m *machine) editorPrompt(key, fallback string) string {
 	for _, name := range promptNames(key) {
 		if template, ok := m.lookupVar(name); ok {
-			p := m.promptContext()
-			p.Dir, p.Home, p.Source = clean(p.Dir), clean(p.Home), clean(p.Source)
-			rendered := p.render(clean(template))
-			var b strings.Builder
-			start := 0
-			for _, match := range promptSGR.FindAllStringIndex(rendered, -1) {
-				b.WriteString(clean(rendered[start:match[0]]))
-				if p.Term != "" && p.Term != "dumb" {
-					b.WriteString(rendered[match[0]:match[1]])
-				}
-				start = match[1]
-			}
-			b.WriteString(clean(rendered[start:]))
-			return b.String()
+			return m.renderEditorPrompt(template)
 		}
 	}
 	return fallback
+}
+
+func (m *machine) renderEditorPrompt(template string) string {
+	p := m.promptContext()
+	p.Dir, p.Home, p.Source = clean(p.Dir), clean(p.Home), clean(p.Source)
+	rendered := p.render(clean(template))
+	var b strings.Builder
+	start := 0
+	for _, match := range promptSGR.FindAllStringIndex(rendered, -1) {
+		b.WriteString(clean(rendered[start:match[0]]))
+		if p.Term != "" && p.Term != "dumb" {
+			b.WriteString(rendered[match[0]:match[1]])
+		}
+		start = match[1]
+	}
+	b.WriteString(clean(rendered[start:]))
+	return b.String()
 }

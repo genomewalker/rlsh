@@ -560,6 +560,14 @@ The registry lists Zsh 5.9 names even when Readline has no matching
 action. Use explicit Zsh for completion widgets (`zle -C`), nested
 user widgets, file descriptor handlers and custom vi command maps.
 
+Use `vared -p 'Title> ' title` to edit the current value of a scalar
+at the interactive prompt. Add `-c` to create a missing parameter.
+Press Enter to store the text literally or Ctrl-C to cancel the
+command line and keep the original value. Widgets see `CONTEXT=vared`.
+The native editor supports printable single-line values and uses
+the main keymap. Use explicit Zsh for arrays, subscripts, alternate
+terminals, right prompts and custom start and finish widgets.
+
 Set `PROMPT` (also `PS1` or `prompt`) to customize the native prompt.
 Use `PROMPT2` or `PS2` for continuation lines. For example, put
 `PROMPT='%F{green}%1~%f %(?.ok.!%?) > '` in your native profile.

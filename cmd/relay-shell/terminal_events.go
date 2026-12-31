@@ -26,7 +26,8 @@ func configureEvents(cfg *readline.Config) *terminalEvents {
 	raw := new(readline.RawMode)
 	cfg.FuncMakeRaw = func() error {
 		err := raw.Enter()
-		events.input.Store(true)
+		// Nested variable editing belongs to the running command.
+		events.input.Store(!events.running)
 		return err
 	}
 	cfg.FuncExitRaw = raw.Exit

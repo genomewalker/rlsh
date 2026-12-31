@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strconv"
+	syncatomic "sync/atomic"
 	"unicode"
 
 	"github.com/chzyer/readline"
@@ -16,6 +17,8 @@ type lineEdit struct {
 	next rune
 }
 type widgetBridge struct {
+	input    *editorInput
+	settled  syncatomic.Pointer[chan struct{}]
 	editor   *readline.Instance
 	requests chan *lineEdit
 	replies  chan struct{}
@@ -26,9 +29,21 @@ type widgetBridge struct {
 // A literal Ctrl-D retains its usual delete/EOF behavior. Translate the
 // pause to Bell (no buffer mutation) to reach the post-key listener.
 func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
-	b := &widgetBridge{requests: make(chan *lineEdit), replies: make(chan struct{})}
+	b := &widgetBridge{input: r, requests: make(chan *lineEdit), replies: make(chan struct{})}
 	var key *widgetKey
 	cfg.FuncFilterInputRune = func(c rune) (rune, bool) {
+		// Readline v1.5.1 delivers the result before its final GetConfig
+		// call. Wait for the associated listener before reconfiguring vi
+		// mode. A key consumed by search or completion produces no result
+		// and the next terminating key supersedes it. Physical EOF has
+		// no listener callback.
+		switch c {
+		case readline.CharEnter, readline.CharCtrlJ, readline.CharInterrupt, readline.CharDelete:
+			ch := make(chan struct{})
+			b.settled.Store(&ch)
+		case 0:
+			b.settled.Store(nil)
+		}
 		if c == readline.CharDelete {
 			if w := r.widget.Swap(nil); w != nil {
 				if b.editor.Operation.IsInCompleteSelectMode() {
@@ -41,6 +56,11 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 		return c, true
 	}
 	cfg.SetListener(func(line []rune, pos int, c rune) ([]rune, int, bool) {
+		if c != 0 {
+			if ch := b.settled.Swap(nil); ch != nil {
+				close(*ch)
+			}
+		}
 		// Readline also calls this from the prompt goroutine with c=0.
 		if c != readline.CharBell || key == nil {
 			return nil, 0, false
@@ -73,6 +93,9 @@ func (m *machine) readEditor(b *widgetBridge, draft, context string) (string, er
 	for {
 		select {
 		case <-done:
+			if ch := b.settled.Load(); ch != nil {
+				<-*ch
+			}
 			return line, err
 		case e := <-b.requests:
 			m.runWidget(e, context)
