@@ -18,7 +18,7 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, flags pa
 	if bytes {
 		expr = matchBytes(expr)
 	}
-	prefix, suffix, short, all := false, false, false, false
+	var prefix, suffix, short, all, reverse bool
 	if p.Repl != nil {
 		// Anchors are source operators. A quoted or expanded marker
 		// is data. In this order, #% requires a whole-subject match.
@@ -35,23 +35,31 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, flags pa
 				}
 			}
 		}
+		short = flags.has("S")
+		reverse = short && suffix && !prefix
 		all = p.Repl.All && !prefix && !suffix
 	} else {
 		prefix = p.Exp.Op == syntax.RemSmallPrefix || p.Exp.Op == syntax.RemLargePrefix
 		suffix = !prefix
 		short = p.Exp.Op == syntax.RemSmallPrefix || p.Exp.Op == syntax.RemSmallSuffix
+		// With S, # and % select a search direction, not an anchor.
+		// The single forms minimize the span at that starting point.
+		reverse = suffix && (short || flags.has("S"))
+		if flags.has("S") {
+			prefix, suffix = false, false
+		}
 	}
 	before, after := "(?:", ")"
+	if short && !suffix {
+		before = "(?U:"
+	}
 	if prefix {
 		before = "^" + before
 	}
 	if suffix {
 		after += "$"
 	}
-	if short && prefix {
-		before = "(?U)" + before
-	}
-	if short && suffix {
+	if reverse {
 		before = "^.*(" + before
 		after += ")"
 	}
@@ -60,8 +68,8 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, flags pa
 		return nil, err
 	}
 	// Exclusions test the matched text, not the surrounding subject.
-	// Alternation can defeat ungreedy repetition in shortest prefixes.
-	exact := m.negate || len(m.exclude) > 0 || short && prefix && strings.Contains(expr, "|")
+	// Alternation can defeat ungreedy repetition in shortest matches.
+	exact := m.negate || len(m.exclude) > 0 || short && !suffix && strings.Contains(expr, "|")
 	if exact {
 		m, err = compileZPattern(expr, env.opts.extendedGlob)
 		if err != nil {
@@ -91,14 +99,21 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, flags pa
 		var b strings.Builder
 		for {
 			var bounds []int
-			if exact {
-				bounds, err = m.globSpan(subject, prefix, suffix, short, &work)
+			// With both anchors, S tries the empty suffix first.
+			if short && prefix && suffix && (m.include.MatchString("") != m.negate) && m.allowed("") {
+				bounds = m.include.FindStringSubmatchIndex("")
+				if m.negate {
+					bounds = []int{0, 0}
+				}
+				offsetGlobBounds(bounds, len(subject))
+			} else if exact {
+				bounds, err = m.globSpan(subject, prefix, suffix, short, reverse, &work)
 				if err != nil {
 					return nil, err
 				}
 			} else {
 				bounds = m.include.FindStringSubmatchIndex(subject)
-				if bounds != nil && short && suffix {
+				if bounds != nil && reverse {
 					bounds = bounds[2:]
 				}
 			}
@@ -204,15 +219,14 @@ func (f paramFlags) trimReport(s string, start, end int, bytes bool) string {
 
 // Try complete spans only when a single regex cannot express the
 // priority rule. Bound total input scanned across the entire expansion.
-func (m zMatcher) globSpan(s string, prefix, suffix, short bool, work *int) ([]int, error) {
-	reverse := suffix && short
+func (m zMatcher) globSpan(s string, prefix, suffix, short, reverse bool, work *int) ([]int, error) {
 	start := 0
 	if reverse {
 		start = len(s)
 	}
 	for {
 		end := len(s)
-		if short && prefix {
+		if short && !suffix {
 			end = start
 		}
 		for {
@@ -226,11 +240,7 @@ func (m zMatcher) globSpan(s string, prefix, suffix, short bool, work *int) ([]i
 				if m.negate {
 					return []int{start, end}, nil
 				}
-				for i, pos := range hit {
-					if pos >= 0 {
-						hit[i] += start
-					}
-				}
+				offsetGlobBounds(hit, start)
 				return hit, nil
 			}
 			if suffix {
@@ -268,4 +278,12 @@ func (m zMatcher) globSpan(s string, prefix, suffix, short bool, work *int) ([]i
 		}
 	}
 	return nil, nil
+}
+
+func offsetGlobBounds(hit []int, start int) {
+	for i, pos := range hit {
+		if pos >= 0 {
+			hit[i] += start
+		}
+	}
 }
