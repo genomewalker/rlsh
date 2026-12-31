@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -63,7 +64,60 @@ func padCut(s string, n int, bytes bool) (string, string) {
 	return s, ""
 }
 
-func (p *paddingFlag) prepare(cfg *expand.Config, sep string, bytes bool) (int, error) {
+//go:generate python3 gen_width.py
+
+type padMeasure struct {
+	bytes   bool
+	display int
+}
+
+func (f paramFlags) measure(bytes bool) padMeasure {
+	m := padMeasure{bytes: bytes}
+	if !bytes {
+		m.display = strings.Count(f.opts, "m")
+	}
+	return m
+}
+
+func (m padMeasure) cells(r rune) int {
+	if r < utf8.RuneSelf {
+		return 1
+	}
+	i := sort.Search(len(cellWidths), func(i int) bool { return cellWidths[i].start > r })
+	n := cellWidths[i-1].cells
+	if m.display > 1 {
+		return min(1, n)
+	}
+	return n
+}
+
+func (m padMeasure) length(s string) int {
+	if m.display == 0 {
+		return padLength(s, m.bytes)
+	}
+	n := 0
+	for _, r := range s {
+		n += m.cells(r)
+	}
+	return n
+}
+
+// A wide character crossing the requested boundary is consumed whole.
+// Slice the original bytes so invalid UTF-8 survives unchanged.
+func (m padMeasure) cut(s string, n int) (string, string) {
+	if m.display == 0 {
+		return padCut(s, n, m.bytes)
+	}
+	for i, r := range s {
+		if n <= 0 {
+			return s[:i], s[i:]
+		}
+		n -= m.cells(r)
+	}
+	return s, ""
+}
+
+func (p *paddingFlag) prepare(cfg *expand.Config, sep string, m padMeasure) (int, error) {
 	if p == nil || p.expr == "" {
 		return 0, nil
 	}
@@ -75,7 +129,7 @@ func (p *paddingFlag) prepare(cfg *expand.Config, sep string, bytes bool) (int, 
 	if n < 0 {
 		n = -n
 	}
-	if err != nil || n > 1<<20 {
+	if err != nil || n < 0 || n > 1<<20 {
 		return 0, errors.New("invalid or oversized padding width")
 	}
 	p.width = int(n)
@@ -85,20 +139,20 @@ func (p *paddingFlag) prepare(cfg *expand.Config, sep string, bytes bool) (int, 
 	if p.explicitOnce && p.once == "" {
 		p.once = sep
 	}
-	p.repeatLen = padLength(p.repeat, bytes)
-	p.onceLen = padLength(p.once, bytes)
+	p.repeatLen = m.length(p.repeat)
+	p.onceLen = m.length(p.once)
 	return p.width, nil
 }
 
 // The one-time string sits next to the value. Align partial repetitions
 // to the same edge, taking the suffix on the left and prefix on the right.
-func (p *paddingFlag) fit(s string, n int, left, bytes bool) string {
+func (p *paddingFlag) fit(s string, n int, left bool, m padMeasure) string {
 	edge := func(v string, size, keep int) string {
 		if left {
-			_, end := padCut(v, size-keep, bytes)
+			_, end := m.cut(v, size-keep)
 			return end
 		}
-		begin, _ := padCut(v, keep, bytes)
+		begin, _ := m.cut(v, keep)
 		return begin
 	}
 	if n >= p.width {
@@ -123,13 +177,34 @@ func (p *paddingFlag) fit(s string, n int, left, bytes bool) string {
 	return s + once + full + part
 }
 
+// A one-cell repeat can include arbitrarily many combining marks.
+// Bound its byte expansion before allocating, across both sides and all fields.
+func (p *paddingFlag) reserve(n int, budget *int) bool {
+	if p == nil || n >= p.width {
+		return true
+	}
+	*budget -= len(p.once)
+	if *budget < 0 {
+		return false
+	}
+	need := p.width - n - p.onceLen
+	if need > 0 && p.repeatLen > 0 {
+		copies := (need-1)/p.repeatLen + 1
+		if len(p.repeat) > *budget/copies {
+			return false
+		}
+		*budget -= copies * len(p.repeat)
+	}
+	return true
+}
+
 func (f paramFlags) pad(cfg *expand.Config, sep string, values []string) ([]string, error) {
-	bytes := byteLocale(cfg.Env)
-	l, err := f.left.prepare(cfg, sep, bytes)
+	m := f.measure(byteLocale(cfg.Env))
+	l, err := f.left.prepare(cfg, sep, m)
 	if err != nil {
 		return nil, err
 	}
-	r, err := f.right.prepare(cfg, sep, bytes)
+	r, err := f.right.prepare(cfg, sep, m)
 	if err != nil {
 		return nil, err
 	}
@@ -139,19 +214,36 @@ func (f paramFlags) pad(cfg *expand.Config, sep string, values []string) ([]stri
 	if len(values) > (16<<20)/(l+r) {
 		return nil, errors.New("padding result too large")
 	}
+	budget := 64 << 20
 	out := make([]string, len(values))
 	for i, s := range values {
-		n := padLength(s, bytes)
+		n := m.length(s)
+		if m.display != 0 && n != l+r {
+			a, b := n, n
+			if l > 0 && r > 0 {
+				a, b = n/2, n-n/2
+			}
+			if !f.left.reserve(a, &budget) || !f.right.reserve(b, &budget) {
+				return nil, errors.New("padding result too large")
+			}
+		}
 		switch {
 		case n == l+r:
 			out[i] = s
 		case r == 0:
-			out[i] = f.left.fit(s, n, true, bytes)
+			out[i] = f.left.fit(s, n, true, m)
 		case l == 0:
-			out[i] = f.right.fit(s, n, false, bytes)
+			out[i] = f.right.fit(s, n, false, m)
 		default:
-			a, b := padCut(s, n/2, bytes)
-			out[i] = f.left.fit(a, n/2, true, bytes) + f.right.fit(b, n-n/2, false, bytes)
+			// Discard excess left cells before taking the middle.
+			// Each cut rounds independently at a wide character.
+			mid := n / 2
+			if mid > l {
+				_, s = m.cut(s, mid-l)
+				mid = l
+			}
+			a, b := m.cut(s, mid)
+			out[i] = f.left.fit(a, mid, true, m) + f.right.fit(b, n-n/2, false, m)
 		}
 	}
 	return out, nil

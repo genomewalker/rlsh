@@ -27,7 +27,7 @@ const occurrenceArg = `I(?::` + occurrenceExpr + `:|/[a-zA-Z0-9_$ +*%~<>-]*/|[.]
 const escapeArg = `g(?:[:][oce]*[:]|[/][oce]*[/]|[|][oce]*[|]|[.][oce]*[.]|[[][oce]*[]])`
 const textArg = `Z(?:[:][cCn]*[:]|[/][cCn]*[/]|[|][cCn]*[|]|[.][cCn]*[.]|[[][cCn]*[]])`
 
-var flagPrefix = regexp.MustCompile(`^([+]|[(](q[+-]|` + padArg + `|` + occurrenceArg + `|` + escapeArg + `|` + textArg + `|[bkvVULCoOu@fFMRBENSzQqtP%inawWp-]|[js](` + separatorArg + `))+[)])[~=^]*|^[~=^]+`)
+var flagPrefix = regexp.MustCompile(`^([+]|[(](q[+-]|` + padArg + `|` + occurrenceArg + `|` + escapeArg + `|` + textArg + `|[bkvVULCoOu@fFMRBENSzQqtP%inawmWp-]|[js](` + separatorArg + `))+[)])[~=^]*|^[~=^]+`)
 
 type paramFlags struct {
 	occurrence           int

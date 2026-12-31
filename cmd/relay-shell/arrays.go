@@ -725,6 +725,11 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		n := wordCount(list, ifs, flags.split, flags.opts[mode] == 'W', bytes)
 		return []string{strconv.Itoa(n)}, used, true, nil
 	}
+	// Display width affects the selected scalar, never its indices or
+	// the element count of an array. Measure before the outer flags.
+	if length && flags.has("m") && (scalar || single) && len(list) == 1 {
+		count = flags.measure(bytes).length(list[0])
+	}
 	if flagged {
 		if quoted && !preserveFields && !flags.has("@") && idx != "@" && name != "@" && flags.join == nil && !flags.splits() && !length && !single && !scalar && !assoc {
 			list = []string{strings.Join(list, sep)}
