@@ -20,15 +20,18 @@ type paddingFlag struct {
 
 func parsePadding(raw string, decode bool) (*paddingFlag, string) {
 	p := &paddingFlag{repeat: " "}
+	if raw == "" {
+		return nil, raw
+	}
+	delim := raw[:1]
+	valid := widthText
 	for i, dst := range []*string{&p.expr, &p.repeat, &p.once} {
-		if len(raw) == 0 || !strings.ContainsAny(raw[:1], ":/.") {
-			if i == 0 {
-				return nil, raw
-			}
+		if !strings.HasPrefix(raw, delim) {
 			break
 		}
 		var ok bool
-		*dst, raw, ok = strings.Cut(raw[1:], raw[:1])
+		*dst, raw, ok = flagArgument(raw, valid)
+		valid = separatorText
 		if !ok {
 			return nil, raw
 		}

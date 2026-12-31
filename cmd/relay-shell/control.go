@@ -302,7 +302,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				mask = ":"
 			}
 			if mask == "" {
-				mask = flagPrefix.FindString(src[at:])
+				mask = flagPrefix(src[at:])
 			}
 			// A special parameter next to a masked flag would otherwise
 			// parse as an operator on the placeholder variable.

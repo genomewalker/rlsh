@@ -8,7 +8,7 @@ import (
 
 func TestPaddingBounds(t *testing.T) {
 	for _, raw := range []string{"(l:$(id):)v", "(r:4::$(id):)v", "(l:5::a::`id`:)v"} {
-		if flagPrefix.MatchString(raw) {
+		if flagPrefix(raw) != "" {
 			t.Fatalf("accepted unsafe flag %q", raw)
 		}
 	}

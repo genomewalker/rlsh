@@ -7,7 +7,7 @@ import (
 
 func TestOccurrenceArithmetic(t *testing.T) {
 	for _, raw := range []string{"(I:$(touch marker):)x", "(I:`id`:)x", "(I:n=2:)x", "(I:a[1]:)x"} {
-		if flagPrefix.MatchString(raw) {
+		if flagPrefix(raw) != "" {
 			t.Fatalf("accepted unsafe flag %q", raw)
 		}
 	}

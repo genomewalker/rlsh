@@ -13,21 +13,89 @@ import (
 // before printing child programs. No expansion value becomes source.
 // Separator arguments are literal text. Accept escape sequences, but
 // never consume a delimiter or the start of an expansion as an escape.
-const separatorEscape = `\\[a-zA-Z0-9\\]`
-const separatorArg = `:(?:[^:\n()$\x60\\]|` + separatorEscape + `)*:|/(?:[^/\n()$\x60\\]|` + separatorEscape + `)*/|[.](?:[^.\n()$\x60\\]|` + separatorEscape + `)*[.]`
+var (
+	separatorText  = regexp.MustCompile(`^(?:[^\n()$\x60\\]|\\[a-zA-Z0-9\\])*$`)
+	widthText      = regexp.MustCompile(`^[a-zA-Z0-9_ +*%~-]*$`)
+	occurrenceText = regexp.MustCompile(`^[a-zA-Z0-9_$ +*/%~<>-]*$`)
+	escapeText     = regexp.MustCompile(`^[oce]*$`)
+	tokenText      = regexp.MustCompile(`^[cCn]*$`)
+)
 
-const padWidth = `[a-zA-Z0-9_ +*%~-]*`
-const padArg = `[lr](?::` + padWidth + `:|/` + padWidth + `/|[.]` + padWidth + `[.])(?:` + separatorArg + `){0,2}`
+// Brackets close with their partner. Other delimiters close with
+// themselves. Never scan past the first closing delimiter.
+func flagArgument(raw string, valid *regexp.Regexp) (string, string, bool) {
+	if raw == "" || !strings.ContainsRune(":/.[<(|+,;!=~#_%@", rune(raw[0])) {
+		return "", raw, false
+	}
+	end := raw[:1]
+	switch end {
+	case "[":
+		end = "]"
+	case "<":
+		end = ">"
+	case "(":
+		end = ")"
+	}
+	arg, rest, ok := strings.Cut(raw[1:], end)
+	if !ok || !valid.MatchString(arg) {
+		return "", raw, false
+	}
+	return arg, rest, true
+}
 
-// Keep arithmetic delimiters separate from operators in the expression.
-// Only the source expression is parsed. Variable values remain data.
-const occurrenceExpr = `[a-zA-Z0-9_$ +*/%~<>-]*`
-const occurrenceArg = `I(?::` + occurrenceExpr + `:|/[a-zA-Z0-9_$ +*%~<>-]*/|[.]` + occurrenceExpr + `[.]|[+][a-zA-Z0-9_$ */%~<>-]*[+]|[|]` + occurrenceExpr + `[|])`
-
-const escapeArg = `g(?:[:][oce]*[:]|[/][oce]*[/]|[|][oce]*[|]|[.][oce]*[.]|[[][oce]*[]])`
-const textArg = `Z(?:[:][cCn]*[:]|[/][cCn]*[/]|[|][cCn]*[|]|[.][cCn]*[.]|[[][cCn]*[]])`
-
-var flagPrefix = regexp.MustCompile(`^([+]|[(](q[+-]|` + padArg + `|` + occurrenceArg + `|` + escapeArg + `|` + textArg + `|[bkvVULCoOu@fFMRBENSzQqtP%inawmWp-]|[js](` + separatorArg + `))+[)])[~=^]*|^[~=^]+`)
+// Recognize only the source prefix. The closing parenthesis may also
+// terminate an argument, so it cannot be found with a simple IndexByte.
+func flagPrefix(s string) string {
+	raw := s
+	switch {
+	case strings.HasPrefix(s, "+"):
+		raw = s[1:]
+	case strings.HasPrefix(s, "("):
+		raw = s[1:]
+		for len(raw) != 0 && raw[0] != ')' {
+			c := raw[0]
+			raw = raw[1:]
+			var valid *regexp.Regexp
+			switch c {
+			case 'j', 's':
+				valid = separatorText
+			case 'I':
+				valid = occurrenceText
+			case 'g':
+				valid = escapeText
+			case 'Z':
+				valid = tokenText
+			case 'l', 'r':
+				pad, rest := parsePadding(raw, false)
+				if pad == nil {
+					return ""
+				}
+				raw = rest
+				continue
+			case 'q':
+				if len(raw) > 0 && (raw[0] == '-' || raw[0] == '+') {
+					raw = raw[1:]
+				}
+				continue
+			default:
+				if !strings.ContainsRune("bkvVULCoOu@fFMRBENSzQtP%inawmWp-", rune(c)) {
+					return ""
+				}
+				continue
+			}
+			var ok bool
+			_, raw, ok = flagArgument(raw, valid)
+			if !ok {
+				return ""
+			}
+		}
+		if len(raw) == 0 || len(raw) == len(s)-1 {
+			return ""
+		}
+		raw = raw[1:]
+	}
+	return s[:len(s)-len(strings.TrimLeft(raw, "~=^"))]
+}
 
 type paramFlags struct {
 	occurrence           int
@@ -76,9 +144,9 @@ func parseFlags(s string) (paramFlags, string) {
 	if !strings.HasPrefix(s, "(") {
 		return expansionFlags(f, s)
 	}
-	raw, name, _ := strings.Cut(s[1:], ")")
+	raw := s[1:]
 	decode := false
-	for len(raw) > 0 {
+	for len(raw) > 0 && raw[0] != ')' {
 		c := raw[0]
 		raw = raw[1:]
 		switch c {
@@ -102,15 +170,11 @@ func parseFlags(s string) (paramFlags, string) {
 			f.textOpts = ""
 			f.opts += "z"
 		case 'g', 'Z':
-			if len(raw) < 2 {
-				return paramFlags{}, s
+			valid := escapeText
+			if c == 'Z' {
+				valid = tokenText
 			}
-			end := raw[:1]
-			switch end {
-			case "[":
-				end = "]"
-			}
-			arg, rest, ok := strings.Cut(raw[1:], end)
+			arg, rest, ok := flagArgument(raw, valid)
 			if !ok {
 				return paramFlags{}, s
 			}
@@ -126,7 +190,7 @@ func parseFlags(s string) (paramFlags, string) {
 			if len(raw) < 2 {
 				return paramFlags{}, s
 			}
-			arg, rest, ok := strings.Cut(raw[1:], raw[:1])
+			arg, rest, ok := flagArgument(raw, occurrenceText)
 			if !ok {
 				return paramFlags{}, s
 			}
@@ -152,7 +216,7 @@ func parseFlags(s string) (paramFlags, string) {
 					return paramFlags{}, s
 				}
 				var ok bool
-				arg, raw, ok = strings.Cut(raw[1:], raw[:1])
+				arg, raw, ok = flagArgument(raw, separatorText)
 				if !ok {
 					return paramFlags{}, s
 				}
@@ -171,6 +235,10 @@ func parseFlags(s string) (paramFlags, string) {
 			f.opts += string(c)
 		}
 	}
+	if raw == "" {
+		return paramFlags{}, s
+	}
+	name := raw[1:]
 	if strings.HasPrefix(name, "+") && len(name) > 1 {
 		f.opts += "+"
 		name = name[1:]

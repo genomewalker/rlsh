@@ -13,7 +13,7 @@ import (
 // this restricted grammar to avoid guessing where an operand ends.
 func nestedMask(src string, at int) string {
 	const open = "$" + "{"
-	prefix := flagPrefix.FindString(src[at:])
+	prefix := flagPrefix(src[at:])
 	if strings.HasPrefix(src[at+len(prefix):], "#") {
 		prefix += "#"
 	}
@@ -30,7 +30,7 @@ func nestedMask(src string, at int) string {
 			}
 			// Only allow backslashes in recognized flag arguments.
 			// Still inspect every byte for unsafe nested syntax.
-			flagEnd = i + 1 + len(flagPrefix.FindString(src[i+1:]))
+			flagEnd = i + 1 + len(flagPrefix(src[i+1:]))
 			depth++
 			if depth > 16 {
 				return ""

@@ -8,7 +8,7 @@ import (
 func TestFlagSeparatorSyntax(t *testing.T) {
 	for _, sep := range []string{"$(touch marker)", "\x60touch marker\x60", "\\$(touch marker)", "\\", "a\n$(touch marker)"} {
 		bad := "(pj:" + sep + ":)a"
-		if flagPrefix.MatchString(bad) {
+		if flagPrefix(bad) != "" {
 			t.Fatalf("accepted unsafe separator %q", sep)
 		}
 		nested := "(C)$" + "{" + bad + "}"
@@ -31,5 +31,26 @@ func TestWordCountWithoutMaterializingFields(t *testing.T) {
 	}
 	if got := capitalizeWords("élÈVE_ŁÓDŹ-2FA"); got != "Élève_Łódź-2fa" {
 		t.Fatal(got)
+	}
+}
+
+func TestFlagArgumentDelimiters(t *testing.T) {
+	for _, raw := range []string{
+		"(j[abc)x", "(l(3)(x)x", "(s<a])x", "(j[a\n])x", "(j[\\])x",
+		"(l[3]::)x", "(g[bad])x", "(Z<x>)x", "(I[n=1])x",
+		"(j[$(touch marker)])x", "(pj|$value|)x", "(l(3)(`id`))x",
+		"(I<$((1))>)x", "(s(\\$x))x", "(r[4][ok][$(id)])x",
+	} {
+		if flagPrefix(raw) != "" {
+			t.Errorf("masked malformed or unsafe argument %q", raw)
+		}
+	}
+	for _, raw := range []string{"(j[:])", "(r(3)(-)(+)U)", "(I<2>q-)", "(Z|cn|s[,])", "(pj;\\t;)", "(l:4::.:r[6][-])"} {
+		if got := flagPrefix(raw + "x"); got != raw {
+			t.Errorf("prefix %q, want %q", got, raw)
+		}
+		if _, name := parseFlags(raw + "x"); name != "x" {
+			t.Errorf("argument consumed wrong number of bytes in %q", raw)
+		}
 	}
 }

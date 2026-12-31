@@ -215,7 +215,7 @@ func modifierMask(src string, at int) (int, string) {
 		return 0, ""
 	}
 	body := src[start : start+end]
-	skip := len(flagPrefix.FindString(body))
+	skip := len(flagPrefix(body))
 	start += skip
 	body = body[skip:]
 	name, tail, ok := strings.Cut(body, ":")
