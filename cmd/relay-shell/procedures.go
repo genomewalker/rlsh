@@ -115,9 +115,9 @@ func (m *machine) rememberVariable(saved map[string]savedLocal, name string) {
 	}
 }
 
-// Prefixes are exported for the entire call, including its EXIT trap.
-// Unlike a local declaration they preserve existing scalar attributes.
-func (m *machine) withFunctionPrefix(prefix []string, bases map[string]int, call func()) {
+// Prefixes preserve scalar attributes. Functions export their temporary
+// values through the EXIT trap. Builtins retain the previous export state.
+func (m *machine) withCommandPrefix(prefix []string, bases map[string]int, export bool, call func()) {
 	if len(prefix) == 0 {
 		call()
 		return
@@ -131,7 +131,9 @@ func (m *machine) withFunctionPrefix(prefix []string, bases map[string]int, call
 			if _, indexed := m.arrays[k]; indexed || m.assoc[k] != nil {
 				m.markUnique(k, false)
 			}
-			m.markPending(k)
+			if export {
+				m.markPending(k)
+			}
 		}
 		if base := bases[k]; base != 0 && isIntegerKind(m.types[k]) {
 			m.types[k] = integerKind(base)

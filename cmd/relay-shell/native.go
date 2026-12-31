@@ -1559,7 +1559,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			body := m.procedures[a[0]]
 			prefix := c.env
 			if single {
-				m.withFunctionPrefix(prefix, c.integerBases, func() {
+				m.withCommandPrefix(prefix, c.integerBases, true, func() {
 					m.callWithPipes(c.processPipes, body, a, src, scratch)
 				})
 				return
@@ -1567,7 +1567,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			if canInline && i == len(cmds)-1 {
 				c.env = nil
 				c.inline = func() {
-					m.withFunctionPrefix(prefix, c.integerBases, func() {
+					m.withCommandPrefix(prefix, c.integerBases, true, func() {
 						m.callWithPipes(c.processPipes, body, a, src, nil)
 					})
 				}
@@ -1585,7 +1585,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			// Snapshot the converted exports and corresponding raw values
 			// together, before unwinding the parent for the next stage.
 			ready := false
-			m.withFunctionPrefix(prefix, c.integerBases, func() {
+			m.withCommandPrefix(prefix, c.integerBases, true, func() {
 				c.env = nil
 				for _, pair := range prefix {
 					k, _, _ := strings.Cut(pair, "=")
@@ -1744,16 +1744,27 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				c.env = nil
 				continue
 			}
-			if !single && canInline && i == len(cmds)-1 && len(c.env) == 0 {
-				c.inline = func() {
+			fallthrough
+		case "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "exit":
+			if !canInline || i != len(cmds)-1 {
+				m.fail(errors.New("stateful command must run alone in foreground"))
+				return
+			}
+			prefix := c.env
+			c.env = nil
+			c.inline = func() {
+				m.withCommandPrefix(prefix, c.integerBases, false, func() {
 					if err := m.builtin(a, env.pipeline); err != nil {
 						m.failCommand(a[0], err)
 					}
-				}
-				continue
+				})
 			}
-			fallthrough
-		case "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "path-unique", "let", "bind", "exit", "goal", "resume", "again", "fg", "bg":
+			if single {
+				c.inline()
+				return
+			}
+			continue
+		case "path-unique", "let", "bind", "goal", "resume", "again", "fg", "bg":
 			if !single || len(c.env) > 0 {
 				m.fail(errors.New("stateful command must run alone in foreground"))
 				return
