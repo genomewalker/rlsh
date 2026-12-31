@@ -105,7 +105,7 @@ func (m *machine) printDeclarations(q declQuery) int {
 	status := 0
 	for _, k := range names {
 		// Zsh suppresses the dynamic context in replayable declarations.
-		if k == contextScalar || k == contextArray {
+		if k == contextScalar || k == contextArray || k == subshellLevel {
 			continue
 		}
 		st := m.declarationState(k)

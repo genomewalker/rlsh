@@ -209,14 +209,16 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 	}
 	for _, it := range items {
 		k := it.name
-		if k == contextScalar || k == contextArray {
+		if k == contextScalar || k == contextArray || k == subshellLevel {
 			if opts.readonly < 0 {
 				return declarationError{variant, k + ": can't change type of a special parameter"}
 			}
 			if !it.naked {
 				return m.contextAssignmentError(k, scoped)
 			}
-			if (variant == "export" || export) && k == contextScalar && !contextExported() {
+			if scoped {
+				m.localContext(k, export)
+			} else if (variant == "export" || export) && k != contextArray && !contextExported(k) {
 				if err := os.Setenv(k, m.vars[k]); err != nil {
 					return err
 				}
@@ -589,6 +591,13 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 
 // Pass shell-only scalars to a native child shell.
 func (m *machine) shellVarsEnv() []string {
+	return m.stageVarsEnv(true)
+}
+
+func (m *machine) stageVarsEnv(increment bool) []string {
+	if increment && m.vars[subshellLevel] != "" {
+		defer m.enterStage()()
+	}
 	var integers []string
 	bases := map[string]int{}
 	for k, t := range m.types {
@@ -610,18 +619,19 @@ func (m *machine) shellVarsEnv() []string {
 		}
 	}
 	b, err := json.Marshal(struct {
-		Ties     []parameterTie               `json:"ties,omitempty"`
-		Readonly []string                     `json:"readonly,omitempty"`
-		Cases    map[string]string            `json:"cases,omitempty"`
-		Raw      map[string]string            `json:"raw,omitempty"`
-		Bases    map[string]int               `json:"bases,omitempty"`
-		Integers []string                     `json:"integers,omitempty"`
-		Assoc    map[string]map[string]string `json:"assoc,omitempty"`
-		Arrays   map[string][]string          `json:"arrays,omitempty"`
-		Vars     map[string]string            `json:"vars,omitempty"`
-		Pending  []string                     `json:"pending,omitempty"`
-		Unique   []string                     `json:"unique,omitempty"`
-	}{ties, sortedKeys(m.readonly), m.caseFlags, m.rawExports, bases, integers, m.assoc, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
+		ContextLocals map[string]bool              `json:"contextLocals,omitempty"`
+		Ties          []parameterTie               `json:"ties,omitempty"`
+		Readonly      []string                     `json:"readonly,omitempty"`
+		Cases         map[string]string            `json:"cases,omitempty"`
+		Raw           map[string]string            `json:"raw,omitempty"`
+		Bases         map[string]int               `json:"bases,omitempty"`
+		Integers      []string                     `json:"integers,omitempty"`
+		Assoc         map[string]map[string]string `json:"assoc,omitempty"`
+		Arrays        map[string][]string          `json:"arrays,omitempty"`
+		Vars          map[string]string            `json:"vars,omitempty"`
+		Pending       []string                     `json:"pending,omitempty"`
+		Unique        []string                     `json:"unique,omitempty"`
+	}{m.contextLocals, ties, sortedKeys(m.readonly), m.caseFlags, m.rawExports, bases, integers, m.assoc, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
@@ -635,19 +645,28 @@ func (m *machine) loadShellVars() {
 	}
 	_ = os.Unsetenv(shellVarsKey)
 	var in struct {
-		Ties       []parameterTie
-		Readonly   []string
-		Cases, Raw map[string]string
-		Bases      map[string]int `json:"bases,omitempty"`
-		Integers   []string
-		Unique     []string
-		Assoc      map[string]map[string]string `json:"assoc,omitempty"`
-		Arrays     map[string][]string          `json:"arrays,omitempty"`
-		Vars       map[string]string            `json:"vars"`
-		Pending    []string                     `json:"pending"`
+		ContextLocals map[string]bool
+		Ties          []parameterTie
+		Readonly      []string
+		Cases, Raw    map[string]string
+		Bases         map[string]int `json:"bases,omitempty"`
+		Integers      []string
+		Unique        []string
+		Assoc         map[string]map[string]string `json:"assoc,omitempty"`
+		Arrays        map[string][]string          `json:"arrays,omitempty"`
+		Vars          map[string]string            `json:"vars"`
+		Pending       []string                     `json:"pending"`
 	}
 	if json.Unmarshal([]byte(raw), &in) != nil {
 		return
+	}
+	for _, k := range []string{contextScalar, contextArray, subshellLevel} {
+		if flag, ok := in.ContextLocals[k]; ok {
+			if m.contextLocals == nil {
+				m.contextLocals = map[string]bool{}
+			}
+			m.contextLocals[k] = flag
+		}
 	}
 	for k, a := range in.Assoc {
 		if _, exported := os.LookupEnv(k); !exported && namePattern.MatchString(k) && a != nil && len(a) <= maxArraySize {
@@ -675,6 +694,12 @@ func (m *machine) loadShellVars() {
 		}
 	}
 	for k, v := range in.Vars {
+		if k == subshellLevel {
+			if n, err := strconv.ParseUint(v, 10, 32); err == nil {
+				m.setShell(k, strconv.FormatUint(n, 10))
+			}
+			continue
+		}
 		if k != contextScalar && k != contextArray && namePattern.MatchString(k) {
 			if _, exported := os.LookupEnv(k); !exported {
 				m.setShell(k, v)

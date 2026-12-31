@@ -20,6 +20,7 @@ type savedLocal struct {
 }
 
 type callFrame struct {
+	contexts map[string]savedContext
 	// Only standalone calls can release their expansion scratch before
 	// exec. A nil entry indicates a hook or a supervised pipeline stage.
 	scratch   *housekeeping.Scratch
@@ -78,6 +79,7 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scr
 	m.sourceName, m.sourceBase = source, base
 	m.suppressAliases = savedAliases
 	m.restoreLocals(m.frame.locals)
+	m.restoreContexts()
 	m.stack = m.stack[1:]
 	if m.extra.localOptions {
 		m.applyOptions(savedOpts)

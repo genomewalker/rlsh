@@ -5253,6 +5253,73 @@ if sys.platform == 'darwin':
         for op in ('','fpath+=(xyz); ','unset fpath; ', '(print "$FPATH"; typeset -p fpath); ', 'f(){ local FPATH=a:b; print $fpath; }; f; '):
             check_context(['-fc',op+show],extra)
 
+# A pipeline may expand a simple stage in the parent and run a compound
+# stage in a child. Both see a single increment, including nested redirects.
+subshell_show = 'print -r -- "$ZSH_SUBSHELL:${+ZSH_SUBSHELL}:${(t)ZSH_SUBSHELL}"'
+subshell_checks = [
+    '@',
+    'typeset -p ZSH_SUBSHELL; print $?',
+    'typeset ZSH_SUBSHELL; print $?',
+    'export ZSH_SUBSHELL; env|grep SUBSHELL; @',
+    'ZSH_SUBSHELL=42; print ok',
+    'unset ZSH_SUBSHELL; print ok',
+    'typeset +r ZSH_SUBSHELL; print ok',
+    'f(){ local ZSH_SUBSHELL=7; }; f; print a',
+    '((ZSH_SUBSHELL++)); print ok',
+    'print $((ZSH_SUBSHELL+1))',
+    '(@); @',
+    '( ( @ ) 2>/dev/null); @',
+    'f(){ @; }; f; (f); f',
+    '@ | cat; true | @',
+    'f(){ @; }; f | cat; true | f',
+    '@ & wait',
+    '(@) & wait',
+    'print $(@)',
+    'print $(print $(@))',
+    'cat <(@)',
+    'print hi > >(read x; @)',
+    "f(){ eval '@'; }; f",
+    "eval '@' | cat",
+    '{ @; } | cat',
+    '(@) | cat',
+    '(@ | cat); (@ & wait)',
+    'export ZSH_SUBSHELL; (@; env|grep SUBSHELL); @',
+    "trap '@' EXIT; (@)",
+    '(@; print $(@); (@); @); @',
+    'print $(@) | cat',
+    'print $(@) & wait',
+    '(@) | cat; (@) & wait',
+    'true | (@)',
+    'f(){ @; print $(@); }; f | cat; f & wait; f',
+    '(f(){ @; }; f | cat; f & wait; f)',
+    'f(){ @; }; f >out; cat out; f | cat; true | f',
+    "eval '@' >out; cat out; eval '@' & wait",
+    '({ @; } | cat; (@) | cat; (@) & wait)',
+    '@ | cat | cat; true | true | @',
+    'print $ZSH_SUBSHELL $(print $ZSH_SUBSHELL) | cat',
+    'f(){ local ZSH_SUBSHELL; @; }; f; @',
+    '(export ZSH_SUBSHELL; env|grep SUBSHELL; (@; env|grep SUBSHELL))',
+    'typeset -i ZSH_SUBSHELL; @',
+    'typeset -T ZSH_SUBSHELL level; @',
+    'ZSH_SUBSHELL=42 print hi; @',
+    'typeset -p ZSH_SUBSHELL; @',
+    'print $((ZSH_SUBSHELL+1)) | cat',
+    'print $((ZSH_SUBSHELL+1)) & wait',
+    'print $ZSH_SUBSHELL >out & wait; cat out',
+    '@; (@; (@; print $(@) | cat); @); @',
+]
+for command in subshell_checks:
+    check_context(['-fc', command.replace('@', subshell_show), 'job', 'two words'])
+check_context(['-fc', 'print $ZSH_SUBSHELL; env|grep SUBSHELL; (print $ZSH_SUBSHELL)'], dict(ZSH_SUBSHELL='42'))
+
+# A nested local must hide the exported value without freezing the stack.
+context_detail = 'print -r -- "$ZSH_SUBSHELL:$ZSH_EVAL_CONTEXT:${(t)ZSH_SUBSHELL}:${(t)ZSH_EVAL_CONTEXT}:${(t)zsh_eval_context}"; env|grep "^ZSH_"|sort'
+for op in ('local ZSH_SUBSHELL', 'local -x ZSH_SUBSHELL', 'local ZSH_SUBSHELL; export ZSH_SUBSHELL',
+           'typeset ZSH_EVAL_CONTEXT', 'local zsh_eval_context', 'typeset -T ZSH_EVAL_CONTEXT zsh_eval_context'):
+    for prefix in ('', 'export ZSH_SUBSHELL ZSH_EVAL_CONTEXT; '):
+        command = prefix + 'g(){ local ZSH_SUBSHELL; @; }; f(){ ' + op + '; @; (@); g; @; }; (f); f; @'
+        check_context(['-fc', command.replace('@', context_detail)])
+
 with tempfile.TemporaryDirectory() as d:
     env=dict(os.environ, HOME=d,LC_ALL="C",PWD=d,GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',RLSH_NO_PROFILE="1")
     # Replacement operands must never run as separate commands. Check

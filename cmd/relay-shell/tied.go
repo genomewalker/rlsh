@@ -100,7 +100,7 @@ func tieName(k string) bool {
 		return false
 	}
 	switch k {
-	case shellVarsKey, "HOME", "TERM", "IFS", "SHLVL", "PWD", "OLDPWD", "LINENO", "status", "argv", "pipestatus", "PIPESTATUS", "funcstack", "dirstack", "options", "commands", "aliases", "functions", "builtins":
+	case shellVarsKey, subshellLevel, "HOME", "TERM", "IFS", "SHLVL", "PWD", "OLDPWD", "LINENO", "status", "argv", "pipestatus", "PIPESTATUS", "funcstack", "dirstack", "options", "commands", "aliases", "functions", "builtins":
 		return false
 	}
 	return true
@@ -146,6 +146,10 @@ func (m *machine) declareTie(variant string, opts declOptions, items []declItem,
 		}
 		if !a.naked {
 			return m.contextAssignmentError(a.name, scoped)
+		}
+		if scoped {
+			m.localContext(s.name, opts.export)
+			m.localContext(a.name, false)
 		}
 		return nil
 	}

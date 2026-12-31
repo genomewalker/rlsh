@@ -2,14 +2,17 @@ package main
 
 import (
 	"os"
+	"strconv"
 	"strings"
 )
 
 const contextScalar = "ZSH_EVAL_CONTEXT"
 const contextArray = "zsh_eval_context"
 
-func contextExported() bool {
-	_, ok := os.LookupEnv(contextScalar)
+const subshellLevel = "ZSH_SUBSHELL"
+
+func contextExported(name string) bool {
+	_, ok := os.LookupEnv(name)
 	return ok
 }
 
@@ -43,4 +46,60 @@ func (m *machine) contextAssignmentError(name string, scoped bool) error {
 		return nil
 	}
 	return readonlyError(name)
+}
+
+// Simple pipeline and background stages expand arguments before their
+// process is created. Give these expansions the stage's depth.
+func (m *machine) enterStage() func() {
+	prev := m.vars[subshellLevel]
+	m.setShell(subshellLevel, m.nextLevel())
+	return func() { m.setShell(subshellLevel, prev) }
+}
+
+func (m *machine) nextLevel() string {
+	n, _ := strconv.ParseUint(m.vars[subshellLevel], 10, 32)
+	return strconv.FormatUint(n+1, 10)
+}
+
+// Local declarations shadow attributes and the environment entry, but
+// never the interpreter's live stack or subshell counter.
+type savedContext struct {
+	exported, local, exportFlag bool
+}
+
+func (m *machine) localContext(name string, export bool) {
+	if m.frame.contexts == nil {
+		m.frame.contexts = map[string]savedContext{}
+	}
+	if m.contextLocals == nil {
+		m.contextLocals = map[string]bool{}
+	}
+	if _, exists := m.frame.contexts[name]; !exists {
+		flag, local := m.contextLocals[name]
+		_, exported := os.LookupEnv(name)
+		m.frame.contexts[name] = savedContext{exported, local, flag}
+		if exported {
+			_ = os.Unsetenv(name)
+		}
+		m.contextLocals[name] = false
+	}
+	if export && name != contextArray {
+		m.contextLocals[name] = true
+	}
+}
+
+func (m *machine) restoreContexts() {
+	for name, old := range m.frame.contexts {
+		if old.local {
+			m.contextLocals[name] = old.exportFlag
+		} else {
+			delete(m.contextLocals, name)
+		}
+		// Zsh re-exports the live value in the returning scope.
+		if old.exported || old.exportFlag {
+			_ = os.Setenv(name, m.vars[name])
+		} else {
+			_ = os.Unsetenv(name)
+		}
+	}
 }

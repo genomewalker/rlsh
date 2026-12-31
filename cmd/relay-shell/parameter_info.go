@@ -70,7 +70,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		special = true
 	case "SHLVL":
 		kind, special = "integer", true
-	case "status", "?", "#", "$":
+	case "status", "?", "#", "$", subshellLevel:
 		kind, special, readonly = "integer", true, true
 	case "argv":
 		kind, special = "array", true
@@ -96,10 +96,14 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	var out strings.Builder
 	out.WriteString(kind)
 	if m != nil {
-		for f := m.frame; f != nil; f = f.parent {
-			if local, ok := f.locals[name]; ok && !local.peerOnly {
-				out.WriteString("-local")
-				break
+		if _, local := m.contextLocals[name]; local {
+			out.WriteString("-local")
+		} else {
+			for f := m.frame; f != nil; f = f.parent {
+				if local, ok := f.locals[name]; ok && !local.peerOnly {
+					out.WriteString("-local")
+					break
+				}
 			}
 		}
 	}
@@ -124,7 +128,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		out.WriteString("-tied")
 	}
 	if m != nil && (kind == "scalar" || kind == "integer") {
-		if st := m.varState(name); st.exported || st.pending || name == contextScalar && contextExported() {
+		if st := m.varState(name); st.exported || st.pending || (name == contextScalar || name == subshellLevel) && (contextExported(name) || m.contextLocals[name]) {
 			out.WriteString("-export")
 		}
 	}

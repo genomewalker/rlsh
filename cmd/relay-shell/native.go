@@ -26,6 +26,7 @@ import (
 // The native evaluator owns process creation, terminal control and the journal.
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
+	contextLocals                    map[string]bool // local dynamic parameter -> export attribute
 	replaced                         bool
 	exitAfterError                   bool
 	exitTrap                         *string
@@ -149,7 +150,7 @@ func native(home string, args []string) error {
 		return err
 	}
 	child := len(args) > 0 && args[0] == "--child"
-	if !child && contextExported() {
+	if !child && contextExported(contextScalar) {
 		if err := os.Setenv(contextScalar, ""); err != nil {
 			return err
 		}
@@ -201,6 +202,15 @@ func native(home string, args []string) error {
 	}
 	m.markReadonly(contextArray, true)
 	m.markReadonly(contextScalar, true)
+	if !child || m.vars[subshellLevel] == "" {
+		m.setShell(subshellLevel, "0")
+		if contextExported(subshellLevel) {
+			if err := os.Setenv(subshellLevel, "0"); err != nil {
+				return err
+			}
+		}
+	}
+	m.markReadonly(subshellLevel, true)
 	var stageBuiltin []string
 	m.shellPID = os.Getpid()
 	if len(args) >= 6 && args[0] == "--child" && args[4] == "-c" {
@@ -1060,7 +1070,9 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return err
 			}
 			c.argv = m.childCommand(&body, start, m.zero, m.args)
-			c.env = m.shellVarsEnv()
+			// Parentheses already start a subshell when the child evaluates them.
+			_, parens := st.Cmd.(*syntax.Subshell)
+			c.env = m.stageVarsEnv(!parens)
 			return nil
 		}
 		switch x := st.Cmd.(type) {
@@ -1090,6 +1102,9 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 			}
 		case *syntax.CallExpr:
+			if st != last || s.Background {
+				defer m.enterStage()()
+			}
 			args = x.Args
 			assignments = x.Assigns
 		case *syntax.DeclClause:
