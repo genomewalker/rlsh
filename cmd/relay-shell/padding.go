@@ -15,11 +15,11 @@ import (
 type paddingFlag struct {
 	expr, repeat, once        string
 	width, repeatLen, onceLen int
-	explicitOnce              bool
+	explicitOnce, decode      bool
 }
 
 func parsePadding(raw string, decode bool) (*paddingFlag, string) {
-	p := &paddingFlag{repeat: " "}
+	p := &paddingFlag{repeat: " ", decode: decode}
 	if raw == "" {
 		return nil, raw
 	}
@@ -34,11 +34,6 @@ func parsePadding(raw string, decode bool) (*paddingFlag, string) {
 		valid = separatorText
 		if !ok {
 			return nil, raw
-		}
-		if decode && i > 0 {
-			var b strings.Builder
-			decodeEscapes(&b, *dst, false, false, true)
-			*dst = b.String()
 		}
 		if i == 2 {
 			p.explicitOnce = true
@@ -136,6 +131,10 @@ func (p *paddingFlag) prepare(cfg *expand.Config, sep string, m padMeasure) (int
 		return 0, errors.New("invalid or oversized padding width")
 	}
 	p.width = int(n)
+	if p.decode {
+		p.repeat = flagString(p.repeat, cfg.Env, sep)
+		p.once = flagString(p.once, cfg.Env, sep)
+	}
 	if p.repeat == "" {
 		p.repeat = sep
 	}

@@ -11,11 +11,11 @@ import (
 
 // Keep the grammar deliberately small. The text is restored to the AST
 // before printing child programs. No expansion value becomes source.
-// Separator arguments are literal text. Accept escape sequences, but
+// Separators permit simple references and literal text. Accept escapes, but
 // never consume a delimiter or the start of an expansion as an escape.
 var (
-	separatorText  = regexp.MustCompile(`^(?:[^\n()$\x60\\]|\\[a-zA-Z0-9\\])*$`)
-	widthText      = regexp.MustCompile(`^[a-zA-Z0-9_ +*%~-]*$`)
+	separatorText  = regexp.MustCompile(`^(?:[^\n()$\x60\\]|\$(?:[a-zA-Z0-9_]+|\{[a-zA-Z0-9_]+\}|[$?*#@!-])|\\[a-zA-Z0-9\\])*\$?$`)
+	widthText      = regexp.MustCompile(`^(?:[a-zA-Z0-9_ +*/%~-]|\$(?:[a-zA-Z0-9_]+|\{[a-zA-Z0-9_]+\}))*$`)
 	occurrenceText = regexp.MustCompile(`^[a-zA-Z0-9_$ +*/%~<>-]*$`)
 	escapeText     = regexp.MustCompile(`^[oce]*$`)
 	tokenText      = regexp.MustCompile(`^[cCn]*$`)
@@ -98,18 +98,19 @@ func flagPrefix(s string) string {
 }
 
 type paramFlags struct {
-	occurrence           int
-	occurrenceExprs      []string
-	left, right          *paddingFlag
-	rc, noRC             bool
-	prompt               *promptContext
-	opts                 string
-	quoteStyle           byte
-	escapeOpts, textOpts string
-	byteMode             bool
-	collate              string
-	forceSplit, noSplit  bool
-	join, split          *string
+	occurrence              int
+	occurrenceExprs         []string
+	left, right             *paddingFlag
+	rc, noRC                bool
+	prompt                  *promptContext
+	opts                    string
+	quoteStyle              byte
+	escapeOpts, textOpts    string
+	byteMode                bool
+	collate                 string
+	forceSplit, noSplit     bool
+	join, split             *string
+	decodeJoin, decodeSplit bool
 }
 
 // Zsh evaluates every I flag, even when another I overrides it or
@@ -221,16 +222,11 @@ func parseFlags(s string) (paramFlags, string) {
 				if !ok {
 					return paramFlags{}, s
 				}
-				if decode {
-					var sep strings.Builder
-					decodeEscapes(&sep, arg, false, false, true)
-					arg = sep.String()
-				}
 			}
 			if c == 's' || c == 'f' {
-				f.split = &arg
+				f.split, f.decodeSplit = &arg, decode && c == 's'
 			} else {
-				f.join = &arg
+				f.join, f.decodeJoin = &arg, decode && c == 'j'
 			}
 		default:
 			f.opts += string(c)
@@ -245,6 +241,42 @@ func parseFlags(s string) (paramFlags, string) {
 		name = name[1:]
 	}
 	return expansionFlags(f, name)
+}
+
+// With (p), only a complete $name argument names a parameter. A
+// missing name stays literal. Never decode escapes in the value or
+// feed it back into the parser.
+func flagString(arg string, env expand.Environ, sep string) string {
+	if name, ok := strings.CutPrefix(arg, "$"); ok {
+		if namePattern.MatchString(name) {
+			v := env.Get(name)
+			if v.IsSet() {
+				switch v.Kind {
+				case expand.Indexed:
+					return strings.Join(v.List, sep)
+				case expand.Associative:
+					return strings.Join(paramFlags{}.entries(env, name, v.Map), sep)
+				}
+				return v.String()
+			}
+		} else if name != "" && strings.Trim(name, "0123456789") == "" {
+			return env.Get(name).String()
+		}
+	}
+	var out strings.Builder
+	decodeEscapes(&out, arg, false, false, true)
+	return out.String()
+}
+
+// A separator read from a variable can be much larger than the source.
+func (f paramFlags) joinFields(fields []string, sep string) (string, error) {
+	if f.join != nil {
+		sep = *f.join
+	}
+	if len(fields) > 1 && len(sep) > (64<<20)/(len(fields)-1) {
+		return "", errors.New("join separator result too large")
+	}
+	return strings.Join(fields, sep), nil
 }
 
 // Prefix switches apply after parenthesized flags. Doubling a switch
@@ -282,7 +314,11 @@ func (f paramFlags) quoteLevel() (int, error) {
 func (f paramFlags) apply(values []string) ([]string, error) {
 	out := append([]string(nil), values...)
 	if f.join != nil {
-		out = []string{strings.Join(out, *f.join)}
+		joined, err := f.joinFields(out, "")
+		if err != nil {
+			return nil, err
+		}
+		out = []string{joined}
 	}
 	if f.split != nil {
 		var parts []string

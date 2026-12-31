@@ -365,6 +365,12 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		}
 		sep = ifs[:size]
 	}
+	if flags.decodeJoin {
+		*flags.join = flagString(*flags.join, env, sep)
+	}
+	if flags.decodeSplit {
+		*flags.split = flagString(*flags.split, env, sep)
+	}
 	// Keep the extra colon on the AST name so printing a child
 	// command round-trips the forced assignment.
 	forceAssign := p.Exp != nil && p.Exp.Op == syntax.AssignUnsetOrNull && strings.HasSuffix(name, ":")
@@ -642,11 +648,11 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			// In double quotes Zsh joins only the left input. The resulting
 			// pairs remain distinct even without the @ flag.
 			if quoted && !flags.has("@") && idx != "@" && !length && !scalar && !single {
-				join := sep
-				if flags.join != nil {
-					join = *flags.join
+				joined, err := flags.joinFields(list, sep)
+				if err != nil {
+					return nil, 0, false, err
 				}
-				list = []string{strings.Join(list, join)}
+				list = []string{joined}
 			}
 			var err error
 			list, err = interleave(list, right, strings.HasPrefix(filter, ":^^"))
@@ -723,11 +729,11 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	// Quoted arrays are joined first unless the expansion preserves fields.
 	if flags.has("#") {
 		if quoted && !length && !preserveFields && !flags.has("@") && idx != "@" && name != "@" && !single && !scalar {
-			join := sep
-			if flags.join != nil {
-				join = *flags.join
+			joined, err := flags.joinFields(list, sep)
+			if err != nil {
+				return nil, 0, false, err
 			}
-			list = []string{strings.Join(list, join)}
+			list = []string{joined}
 		}
 		e, _ := env.(wordEnv)
 		chars := make([]string, len(list))
@@ -777,11 +783,11 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			flags.byteMode = bytes
 		}
 		if flags.forceSplit && flags.split == nil && !length && (ifs != "" || len(list) == 1) {
-			join := sep
-			if flags.join != nil {
-				join, flags.join = *flags.join, nil
+			value, err := flags.joinFields(list, sep)
+			if err != nil {
+				return nil, 0, false, err
 			}
-			value := strings.Join(list, join)
+			flags.join = nil
 			list, err = c.split(value, ifs, bytes)
 			if err != nil {
 				return nil, 0, false, err

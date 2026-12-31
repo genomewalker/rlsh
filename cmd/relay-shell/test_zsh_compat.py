@@ -6,6 +6,16 @@ if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 cases = [
+('variable flag 0', 'a=(a b c); sep=,; print -r -- "${(pj|$sep|)a}" "${(j:$sep:)a}" "${(pj:${sep}:)a}" "${(pj:$sep-:)a}"'),
+('variable flag 1', 'x=a,b,c; sep=,; print -rl -- "${(@ps:$sep:)x}" "${(@s:$sep:)x}"'),
+('variable flag 2', 'x=abc; n=7; print -r -- "${(l:$n:)x}" "${(r:${n}+1:)x}" "${(l:12/2:)x}"'),
+('variable flag 3', 'x=ab; n=8; sep=,; print -r -- "${(pl:$n::$sep::+:)x}" "${(pr:10::-::$sep:)x}" "${(r:7::$sep:)x}"'),
+('variable flag 4', 'a=(a b); sep=(foo bar); IFS=:; print -r -- "${(pj:$sep:)a}" "${(pj:$missing:)a}" "${(pj:$:)a}"'),
+('variable flag 5', 'a=(a b); sep=\'\\\\t\'; cmd=\'$(echo inert)\'; print -r -- "${(pj:$sep:)a}" "${(pj:$cmd:)a}" '),
+('variable flag 6', 'set -- hi; a=(foo bar); print -r -- "${(pj:$1:)a}" "${(pj:$2:)a}"'),
+('variable flag 7', 'a=(a b); sep=,; print -r -- "${(U)${(pj:$sep:)a}}" | cat'),
+('variable flag 8', 'a=(a b); sep=,; print -r -- "${(j:$sep:p)a}" "${(pj:$sep:F)a}" "${(pj:$sep:s:$sep:)a}"'),
+('variable flag 9', 'a=(a b); sep=,; (print -r -- "${(pj:$sep:)a}" "${(pj:${sep}:)a}")'),
 ('directory flag 0', 'HOME=/tmp/home; ' + directory_array + 'print -rl -- "${(D@)a}"'),
 ('directory flag 1', 'HOME=/tmp/home; ' + directory_array + 'print -rl -- "${(D)a}"'),
 ('directory flag 2', 'HOME=/tmp/home; ' + directory_array + 'print -rl -- "${(Dq@)a}"'),
