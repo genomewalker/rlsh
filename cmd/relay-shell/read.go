@@ -148,12 +148,18 @@ func readRecord(in io.Reader, o readOptions) (string, int, error) {
 // A scalar's final slot gets the remainder. An array gets every field,
 // including the empty field after a trailing separator.
 func readFields(line, ifs string, raw, byteMode bool, limit int) []string {
-	space := func(r rune) bool {
-		return (r == ' ' || r == '\t' || r == '\n') && strings.ContainsRune(ifs, r) && !strings.Contains(ifs, string(r)+string(r))
-	}
+	return ifsFields(line, ifs, raw, byteMode, limit, true)
+}
+
+func ifsSpace(ifs string, r rune) bool {
+	return (r == ' ' || r == '\t' || r == '\n') && strings.ContainsRune(ifs, r) && !strings.Contains(ifs, string(r)+string(r))
+}
+
+func ifsFields(line, ifs string, raw, byteMode bool, limit int, trimLeading bool) []string {
+	space := func(r rune) bool { return ifsSpace(ifs, r) }
 	var fields []string
 	var word strings.Builder
-	quoted, skipSpace, afterSpace := false, true, false
+	quoted, skipSpace, afterSpace := false, trimLeading, false
 	for i := 0; i < len(line); {
 		r, size := rune(line[i]), 1
 		if !byteMode && r >= utf8.RuneSelf {

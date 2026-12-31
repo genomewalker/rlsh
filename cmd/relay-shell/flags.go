@@ -16,14 +16,15 @@ import (
 const separatorEscape = `\\[a-zA-Z0-9\\]`
 const separatorArg = `:(?:[^:\n()$\x60\\]|` + separatorEscape + `)*:|/(?:[^/\n()$\x60\\]|` + separatorEscape + `)*/|[.](?:[^.\n()$\x60\\]|` + separatorEscape + `)*[.]`
 
-var flagPrefix = regexp.MustCompile(`^([+]|[(](q[+-]|[bkvULCoOu@fFMzQqtP%inawWp-]|[js](` + separatorArg + `))+[)])~*|^~+`)
+var flagPrefix = regexp.MustCompile(`^([+]|[(](q[+-]|[bkvULCoOu@fFMzQqtP%inawWp-]|[js](` + separatorArg + `))+[)])[~=]*|^[~=]+`)
 
 type paramFlags struct {
-	prompt      *promptContext
-	opts        string
-	quoteStyle  byte
-	byteMode    bool
-	join, split *string
+	prompt              *promptContext
+	opts                string
+	quoteStyle          byte
+	byteMode            bool
+	forceSplit, noSplit bool
+	join, split         *string
 }
 
 func parseFlags(s string) (paramFlags, string) {
@@ -33,7 +34,7 @@ func parseFlags(s string) (paramFlags, string) {
 		return f, s[1:]
 	}
 	if !strings.HasPrefix(s, "(") {
-		return globFlag(f, s)
+		return expansionFlags(f, s)
 	}
 	raw, name, _ := strings.Cut(s[1:], ")")
 	decode := false
@@ -89,20 +90,29 @@ func parseFlags(s string) (paramFlags, string) {
 		f.opts += "+"
 		name = name[1:]
 	}
-	return globFlag(f, name)
+	return expansionFlags(f, name)
 }
 
-// Only unquoted, explicitly enabled values contribute pattern syntax.
-func globFlag(f paramFlags, name string) (paramFlags, string) {
-	base := strings.TrimLeft(name, "~")
-	if (len(name)-len(base))%2 != 0 {
+// Prefix switches apply after parenthesized flags. Doubling a switch
+// disables it for this expansion even if its shell option is enabled.
+func expansionFlags(f paramFlags, name string) (paramFlags, string) {
+	base := strings.TrimLeft(name, "~=")
+	prefix := name[:len(name)-len(base)]
+	if strings.Count(prefix, "~")%2 != 0 {
 		f.opts += "~"
+	}
+	if n := strings.Count(prefix, "="); n != 0 {
+		if n%2 != 0 {
+			f.forceSplit = true
+		} else {
+			f.noSplit = true
+		}
 	}
 	return f, base
 }
 
 func (f paramFlags) has(c string) bool { return strings.Contains(f.opts, c) }
-func (f paramFlags) splits() bool      { return f.split != nil || f.has("z") }
+func (f paramFlags) splits() bool      { return f.split != nil || f.has("z") || f.forceSplit }
 func (f paramFlags) apply(values []string) ([]string, error) {
 	out := append([]string(nil), values...)
 	if f.join != nil {

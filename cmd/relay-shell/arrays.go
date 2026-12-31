@@ -118,9 +118,67 @@ func positionalName(name string) bool {
 // Resolve a short subscript from the adjacent literal only. Never reparse
 // expanded data as shell source, or modify ASTs reused by functions and loops.
 func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted, ordered bool, nested *nestedResult) ([]string, int, bool, error) {
+	ctx := paramContext{fields: true}
+	return ctx.expand(cfg, p, next, quoted, ordered, nested)
+}
+
+type paramContext struct {
+	fields bool
+	// Unquoted IFS whitespace separates adjoining text without adding
+	// an empty argument. Hard separators must retain their empty fields.
+	softStart, softEnd bool
+}
+
+func (c *paramContext) split(value, ifs string, byteMode bool) ([]string, error) {
+	fields := ifsFields(value, ifs, true, byteMode, maxArraySize+1, false)
+	if len(fields) > maxArraySize {
+		return nil, errors.New("array too large")
+	}
+	space := func(r rune) bool { return ifsSpace(ifs, r) }
+	left, right := strings.TrimLeftFunc(value, space), strings.TrimRightFunc(value, space)
+	isSep := func(s string, last bool) bool {
+		if byteMode {
+			if last {
+				return strings.IndexByte(ifs, s[len(s)-1]) >= 0
+			}
+			return strings.IndexByte(ifs, s[0]) >= 0
+		}
+		r, _ := utf8.DecodeRuneInString(s)
+		if last {
+			r, _ = utf8.DecodeLastRuneInString(s)
+		}
+		return strings.ContainsRune(ifs, r)
+	}
+	c.softStart = left == "" || len(left) < len(value) && !isSep(left, false)
+	c.softEnd = right == "" || len(right) < len(value) && !isSep(right, true)
+	return fields, nil
+}
+
+func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted, ordered bool, nested *nestedResult) ([]string, int, bool, error) {
 	env := cfg.Env
 	flags, name := parseFlags(p.Param.Value)
 	flagged := name != p.Param.Value
+	if !c.fields {
+		if flags.forceSplit || flags.noSplit {
+			quoted = true
+		}
+		flags.forceSplit = false
+	} else if e, ok := env.(wordEnv); ok && !quoted && e.opts.shWordSplit && !flags.noSplit && !flags.forceSplit {
+		flags.forceSplit = true
+		flagged = true
+	}
+	ifs := " \t\n\x00"
+	if v := env.Get("IFS"); v.IsSet() {
+		ifs = v.String()
+	}
+	sep := ifs
+	if len(ifs) != 0 {
+		_, size := utf8.DecodeRuneInString(ifs)
+		if ifs[0] >= utf8.RuneSelf && byteLocale(env) {
+			size = 1
+		}
+		sep = ifs[:size]
+	}
 	name, filter := splitFilter(name)
 	inner := strings.HasPrefix(name, "$"+"{")
 	if strings.HasPrefix(name, "#$"+"{") || (filter != "" || flagged) && len(name) > 1 && strings.HasPrefix(name, "#") {
@@ -363,7 +421,7 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 	}
 	if filter != "" {
 		if quoted && !flags.has("@") && !length && !scalar {
-			list = []string{strings.Join(list, " ")}
+			list = []string{strings.Join(list, sep)}
 			scalar = true
 		}
 		var err error
@@ -379,7 +437,7 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		var err error
 		// Quoted arrays are one subject unless fields are explicitly preserved.
 		if quoted && !scalar && !single && !length && idx != "@" && name != "@" && !flags.has("@") && !flags.splits() {
-			list = []string{strings.Join(list, " ")}
+			list = []string{strings.Join(list, sep)}
 			scalar = true
 		}
 		list, err = transformElements(cfg, p, list)
@@ -424,16 +482,12 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 	// Word counts operate on each selected value before joining,
 	// splitting, case conversion, or duplicate removal.
 	if mode := strings.LastIndexAny(flags.opts, "wW"); length && mode >= 0 {
-		ifs := " \t\n\x00"
-		if v := env.Get("IFS"); v.IsSet() {
-			ifs = v.String()
-		}
 		n := wordCount(list, ifs, flags.split, flags.opts[mode] == 'W')
 		return []string{strconv.Itoa(n)}, used, true, nil
 	}
 	if flagged {
 		if quoted && !flags.has("@") && idx != "@" && name != "@" && flags.join == nil && !flags.splits() && !length && !single && !scalar && !assoc {
-			list = []string{strings.Join(list, " ")}
+			list = []string{strings.Join(list, sep)}
 		}
 		var err error
 		if flags.has("%") {
@@ -446,6 +500,17 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		}
 		if flags.quoteStyle == '+' {
 			flags.byteMode = byteLocale(cfg.Env)
+		}
+		if flags.forceSplit && flags.split == nil && !length && (ifs != "" || len(list) == 1) {
+			join := sep
+			if flags.join != nil {
+				join, flags.join = *flags.join, nil
+			}
+			value := strings.Join(list, join)
+			list, err = c.split(value, ifs, byteLocale(env))
+			if err != nil {
+				return nil, 0, false, err
+			}
 		}
 		list, err = flags.apply(list)
 		if err != nil {
@@ -460,7 +525,7 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		// In quotes, apply modifiers to the joined value except when
 		// the subscript or flags explicitly preserve separate fields.
 		if quoted && !length && !preserveFields && name != "@" && idx != "@" && !flags.has("@") && !flags.splits() {
-			list = []string{strings.Join(list, " ")}
+			list = []string{strings.Join(list, sep)}
 		} else {
 			// Do not modify the array shared with the caller.
 			list = append([]string(nil), list...)
@@ -492,7 +557,10 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 		return []string{""}, used, true, nil
 	}
 	if quoted && !preserveFields && name != "@" && idx != "@" && !flags.has("@") && !flags.splits() {
-		return []string{strings.Join(list, " ")}, used, true, nil
+		return []string{strings.Join(list, sep)}, used, true, nil
+	}
+	if flags.forceSplit && flags.split == nil {
+		return list, used, true, nil
 	}
 	if nested == nil && !quoted && !keepEmpty || (flags.splits() && !flags.has("@")) {
 		var nonempty []string
@@ -638,7 +706,8 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 							return err
 						}
 					}
-					values, n, handled, err := arrayParam(cfg, p, next, quoted, ordered, nil)
+					context := paramContext{fields: fields}
+					values, n, handled, err := context.expand(cfg, p, next, quoted, ordered, nil)
 					if err != nil {
 						return err
 					}
@@ -648,6 +717,9 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 						for j, v := range values {
 							if j > 0 {
 								flush()
+							}
+							if !quoted && v == "" && (j == 0 && context.softStart || j == len(values)-1 && context.softEnd) {
+								continue
 							}
 							if !quoted && flags.has("~") {
 								if env, ok := cfg.Env.(wordEnv); ok && len(parts) == 0 && !env.opts.noEquals && strings.HasPrefix(v, "=") && len(v) > 1 {
