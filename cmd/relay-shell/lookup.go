@@ -166,6 +166,99 @@ func describeLinks(path string, chain bool) string {
 	return out.String()
 }
 
+// Pattern searches list the shell's namespaces in order. The command
+// table is only for display. It can include directories and non-executable
+// files, so never use it to start a program or authorize a PATH hit.
+func commandDisplayTable() map[string]string {
+	table := make(map[string]string)
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		entries, _ := os.ReadDir(dir)
+		for _, entry := range entries {
+			name := entry.Name()
+			if _, ok := table[name]; ok {
+				continue
+			}
+			table[name] = dir + "/" + name
+		}
+	}
+	return table
+}
+
+func (m *machine) whencePatterns(whenceName string, args []string, pathOnly, all bool, emit func(string, resolution)) int {
+	commands := commandDisplayTable()
+	var aliases map[string]string
+	var functions []string
+	if !pathOnly {
+		aliases, _ = (wordEnv{machine: m}).specialMap("aliases")
+		functions = m.functionNames()
+	}
+	var delayed []zMatcher
+	seen, invalid := false, false
+	for _, pat := range args {
+		matcher, err := compileZPattern(pat, m.options().extendedGlob)
+		if err != nil {
+			invalid = true
+			m.reportCommandError(whenceName, fmt.Errorf("bad pattern : %s", pat))
+			continue
+		}
+		group := func(kind string, words []string, table map[string]string) {
+			found := make(map[string]bool)
+			for _, k := range words {
+				if matcher.matches(k) {
+					found[k] = true
+				}
+			}
+			for k := range table {
+				if matcher.matches(k) {
+					found[k] = true
+				}
+			}
+			for _, name := range sortedKeys(found) {
+				seen = true
+				value := name
+				if table != nil {
+					value = table[name]
+				}
+				emit(name, resolution{kind, value})
+			}
+		}
+		if !pathOnly {
+			group("alias", nil, aliases)
+			group("reserved", strings.Fields(reservedWords), nil)
+			group("function", functions, nil)
+			group("builtin", strings.Fields(nativeBuiltins), nil)
+		}
+		if all {
+			delayed = append(delayed, matcher)
+		} else {
+			group("command", nil, commands)
+		}
+	}
+	// With -ma all external names are resolved after the shell namespaces.
+	// Keep only compiled patterns, not the cross product of patterns and names.
+	for _, matcher := range delayed {
+		found := make(map[string]bool)
+		for k := range commands {
+			if matcher.matches(k) {
+				found[k] = true
+			}
+		}
+		for _, name := range sortedKeys(found) {
+			seen = true
+			for _, r := range m.resolveName(name, true, true, false) {
+				emit(name, r)
+			}
+		}
+	}
+	if invalid || !seen {
+		return 1
+	}
+	return 0
+}
+
 func (m *machine) whence(a []string) int {
 	mode := map[string]byte{"type": 'v', "which": 'c', "command": 'C'}[a[0]]
 	pathOnly, all, functions := false, false, false
@@ -174,13 +267,13 @@ func (m *machine) whence(a []string) int {
 	if a[0] == "command" {
 		args, mode, system = commandOptions(args)
 	}
-	links, chain := false, false
+	links, chain, match := false, false, false
 	width := -1
 	fail := func(format string, values ...any) int {
 		m.reportCommandError(a[0], fmt.Errorf(format, values...))
 		return 1
 	}
-	flags := map[string]string{"whence": "acfvpwxsS", "type": "afpwsS", "which": "apwxsS"}[a[0]]
+	flags := map[string]string{"whence": "acfvpwxsSm", "type": "afpwsSm", "which": "apwxsSm"}[a[0]]
 	for a[0] != "command" && len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		flag := args[0]
 		args = args[1:]
@@ -194,6 +287,8 @@ func (m *machine) whence(a []string) int {
 			switch ch {
 			case 'p':
 				pathOnly = true
+			case 'm':
+				match = true
 			case 's', 'S':
 				links = true
 				chain = chain || ch == 'S'
@@ -242,6 +337,61 @@ func (m *machine) whence(a []string) int {
 	if len(args) == 0 {
 		return 1
 	}
+	emit := func(name string, r resolution) {
+		if links && (!match || all) && mode != 'w' && r.kind == "command" {
+			r.value = describeLinks(r.value, chain)
+		}
+		if r.kind == "function" && (mode == 'c' || functions) {
+			m.showFunctionWidth(name, width)
+			return
+		}
+		switch mode {
+		case 'w':
+			fmt.Println(name + ": " + r.kind)
+		case 'v':
+			desc := r.value
+			switch r.kind {
+			case "alias":
+				desc = "an alias for " + r.value
+			case "function":
+				source := m.zero
+				if m.sourceName == "" {
+					source = "zsh"
+				}
+				desc = "a shell function from " + source
+				if _, ok := m.lazy[name]; ok && m.procedures[name] == nil {
+					desc = "an autoload shell function"
+				}
+			case "builtin":
+				desc = "a shell builtin"
+			case "reserved":
+				desc = "a reserved word"
+			}
+			fmt.Println(name + " is " + desc)
+		case 'c':
+			switch r.kind {
+			case "alias":
+				fmt.Println(name + ": aliased to " + r.value)
+			case "builtin":
+				fmt.Println(name + ": shell built-in command")
+			case "reserved":
+				fmt.Println(name + ": shell reserved word")
+			default:
+				fmt.Println(r.value)
+			}
+		case 'C':
+			if r.kind == "alias" {
+				fmt.Println("alias " + name + "=" + zshQuote(r.value))
+			} else {
+				fmt.Println(r.value)
+			}
+		default:
+			fmt.Println(r.value)
+		}
+	}
+	if match {
+		return m.whencePatterns(a[0], args, pathOnly, all, emit)
+	}
 	seen := false
 	rc := 0
 	for _, name := range args {
@@ -263,56 +413,7 @@ func (m *machine) whence(a []string) int {
 		}
 		for _, r := range matches {
 			seen = true
-			if links && mode != 'w' && r.kind == "command" {
-				r.value = describeLinks(r.value, chain)
-			}
-			if r.kind == "function" && (mode == 'c' || functions) {
-				m.showFunctionWidth(name, width)
-				continue
-			}
-			switch mode {
-			case 'w':
-				fmt.Println(name + ": " + r.kind)
-			case 'v':
-				desc := r.value
-				switch r.kind {
-				case "alias":
-					desc = "an alias for " + r.value
-				case "function":
-					source := m.zero
-					if m.sourceName == "" {
-						source = "zsh"
-					}
-					desc = "a shell function from " + source
-					if _, ok := m.lazy[name]; ok && m.procedures[name] == nil {
-						desc = "an autoload shell function"
-					}
-				case "builtin":
-					desc = "a shell builtin"
-				case "reserved":
-					desc = "a reserved word"
-				}
-				fmt.Println(name + " is " + desc)
-			case 'c':
-				switch r.kind {
-				case "alias":
-					fmt.Println(name + ": aliased to " + r.value)
-				case "builtin":
-					fmt.Println(name + ": shell built-in command")
-				case "reserved":
-					fmt.Println(name + ": shell reserved word")
-				default:
-					fmt.Println(r.value)
-				}
-			case 'C':
-				if r.kind == "alias" {
-					fmt.Println("alias " + name + "=" + zshQuote(r.value))
-				} else {
-					fmt.Println(r.value)
-				}
-			default:
-				fmt.Println(r.value)
-			}
+			emit(name, r)
 		}
 	}
 	if !seen {

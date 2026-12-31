@@ -5753,6 +5753,43 @@ with tempfile.TemporaryDirectory() as tmp:
             results.append((r.returncode,r.stdout,r.stderr))
         assert results[0]==results[1],(op,results)
 
+# Pattern lookup walks each namespace separately, in sorted order.
+pattern_forms = ['whence -'+flags for flags in
+                 ('m','ma','mp','mpa','mS','maS','mv','mw','mf','mwc','mc','mwf','mfx2')]
+pattern_forms += [cmd+' -'+flags for cmd in ('type','which') for flags in ('m','ma','mp','mw')]
+pattern_args = ["'ec[h]o' 'fn?' 'xyz_*' 'missing_xyz' 'local' 'if'",
+                "'(fn1|xyz_a|if|local|echo|cat)'", "'/bin/*' 'nosuch_r_test'",
+                "'[[' cat", "fn1 '('", "echo echo cat fn1", "'f[n]1' 'fn1' 'xyz_a'"]
+pattern_setup = 'fn1(){ print a; }; fn2(){ print b; }; alias echo="print alias" xyz_b=": b" xyz_a=": a"; '
+for op in pattern_forms:
+    for arg in pattern_args:
+        check_context(['-fc',pattern_setup+op+' '+arg+'; print rc=$?', 'job'])
+
+# Display matches include entries that are unsafe to execute.
+with tempfile.TemporaryDirectory() as tmp:
+    first, second = Path(tmp,'first'), Path(tmp,'second')
+    first.mkdir()
+    second.mkdir()
+    (first/'check_r_dir').mkdir()
+    (first/'check_r_nox').touch()
+    (first/'check_r_echo').symlink_to('/bin/echo')
+    (second/'check_r_echo').symlink_to('/bin/cat')
+    (second/'check_r_dangling').symlink_to('nonexistent')
+    env_path = dict(PATH=str(first)+':'+str(second), first=str(first), second=str(second))
+    for opt in ('m','ma','mw','mp','mv','mS','maS'):
+        check_context(['-fc','whence -'+opt+' "check_r_*"; print rc=$?; check_r_nox 2>/dev/null; print rc=$?', 'job'],env_path)
+    for source in ('check_r_nox', 'check_r_dir', 'check_r_dangling', '$first/check_r_nox',
+                   '$first/check_r_dir', '$first/missing', 'missing_r_command',
+                   'PATH=$first check_r_nox', 'command check_r_nox', 'exec check_r_nox',
+                   'check_r_nox 2>err; print $?; /bin/cat err >&2',
+                   'check_r_nox 2>err & wait $!; print $?; /bin/cat err >&2',
+                   'missing_r_command 2>err & wait $!; print $?; /bin/cat err >&2',
+                   'check_r_nox 2>/dev/null | /bin/cat; print $pipestatus',
+                   'print data | missing_r_command 2>/dev/null; print $?'):
+        check_context(['-fc',source,'job'],env_path)
+    (second/'check_r_nox').symlink_to('/bin/echo')
+    check_context(['-fc','check_r_nox later; PATH=$first:$second check_r_nox prefixed','job'],env_path)
+
 with tempfile.TemporaryDirectory() as d:
     env=dict(os.environ, HOME=d,LC_ALL="C",PWD=d,GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',RLSH_NO_PROFILE="1")
     # Replacement operands must never run as separate commands. Check

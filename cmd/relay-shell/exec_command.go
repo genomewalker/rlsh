@@ -83,6 +83,12 @@ func (m *machine) finishExec() {
 }
 
 func (m *machine) execFailure(out *os.File, name string, err error) int {
+	code, diagnostic := executionError(name, err)
+	m.writeCommandError(out, "", diagnostic)
+	return code
+}
+
+func executionError(name string, err error) (int, error) {
 	code := 126
 	switch {
 	case errors.Is(err, exec.ErrNotFound):
@@ -94,8 +100,7 @@ func (m *machine) execFailure(out *os.File, name string, err error) int {
 	case errors.Is(err, os.ErrPermission), errors.Is(err, syscall.EISDIR):
 		err = fmt.Errorf("permission denied: %s", name)
 	}
-	m.writeCommandError(out, "", err)
-	return code
+	return code, err
 }
 
 // Descriptors above stderr can belong to the Go runtime. Leave remapping

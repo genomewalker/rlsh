@@ -103,23 +103,14 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 		stages = make(map[int]*redirectLaunch)
 	}
 	pipeReaders := make([]*os.File, len(cmds))
-	var replaceErr error
+	lookupErrors := make([]error, len(cmds))
 	for i, c := range cmds {
 		if c.inline == nil && !c.persist {
 			path, e := commandPath(c)
 			if e != nil {
-				if c.replace {
-					replaceErr = e
-				} else if !bg || m.tty || !errors.Is(e, exec.ErrNotFound) || m.exe == "" {
-					if errors.Is(e, exec.ErrNotFound) {
-						e = fmt.Errorf("command not found: %s", c.argv[0])
-					}
-					m.fail(e)
-					return 127
-				} else {
-					m.reportCommandError("", fmt.Errorf("command not found: %s", c.argv[0]))
-					j.codes[i] = 127
-				}
+				// Open redirects before reporting the failure. Other stages
+				// must still run and contribute to pipestatus.
+				lookupErrors[i] = e
 			} else {
 				if c.execOpts != nil {
 					cmds[i].execName = c.execOpts.programName(c.argv[0])
@@ -145,12 +136,7 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 	}
 	for i, c := range cmds {
 		if bg && !m.tty && len(c.redirects) > 0 && !c.persist && c.inline == nil {
-			if j.codes[i] != 0 {
-				c.argv = []string{m.exe, "native", "-fc", "exit " + strconv.Itoa(j.codes[i])}
-				j.codes[i] = 0
-				c.execOpts = nil
-			}
-			stage, err := m.redirectStage(c, files[i], i > 0, i+1 < len(cmds), scratch.Path, &handles, &copies)
+			stage, err := m.redirectStage(c, lookupErrors[i], files[i], i > 0, i+1 < len(cmds), scratch.Path, &handles, &copies)
 			if err != nil {
 				m.fail(err)
 				return 1
@@ -182,6 +168,9 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 		defer m.reclaim()
 	}
 	for i, c := range cmds {
+		if err := lookupErrors[i]; err != nil && !c.replace && stages[i] == nil && j.codes[i] == 0 {
+			j.codes[i] = m.execFailure(files[i][2], c.argv[0], err)
+		}
 		if j.codes[i] != 0 {
 			if !bg || m.tty {
 				continue
@@ -194,7 +183,7 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 			if len(cmds) > 1 || len(c.redirects) > 0 {
 				defer m.finishExec()
 			}
-			if replaceErr != nil {
+			if replaceErr := lookupErrors[i]; replaceErr != nil && stages[i] == nil {
 				j.codes[i] = m.execFailure(files[i][2], c.argv[0], replaceErr)
 				if i == 0 {
 					return j.codes[i]
@@ -780,33 +769,44 @@ func (m *machine) jobControl(a []string) error {
 // Do not change the process PATH or implicitly trust a relative PATH entry.
 func commandPath(c command) (string, error) {
 	name := c.argv[0]
-	if !strings.ContainsRune(name, '/') {
-		// Only change lookup. The program still inherits the caller's PATH.
-		if c.defaultPath {
-			c.env = []string{"PATH=" + standardCommandPath}
-		}
+	if strings.ContainsRune(name, '/') || name == "" {
+		return exec.LookPath(name)
+	}
+	// Only change lookup. The program still inherits the caller's PATH.
+	path := os.Getenv("PATH")
+	if c.defaultPath {
+		path = standardCommandPath
+	} else {
 		for i := len(c.env) - 1; i >= 0; i-- {
-			path, ok := strings.CutPrefix(c.env[i], "PATH=")
-			if !ok {
-				continue
+			if value, ok := strings.CutPrefix(c.env[i], "PATH="); ok {
+				path = value
+				break
 			}
-			for _, dir := range filepath.SplitList(path) {
-				if dir == "" {
-					dir = "."
-				}
-				candidate := dir + "/" + name
-				if _, err := exec.LookPath(candidate); err != nil {
-					continue
-				}
-				if !filepath.IsAbs(candidate) {
-					return "", &exec.Error{Name: name, Err: exec.ErrDot}
-				}
-				return candidate, nil
-			}
-			return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
 		}
 	}
-	return exec.LookPath(name)
+	failure := exec.ErrNotFound
+	for _, dir := range filepath.SplitList(path) {
+		if dir == "" {
+			dir = "."
+		}
+		candidate := dir + "/" + name
+		if _, err := exec.LookPath(candidate); err != nil {
+			// A later executable wins over an earlier denied candidate.
+			if errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EISDIR) {
+				// An unsearchable PATH directory can also return EACCES
+				// for a missing name. Only count an actual directory entry.
+				if _, statErr := os.Stat(candidate); statErr == nil {
+					failure = os.ErrPermission
+				}
+			}
+			continue
+		}
+		if !filepath.IsAbs(candidate) {
+			return "", &exec.Error{Name: name, Err: exec.ErrDot}
+		}
+		return candidate, nil
+	}
+	return "", &exec.Error{Name: name, Err: failure}
 }
 
 func (m *machine) runRedirected(c command, fds [10]*os.File) error {

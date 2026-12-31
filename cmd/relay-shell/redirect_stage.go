@@ -25,7 +25,7 @@ type redirectLaunch struct {
 
 const completionFD = 10
 
-func (m *machine) redirectStage(c command, files [10]*os.File, in, out bool, dir string, handles *[]*os.File, copies *[]<-chan error) (*redirectLaunch, error) {
+func (m *machine) redirectStage(c command, lookupErr error, files [10]*os.File, in, out bool, dir string, handles *[]*os.File, copies *[]<-chan error) (*redirectLaunch, error) {
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -66,6 +66,14 @@ func (m *machine) redirectStage(c command, files [10]*os.File, in, out bool, dir
 	}
 	if c.printBuiltin {
 		mask |= 1 << 13
+	}
+	if lookupErr != nil {
+		// Pass the diagnostic as data. The child opens redirects before
+		// reporting the failure and never evaluates the command name.
+		mask |= 1 << 17
+		code, diagnostic := executionError(c.argv[0], lookupErr)
+		c.argv = []string{strconv.Itoa(code), diagnostic.Error()}
+		c.execOpts = nil
 	}
 	if c.execOpts != nil {
 		mask |= 1 << 15
@@ -123,7 +131,7 @@ func runRedirectStage(args []string) error {
 	line, e2 := strconv.Atoi(args[2])
 	count, e3 := strconv.Atoi(args[3])
 	docBase, e4 := strconv.Atoi(args[4])
-	if e4 != nil || docBase <= completionFD || docBase > 1<<30 || e1 != nil || e2 != nil || e3 != nil || mask < 0 || mask >= 1<<17 || count < 1 || count > (len(args)-6)/3 {
+	if e4 != nil || docBase <= completionFD || docBase > 1<<30 || e1 != nil || e2 != nil || e3 != nil || mask < 0 || mask >= 1<<18 || count < 1 || count > (len(args)-6)/3 {
 		return badStage
 	}
 	m := machine{sourceName: args[1], sourceLine: line}
@@ -168,7 +176,12 @@ func runRedirectStage(args []string) error {
 	} else if mask&(1<<16) != 0 {
 		return badStage
 	}
-	if !strings.ContainsRune(args[0], '/') {
+	failedLookup := mask&(1<<17) != 0
+	if failedLookup {
+		if mask&((1<<13)|(1<<15)) != 0 || len(args) != 2 || (args[0] != "126" && args[0] != "127") {
+			return badStage
+		}
+	} else if !strings.ContainsRune(args[0], '/') {
 		return badStage
 	}
 	var files [10]*os.File
@@ -187,6 +200,11 @@ func runRedirectStage(args []string) error {
 	var handles []*os.File
 	var copies []<-chan error
 	if code := m.prepareRedirects(c, &files, mask&(1<<10) != 0, mask&(1<<11) != 0, "", &handles, &copies, child); code != 0 {
+		return exitStatus(code)
+	}
+	if failedLookup {
+		m.writeCommandError(files[2], "", errors.New(args[1]))
+		code, _ := strconv.Atoi(args[0])
 		return exitStatus(code)
 	}
 	// Exec of another Go process would silently replace closed standard
