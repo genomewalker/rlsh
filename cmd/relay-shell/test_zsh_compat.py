@@ -4871,6 +4871,29 @@ conditions += [
 conditions += ['-v '+v for v in ('a[1]', 'a[2]', 'a[3]', 'a[-1]', 'a[*]', 'a[@]', 'RANDOM', 'status')]
 conditions += ['-o '+v for v in ('interactive', 'i', 'm', 's', 'f', 'nomatch', 'no_nomatch', 'NO_INTERACTIVE', 'shinstdin')]
 conditions += ['-'+op+' .' for op in 'bcgGkOu']
+cases.extend(("inherited locals "+str(i), src) for i,src in enumerate([
+    'f(){ local x=aa; print -r -- "$parameters[x]:${(t)x}:$x"; (print -r -- "$parameters[x]:${(t)x}:$x"); print "$(print -r -- "$parameters[x]:${(t)x}:$x")"; }; f',
+    'f(){ local -i x=4; print -r -- "$parameters[x]:${(t)x}:$x"; (print -r -- "$parameters[x]:${(t)x}:$x"); print "$(print -r -- "$parameters[x]:${(t)x}:$x")"; }; f',
+    'f(){ local -a x=(a b); print -r -- "$parameters[x]:${(t)x}:$x"; (print -r -- "$parameters[x]:${(t)x}:$x"); print "$(print -r -- "$parameters[x]:${(t)x}:$x")"; }; f',
+    'f(){ local -A x=(k v); print -r -- "$parameters[x]:${(t)x}:$x"; (print -r -- "$parameters[x]:${(t)x}:$x"); print "$(print -r -- "$parameters[x]:${(t)x}:$x")"; }; f',
+    'f(){ local -x x=hi; print -r -- "$parameters[x]:${(t)x}:$x"; (print -r -- "$parameters[x]:${(t)x}:$x"); print "$(print -r -- "$parameters[x]:${(t)x}:$x")"; }; f',
+    'f(){ local -r x=hi; print -r -- "$parameters[x]:${(t)x}:$x"; (print -r -- "$parameters[x]:${(t)x}:$x"); print "$(print -r -- "$parameters[x]:${(t)x}:$x")"; }; f',
+    'f(){ local -u x=hi; print -r -- "$parameters[x]:${(t)x}:$x"; (print -r -- "$parameters[x]:${(t)x}:$x"); print "$(print -r -- "$parameters[x]:${(t)x}:$x")"; }; f',
+    'f(){ local -U x=(a a); print -r -- "$parameters[x]:${(t)x}:$x"; (print -r -- "$parameters[x]:${(t)x}:$x"); print "$(print -r -- "$parameters[x]:${(t)x}:$x")"; }; f',
+    'f(){ local x; print -r -- "$parameters[x]:${(t)x}:$x"; (print -r -- "$parameters[x]:${(t)x}:$x"); print "$(print -r -- "$parameters[x]:${(t)x}:$x")"; }; f',
+    'f(){ local -x x; print -r -- "$parameters[x]:${(t)x}:$x"; (print -r -- "$parameters[x]:${(t)x}:$x"); print "$(print -r -- "$parameters[x]:${(t)x}:$x")"; }; f',
+    'f(){ local SHLVL=9; print -r -- "$parameters[SHLVL]:${(t)SHLVL}:$SHLVL"; (print -r -- "$parameters[SHLVL]:${(t)SHLVL}:$SHLVL"); print "$(print -r -- "$parameters[SHLVL]:${(t)SHLVL}:$SHLVL")"; }; f',
+    'f(){ local OLDPWD=tmp; print -r -- "$parameters[OLDPWD]:${(t)OLDPWD}:$OLDPWD"; (print -r -- "$parameters[OLDPWD]:${(t)OLDPWD}:$OLDPWD"); print "$(print -r -- "$parameters[OLDPWD]:${(t)OLDPWD}:$OLDPWD")"; }; f',
+    'x=outer; f(){ local x=inner; ( (print $parameters[x] $x) ); }; f; print $parameters[x] $x',
+    'f(){ local x=x; g; }; g(){ local y=y; print "$(print $parameters[x] $parameters[y])"; }; f',
+    'f(){ local x=hi; unset x; (x=ho;print $parameters[x]); }; f',
+    'f(){ local x=ok; (print $parameters[x] | cat); }; f',
+    'f(){ local -r x=protected; (x=bad; print changed) 2>/dev/null; print $? $x; }; f',
+    'f(){ local parameters=value; (print $parameters); }; f; print $parameters[parameters]',
+    'f(){ local -A parameters=(key value); print "$(print $parameters[key])"; }; f; print $parameters[parameters]',
+    "f(){ local -x Foo148=hi; (env | grep -E '^(RLSH_SHELL_VARS|Foo148)='); }; f",
+    'f(){ local x=local; (g(){ local -i x=3; print $parameters[x]; }; g; print $parameters[x] $x); }; f',
+]))
 cases.extend(("parameter table "+str(i), src) for i,src in enumerate([
     'print -r -- "${(t)parameters}:$parameters[parameters]:$+parameters"',
     'a=abc; b=(a b); typeset -i c; print -r -- "$parameters[a]:$parameters[b]:$parameters[c]"',

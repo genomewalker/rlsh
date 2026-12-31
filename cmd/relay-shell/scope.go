@@ -644,6 +644,19 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 	if increment && m.vars[subshellLevel] != "" {
 		defer m.enterStage()()
 	}
+	// Child stages inherit the active local attributes. The saved outer
+	// values and return frames belong to the parent process alone.
+	locals := make(map[string]bool)
+	for name := range m.inheritedLocals {
+		locals[name] = true
+	}
+	for frame := m.frame; frame != nil; frame = frame.parent {
+		for name, old := range frame.locals {
+			if !old.peerOnly {
+				locals[name] = true
+			}
+		}
+	}
 	var integers []string
 	bases := map[string]int{}
 	for k, t := range m.types {
@@ -655,7 +668,7 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		}
 	}
 	sort.Strings(integers)
-	if len(m.readonly) == 0 && len(m.caseFlags) == 0 && len(m.rawExports) == 0 && len(integers) == 0 && len(m.unique) == 0 && len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 {
+	if len(locals) == 0 && len(m.readonly) == 0 && len(m.caseFlags) == 0 && len(m.rawExports) == 0 && len(integers) == 0 && len(m.unique) == 0 && len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 {
 		return nil
 	}
 	var ties []parameterTie
@@ -665,6 +678,7 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		}
 	}
 	b, err := json.Marshal(struct {
+		Locals        []string                     `json:"locals,omitempty"`
 		ContextLocals map[string]bool              `json:"contextLocals,omitempty"`
 		Ties          []parameterTie               `json:"ties,omitempty"`
 		Readonly      []string                     `json:"readonly,omitempty"`
@@ -677,20 +691,21 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		Vars          map[string]string            `json:"vars,omitempty"`
 		Pending       []string                     `json:"pending,omitempty"`
 		Unique        []string                     `json:"unique,omitempty"`
-	}{m.contextLocals, ties, sortedKeys(m.readonly), m.caseFlags, m.rawExports, bases, integers, m.assoc, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
+	}{sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.caseFlags, m.rawExports, bases, integers, m.assoc, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
 	return []string{shellVarsKey + "=" + string(b)}
 }
 
-func (m *machine) loadShellVars() {
+func (m *machine) loadShellVars(child bool) {
 	raw, ok := os.LookupEnv(shellVarsKey)
 	if !ok {
 		return
 	}
 	_ = os.Unsetenv(shellVarsKey)
 	var in struct {
+		Locals        []string
 		ContextLocals map[string]bool
 		Ties          []parameterTie
 		Readonly      []string
@@ -705,6 +720,14 @@ func (m *machine) loadShellVars() {
 	}
 	if json.Unmarshal([]byte(raw), &in) != nil {
 		return
+	}
+	if child && len(in.Locals) > 0 {
+		m.inheritedLocals = make(map[string]bool)
+		for _, name := range in.Locals {
+			if namePattern.MatchString(name) && name != shellVarsKey {
+				m.inheritedLocals[name] = true
+			}
+		}
 	}
 	for _, k := range []string{contextScalar, contextArray, subshellLevel} {
 		if flag, ok := in.ContextLocals[k]; ok {

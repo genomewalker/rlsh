@@ -142,6 +142,9 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 }
 
 func (m *machine) localParameter(name string) bool {
+	if m.inheritedLocals[name] {
+		return true
+	}
 	if _, ok := m.contextLocals[name]; ok {
 		return true
 	}

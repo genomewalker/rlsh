@@ -26,6 +26,7 @@ import (
 // The native evaluator owns process creation, terminal control and the journal.
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
+	inheritedLocals                  map[string]bool // names local to an enclosing native stage
 	contextLocals                    map[string]bool // local dynamic parameter -> export attribute
 	replaced                         bool
 	exitAfterError                   bool
@@ -155,7 +156,7 @@ func native(home string, args []string) error {
 			return err
 		}
 	}
-	m.loadShellVars()
+	m.loadShellVars(child)
 	// Native children inherit the parent's shell variables, including
 	// deliberately unset redirection defaults.
 	if !child {
