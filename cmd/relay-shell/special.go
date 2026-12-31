@@ -168,5 +168,7 @@ func presenceNumber(cfg *expand.Config, p *syntax.ParamExp) (int, error) {
 	return 0, nil
 }
 
-// These zsh/zutil entries change from undefined to defined on first use.
-func lazyBuiltin(k string) bool { return k == "zformat" || k == "zstyle" || k == "zparseopts" }
+// These autoloaded entries change from undefined to defined on first use.
+func lazyBuiltin(k string) bool {
+	return k == "ulimit" || k == "zformat" || k == "zstyle" || k == "zparseopts"
+}

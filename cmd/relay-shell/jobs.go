@@ -298,10 +298,12 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 					frame.scratch.Finish()
 				}
 				scratch.Finish()
-				return m.execFailure(files[i][2], program, execWithStreams(program, c.argv, attr.Env, files[i]))
+				path, argv := m.limitStage(program, c.argv, fds)
+				return m.execFailure(files[i][2], program, execWithStreams(path, argv, attr.Env, files[i]))
 			}
 		}
-		p, e := os.StartProcess(program, c.argv, attr)
+		path, argv := m.limitStage(program, c.argv, fds)
+		p, e := os.StartProcess(path, argv, attr)
 		if e != nil {
 			closeAll()
 			for pid := range j.pending {

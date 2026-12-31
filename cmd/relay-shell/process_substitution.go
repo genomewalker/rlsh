@@ -23,6 +23,7 @@ func (m *machine) processSubstitution(sub *syntax.ProcSubst, env wordEnv) (*proc
 	if err != nil {
 		return nil, err
 	}
+	_, argv = m.limitStage(m.exe, argv, nil)
 	child := exec.Command(m.exe, argv[1:]...)
 	frame := "insubst"
 	if sub.Op == syntax.CmdIn {

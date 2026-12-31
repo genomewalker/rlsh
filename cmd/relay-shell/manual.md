@@ -720,6 +720,13 @@ starting another job. It identifies the last process in that pipeline.
     wait "$first" || print -u2 'source check failed'
     wait "$second" || print -u2 'tests failed'
 
+Use `ulimit -a` to see soft resource limits and `ulimit -Ha` for ceilings.
+For example, `ulimit -n 128` sets the open file limit for the shell and
+its children. A hard-only change such as `ulimit -Hc 40` takes effect in
+children. Setting the soft limit also applies that ceiling to the shell.
+An unprivileged shell cannot raise a ceiling once the kernel applies it.
+Keep enough descriptors available for the shell's scratch files and pipes.
+
 Use `wait` without arguments to join all background jobs. Native scripts
 retain up to 4,096 completed statuses for later PID waits. Use `jobs`
 to list running jobs. Use `kill -0 %1` to check a job, `kill -TERM %1` to
