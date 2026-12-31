@@ -38,16 +38,21 @@ func regexTest(env wordEnv, subject, pattern string) (matched bool, err error) {
 // Glob captures use the same positions and arrays as regex matches,
 // but (#m) alone controls MATCH and BASH_REMATCH only applies to =~.
 func storeCaptures(env wordEnv, subject string, bounds []int, whole, bash bool) (matched bool, err error) {
-	m := env.machine
-	// Zsh stops expansion on a readonly capture but keeps the match status.
-	defer func() {
-		if _, blocked := err.(readonlyError); blocked {
-			m.reportCommandError("", err)
-			m.interrupted = true
-			matched, err = true, nil
-		}
-	}()
+	matched, err = storeCapturesAt(env, subject, bounds, whole, bash, 0)
+	// Only a conditional retains its successful match status. In a
+	// parameter expansion propagate the error before the command runs.
+	if _, blocked := err.(readonlyError); blocked {
+		env.machine.reportCommandError("", err)
+		env.machine.interrupted = true
+		return true, nil
+	}
+	return matched, err
+}
 
+// base counts characters consumed by earlier substitutions. Count only
+// the newly scanned text, even when every character is a match.
+func storeCapturesAt(env wordEnv, subject string, bounds []int, whole, bash bool, base int) (matched bool, err error) {
+	m := env.machine
 	groups := make([]string, len(bounds)/2)
 	for i := range groups {
 		a, b := bounds[2*i], bounds[2*i+1]
@@ -58,7 +63,7 @@ func storeCaptures(env wordEnv, subject string, bounds []int, whole, bash bool) 
 	if bash {
 		return true, m.setArray("BASH_REMATCH", groups)
 	}
-	begin, end := capturePositions(subject, bounds, byteLocale(env))
+	begin, end := capturePositions(subject, bounds, byteLocale(env), base)
 	if whole {
 		if err := m.setVar("MATCH", groups[0]); err != nil {
 			return false, err
@@ -91,7 +96,7 @@ func storeCaptures(env wordEnv, subject string, bounds []int, whole, bash bool) 
 // Match offsets are bytes. In multibyte locales count characters once,
 // even for nested and overlapping captures. Unmatched groups have -1
 // for both positions. An empty participating group ends before its start.
-func capturePositions(subject string, bounds []int, bytes bool) ([]string, []string) {
+func capturePositions(subject string, bounds []int, bytes bool, base int) ([]string, []string) {
 	if !bytes {
 		runeOffsets(subject, bounds)
 	}
@@ -99,7 +104,8 @@ func capturePositions(subject string, bounds []int, bytes bool) ([]string, []str
 	for i := range begin {
 		lo, hi := bounds[2*i], bounds[2*i+1]
 		if lo >= 0 {
-			lo++
+			lo += base + 1
+			hi += base
 		}
 		begin[i], end[i] = strconv.Itoa(lo), strconv.Itoa(hi)
 	}

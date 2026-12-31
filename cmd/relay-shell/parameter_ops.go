@@ -92,42 +92,49 @@ func removesPattern(e *syntax.Expansion) bool {
 	return false
 }
 
-func transformPattern(cfg *expand.Config, w *syntax.Word) (string, error) {
-	if w == nil {
-		return "", nil
-	}
-	operand, err := patternOperand(cfg, w)
-	if err != nil {
-		return "", err
-	}
-	return expand.Pattern(cfg, operand)
-}
-
-// Expand the pattern and replacement once even for a long array. The
-// scalar matcher sees only a value and literal operands, never shell code.
+// Keep the expanded pattern fixed across array elements. Capture patterns
+// need the original replacement word so it can see each match in turn.
 func transformElements(cfg *expand.Config, p *syntax.ParamExp, list []string) ([]string, error) {
+	var w *syntax.Word
+	if p.Repl != nil {
+		w = p.Repl.Orig
+	} else if removesPattern(p.Exp) {
+		w = p.Exp.Word
+	} else {
+		return nil, errors.New("unsupported parameter operator")
+	}
+	var pattern string
+	if w != nil {
+		operand, err := patternOperand(cfg, w)
+		if err != nil {
+			return nil, err
+		}
+		env, _ := cfg.Env.(wordEnv)
+		if env.opts.extendedGlob {
+			expr, active, err := zPattern(cfg, operand, true, true)
+			if err != nil {
+				return nil, err
+			}
+			if active {
+				return transformGlob(cfg, env, p, expr, list)
+			}
+		}
+		pattern, err = expand.Pattern(cfg, operand)
+		if err != nil {
+			return nil, err
+		}
+	}
 	literal := func(s string) *syntax.Word {
 		return &syntax.Word{Parts: []syntax.WordPart{&syntax.SglQuoted{Value: s}}}
 	}
 	op := &syntax.ParamExp{Param: &syntax.Lit{Value: "element"}}
 	if p.Repl != nil {
-		pattern, err := transformPattern(cfg, p.Repl.Orig)
-		if err != nil {
-			return nil, err
-		}
 		replacement, err := arrayLiteral(cfg, p.Repl.With)
 		if err != nil {
 			return nil, err
 		}
 		op.Repl = &syntax.Replace{All: p.Repl.All, Orig: &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: pattern}}}, With: literal(replacement)}
 	} else {
-		if !removesPattern(p.Exp) {
-			return nil, errors.New("unsupported parameter operator")
-		}
-		pattern, err := transformPattern(cfg, p.Exp.Word)
-		if err != nil {
-			return nil, err
-		}
 		op.Exp = &syntax.Expansion{Op: p.Exp.Op, Word: literal(pattern)}
 	}
 	word := &syntax.Word{Parts: []syntax.WordPart{op}}
