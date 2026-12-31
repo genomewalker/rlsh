@@ -25,6 +25,9 @@ func arrayOffset(index string, size int) (int, error) {
 }
 
 func (m *machine) setArray(name string, list []string) error {
+	if err := m.checkWritable(name); err != nil {
+		return err
+	}
 	if m.types[name] != "" || name == "pipestatus" || name == "PIPESTATUS" {
 		return fmt.Errorf("cannot assign array to %s", name)
 	}
@@ -309,6 +312,12 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		}
 		sep = ifs[:size]
 	}
+	// Keep the extra colon on the AST name so printing a child
+	// command round-trips the forced assignment.
+	forceAssign := p.Exp != nil && p.Exp.Op == syntax.AssignUnsetOrNull && strings.HasSuffix(name, ":")
+	if forceAssign {
+		name = strings.TrimSuffix(name, ":")
+	}
 	name, filter := splitFilter(name)
 	inner := strings.HasPrefix(name, "$"+"{")
 	if strings.HasPrefix(name, "#$"+"{") || (filter != "" || flagged) && len(name) > 1 && strings.HasPrefix(name, "#") {
@@ -334,6 +343,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		}
 	}
 	hasDefault := defaultOperator(p.Exp)
+
 	if !namePattern.MatchString(name) && !flagged && !inner && !(name == "" && hasDefault) && !(hasDefault && positionalName(name)) && !(nested != nil && positionalName(name)) {
 		return nil, 0, false, nil
 	}
@@ -583,7 +593,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	if hasDefault {
 		var replaced bool
 		var err error
-		list, replaced, err = parameterDefault(cfg, p, name, list, set, scalar && !single && p.Index == nil && namePattern.MatchString(name), quoted)
+		list, replaced, err = parameterDefault(cfg, p, name, list, set && !forceAssign, scalar && !single && p.Index == nil && namePattern.MatchString(name), quoted)
 		if err != nil {
 			return nil, 0, false, err
 		}

@@ -27,7 +27,7 @@ func (m *machine) processSubstitution(sub *syntax.ProcSubst, assigned []string) 
 	if err := printChild(&body, &syntax.File{Stmts: sub.Stmts}); err != nil {
 		return nil, err
 	}
-	argv := m.subshellCommand(&body, start, false)
+	argv := m.subshellCommand(&body, start, false, 0)
 	child := exec.Command(m.exe, argv[1:]...)
 	child.Env = append(append(os.Environ(), m.shellVarsEnv()...), assigned...)
 	child.ExtraFiles = withProcessPipes(m.descriptors[:], m.functionPipes)[3:]

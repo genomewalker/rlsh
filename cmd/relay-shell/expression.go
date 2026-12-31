@@ -41,7 +41,7 @@ func (e arithmeticEnv) Set(name string, v expand.Variable) error {
 		for _, k := range []string{name, pathPeer(name)} {
 			if _, saved := e.stageWrites[k]; k != "" && !saved {
 				kind, typed := e.shell.types[k]
-				e.stageWrites[k] = savedLocal{e.shell.varState(k), kind, typed, e.shell.unique[k], e.shell.caseFlags[k]}
+				e.stageWrites[k] = savedLocal{e.shell.varState(k), kind, typed, e.shell.unique[k], e.shell.caseFlags[k], e.shell.readonly[k]}
 			}
 		}
 	}
@@ -72,6 +72,11 @@ func (m *machine) expression(s *syntax.Stmt, cfg *expand.Config) {
 		var n int
 		n, err = arithmetic(cfg, x.X)
 		ok = n != 0
+		if _, blocked := err.(readonlyError); blocked {
+			m.reportCommandError("", err)
+			m.status = 2
+			return
+		}
 	}
 	if err != nil {
 		m.fail(err)

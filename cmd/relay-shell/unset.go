@@ -79,6 +79,22 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 			m.interrupted = true
 			return fail("%s: invalid parameter name", arg)
 		}
+		// Zsh allows removing individual association keys even when
+		// replacing or unsetting the entire association is forbidden.
+		err := m.checkWritable(name)
+		if err == nil && !indexed {
+			err = m.checkWritable(pathPeer(name))
+		}
+		if err != nil && !(indexed && m.assoc[name] != nil) {
+			m.reportCommandError("", err)
+			if !indexed {
+				m.interrupted = true
+				if pattern || !m.readonly[name] {
+					return rc
+				}
+			}
+			return 1
+		}
 		if indexed {
 			if err := m.unsetElement(cfg, name, sub[:len(sub)-1]); err != nil {
 				m.reportCommandError("", err)

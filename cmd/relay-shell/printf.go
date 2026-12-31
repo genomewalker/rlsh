@@ -458,6 +458,10 @@ func (m *machine) runFormat(cmd string, args []string, out *os.File, opt printOp
 			}
 		} else if err := m.storeFormatted(dest, result.String()); err != nil {
 			m.reportCommandError("", err)
+			if _, blocked := err.(readonlyError); blocked {
+				m.interrupted = true
+				return 0
+			}
 			if strings.HasPrefix(err.Error(), "not an identifier:") {
 				return 0
 			}

@@ -86,8 +86,31 @@ func (m *machine) markPending(k string) {
 	m.pending[k] = true
 }
 
+type readonlyError string
+
+func (k readonlyError) Error() string { return "read-only variable: " + string(k) }
+func (m *machine) checkWritable(k string) error {
+	if m.readonly[k] {
+		return readonlyError(k)
+	}
+	return nil
+}
+func (m *machine) markReadonly(k string, on bool) {
+	if !on {
+		delete(m.readonly, k)
+		return
+	}
+	if m.readonly == nil {
+		m.readonly = make(map[string]bool)
+	}
+	m.readonly[k] = true
+}
+
 // Assign keeps the existing export state of a name.
 func (m *machine) setVar(k, v string) error {
+	if err := m.checkWritable(k); err != nil {
+		return err
+	}
 	if pathScalar(k) != "" {
 		return m.setArray(k, []string{v})
 	}
@@ -167,7 +190,7 @@ type declItem struct {
 	naked       bool
 }
 
-// declare runs export, local, typeset and declare. In a function, local,
+// declare runs export, local, typeset, declare and readonly. In a function, local,
 // typeset and declare create a dynamic local that hides any outer value,
 // including an exported one, until the function returns.
 func (m *machine) declare(variant string, opts declOptions, items []declItem) error {
@@ -178,163 +201,187 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 	for _, it := range items {
 		k := it.name
 		_, isLocal := m.frameLocal(k)
-		caseChange := opts.lower != 0 || opts.upper != 0
-		if caseChange {
-			if scoped && !isLocal {
-				m.saveLocal(k)
+		fresh := scoped && !isLocal
+		// A new local shadows all outer attributes. Install -r only after
+		// initialization succeeds, before processing another item of this command.
+		if !fresh {
+			if opts.readonly < 0 {
+				m.markReadonly(k, false)
 			}
-			flag := m.caseFlags[k]
-			if opts.lower < 0 && flag == "l" || opts.upper < 0 && flag == "u" {
-				flag = ""
-			}
-			if opts.lower > 0 {
-				flag = "l"
-			}
-			if opts.upper > 0 {
-				flag = "u"
-			}
-			m.markCase(k, flag)
-			if it.naked && !export && variant != "export" && (!scoped || isLocal) && !opts.integer && !opts.clearInteger && !opts.unique && !opts.clearUnique && !it.indexed && it.assoc == nil {
-				st := m.varState(k)
-				if st.set || st.indexed || st.assoc != nil {
-					continue
-				}
+			if !it.naked && m.readonly[k] {
+				return readonlyError(k)
 			}
 		}
-		if variant == "export" {
-			if !it.naked {
-				if err := m.assign(k, it.value, m.types[k]); err != nil {
-					return err
-				}
-			}
-			if err := m.exportVar(k); err != nil {
-				return err
-			}
-			continue
+		if err := m.declareItem(variant, opts, it, scoped, isLocal); err != nil {
+			return err
 		}
-		if opts.unique || opts.clearUnique {
-			fresh := scoped && !isLocal
-			if fresh {
-				m.saveLocal(k)
-			}
-			m.markUnique(k, opts.unique)
-			if it.naked && !export && !opts.associative {
-				if scalar := pathScalar(k); scalar != "" {
-					list, exists := m.arrays[k]
-					if !exists {
-						if v, ok := m.lookupVar(scalar); ok {
-							list = strings.Split(v, ":")
-						}
-					}
-					if fresh {
-						list = nil
-					}
-					if err := m.setArray(k, list); err != nil {
-						return err
-					}
-					continue
-				}
-				if !fresh {
-					if list, ok := m.arrays[k]; ok {
-						if err := m.setArray(k, list); err != nil {
-							return err
-						}
-						continue
-					}
-					if v, ok := m.lookupVar(k); ok && !it.indexed {
-						if err := m.setVar(k, v); err != nil {
-							return err
-						}
-						continue
-					}
-				}
-			}
+		if opts.readonly > 0 {
+			m.markReadonly(k, true)
 		}
-		if it.assoc != nil {
-			if scoped && !isLocal {
-				m.saveLocal(k)
-			} else if m.assoc[k] != nil && it.naked {
-				continue
-			}
-			if err := m.setAssoc(k, it.assoc); err != nil {
-				return err
-			}
-			continue
-		}
-		if it.indexed {
-			if scoped && !isLocal {
-				m.saveLocal(k)
-			} else if _, exists := m.arrays[k]; (exists || pathScalar(k) != "") && it.naked {
-				continue
-			}
-			if err := m.setArray(k, it.list); err != nil {
-				return err
-			}
-			continue
-		}
-		if opts.clearInteger && !opts.integer && (!scoped || isLocal) && isIntegerKind(m.types[k]) {
-			delete(m.types, k)
-			if it.naked && !export {
-				continue
-			}
-		}
-		if opts.integer {
-			_, existed := m.lookupVar(k)
-			fresh := scoped && !isLocal
-			if pathPeer(k) != "" {
-				return errInteger
-			}
-			if scoped && !isLocal {
-				m.saveLocal(k)
-				if err := m.unsetVar(k); err != nil {
-					return err
-				}
-			} else if it.naked {
-				it.value, _ = m.lookupVar(k)
-			}
-			if export && it.naked && (fresh || !existed) {
-				if err := m.assignBase(k, "0", arithmeticKind, opts.base); err != nil {
-					return err
-				}
-				m.markPending(k)
-				continue
-			}
-			if err := m.assignBase(k, it.value, arithmeticKind, opts.base); err != nil {
-				return err
-			}
-			if export {
-				if err := m.exportVar(k); err != nil {
-					return err
-				}
-			}
-			continue
-		}
-		if v, set := m.lookupVar(k); it.naked && !export && set && (isLocal || !scoped) {
-			// zsh lists a name already declared in this scope.
-			fmt.Println(k + "=" + declarationQuote(v))
-			continue
-		}
+	}
+	return nil
+}
+
+func (m *machine) declareItem(variant string, opts declOptions, it declItem, scoped, isLocal bool) error {
+	k, export := it.name, opts.export
+	caseChange := opts.lower != 0 || opts.upper != 0
+	if caseChange {
 		if scoped && !isLocal {
 			m.saveLocal(k)
-			// The local hides the outer value and its export.
-			if err := m.unsetVar(k); err != nil {
-				return err
-			}
-			m.setShell(k, "")
-		} else if it.naked {
-			if _, set := m.lookupVar(k); !set {
-				m.setShell(k, "")
+		}
+		flag := m.caseFlags[k]
+		if opts.lower < 0 && flag == "l" || opts.upper < 0 && flag == "u" {
+			flag = ""
+		}
+		if opts.lower > 0 {
+			flag = "l"
+		}
+		if opts.upper > 0 {
+			flag = "u"
+		}
+		m.markCase(k, flag)
+	}
+	if caseChange || opts.readonly != 0 {
+		if it.naked && !export && variant != "export" && (!scoped || isLocal) && !opts.integer && !opts.clearInteger && !opts.unique && !opts.clearUnique && !it.indexed && it.assoc == nil {
+			st := m.varState(k)
+			if st.set || st.indexed || st.assoc != nil {
+				return nil
 			}
 		}
+	}
+	if variant == "export" {
 		if !it.naked {
 			if err := m.assign(k, it.value, m.types[k]); err != nil {
 				return err
 			}
 		}
+		if err := m.exportVar(k); err != nil {
+			return err
+		}
+		return nil
+	}
+	if opts.unique || opts.clearUnique {
+		fresh := scoped && !isLocal
+		if fresh {
+			m.saveLocal(k)
+		}
+		m.markUnique(k, opts.unique)
+		if it.naked && !export && !opts.associative {
+			if scalar := pathScalar(k); scalar != "" {
+				list, exists := m.arrays[k]
+				if !exists {
+					if v, ok := m.lookupVar(scalar); ok {
+						list = strings.Split(v, ":")
+					}
+				}
+				if fresh {
+					list = nil
+				}
+				if err := m.setArray(k, list); err != nil {
+					return err
+				}
+				return nil
+			}
+			if !fresh {
+				if list, ok := m.arrays[k]; ok {
+					if err := m.setArray(k, list); err != nil {
+						return err
+					}
+					return nil
+				}
+				if v, ok := m.lookupVar(k); ok && !it.indexed {
+					if err := m.setVar(k, v); err != nil {
+						return err
+					}
+					return nil
+				}
+			}
+		}
+	}
+	if it.assoc != nil {
+		if scoped && !isLocal {
+			m.saveLocal(k)
+		} else if m.assoc[k] != nil && it.naked {
+			return nil
+		}
+		if err := m.setAssoc(k, it.assoc); err != nil {
+			return err
+		}
+		return nil
+	}
+	if it.indexed {
+		if scoped && !isLocal {
+			m.saveLocal(k)
+		} else if _, exists := m.arrays[k]; (exists || pathScalar(k) != "") && it.naked {
+			return nil
+		}
+		if err := m.setArray(k, it.list); err != nil {
+			return err
+		}
+		return nil
+	}
+	if opts.clearInteger && !opts.integer && (!scoped || isLocal) && isIntegerKind(m.types[k]) {
+		delete(m.types, k)
+		if it.naked && !export {
+			return nil
+		}
+	}
+	if opts.integer {
+		_, existed := m.lookupVar(k)
+		fresh := scoped && !isLocal
+		if pathPeer(k) != "" {
+			return errInteger
+		}
+		if scoped && !isLocal {
+			m.saveLocal(k)
+			if err := m.unsetVar(k); err != nil {
+				return err
+			}
+		} else if it.naked {
+			it.value, _ = m.lookupVar(k)
+		}
+		if export && it.naked && (fresh || !existed) {
+			if err := m.assignBase(k, "0", arithmeticKind, opts.base); err != nil {
+				return err
+			}
+			m.markPending(k)
+			return nil
+		}
+		if err := m.assignBase(k, it.value, arithmeticKind, opts.base); err != nil {
+			return err
+		}
 		if export {
 			if err := m.exportVar(k); err != nil {
 				return err
 			}
+		}
+		return nil
+	}
+	if v, set := m.lookupVar(k); it.naked && !export && set && (isLocal || !scoped) {
+		// zsh lists a name already declared in this scope.
+		fmt.Println(k + "=" + declarationQuote(v))
+		return nil
+	}
+	if scoped && !isLocal {
+		m.saveLocal(k)
+		// The local hides the outer value and its export.
+		if err := m.unsetVar(k); err != nil {
+			return err
+		}
+		m.setShell(k, "")
+	} else if it.naked {
+		if _, set := m.lookupVar(k); !set {
+			m.setShell(k, "")
+		}
+	}
+	if !it.naked {
+		if err := m.assign(k, it.value, m.types[k]); err != nil {
+			return err
+		}
+	}
+	if export {
+		if err := m.exportVar(k); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -408,13 +455,16 @@ func (m *machine) markCase(k, flag string) {
 }
 
 type declOptions struct {
-	lower, upper                                                                     int
+	lower, upper, readonly                                                           int
 	base                                                                             int
 	global, unique, clearUnique, export, indexed, associative, integer, clearInteger bool
 }
 
 func declFlags(variant string, flags []string) (declOptions, error) {
 	var opts declOptions
+	if variant == "readonly" {
+		opts.readonly = 1
+	}
 	for i := 0; i < len(flags); i++ {
 		f := flags[i]
 		if integerBaseFlag(f) && i+1 < len(flags) && startsWithDigit(flags[i+1]) {
@@ -447,19 +497,22 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 			if f[0] == '+' {
 				on = -1
 			}
+			if strings.Contains(f, "r") {
+				opts.readonly = on
+			}
 			if strings.Contains(f, "l") {
 				opts.lower = on
 			}
 			if strings.Contains(f, "u") {
 				opts.upper = on
 			}
-			f = f[:1] + strings.NewReplacer("l", "", "u", "").Replace(f[1:])
+			f = f[:1] + strings.NewReplacer("l", "", "u", "", "r", "").Replace(f[1:])
 			if len(f) == 1 {
 				continue
 			}
 		}
 		if variant == "export" || len(f) < 2 || f[0] != '-' || strings.Trim(f[1:], "aAxgUi") != "" {
-			return opts, errors.New("use " + variant + " [-aAgiUx] NAME[=value]")
+			return opts, errors.New("use " + variant + " [-aAgilruUx] NAME[=value]")
 		}
 		opts.global = opts.global || strings.Contains(f, "g")
 		opts.indexed = opts.indexed || strings.Contains(f, "a")
@@ -499,10 +552,11 @@ func (m *machine) shellVarsEnv() []string {
 		}
 	}
 	sort.Strings(integers)
-	if len(m.caseFlags) == 0 && len(m.rawExports) == 0 && len(integers) == 0 && len(m.unique) == 0 && len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 {
+	if len(m.readonly) == 0 && len(m.caseFlags) == 0 && len(m.rawExports) == 0 && len(integers) == 0 && len(m.unique) == 0 && len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 {
 		return nil
 	}
 	b, err := json.Marshal(struct {
+		Readonly []string                     `json:"readonly,omitempty"`
 		Cases    map[string]string            `json:"cases,omitempty"`
 		Raw      map[string]string            `json:"raw,omitempty"`
 		Bases    map[string]int               `json:"bases,omitempty"`
@@ -512,7 +566,7 @@ func (m *machine) shellVarsEnv() []string {
 		Vars     map[string]string            `json:"vars,omitempty"`
 		Pending  []string                     `json:"pending,omitempty"`
 		Unique   []string                     `json:"unique,omitempty"`
-	}{m.caseFlags, m.rawExports, bases, integers, m.assoc, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
+	}{sortedKeys(m.readonly), m.caseFlags, m.rawExports, bases, integers, m.assoc, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
@@ -526,6 +580,7 @@ func (m *machine) loadShellVars() {
 	}
 	_ = os.Unsetenv(shellVarsKey)
 	var in struct {
+		Readonly   []string
 		Cases, Raw map[string]string
 		Bases      map[string]int `json:"bases,omitempty"`
 		Integers   []string
@@ -586,6 +641,13 @@ func (m *machine) loadShellVars() {
 					m.types = make(map[string]string)
 				}
 				m.types[k] = integerKind(base)
+			}
+		}
+	}
+	for _, k := range in.Readonly {
+		if namePattern.MatchString(k) {
+			if st := m.varState(k); st.set || st.indexed || st.assoc != nil {
+				m.markReadonly(k, true)
 			}
 		}
 	}

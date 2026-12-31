@@ -61,6 +61,7 @@ type machine struct {
 	vars                             map[string]string
 	pending                          map[string]bool
 	unique                           map[string]bool
+	readonly                         map[string]bool
 	caseFlags, rawExports            map[string]string
 	exe, goal, draft, runRef         string
 	status                           int
@@ -239,6 +240,10 @@ func native(home string, args []string) error {
 			}
 		}
 		m.commandEnd = 1 + strings.Count(strings.TrimRight(args[1], " \t\r\n"), "\n")
+		if job := m.background.subshell; job != nil {
+			m.sourceBase = job.LineOffset
+			m.commandEnd += job.LineOffset
+		}
 		if err := m.program(args[1], false); err != nil {
 			if errors.Is(err, errBareBackground) {
 				m.sourceLine = m.sourceBase + 1
@@ -433,9 +438,10 @@ func (m *machine) failCommand(cmd string, e error) {
 	var missing missingCommand
 	var unmatched noMatch
 	var decl declarationError
+	var ro readonlyError
 	var direct badDirectIndex
 	var sub invalidScalarIndex
-	if errors.As(e, &decl) || errors.As(e, &direct) || errors.As(e, &sub) || errors.As(e, &unset) || errors.As(e, &unmatched) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) {
+	if errors.As(e, &ro) || errors.As(e, &decl) || errors.As(e, &direct) || errors.As(e, &sub) || errors.As(e, &unset) || errors.As(e, &unmatched) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) {
 		m.interrupted = true
 	}
 	m.pipe = nil
@@ -452,8 +458,11 @@ func (m *machine) reportCommandError(cmd string, e error) {
 	prefix := clean(name) + ":"
 	message := e.Error()
 	var decl declarationError
+	var ro readonlyError
 	var option declarationOptionError
-	if errors.As(e, &option) {
+	if errors.As(e, &ro) {
+		message = ro.Error()
+	} else if errors.As(e, &option) {
 		prefix += option.variant + ":"
 	} else if errors.As(e, &decl) {
 		if decl.variant != "" {
@@ -816,7 +825,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			buf.WriteByte('\n')
 		}
-		argv := m.subshellCommand(&buf, start, false)
+		argv := m.subshellCommand(&buf, start, false, 0)
 		c := exec.Command(m.exe, argv[1:]...)
 		c.ExtraFiles = withProcessPipes(m.descriptors[:], m.functionPipes)[3:]
 		c.Env = append(os.Environ(), m.shellVarsEnv()...)
@@ -992,7 +1001,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			assignments = x.Assigns
 		case *syntax.DeclClause:
 			switch x.Variant.Value {
-			case "export", "local", "typeset", "declare":
+			case "export", "local", "typeset", "declare", "readonly":
 			default:
 				return errors.New("use export, local or typeset")
 			}
@@ -1004,7 +1013,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			c.variant = x.Variant.Value
 			var flags []string
-			query := declQuery{variant: c.variant}
+			query := declQuery{variant: c.variant, readonly: c.variant == "readonly"}
 			printing, endFlags, funcs := false, false, false
 			for _, a := range x.Args {
 				if a.Name == nil && a.Naked && a.Value != nil {
@@ -1065,7 +1074,8 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					break
 				}
 				for _, f := range flags {
-					if strings.Trim(f[1:], "pmgaAixUlu") != "" {
+					query.readonly = query.readonly || strings.Contains(f, "r")
+					if strings.Trim(f[1:], "pmgaAixUlur") != "" {
 						return errors.New("unsupported declaration flag")
 					}
 					if strings.Contains(f, "l") {
@@ -1087,8 +1097,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			if c.declOptions, e = declFlags(c.variant, flags); e != nil {
 				return e
 			}
-			if len(assignments) == 0 && len(flags) == 1 && len(flags[0]) == 2 && strings.ContainsAny(flags[0], "lu") {
-				c.inline = func() { m.listCase(flags[0]); m.status = 0 }
+			if len(assignments) == 0 && len(flags) == 0 && c.variant == "readonly" {
+				flags = []string{"-r"}
+			}
+			if len(assignments) == 0 && len(flags) == 1 && len(flags[0]) == 2 && strings.ContainsAny(flags[0], "lur") {
+				c.inline = func() { m.listAttribute(flags[0]); m.status = 0 }
 				break
 			}
 			c.declaration = len(assignments) > 0
@@ -1333,6 +1346,15 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 				continue
 			}
+			if !single && canInline && i == len(cmds)-1 {
+				for _, pair := range c.env {
+					k, _, _ := strings.Cut(pair, "=")
+					if err := m.checkWritable(k); err != nil {
+						m.fail(err)
+						return
+					}
+				}
+			}
 			if !single || (len(c.env) == 0 && !c.declaration) {
 				m.fail(errors.New("use standalone assignments"))
 				return
@@ -1367,6 +1389,18 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			m.status = subStatus
 			return
+		}
+		for _, pair := range c.env {
+			k, _, _ := strings.Cut(pair, "=")
+			if err := m.checkWritable(k); err != nil {
+				if listed(nativeBuiltins, a[0]) || m.procedures[a[0]] != nil {
+					m.fail(err)
+				} else {
+					m.reportCommandError("", err)
+					m.status = 1
+				}
+				return
+			}
 		}
 		if len(a) == 1 && a[0] == "exec" && len(c.redirects) > 0 && len(cmds) == 1 && !s.Background && len(c.env) == 0 {
 			// Use the same ordered redirect plan as ordinary commands.

@@ -45,7 +45,11 @@ func maskDisown(src string, list []*syntax.Stmt, err error, suffix map[int]bool)
 // parsed terminators in the generated child source, never in user words.
 func printChild(buf *bytes.Buffer, node syntax.Node) error {
 	start := buf.Len()
-	if err := syntax.NewPrinter().Print(buf, node); err != nil {
+	// Do not introduce extra source lines between commands originally
+	// written together. Child diagnostics and LINENO depend on them.
+	file, ok := node.(*syntax.File)
+	oneLine := ok && len(file.Stmts) > 0 && file.Pos().Line() == file.End().Line()
+	if err := syntax.NewPrinter(syntax.SingleLine(oneLine)).Print(buf, node); err != nil {
 		return err
 	}
 	var flags []bool

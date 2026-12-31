@@ -306,6 +306,10 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 			dest := *opt.dest
 			if e := m.storeFormatted(dest, text); e != nil {
 				m.reportCommandError("", e)
+				if _, blocked := e.(readonlyError); blocked {
+					m.interrupted = true
+					return 0
+				}
 				if strings.HasPrefix(e.Error(), "not an identifier:") {
 					if !m.tty {
 						m.done = true

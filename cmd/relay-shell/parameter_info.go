@@ -117,6 +117,12 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 			out.WriteString("-upper")
 		}
 	}
+	if m != nil && m.readonly[name] {
+		readonly = true
+	}
+	if readonly {
+		out.WriteString("-readonly")
+	}
 	if m != nil && (kind == "scalar" || kind == "integer") {
 		if st := m.varState(name); st.exported || st.pending {
 			out.WriteString("-export")
@@ -124,9 +130,6 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	}
 	if m != nil && m.unique[name] {
 		out.WriteString("-unique")
-	}
-	if readonly {
-		out.WriteString("-readonly")
 	}
 	if hidden {
 		out.WriteString("-hide-hideval")

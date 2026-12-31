@@ -12,6 +12,7 @@ import (
 // first slot, with the caller's current and previous indices only.
 type subshellJob struct {
 	Current, Previous int
+	LineOffset        int
 	Final             bool
 }
 

@@ -1311,9 +1311,13 @@ cases = [
 ('script background wait 9', "mkfifo gate; sh -c 'exit 9' & p=$!; sh -c 'exit 7' & r=$!; wait; sh -c 'read x <gate; exit 8' & q=$!; wait $p $q $r 2>/dev/null; print $?; print go >gate; wait $q 2>/dev/null; print $?; wait $r 2>/dev/null; print $?"),
 ('script background wait 10', "mkfifo gate; sh -c 'exit 9' & p=$!; sh -c 'exit 7' & r=$!; wait; sh -c 'read x <gate; exit 8' & q=$!; wait $p $r $q 2>/dev/null; print $?; print go >gate; wait $q 2>/dev/null; print $?; wait $r 2>/dev/null; print $?"),
 ('script background wait 10 pending', "mkfifo gate other; sh -c 'exit 9' & p=$!; wait; sh -c 'read x <gate; exit 8' & q=$!; sh -c 'read x <other; exit 7' & r=$!; wait $p $r $q 2>/dev/null; print $?; print go >gate; print go >other; wait $q 2>/dev/null; print $?; wait $r 2>/dev/null; print $?"),
-('script background wait 12', "sh -c 'exit 9' & p=$!; sh -c 'sleep .2;exit 8' & q=$!; sh -c 'exit 7' & r=$!; sleep .07; wait $p %2 2>/dev/null; print $?; wait $q 2>/dev/null; print $?; wait $r 2>/dev/null; print $?"),
+# Hold the first job until the second has its slot. Also exercise slot
+# reuse after saving the first PID's status. Job specs wait even after
+# a nonzero PID result and leave the status available by PID.
+('script background wait 12', "mkfifo first second; sh -c 'read x <first; echo go >second; exit 9' & p=$!; sh -c 'read x <second; sleep .2; exit 8' & q=$!; sh -c 'exit 7' & r=$!; print go >first; wait $p %2 2>/dev/null; print $?; wait $q 2>/dev/null; print $?; wait $r 2>/dev/null; print $?"),
+('script background wait 12 reused', "sh -c 'exit 9' & p=$!; wait; mkfifo first second; sh -c 'read x <first; exit 8' & q=$!; sh -c 'read x <second; sleep .2; exit 7' & r=$!; print go >second; wait $p %2 2>/dev/null; print $?; print go >first; wait $q 2>/dev/null; print $?; wait $r 2>/dev/null; print $?"),
 ('script background wait 13', "sh -c 'exit 0' & p=$!; sh -c 'sleep .1;exit 8' & q=$!; wait $p $q; print $?; wait $q 2>/dev/null; print $?"),
-('script background wait 14', "sh -c 'exit 9' & p=$!; sh -c 'sleep .2;exit 8' & q=$!; wait $p $q; print $?; wait $q; print $?"),
+('script background wait 14', "mkfifo gate; sh -c 'exit 9' & p=$!; sh -c 'read x <gate; exit 8' & q=$!; wait $p $q; print $?; print go >gate; wait $q; print $?"),
 ('script background 11', 'false | true & wait $!; print $? $pipestatus'),
 ('script background 12', 'setopt pipefail; false | true & wait $!; print $? $pipestatus'),
 ('script background 13', 'true | false & wait $!; print $? $pipestatus'),
@@ -4364,6 +4368,22 @@ unset_cases+=['setopt extendedglob; ua=a; ub=b; unset -m "u(a|b)"; print "$?:$+u
 for i, script in enumerate(unset_cases):
     cases.append((f'unset command {i}', script))
 
+readonly_cases=[]
+show='; print -r -- "$?:$vx:${(t)vx}"; typeset -p vx'
+for decl in ['readonly vx=abc','readonly vx','typeset -r vx','vx=abc; readonly vx','export -r vx=abc','typeset -rx vx=abc','readonly -i vx=3','readonly -a vx=(1 2)','readonly -A vx=(a b)','typeset -ri16 vx=30','typeset -ur vx=ab','typeset -rU vx=(a a b)','typeset -r vx=abc vy=2; typeset -p vy','true | typeset -r vx=abc']:
+ readonly_cases.extend([decl+show,decl+'; (print "$vx:${(t)vx}"; vx=oops); print "$?:$vx"'])
+for op in ['vx=def','vx+=Z','typeset vx=xx','export vx=xx','export vx','unset vx','unset -m "vx*"','typeset +r vx; vx=q','typeset +r vx=xyz','readonly vx','readonly vx=abc','vx=t print ok','vx=t /usr/bin/true','printf -v vx hi','read vx <<<hi','((vx=1))','let vx=1','for vx in x; do print y; done','f(){ local vx=xx; print $vx; }; f','f(){ readonly vx=inner; print "${(t)vx}:$vx"; }; f','(vx=q); print inner:$?','true | vx=j','typeset -u vx','vx[1]=j','print ${vx::=new}','readonly -p vx','typeset -r |grep ^vx','readonly |grep ^vx','typeset -pr |grep vx','typeset +r |grep vx','print $((vx=1))','vx=(a b)','print -v vx hello','f(){ vx=xx; }; f','print "$vx"; typeset -r vx']:
+ readonly_cases.append('readonly vx=abc; '+op+show)
+for decl,key in [('readonly -a vx=(a b)','1'),('readonly -A vx=(a b)','a')]:
+ for op in ['vx['+key+']=q','unset "vx['+key+']"','vx+=(x y)','typeset +r vx; vx['+key+']=q','f(){ local vx=ok; print $vx; }; f']:
+  readonly_cases.append(decl+'; '+op+show)
+readonly_cases.extend(['readonly vx=abc\n(print $LINENO; vx=x)','readonly vx=abc\n(\nprint $LINENO\nvx=x\n)','readonly vx=abc; (print "$vx"; print $LINENO; vx=x)', 'readonly -A vx=(a b c d); unset "vx[a]"; print "$vx"; unset vx; echo end', 'readonly vx=abc; vx=t echo hi; echo later','readonly vx=abc; vx=t /usr/bin/true; echo later', 'readonly path; unset PATH; echo end','readonly PATH; unset path; echo end','readonly PATH; path=(/tmp); print $PATH','readonly path; PATH=x; print $PATH'])
+for operand in ['new', '"two words"', '$vx:new', '', '$(print hi)', '${vy::=inside}', 'x/y', "'a b'"]:
+ readonly_cases.append('vx=abc; print -r -- "${vx::='+operand+'}"; print "$vx/$vy"')
+readonly_cases.extend(['print -r -- \'${vx::=text}\'','vx=abc; (print ${vx::=new}; print $vx); print $vx','vx=abc; print "${vx:=skip}/${vx::=replace}/${vx:=skip}"; print $vx','vx=abc; print "${vx::=new}:${vx::=end}"; print $vx','readonly vx=abc; print "${vx:=keep}"'])
+for i, script in enumerate(readonly_cases):
+    cases.append((f'readonly variable {i}', script))
+
 locale_cases=[]
 for x in ('ÉaÇ_äz 2abc','abcÅb_def','üSão æß','ЛюБЛю','foo-ß_9Σ','ëç漢z'):
  for f in ('u','l'):
@@ -4564,7 +4584,7 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

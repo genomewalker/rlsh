@@ -12,6 +12,7 @@ import (
 // inside a function must not introduce a local binding.
 type declQuery struct {
 	caseFlag string
+	readonly bool
 	variant  string
 	names    []string
 	match    bool
@@ -57,7 +58,7 @@ func (m *machine) printDeclarations(q declQuery) int {
 	names := q.names
 	if len(names) == 0 {
 		for _, k := range m.declarationNames() {
-			if q.caseFlag == "" || m.caseFlags[k] == q.caseFlag {
+			if (!q.readonly || m.readonly[k]) && (q.caseFlag == "" || m.caseFlags[k] == q.caseFlag) {
 				names = append(names, k)
 			}
 		}
@@ -108,9 +109,9 @@ func declarationQuote(v string) string {
 	return quoteParameter(v, 2)
 }
 
-func (m *machine) listCase(flag string) {
+func (m *machine) listAttribute(flag string) {
 	for _, k := range m.declarationNames() {
-		if m.caseFlags[k] != flag[1:] {
+		if flag[1:] == "r" && !m.readonly[k] || flag[1:] != "r" && m.caseFlags[k] != flag[1:] {
 			continue
 		}
 		if flag[0] == '+' {
@@ -171,7 +172,11 @@ func (m *machine) declarationParts(k string, st varState) (string, string) {
 	default:
 		value = declarationQuote(st.value)
 	}
-	if flag := m.caseFlags[k]; flag != "" {
+	flag := m.caseFlags[k]
+	if m.readonly[k] {
+		flag += "r"
+	}
+	if flag != "" {
 		if strings.HasPrefix(flags, "i") && len(flags) > 1 {
 			flags += " -"
 		}

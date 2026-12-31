@@ -175,6 +175,14 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		if at < 0 || at >= len(src) || masks[at] != "" {
 			break
 		}
+		// In ${name::=word}, let the parser read the first colon as
+		// part of the name. Restore only a confirmed parameter suffix.
+		if at >= 2 && src[at-2:at+1] == "::=" && masks[at-2] == "" {
+			masks[at-2] = ":"
+			filters[at-1] = ":"
+			err = replay(syntax.LangBash)
+			continue
+		}
 		// Zsh allows an optional semicolon after a background operator.
 		// Confirm the exact terminator on the final parse below.
 		if src[at] == ';' && !strings.HasPrefix(src[at:], ";;") && !strings.HasPrefix(src[at:], ";&") {
@@ -478,6 +486,9 @@ func (m *machine) runLines(read func() (string, error), profile bool) error {
 	saved := m.sourceBase
 	defer func() { m.sourceBase = saved }()
 	lines := 0
+	if m.background.subshell != nil && m.textDepth == 0 {
+		lines = m.sourceBase
+	}
 	next := func() (string, error) {
 		line, err := read()
 		if err == nil {

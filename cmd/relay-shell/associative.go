@@ -11,6 +11,9 @@ import (
 var errMissingPair = errors.New("missing associative value")
 
 func (m *machine) setAssoc(name string, pairs map[string]string) error {
+	if err := m.checkWritable(name); err != nil {
+		return err
+	}
 	if m.types[name] != "" || name == "pipestatus" || name == "PIPESTATUS" {
 		return fmt.Errorf("cannot assign array to %s", name)
 	}

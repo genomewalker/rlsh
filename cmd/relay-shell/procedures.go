@@ -12,6 +12,7 @@ type savedLocal struct {
 	typed    bool
 	unique   bool
 	caseFlag string
+	readonly bool
 }
 
 type callFrame struct {
@@ -80,6 +81,7 @@ func (m *machine) restoreLocals(locals map[string]savedLocal) {
 		m.restoreVar(k, old.state)
 		m.markUnique(k, old.unique)
 		m.markCase(k, old.caseFlag)
+		m.markReadonly(k, old.readonly)
 		if old.typed {
 			m.types[k] = old.kind
 		} else {
@@ -93,7 +95,8 @@ func (m *machine) saveLocal(k string) {
 		return
 	}
 	kind, typed := m.types[k]
-	m.frame.locals[k] = savedLocal{m.varState(k), kind, typed, m.unique[k], m.caseFlags[k]}
+	m.frame.locals[k] = savedLocal{m.varState(k), kind, typed, m.unique[k], m.caseFlags[k], m.readonly[k]}
+	delete(m.readonly, k)
 	delete(m.caseFlags, k)
 	delete(m.unique, k)
 	delete(m.types, k)
