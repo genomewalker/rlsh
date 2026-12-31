@@ -53,16 +53,19 @@ func (m *machine) pushEvalTrace() func() {
 	return m.pushTrace("(eval)", file, line, false)
 }
 
-func (m *machine) traceParameter(k string) bool {
+func (m *machine) dynamicArrayParameter(k string) bool {
 	switch k {
-	case "funcstack", "funcfiletrace", "funcsourcetrace", "functrace":
+	case "reswords", "dis_reswords", "funcstack", "funcfiletrace", "funcsourcetrace", "functrace":
 		return !m.localParameter(k) && m.lazyParams[k] != paramRemoved
 	}
 	return false
 }
 
-func (m *machine) traceValues(k string) []string {
+func (m *machine) dynamicArrayValues(k string) []string {
 	m.markLazyParameter(k, paramLoaded)
+	if k == "reswords" || k == "dis_reswords" {
+		return m.reservedNames(k == "dis_reswords")
+	}
 	out := make([]string, len(m.trace.Frames))
 	for i, f := range m.trace.Frames {
 		j := len(out) - 1 - i

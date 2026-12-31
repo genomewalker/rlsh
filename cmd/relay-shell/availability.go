@@ -21,10 +21,21 @@ func (m *machine) builtinNames(disabled bool) []string {
 	return sortedKeys(names)
 }
 
+// The special arrays follow Zsh's table order. Only the commands sort it.
+func (m *machine) reservedNames(disabled bool) []string {
+	var names []string
+	for _, name := range strings.Fields(reservedWords) {
+		if m.disabledReserved[name] == disabled {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 func (m *machine) changeAvailability(a []string) int {
 	disable := a[0] == "disable"
 	args := a[1:]
-	var patterns, aliases, suffix, functions bool
+	var patterns, aliases, suffix, functions, reserved bool
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		arg := args[0]
 		args = args[1:]
@@ -35,6 +46,8 @@ func (m *machine) changeAvailability(a []string) int {
 			switch opt {
 			case 'm':
 				patterns = true
+			case 'r':
+				reserved = true
 			case 'f':
 				functions = true
 			case 'a':
@@ -53,6 +66,9 @@ func (m *machine) changeAvailability(a []string) int {
 	if functions {
 		disabled = &m.disabledFunctions
 		names = m.allFunctionNames()
+	} else if reserved {
+		disabled = &m.disabledReserved
+		names = strings.Fields(reservedWords)
 	} else if aliases || suffix {
 		disabled = m.aliasMask(suffix)
 		table = m.aliasTable(suffix)
@@ -65,8 +81,15 @@ func (m *machine) changeAvailability(a []string) int {
 					m.showFunction(name)
 				}
 			}
-		} else if !aliases && !suffix {
-			for _, name := range m.builtinNames(disable) {
+		} else if reserved || !aliases && !suffix {
+			var visible []string
+			if reserved {
+				visible = m.reservedNames(disable)
+				slices.Sort(visible)
+			} else {
+				visible = m.builtinNames(disable)
+			}
+			for _, name := range visible {
 				fmt.Println(name)
 			}
 		} else {

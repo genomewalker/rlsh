@@ -100,6 +100,7 @@ type machine struct {
 	freezeTTY                        bool
 	disabledBuiltins                 map[string]bool
 	disabledFunctions                map[string]bool
+	disabledReserved                 map[string]bool
 	jobs                             map[int]*job
 	next                             int
 	pipe                             []string
@@ -359,6 +360,14 @@ func native(home string, args []string) error {
 			}
 			args[3] = prelude
 		}
+		var disabledReserved []string
+		if header, ok := strings.CutPrefix(args[3], "@disabled-reserved:"); ok {
+			raw, prelude, found := strings.Cut(header, "\n")
+			if !found || json.Unmarshal([]byte(raw), &disabledReserved) != nil {
+				return errors.New("invalid disabled reserved words")
+			}
+			args[3] = prelude
+		}
 		var disabledFunctions []string
 		if header, ok := strings.CutPrefix(args[3], "@disabled-functions:"); ok {
 			raw, prelude, found := strings.Cut(header, "\n")
@@ -383,6 +392,12 @@ func native(home string, args []string) error {
 				}
 				m.disabledBuiltins[name] = true
 			}
+		}
+		for _, name := range disabledReserved {
+			if !listed(reservedWords, name) {
+				return errors.New("invalid disabled reserved word")
+			}
+			setDisabled(&m.disabledReserved, name, true)
 		}
 		// Definitions enable their names. Apply the mask only after replay.
 		for _, name := range disabledFunctions {
@@ -931,8 +946,8 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 			}
 		}
 	}
-	if e.machine != nil && e.machine.traceParameter(name) {
-		return expand.Variable{Set: true, Kind: expand.Indexed, List: e.machine.traceValues(name)}
+	if e.machine != nil && e.machine.dynamicArrayParameter(name) {
+		return expand.Variable{Set: true, Kind: expand.Indexed, List: e.machine.dynamicArrayValues(name)}
 	}
 	switch name {
 	case "options":

@@ -1208,6 +1208,10 @@ available. Run `disable` or `enable` alone to list the corresponding builtins.
 Use `-m` with quoted patterns to change several names at once. Subshells
 inherit the selection and can change it independently.
 
+Use `disable -r NAME` and `enable -r NAME` to change reserved-word lookup.
+List the names with `disable -r` or `enable -r`. The arrays `dis_reswords` and
+`reswords` expose the same names in table order.
+
 Use `disable -f NAME` to hide a function or autoload and `enable -f NAME`
 to restore it. A builtin or executable of the same name can then run while
 the function is disabled. List hidden definitions with `disable -f` or read

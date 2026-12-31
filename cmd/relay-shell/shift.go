@@ -63,7 +63,7 @@ func (m *machine) shift(args, pipeline []string, status int) error {
 			m.status++
 			continue
 		}
-		if name == "pipestatus" || m.traceParameter(name) || name == "zsh_eval_context" {
+		if name == "pipestatus" || m.dynamicArrayParameter(name) || name == "zsh_eval_context" {
 			continue
 		}
 		items := v.List[count:]

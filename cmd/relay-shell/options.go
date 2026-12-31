@@ -182,6 +182,10 @@ func (m *machine) childWithHeader(body *bytes.Buffer, start int, zero string, ar
 		raw, _ := json.Marshal(sortedKeys(m.disabledFunctions))
 		prelude = "@disabled-functions:" + string(raw) + "\n" + prelude
 	}
+	if len(m.disabledReserved) > 0 {
+		raw, _ := json.Marshal(sortedKeys(m.disabledReserved))
+		prelude = "@disabled-reserved:" + string(raw) + "\n" + prelude
+	}
 	if len(m.disabledBuiltins) > 0 {
 		raw, _ := json.Marshal(sortedKeys(m.disabledBuiltins))
 		prelude = "@disabled:" + string(raw) + "\n" + prelude

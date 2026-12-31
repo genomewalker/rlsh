@@ -7694,6 +7694,23 @@ for op in (
 
 function_setup = 'zzhi(){ print hello; }; zzbye(){ echo bye; }; autoload -Uz zzlazy; '
 for op in (
+    'enable -r', 'disable -r', 'disable -r if', 'disable -r if; disable -r if', 'enable -r if',
+    'disable -r missing', 'enable -r missing', 'disable -r if missing else',
+    'disable -rm "e*"', 'disable -rm "zz*"', 'disable -rm "["', 'disable -r if else; enable -rm "i*"',
+    'disable -r if; whence -w if', 'disable -r for; whence -wm "for"',
+    'disable -r typeset; whence -wa typeset; typeset a=xx; print $a',
+    'disable -r if else; print $reswords : $dis_reswords', 'print ${(t)reswords} ${(t)dis_reswords}',
+    'print $parameters[reswords] $parameters[dis_reswords]', 'print $+reswords $+dis_reswords',
+    'disable -r if; (enable -r if; whence -w if); whence -w if',
+    'disable -r if; print "$(disable -r)"', 'disable -r if; disable -r | cat',
+    'disable -r if; (print $dis_reswords; disable -r for; (disable -r))',
+    'disable -r if | cat', 'true | disable -r if', 'disable -r if; enable -r if; whence -w if',
+    'disable -ar if', 'disable -fr if', 'disable -r "!" "{" "}" "[["; print $dis_reswords',
+    'disable -rm "*"; print $dis_reswords', 'disable -r if; unset reswords; print $+reswords',
+):
+    cases.append((f'reserved availability {len(cases)}', op+'; echo rc=$?; disable -r'))
+
+for op in (
     'enable -f', 'disable -f', 'disable -f zzhi', 'enable -f zzhi', 'disable -f missing',
     'disable -f zzhi missing zzlazy', 'disable -fm "zz*"', 'disable -fm "missing*"',
     'disable -fm "zz*"; enable -fm "*hi"', 'disable -fm "["', 'disable -f zzhi; disable -f zzhi',
@@ -8921,7 +8938,7 @@ with tempfile.TemporaryDirectory() as d:
                     stdout=stdout.replace(os.fsencode(Path(cwd).resolve()), b'<work>')
                 out.append((p.returncode,stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("function availability ", "alias availability ", "builtin availability ", "ttyctl builtin ", "line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("reserved availability ", "function availability ", "alias availability ", "builtin availability ", "ttyctl builtin ", "line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

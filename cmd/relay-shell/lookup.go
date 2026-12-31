@@ -10,7 +10,7 @@ import (
 )
 
 const nativeBuiltins = ": . alias unalias autoload functions unfunction emulate source eval exec trap return break continue shift getopts zparseopts zstyle setopt unsetopt set cd chdir dirs hash unhash rehash pushd popd exit bye logout times disable enable ttyctl pushln getln unset fg bg jobs wait disown echo print printf read test [ true false pwd export readonly local typeset declare integer float let command builtin noglob - whence type which where umask"
-const reservedWords = "local typeset export declare readonly float repeat select coproc nocorrect foreach end integer if then elif else fi for in while until case esac do done function time { } [[ !"
+const reservedWords = "if export declare function else float end do typeset then integer { select readonly coproc } ! case [[ repeat done for while time esac until local fi nocorrect foreach elif"
 
 func listed(words, name string) bool {
 	for _, w := range strings.Fields(words) {
@@ -47,7 +47,7 @@ func (m *machine) resolveName(name string, pathOnly, all, system bool) []resolut
 		} else if v, ok := m.activeSuffix(aliasSuffix(name)); ok {
 			add("suffix alias", v)
 		}
-		if listed(reservedWords, name) {
+		if !m.disabledReserved[name] && listed(reservedWords, name) {
 			add("reserved", name)
 		}
 		if m.hasFunction(name) {
@@ -254,7 +254,7 @@ func (m *machine) whencePatterns(whenceName string, args []string, pathOnly, all
 		}
 		if !pathOnly {
 			group("alias", nil, aliases)
-			group("reserved", strings.Fields(reservedWords), nil)
+			group("reserved", m.reservedNames(false), nil)
 			group("function", functions, nil)
 			group("builtin", m.builtinNames(false), nil)
 		}
