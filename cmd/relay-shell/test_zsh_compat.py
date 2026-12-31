@@ -4329,6 +4329,15 @@ for start in ('a=(', 'a=(a b c); a+=(', 'typeset -a a=(', 'a=(old); a=('):
 for idx in ("0", "-1", "1-1", "foo", "$i", "i+0"):
     cases.append((f"direct index {len(cases)}", 'i=0; a=([2]=x [' + idx + ']=y); print should-not-run'))
 
+for start in ('a=(', 'a=(a b c); a+=(', 'typeset -a a=(', 'a=(old); a=('):
+    for body in ('[2]=x [2]+=Y', '[2]+=Q', '[2]+= [2]+=x', '[2]+=a [2]+=b [1]=c', '[3]+=x y', '[2]+= x', '[i+1]+=a', '[$i]+="a b"', '[2]+=$x', '[2]+="$(print hey)"', '[1]+= [1]+=', '[2]+=*.go', '[2]+={x,y}', '[2]+=~', 'A B [1]+=C', '[2]+=Y [2]=a', '"[2]+=lit" [2]+=z', '[2]+=a [1]+=b c'):
+        cmd = 'i=2; x=(hi bye); ' + start + body + '); print ${#a}; printf "<%s>" "${a[@]}"'
+        cases.append((f"append entry {len(cases)}", cmd))
+for start in ('typeset -A a=(', 'typeset -A a=(a A b B); a+=(', 'typeset -A a=(a A b B); a=('):
+    for body in ('[a]=x [a]+=Y', '[b]+=Q', '[a]+= [a]+=x', '[a]+=x [a]+=y [b]+=z', '[$k]+="a b"', '[a]+=$x', '[a]+="$(print hey)"', '[a]+= [a]+=', '[b]+=*.go', '[a]+={x,y}', '[a]+=~', '[b]+=Y [b]=a', '["a"]+=z', '[a]+=x [c]+=y'):
+        cmd = 'k=a; x=(hi bye); ' + start + body + '); print ${#a}; printf "<%s>" "$a[a]" "$a[b]" "$a[c]"'
+        cases.append((f"append entry {len(cases)}", cmd))
+
 for index, (params, specs) in enumerate([
     ("-abc -a -- -a", "a b c"),
     ("-abx -c", "a b c"),
@@ -4452,7 +4461,7 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

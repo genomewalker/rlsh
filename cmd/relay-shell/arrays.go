@@ -52,6 +52,11 @@ func (idx badDirectIndex) Error() string {
 	return "bad subscript for direct array assignment: " + string(idx)
 }
 
+func appendEntry(elem *syntax.ArrayElem, src string) bool {
+	end := int(elem.Index.End().Offset())
+	return end < len(src) && strings.HasPrefix(src[end:], "]+=")
+}
+
 func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string, error) {
 	prev := cfg.Env.Get(a.Name.Value)
 	var list []string
@@ -96,6 +101,9 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string
 				value, err := assignmentLiteral(cfg, elem.Value)
 				if err != nil {
 					return nil, err
+				}
+				if cursor < len(list) && appendEntry(elem, src) {
+					value = list[cursor] + value
 				}
 				fields = []string{value}
 			} else {

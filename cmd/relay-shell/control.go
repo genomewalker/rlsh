@@ -101,6 +101,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	groups := map[int]string{}
 	searches := map[int]bool{}
 	arrayPrefixes := map[int]string{}
+	arrayAppends := map[int]bool{}
 	modifierMasks := map[int]bool{}
 	replay := func(lang syntax.LangVariant) error {
 		buf := []byte(in.source.String())
@@ -115,6 +116,11 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		}
 		for pos := range suffix {
 			buf[pos] = ' '
+		}
+		// Let the Bash parser handle [key]+=value as [key ]=value.
+		// Confirm that the rewritten bracket belongs to an array below.
+		for pos := range arrayAppends {
+			buf[pos], buf[pos+1] = ' ', ']'
 		}
 		for at, word := range masks {
 			fill := "_"
@@ -201,6 +207,11 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 			if masks[at] != "" {
 				break
+			}
+			if end := strings.IndexByte(src[at:], ']'); end > 1 && strings.HasPrefix(src[at+end:], "]+=") && !arrayAppends[at+end] {
+				arrayAppends[at+end] = true
+				err = replay(syntax.LangBash)
+				continue
 			}
 			// Include adjacent opening brackets so the placeholder
 			// cannot itself become a subscripted variable.
@@ -334,7 +345,10 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 					if elem.Index != nil && elem.Value != nil {
 						end := int(elem.Index.End().Offset())
 						next := int(elem.Value.Pos().Offset())
-						if end+2 < next && next <= len(src) && strings.HasPrefix(src[end:], "]=") && strings.ContainsAny(src[end+2:next], " \t\n") {
+						if appendEntry(elem, src) {
+							end++
+						}
+						if end+2 < next && next <= len(src) && src[end+1] == '=' && strings.ContainsAny(src[end+2:next], " \t\n") {
 							if elems == nil {
 								elems = append(make([]*syntax.ArrayElem, 0, len(b.Elems)+1), b.Elems[:j]...)
 							}
@@ -352,6 +366,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 					b.Elems = elems
 				}
 			case *syntax.ArrayElem:
+				if b.Index != nil {
+					delete(arrayAppends, int(b.Index.End().Offset()))
+				}
 				if b.Value != nil && len(b.Value.Parts) > 0 {
 					pos := int(b.Value.Pos().Offset())
 					if lit, ok := b.Value.Parts[0].(*syntax.Lit); ok && arrayPrefixes[pos] != "" && strings.HasPrefix(lit.Value, strings.Repeat("_", len(arrayPrefixes[pos]))) {
@@ -435,7 +452,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	if len(modifierMasks) > 0 && err == nil {
 		err = errors.New("invalid parameter modifier")
 	}
-	if len(arrayPrefixes) > 0 && err == nil {
+	if (len(arrayPrefixes) > 0 || len(arrayAppends) > 0) && err == nil {
 		err = errors.New("invalid array element")
 	}
 	if len(searches) > 0 && err == nil {

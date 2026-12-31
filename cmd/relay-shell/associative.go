@@ -51,7 +51,7 @@ func assocKey(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
 }
 
 // Build a new map so failed updates never change the previous binding.
-func assocAssignment(cfg *expand.Config, a *syntax.Assign) (map[string]string, error) {
+func assocAssignment(cfg *expand.Config, a *syntax.Assign, src string) (map[string]string, error) {
 	pairs := map[string]string{}
 	if a.Append || a.Index != nil {
 		maps.Copy(pairs, cfg.Env.Get(a.Name.Value).Map)
@@ -87,6 +87,9 @@ func assocAssignment(cfg *expand.Config, a *syntax.Assign) (map[string]string, e
 				v, err := arrayLiteral(cfg, e.Value)
 				if err != nil {
 					return nil, err
+				}
+				if appendEntry(e, src) {
+					v = pairs[k] + v
 				}
 				pairs[k] = v
 			} else {

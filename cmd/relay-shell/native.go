@@ -1047,7 +1047,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					return errors.New("use local or typeset with -a or -A and NAME or NAME=(values)")
 				}
 				if c.associative {
-					pairs, err := assocAssignment(&values, a)
+					pairs, err := assocAssignment(&values, a, src)
 					if err != nil {
 						return err
 					}
@@ -1071,7 +1071,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 				if values.Env.Get(a.Name.Value).Kind == expand.Associative {
 					var err error
-					pairs, err = assocAssignment(&values, a)
+					pairs, err = assocAssignment(&values, a, src)
 					if err != nil {
 						return err
 					}
