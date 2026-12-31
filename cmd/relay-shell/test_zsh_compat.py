@@ -7642,6 +7642,15 @@ for op in (
 ):
     cases.append((f'umask scope {len(cases)}', 'umask 022; '+op+'; umask'))
 
+for op in (
+    'times', 'builtin times', 'times --', 'times | cat', 'true | times',
+    'times >usage; cat usage; rm usage', 'print -r -- "$(times)"',
+    'times() { print custom; }; times; builtin times', 'whence -w times',
+    'print $builtins[times]', 'times -p', 'times -', 'times +', 'times 1',
+    'times -- --', 'times -- foo', 'builtin times bad | cat',
+):
+    cases.append((f'times builtin {len(cases)}', op+'; print rc=$? pipe=$pipestatus'))
+
 for op in ('exit', 'bye', 'setopt login; logout', 'return'):
     for arg in ('', '--', '-- -7', '257', '99999999999', '010', 'x++', 'x+3', 'status', '0x10', '1/0', '1z', '4 5', '3.7'):
         cases.append((f'completion status {len(cases)}',
@@ -8770,12 +8779,21 @@ with tempfile.TemporaryDirectory() as d:
                     # Compare actual file and directory permissions, including child writes.
                     files = (files, {f.name: f.stat().st_mode & 0o777 for f in Path(cwd).iterdir()})
                 stdout=p.stdout
+                if k.startswith('times builtin '):
+                    # Only elapsed CPU counts vary. Require two complete rows.
+                    import re
+                    field = rb'[0-9]+m(?:[0-9]|[1-5][0-9])\.[0-9]{2}s'
+                    row = field + b' ' + field + b'\n'
+                    stdout, pairs = re.subn(b'(?m)^'+row+row, b'<cpu>\n', stdout)
+                    if s.startswith(('times;', 'builtin times;', 'times --;', 'times |',
+                                     'true |', 'times >', 'print -r', 'times()')):
+                        assert pairs == 1, (k, p.stdout, p.stderr)
                 if k.startswith(('autoload path source ', 'function trace ')):
                     # Each shell runs in a fresh directory. Compare every path component below it.
                     stdout=stdout.replace(os.fsencode(Path(cwd).resolve()), b'<work>')
                 out.append((p.returncode,stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

@@ -692,7 +692,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 		}
 	} else {
 		switch cmd {
-		case "exit", "bye", "logout", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
+		case "exit", "bye", "logout", "times", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
 			prefix += cmd + ":"
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -2109,7 +2109,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "exit", "bye", "logout":
+		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "exit", "bye", "logout", "times":
 			if !canInline || i != len(cmds)-1 {
 				var program bytes.Buffer
 				if err := m.childOptions(&program); err != nil {
@@ -2245,6 +2245,11 @@ func (m *machine) snapshotPrefix(c *command, export bool) bool {
 	return ready
 }
 
+// The times builtin truncates fractional seconds to whole hundredths.
+func cpuTime(t syscall.Timeval) string {
+	return fmt.Sprintf("%dm%d.%02ds", t.Sec/60, t.Sec%60, t.Usec/10000)
+}
+
 func (m *machine) builtin(a, previousPipe []string) error {
 	prev := m.status
 	m.status = 0
@@ -2260,6 +2265,17 @@ func (m *machine) builtin(a, previousPipe []string) error {
 		return m.returnFrom(a, prev)
 	case "break", "continue":
 		return m.jumpLoop(a)
+	case "times":
+		if len(a) > 1 && (len(a) != 2 || a[1] != "--") {
+			return errors.New("too many arguments")
+		}
+		for _, who := range []int{syscall.RUSAGE_SELF, syscall.RUSAGE_CHILDREN} {
+			var usage syscall.Rusage
+			if err := syscall.Getrusage(who, &usage); err != nil {
+				return err
+			}
+			fmt.Println(cpuTime(usage.Utime), cpuTime(usage.Stime))
+		}
 	case "exit", "bye", "logout":
 		code, err := m.completionStatus(a, prev)
 		if err != nil {

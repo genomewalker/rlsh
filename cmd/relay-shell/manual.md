@@ -1152,6 +1152,9 @@ Use `exit` or `bye` to leave the shell. The `logout` builtin requires the
 Functions and EXIT traps see the signed result. The parent process receives
 its low eight bits.
 
+Use `times` to print cumulative user and system CPU time. The first line
+covers the shell and the second covers children it has waited for.
+
 Use `rlsh ./check.rlsh arg` to run a script by path or `rlsh -- FILE`
 to mark an explicit filename. An executable script can start with
 `#!/usr/bin/env rlsh`. Use `rlsh -s -- arg` to read a script from stdin
