@@ -49,7 +49,7 @@ func (m *machine) let(args []string) error {
 	}
 	env := wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc, opts: m.options(), stack: m.stack}
 	for _, arg := range args {
-		n, err := letValue(m, env, strings.TrimSpace(arg))
+		n, err := letNumber(m, env, strings.TrimSpace(arg))
 		if _, blocked := err.(readonlyError); blocked {
 			m.reportCommandError("", err)
 			m.status = 1
@@ -60,21 +60,26 @@ func (m *machine) let(args []string) error {
 			return nil
 		}
 		m.status = 0
-		if n == 0 {
+		if n.number() == 0 {
 			m.status = 1
 		}
 	}
 	return nil
 }
 
+func letValue(m *machine, env wordEnv, s string) (int, error) {
+	n, err := letNumber(m, env, s)
+	return n.integer(), err
+}
+
 // Arguments have already undergone shell expansion. Do not execute shell
 // substitutions embedded in data supplied by a variable or a quoted word.
-func letValue(m *machine, env wordEnv, s string) (int, error) {
+func letNumber(m *machine, env wordEnv, s string) (formatValue, error) {
 	if s == "" {
-		return 0, nil
+		return formatValue{}, nil
 	}
-	if len(s) > 4096 || strings.Trim(s, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_#+-*/%&|^~<>() \t!=?:,") != "" {
-		return 0, errInteger
+	if len(s) > 4096 || strings.Trim(s, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_#.+-*/%&|^~<>() \t!=?:,") != "" {
+		return formatValue{}, errInteger
 	}
 	// mvdan has ** but lacks the compound assignment operator.
 	if lhs, rhs, ok := strings.Cut(s, "**="); ok {
@@ -84,8 +89,8 @@ func letValue(m *machine, env wordEnv, s string) (int, error) {
 	}
 	expr, err := syntax.NewParser().Arithmetic(strings.NewReader(s))
 	if err != nil || expr == nil || int(expr.End().Offset()) != len(s) {
-		return 0, errors.New("bad math expression: operand expected at end of string")
+		return formatValue{}, errors.New("bad math expression: operand expected at end of string")
 	}
 	cfg := &expand.Config{Env: arithmeticEnv{env, m, new(int)}}
-	return arithmetic(cfg, expr)
+	return m.arithmeticNumber(cfg, expr)
 }

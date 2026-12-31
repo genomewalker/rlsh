@@ -49,7 +49,7 @@ func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatV
 	}
 	switch x := expr.(type) {
 	case *syntax.Word:
-		s := x.Lit()
+		s, display := numericName(x)
 		if namePattern.MatchString(s) {
 			v, ok := m.lookupVar(s)
 			if !ok {
@@ -57,6 +57,9 @@ func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatV
 					return zero, errInteger
 				}
 				return zero, nil
+			}
+			if display {
+				v = m.displayScalar(s, v)
 			}
 			s = v
 		}
@@ -74,6 +77,8 @@ func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatV
 			return zero, e
 		}
 		switch x.Op.String() {
+		case "~":
+			return formatValue{i: ^n.integer()}, nil
 		case "!":
 			return numericTruth(n.number() == 0), nil
 		case "+":
@@ -126,9 +131,28 @@ func numericTruth(v bool) formatValue {
 	}
 	return formatValue{}
 }
+func (n formatValue) integer() int {
+	if n.real {
+		return int(n.f)
+	}
+	return n.i
+}
+
 func numericBinary(op string, a, b formatValue) (formatValue, error) {
 	var zero formatValue
 
+	switch op {
+	case "&":
+		return formatValue{i: a.integer() & b.integer()}, nil
+	case "|":
+		return formatValue{i: a.integer() | b.integer()}, nil
+	case "^":
+		return formatValue{i: a.integer() ^ b.integer()}, nil
+	case "<<":
+		return formatValue{i: a.integer() << (uint(b.integer()) & 63)}, nil
+	case ">>":
+		return formatValue{i: a.integer() >> (uint(b.integer()) & 63)}, nil
+	}
 	if !a.real && !b.real {
 		switch op {
 		case "+":
@@ -137,6 +161,16 @@ func numericBinary(op string, a, b formatValue) (formatValue, error) {
 			return formatValue{i: a.i - b.i}, nil
 		case "*":
 			return formatValue{i: a.i * b.i}, nil
+		case "**":
+			if b.i >= 0 {
+				result := 1
+				for x, y := a.i, b.i; y > 0; x, y = x*x, y>>1 {
+					if y&1 != 0 {
+						result *= x
+					}
+				}
+				return formatValue{i: result}, nil
+			}
 		case "/", "%":
 			if b.i == 0 {
 				return zero, fmt.Errorf("division by zero")

@@ -767,12 +767,12 @@ func (m *machine) whileLoop(loop *syntax.WhileClause, src string) {
 
 func (m *machine) arithmeticLoop(c *syntax.CStyleLoop, body []*syntax.Stmt, cfg *expand.Config, src string) {
 	env := cfg.Env.(wordEnv)
-	eval := func(x syntax.ArithmExpr) (int, error) {
+	eval := func(x syntax.ArithmExpr) (formatValue, error) {
 		cfg.Env = arithmeticEnv{env, m, new(int)}
 		if x == nil {
-			return 1, nil
+			return formatValue{i: 1}, nil
 		}
-		return arithmetic(cfg, x)
+		return m.arithmeticNumber(cfg, x)
 	}
 	if _, err := eval(c.Init); err != nil {
 		m.fail(err)
@@ -787,7 +787,8 @@ func (m *machine) arithmeticLoop(c *syntax.CStyleLoop, body []*syntax.Stmt, cfg 
 			m.fail(err)
 			return
 		}
-		if n == 0 {
+		// Zsh tests a C-style loop condition after conversion to an integer.
+		if n.integer() == 0 {
 			return
 		}
 		m.statements(body, src)

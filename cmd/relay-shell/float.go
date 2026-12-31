@@ -221,6 +221,9 @@ func (e numericEvaluator) numericWrite(expr syntax.ArithmExpr, depth int) (forma
 			return zero, err
 		}
 	}
+	// Compound operators yield the arithmetic result before the
+	// destination coerces it. Plain assignment yields the stored value.
+	result := val
 	kind := e.types[name]
 	if _, exists := e.lookupVar(name); !exists && kind == "" {
 		kind = arithmeticKind
@@ -245,6 +248,9 @@ func (e numericEvaluator) numericWrite(expr syntax.ArithmExpr, depth int) (forma
 	}
 	if post {
 		return old, nil
+	}
+	if op != "=" {
+		return result, nil
 	}
 	return val, nil
 }
@@ -341,15 +347,31 @@ suffix:
 	return result, true
 }
 
+// A bare name uses the stored value. A simple dollar expansion uses the
+// formatted scalar, including the precision specified by typeset -F or -E.
+func numericName(w *syntax.Word) (string, bool) {
+	if len(w.Parts) == 1 {
+		if p, ok := w.Parts[0].(*syntax.ParamExp); ok && p.Param != nil &&
+			!p.Excl && !p.Length && !p.Width && p.Index == nil && p.Slice == nil &&
+			p.Repl == nil && p.Names == 0 && p.Exp == nil && syntax.ValidName(p.Param.Value) {
+			return p.Param.Value, true
+		}
+	}
+	return w.Lit(), false
+}
+
 func (m *machine) usesFloat(expr syntax.ArithmExpr, depth int) bool {
 	if depth > 64 {
 		return false
 	}
 	switch x := expr.(type) {
 	case *syntax.Word:
-		s := x.Lit()
-		if isFloatKind(m.types[s]) {
-			return true
+		s, _ := numericName(x)
+		if syntax.ValidName(s) {
+			if isFloatKind(m.types[s]) {
+				return true
+			}
+			s, _ = m.lookupVar(s)
 		}
 		if strings.ContainsAny(s, ".eE") {
 			_, err := strconv.ParseFloat(s, 64)
@@ -366,4 +388,14 @@ func (m *machine) usesFloat(expr syntax.ArithmExpr, depth int) bool {
 		return m.usesFloat(x.X, depth+1)
 	}
 	return false
+}
+
+// Arithmetic commands and loop conditions test the full result for zero.
+// The integer evaluator retains its own radix and short-circuit handling.
+func (m *machine) arithmeticNumber(cfg *expand.Config, expr syntax.ArithmExpr) (formatValue, error) {
+	if n, handled, err := m.floatArithmetic(expr, nil); handled {
+		return n, err
+	}
+	n, err := arithmetic(cfg, expr)
+	return formatValue{i: n}, err
 }
