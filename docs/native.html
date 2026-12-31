@@ -457,9 +457,16 @@ zle -C select-environment complete-word environments
 bindkey '^Xc' select-environment
 </code></pre>
 <p>For simple command words, <code>compadd</code> inserts a unique match or
-extends the common prefix. Use <code>-a</code> for an array name, <code>-P</code> for
-a prefix and <code>-S</code> for a suffix. The function can read <code>words</code>,
-<code>CURRENT</code>, <code>PREFIX</code> and <code>compstate[nmatches]</code>.</p>
+extends the common prefix. Use <code>-a</code> for array values and <code>-k</code> for
+associative keys. Add a prefix with <code>-P</code> or a suffix with <code>-S</code>.
+With <code>-q -S :</code>, typing a letter keeps the colon and pressing Enter
+removes it. Use <code>-f</code> for file names and <code>-W</code> for their base directory.</p>
+<p>The function can read <code>words</code>, <code>CURRENT</code> and <code>compstate[nmatches]</code>.
+It can change <code>PREFIX</code> and <code>SUFFIX</code> before matching or use <code>-U</code> to
+skip matching. Set <code>compstate[insert]</code> to a positive match number
+or <code>all</code> to choose what goes into the line. A <code>-J</code> group sorts its
+matches by text and a <code>-V</code> group preserves their order. Display
+options such as <code>-d</code> and <code>-X</code> do not render a choice list.</p>
 <p>The registry lists Zsh 5.9 names even when Readline has no matching
 action. Use explicit Zsh for the full completion framework, menu
 selection, file descriptor handlers and custom vi command maps.</p>

@@ -158,6 +158,9 @@ cases.extend((defaults, opts+" a", "b") for opts in [
     "", "-i init", "-f finish", "-i missing -f missing", "-i '' -f ''",
 ])
 
+# The preceding default hooks call f during vared startup and shutdown.
+# Remove them before reusing f as a completion-only function.
+completion_start = len(cases)
 completion = ("f(){ print -r -- $WIDGET $WIDGETFUNC $CONTEXT $CURRENT $PREFIX:$SUFFIX "
               "$compstate[context] $compstate[nmatches] $words >>trace; %s; "
               "print -r -- $? $compstate[nmatches] >>trace; }; "
@@ -181,6 +184,51 @@ for cmd, initial, edit in [
     ('compadd -S "" -- alpha', "print al", "X"),
     ("compadd alpha; compadd beta", "print al", "X"),
     ("local -a opts=(café cake); compadd -a opts", "print caf", "X"),
+    ("local -A kv=(alpha 1 beta 2); compadd -k kv", "print a", "X"),
+    ("local -A kv=(x alpha y beta); compadd -a kv", "print a", "X"),
+    ("compadd -J list alpha alpine", "print a", "X"),
+    ("compadd -J a alpha; compadd -J b alpha", "print a", "X"),
+    ("compadd alpha; compadd alpha", "print a", "X"),
+    ("local -a desc=(one two); compadd -d desc -X title alpha beta", "print a", "X"),
+    ("compadd -U alpha alpine", "print b", "X"),
+    ("compadd -U alpha beta", "print z", "X"),
+    ("compadd -p x -s y alpha", "print a", "X"),
+    ("compadd -p x -s y alpha", "print xa", "X"),
+    ("compadd -P xx apple", "print x", "X"),
+    ("IPREFIX=xx; PREFIX=a; compadd alpha", "print x", "X"),
+    ("PREFIX=b; compadd beta", "print a", "X"),
+    ("PREFIX=; compadd alpha beta", "print x", "X"),
+    ("SUFFIX=z; compadd alpha", "print a", "X"),
+    ("ISUFFIX=z; compadd alpha", "print a", "X"),
+    ("compadd -i x -I y alpha", "print a", "X"),
+    ("compadd alpha", 'print "a"', "X"),
+    ("compadd alpha alpine", 'print "a"', "X"),
+    ("compadd 'a b'", 'print "a"', "X"),
+    ("compadd -S : alpha", 'print "a', "X"),
+    ("compadd -Q 'a b'", "print a", "X"),
+    ("compadd -U beta alpha; compstate[insert]=1", "print x", "X"),
+    ("compadd -VU beta alpha; compstate[insert]=1", "print a", "X"),
+    ("compadd -V list -U beta alpha; compstate[insert]=1", "print x", "X"),
+    ("compadd -U beta alpha; compstate[insert]=all", "print x", "X"),
+    ("compadd -U beta alpha; compstate[insert]=", "print x", "X"),
+    ("compadd -q -S :: alpha", "print a", ""),
+    ("compadd -q -S :: alpha", "print a", ";"),
+    ("compadd -q -S :: alpha", "print a", "X"),
+    ("compadd -q -S : alpha", "print a", ":"),
+    ("compadd -o nosort alpha alpine", "print a", "X"),
+    ("compadd -W / -f /bin", "print /", "X"),
+    ("compadd -W /tmp -f /bin", "print /", "X"),
+    ("compadd -f /bin", "print /", "X"),
+    ("compadd alpha", "print a", "<"),
+    ("compadd alpha", "print a", ">"),
+    ("compadd -q -S :: alpha", "print a", "\x7fX"),
+    ("compadd -q -S :: alpha", "print a", "\x08X"),
+    ("compadd -q -S :: alpha", "print a", "\x7f\x7fX"),
+    ("compadd -q -S :: alpha", "print a", "\x7f\x02X"),
+    ("compadd -q -S :: alpha", "print a", "\x1b[DX"),
+    ("compadd -W / -f tmp", "print t", "X"),
+    ("compadd -W / -f bin/sh", "print b", "X"),
+    ("compadd -W /tmp -f alpha", "print a", "X"),
 ]:
     cases.append((completion % (cmd, initial), "a",
                   "\x02"*edit.count("\x02") + "\x18c" + edit.lstrip("\x02")))
@@ -217,6 +265,9 @@ def run(shell):
             assert Path(home, "matches").read_bytes() == b"one\ntwo\none\ndraft\n"
             results = []
             for index, (setup, target, edit) in enumerate(cases):
+                if index == completion_start:
+                    os.write(fd, b"zle -D zle-line-init zle-line-finish\r")
+                    until(prompt)
                 if index == search_start:
                     for entry in ("print βeta", "print beta", "print bravo", "print bravo", "printable=xyz"):
                         os.write(fd, entry.encode()+b"\r")

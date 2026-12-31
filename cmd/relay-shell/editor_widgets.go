@@ -18,7 +18,7 @@ type lineEdit struct {
 	pos        int
 	next       rune
 	completion *widgetCompletion
-	space      bool
+	pending    string
 }
 type widgetBridge struct {
 	input         *editorInput
@@ -55,18 +55,23 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 	}
 	var key *widgetKey
 	var step int
-	var space, separate bool
+	var pending, separate string
 	cfg.FuncFilterInputRune = func(c rune) (rune, bool) {
 		if resized.Swap(false) {
 			resize()
 		}
-		// ZLE's automatic trailing space disappears on Enter or a
-		// separator. Materialize it only when another word starts.
-		separate = space && unicode.IsPrint(c) && !strings.ContainsRune(" ;&|<>", c)
-		if space && (c == 127 || c == 8) {
+		// Defer an automatic space or a removable compadd suffix until
+		// the next character decides whether it stays in the buffer.
+		separate = ""
+		if pending != "" && pending != string(c) && unicode.IsPrint(c) && !strings.ContainsRune(" ;&|", c) {
+			separate = pending
+		}
+		if pending != "" && (c == 127 || c == 8) {
+			runes := []rune(pending)
+			separate = string(runes[:len(runes)-1])
 			c = readline.CharBell
 		}
-		space = false
+		pending = ""
 		// Readline v1.5.1 delivers the result before its final GetConfig
 		// call. Wait for the associated listener before reconfiguring vi
 		// mode. A key consumed by search or completion produces no result
@@ -149,13 +154,21 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 			}
 		}
 		// Readline also calls this from the prompt goroutine with c=0.
-		if c != 0 && separate && pos > 0 && pos <= len(line) && line[pos-1] == c {
-			separate = false
-			line = append(line, 0)
-			copy(line[pos:], line[pos-1:])
-			line[pos-1] = ' '
-			b.cursor.Store(int64(pos + 1))
-			return line, pos + 1, true
+		if c != 0 && separate != "" && pos <= len(line) {
+			start := pos
+			if c != readline.CharBell {
+				if pos == 0 || line[pos-1] != c {
+					return nil, 0, false
+				}
+				start--
+			}
+			insert := []rune(separate)
+			separate = ""
+			left := append(line[:start:start], insert...)
+			next := pos + len(insert)
+			b.cursor.Store(int64(next))
+			b.empty.Store(false)
+			return append(left, line[start:]...), next, true
 		}
 		if c != readline.CharBell || key == nil {
 			return nil, 0, false
@@ -164,7 +177,7 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 		key = nil
 		b.requests <- e
 		<-b.replies
-		space = e.space
+		pending = e.pending
 		r.resume.Store(e.next)
 		b.editor.Terminal.KickRead()
 		b.cursor.Store(int64(e.pos))

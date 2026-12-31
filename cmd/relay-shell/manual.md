@@ -603,9 +603,17 @@ bindkey '^Xc' select-environment
 ```
 
 For simple command words, `compadd` inserts a unique match or
-extends the common prefix. Use `-a` for an array name, `-P` for
-a prefix and `-S` for a suffix. The function can read `words`,
-`CURRENT`, `PREFIX` and `compstate[nmatches]`.
+extends the common prefix. Use `-a` for array values and `-k` for
+associative keys. Add a prefix with `-P` or a suffix with `-S`.
+With `-q -S :`, typing a letter keeps the colon and pressing Enter
+removes it. Use `-f` for file names and `-W` for their base directory.
+
+The function can read `words`, `CURRENT` and `compstate[nmatches]`.
+It can change `PREFIX` and `SUFFIX` before matching or use `-U` to
+skip matching. Set `compstate[insert]` to a positive match number
+or `all` to choose what goes into the line. A `-J` group sorts its
+matches by text and a `-V` group preserves their order. Display
+options such as `-d` and `-X` do not render a choice list.
 
 The registry lists Zsh 5.9 names even when Readline has no matching
 action. Use explicit Zsh for the full completion framework, menu
