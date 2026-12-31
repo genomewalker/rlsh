@@ -78,7 +78,7 @@ func flagPrefix(s string) string {
 				}
 				continue
 			default:
-				if !strings.ContainsRune("bkvVULCoOu@fFMRBENSzQtP%inawmWp-", rune(c)) {
+				if !strings.ContainsRune("bkvVULCoOu@fFMRBENSzQtP%inacwmWp-", rune(c)) {
 					return ""
 				}
 				continue
@@ -269,6 +269,15 @@ func expansionFlags(f paramFlags, name string) (paramFlags, string) {
 
 func (f paramFlags) has(c string) bool { return strings.Contains(f.opts, c) }
 func (f paramFlags) splits() bool      { return f.split != nil || f.has("z") || f.forceSplit }
+
+func (f paramFlags) quoteLevel() (int, error) {
+	level := strings.Count(f.opts, "q") + strings.Count(f.opts, "b")
+	if level > 4 || f.quoteStyle == '!' || f.quoteStyle != 0 && level > 1 {
+		return 0, errors.New("invalid quoting flags")
+	}
+	return level, nil
+}
+
 func (f paramFlags) apply(values []string) ([]string, error) {
 	out := append([]string(nil), values...)
 	if f.join != nil {
@@ -297,11 +306,11 @@ func (f paramFlags) apply(values []string) ([]string, error) {
 	}
 	// q and Q cancel each other. The number of q flags still selects
 	// the quoting style if the net operation is positive.
-	level := strings.Count(f.opts, "q") + strings.Count(f.opts, "b")
-	net := level - strings.Count(f.opts, "Q")
-	if level > 4 || f.quoteStyle == '!' || f.quoteStyle != 0 && level > 1 {
-		return nil, errors.New("invalid quoting flags")
+	level, err := f.quoteLevel()
+	if err != nil {
+		return nil, err
 	}
+	net := level - strings.Count(f.opts, "Q")
 	if f.has("g") {
 		for i, s := range out {
 			decoded, err := parameterEscapes(s, f.escapeOpts, f.byteMode)

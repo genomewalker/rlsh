@@ -81,6 +81,25 @@ func capitalizeWords(s string) string {
 	}, s)
 }
 
+// Character counts use one separator per gap even when IFS is empty.
+// An explicit join string contributes characters, not display cells.
+// Account for it without allocating the joined string.
+func (f paramFlags) characterCount(values []string, bytes bool) int {
+	m := f.measure(bytes)
+	n := 0
+	if len(values) > 1 {
+		gap := 1
+		if f.join != nil {
+			gap = padLength(*f.join, bytes)
+		}
+		n = (len(values) - 1) * gap
+	}
+	for _, s := range values {
+		n += m.length(s)
+	}
+	return n
+}
+
 func wordCount(values []string, ifs string, sep *string, keepEmpty, bytes bool) int {
 	n := 0
 	if sep != nil {
