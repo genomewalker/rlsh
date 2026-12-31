@@ -336,6 +336,7 @@ func resolveExistingPrefix(path string) string {
 // are literal source, even when the Bash parser saw a parameter or a
 // command. Merge only the nodes covered by the substitution.
 func joinShortModifiers(parts []syntax.WordPart, src string) ([]syntax.WordPart, error) {
+	parts = joinPositionals(parts, src)
 	for i := 0; i+2 < len(parts); i++ {
 		p, ok := parts[i].(*syntax.ParamExp)
 		if !ok || !p.Short {

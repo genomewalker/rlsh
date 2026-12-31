@@ -132,7 +132,7 @@ func (m *machine) subshell(sub *syntax.Subshell, src string) {
 		return
 	}
 	body.WriteString("\n}")
-	argv := m.subshellCommand(&body, start, sub == m.finalSub, m.subshellOffset(sub))
+	argv := m.subshellCommand(&body, start, sub == m.finalSub, m.subshellOffset(sub), wordEnv{zero: m.zero, args: m.args})
 	m.status = m.spawn([]command{{argv: argv, env: m.shellVarsEnv()}}, false, false, src, nil)
 }
 
@@ -143,10 +143,10 @@ func (m *machine) subshellOffset(sub *syntax.Subshell) int {
 	return max(0, m.sourceBase+int(sub.Stmts[0].Pos().Line())-1)
 }
 
-func (m *machine) subshellCommand(body *bytes.Buffer, start int, final bool, offset int) []string {
+func (m *machine) subshellCommand(body *bytes.Buffer, start int, final bool, offset int, env wordEnv) []string {
 	t := m.jobTable()
 	raw, _ := json.Marshal(subshellJob{Current: t.current, Previous: t.previous, Final: final, LineOffset: offset})
-	return m.childWithHeader(body, start, m.zero, m.args, "@job:"+string(raw)+"\n")
+	return m.childWithHeader(body, start, env.zero, env.args, "@job:"+string(raw)+"\n")
 }
 
 func (m *machine) childCommand(body *bytes.Buffer, start int, zero string, args []string) []string {

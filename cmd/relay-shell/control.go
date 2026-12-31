@@ -92,6 +92,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	// diagnostics. Cap the number of reparses of a single statement.
 	suffix := map[int]bool{}
 	clobber := map[int]bool{}
+	positions := map[int]string{}
 	separators := map[int]int{}
 	masks := map[int]string{}
 	qualifiers := map[int]string{}
@@ -110,6 +111,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		}
 		for _, pos := range separators {
 			buf[pos] = ' '
+		}
+		for pos := range positions {
+			buf[pos] = '_'
 		}
 		for pos := range clobber {
 			buf[pos] = '|'
@@ -135,6 +139,10 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	}
 
 	for attempts := 0; attempts < 128; attempts++ {
+		if err == nil && strings.Contains(in.source.String(), "=") && maskPositionals(result, in.source.String(), positions) {
+			err = replay(syntax.LangBash)
+			continue
+		}
 		// Zsh let is a regular builtin. Have the parser locate command
 		// tokens first, then parse their arguments as ordinary shell words.
 		if strings.Contains(in.source.String(), "let") && maskLet(in.source.String(), result, err, masks, groups) {
@@ -174,6 +182,39 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		src := in.source.String()
 		if at < 0 || at >= len(src) || masks[at] != "" {
 			break
+		}
+		// A preceding numeric assignment can hide an array RHS. Ask
+		// the parser which word started the call before the parenthesis.
+		if src[at] == '(' && e.Text == "a command can only contain words and redirects; encountered (" {
+			prefix := []byte(src[:at])
+			for pos := range positions {
+				if pos < len(prefix) {
+					prefix[pos] = '_'
+				}
+			}
+			if f, errPrefix := syntax.NewParser().Parse(strings.NewReader(string(prefix)), ""); errPrefix == nil && maskPositionals(f.Stmts, src, positions) {
+				err = replay(syntax.LangBash)
+				continue
+			}
+		}
+		// A numeric word after an array looks like a command. Accept
+		// only a complete array followed by a confirmed assignment.
+		if e.Text == "inline variables cannot be arrays" && positions[at] != "" {
+			if pos, key := afterPositionalArray(src, at); key != "" && positions[pos] == "" {
+				positions[pos] = key
+				err = replay(syntax.LangBash)
+				continue
+			}
+		}
+		// A numeric array assignment looks like a malformed function
+		// definition to Bash. Declaration builtins reject decimal names
+		// during parsing. Verify both placeholders as assignment nodes.
+		if positions[at] == "" && (e.Text == "invalid var name" || e.Text == `"foo(" must be followed by )` || e.Text == `"foo()" must be followed by a statement`) {
+			if key := decimalAssignment(src[at:]); key != "" {
+				positions[at] = key
+				err = replay(syntax.LangBash)
+				continue
+			}
 		}
 		// In ${name::=word}, let the parser read the first colon as
 		// part of the name. Restore only a confirmed parameter suffix.
@@ -316,13 +357,22 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	for _, st := range result {
 		syntax.Walk(st, func(n syntax.Node) bool {
 			switch b := n.(type) {
+			case *syntax.Assign:
+				if b.Name != nil {
+					pos := int(b.Name.Pos().Offset())
+					if key := positions[pos]; key != "" && b.Name.Value == "_"+key[1:] {
+						b.Name.Value = key
+						delete(positions, pos)
+					}
+				}
 			case *syntax.Redirect:
 				if b.Op == syntax.ClbOut {
 					delete(clobber, int(b.OpPos.Offset())+1)
 				}
 			case *syntax.Stmt:
 				if b.Background {
-					if b.Cmd == nil && err == nil {
+					call, _ := b.Cmd.(*syntax.CallExpr)
+					if (b.Cmd == nil || call != nil && len(call.Args) == 0 && len(call.Assigns) > 0) && err == nil {
 						err = errBareBackground
 					}
 					i := int(b.Semicolon.Offset()) + 1
@@ -450,6 +500,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 			return err == nil
 		})
+	}
+	if len(positions) > 0 && err == nil {
+		err = errors.New("invalid positional assignment")
 	}
 	if len(clobber) != 0 && err == nil {
 		err = errors.New("invalid clobber operator")

@@ -105,6 +105,10 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 			}
 			continue
 		}
+		if name == "argv" {
+			m.args = nil
+			continue
+		}
 		if name == "functions" {
 			for _, k := range m.functionNames() {
 				m.removeFunction(k)
@@ -135,6 +139,9 @@ func (m *machine) unsetElement(cfg *expand.Config, name, sub string) error {
 		return nil
 	}
 	list, indexed := m.arrays[name]
+	if name == "argv" {
+		list, indexed = m.args, true
+	}
 	if scalar := pathScalar(name); scalar != "" && !indexed {
 		if s, ok := m.lookupVar(scalar); ok {
 			list = strings.Split(s, ":")

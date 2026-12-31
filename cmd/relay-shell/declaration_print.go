@@ -62,6 +62,9 @@ func (m *machine) declarationNames() []string {
 // A scalar assignment invalidates the cached array. Inspect its live
 // view without materializing it in the scope saved for restoration.
 func (m *machine) declarationState(k string) varState {
+	if k == "argv" {
+		return varState{indexed: true, array: m.args}
+	}
 	st := m.varState(k)
 	if scalar := pathScalar(k); scalar != "" && !st.indexed {
 		if value, ok := m.lookupVar(scalar); ok {

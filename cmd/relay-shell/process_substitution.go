@@ -19,7 +19,7 @@ type processPipe struct {
 	sink <-chan error
 }
 
-func (m *machine) processSubstitution(sub *syntax.ProcSubst, assigned []string) (*processPipe, error) {
+func (m *machine) processSubstitution(sub *syntax.ProcSubst, env wordEnv) (*processPipe, error) {
 	var body bytes.Buffer
 	if err := m.childOptions(&body); err != nil {
 		return nil, err
@@ -28,13 +28,13 @@ func (m *machine) processSubstitution(sub *syntax.ProcSubst, assigned []string) 
 	if err := printChild(&body, &syntax.File{Stmts: sub.Stmts}); err != nil {
 		return nil, err
 	}
-	argv := m.subshellCommand(&body, start, false, 0)
+	argv := m.subshellCommand(&body, start, false, 0, env)
 	child := exec.Command(m.exe, argv[1:]...)
 	frame := "insubst"
 	if sub.Op == syntax.CmdIn {
 		frame = "outsubst"
 	}
-	child.Env = append(append(os.Environ(), m.substitutionEnv(frame)...), assigned...)
+	child.Env = append(append(os.Environ(), m.substitutionEnv(frame)...), env.assigned...)
 	child.ExtraFiles = withProcessPipes(m.descriptors[:], m.functionPipes)[3:]
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
 	r, w, err := os.Pipe()

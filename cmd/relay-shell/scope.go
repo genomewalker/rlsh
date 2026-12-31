@@ -111,6 +111,10 @@ func (m *machine) setVar(k, v string) error {
 	if err := m.checkWritable(k); err != nil {
 		return err
 	}
+	if k == "argv" {
+		m.args = []string{v}
+		return nil
+	}
 	if t, ok := m.ties[k]; ok {
 		if k == t.Array {
 			return m.setArray(k, []string{v})

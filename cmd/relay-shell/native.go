@@ -705,6 +705,7 @@ type command struct {
 	inline       func()
 	readFiles    *[10]*os.File
 	argv, env    []string
+	positions    *positionals
 	declaration  bool
 	redirects    []redir
 	// Native declaration builtins: export, local, typeset and declare.
@@ -776,7 +777,7 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 		value = e.zero
 	case "#":
 		value = strconv.Itoa(len(e.args))
-	case "@", "*":
+	case "@", "*", "argv":
 		return expand.Variable{Set: true, Kind: expand.Indexed, List: e.args}
 	case "?":
 		value = strconv.Itoa(e.status)
@@ -794,8 +795,11 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 		}
 		return expand.Variable{Set: true, Kind: expand.Indexed, List: list, Str: strings.Join(list, " ")}
 	default:
-		if len(name) > 0 && name[0] >= '1' && name[0] <= '9' {
+		if startsWithDigit(name) {
 			if n, err := strconv.Atoi(name); err == nil && n <= len(e.args) {
+				if n == 0 {
+					return shellString(e.zero)
+				}
 				return shellString(e.args[n-1])
 			}
 			return expand.Variable{}
@@ -914,15 +918,13 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		cfg.ReadDir2 = nil
 	}
 	subStatus := 0
-	var preceding []string
+	preceding := env
 	cfg.CmdSubst = func(w io.Writer, sub *syntax.CmdSubst) error {
 		// A single input redirect in command substitution reads the file
 		// directly, without running a pager or looking anything up on PATH.
 		if word := substitutionFile(sub); word != nil {
-			local := env
-			local.assigned = preceding
 			input := *cfg
-			input.Env = local
+			input.Env = preceding
 			name, err := arrayLiteral(&input, word)
 			if err != nil {
 				return err
@@ -945,11 +947,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			buf.WriteByte('\n')
 		}
-		argv := m.subshellCommand(&buf, start, false, 0)
+		argv := m.subshellCommand(&buf, start, false, 0, preceding)
 		c := exec.Command(m.exe, argv[1:]...)
 		c.ExtraFiles = withProcessPipes(m.descriptors[:], m.functionPipes)[3:]
 		c.Env = append(os.Environ(), m.substitutionEnv("cmdsubst")...)
-		c.Env = append(c.Env, preceding...)
+		c.Env = append(c.Env, preceding.assigned...)
 		c.Stdin = os.Stdin
 		c.Stdout = w
 		c.Stderr = os.Stderr
@@ -1258,6 +1260,34 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		values := *cfg
 		local := env
 		for pos, a := range assignments {
+			posIndex := -1
+			if c.variant == "" && a.Name != nil && startsWithDigit(a.Name.Value) {
+				idx, err := positionIndex(a.Name.Value)
+				if err != nil {
+					return err
+				}
+				posIndex = idx
+				if c.positions == nil {
+					c.positions = new(positionals)
+				}
+				if a.Array != nil {
+					if idx == 0 {
+						return declarationError{"", "0: attempt to assign array value to non-array"}
+					}
+					rhs := *a
+					rhs.Append = false
+					items, err := arrayAssignment(&values, &rhs, src)
+					if err != nil {
+						return err
+					}
+					if err := c.positions.update(&local, idx, items, a.Append); err != nil {
+						return err
+					}
+					values.Env = local
+					preceding = local
+					continue
+				}
+			}
 			if c.tied && pos >= 2 && a.Name != nil {
 				c.decls = append(c.decls, declItem{name: a.Name.Value, naked: a.Naked})
 				continue
@@ -1374,16 +1404,22 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			if c.variant != "" {
 				c.decls = append(c.decls, declItem{name: a.Name.Value, value: v})
 			}
-			c.env = append(c.env, a.Name.Value+"="+v)
+			if posIndex >= 0 {
+				if err := c.positions.update(&local, posIndex, []string{v}, false); err != nil {
+					return err
+				}
+			} else {
+				c.env = append(c.env, a.Name.Value+"="+v)
+			}
 			if c.variant == "" {
 				// Declaration arguments all expand before any is assigned.
 				local.assigned = append(env.assigned, c.env...)
 				values.Env = local
-				preceding = c.env
+				preceding = local
 			}
 		}
 		var e error
-		preceding = nil
+		preceding = env
 		if len(args) > 0 && args[0].Lit() == "integer" {
 			// Declaration values do not undergo pathname expansion.
 			for _, arg := range args {
@@ -1477,6 +1513,38 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		}
 		a := c.argv
 		single := len(cmds) == 1 && !s.Background && len(c.redirects) == 0
+		if p := c.positions; p != nil {
+			switch {
+			case len(a) == 0:
+				if !single && len(c.env) > 0 {
+					m.fail(errors.New("use standalone assignments"))
+					return
+				}
+				if !canInline || i != len(cmds)-1 {
+					// A non-final assignment runs in an isolated stage.
+					c.argv = []string{m.exe, "native", printStage, "print", "-rn", "--", ""}
+					continue
+				}
+				if !single {
+					c.inline = func() { p.apply(m); m.status = subStatus }
+					continue
+				}
+				p.apply(m)
+				if len(c.env) == 0 {
+					m.status = subStatus
+					return
+				}
+			case canInline && i == len(cmds)-1 && (listed(nativeBuiltins, a[0]) || m.procedures[a[0]] != nil):
+				// $0 is temporary here, changes to argv survive a builtin.
+				if p.zero != nil {
+					saved := m.zero
+					defer func() { m.zero = saved }()
+				}
+				p.apply(m)
+			case p.zero != nil:
+				c.env = append(c.env, "0="+*p.zero)
+			}
+		}
 		if len(a) == 0 {
 			if c.variant != "" && c.declaration {
 				// Like integer, a foreground declaration at the tail of a
