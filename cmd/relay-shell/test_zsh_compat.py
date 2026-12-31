@@ -4910,6 +4910,109 @@ cases.extend([
     ('function prefix indexed child', 'x=(one two); f(){ env | grep ^x=; }; x=val f; print $x ${(t)x}; env | grep ^x='),
     ('function prefix assoc child', 'typeset -A x; x[k]=old; f(){ env | grep ^x=; }; x=val f; print $x[k] ${(t)x}; env | grep ^x='),
 ])
+# A successful regex can update six parameters visible to later tests.
+capture_state = "print -r -- \"$?:$+MATCH:$MATCH:$MBEGIN:$MEND:$+match:$#match:$+mbegin:$+mend\"; print -r -- \"${(qq)match[@]}\" ':' \"$mbegin\" ':' \"$mend\""
+for i, script in enumerate((
+    "[[ xxabcz =~ '(a)(b)(c)' ]]",
+    "[[ xxabcz =~ (a)(b)(c) ]]",
+    "[[ xxabcz =~ 'abc' ]]",
+    "[[ xxabc =~ '(q)?(abc)()' ]]",
+    "[[ xxabc =~ '(a|abc)' ]]",
+    "[[ xxabc =~ '(a)' ]]; [[ q =~ 'q' ]]",
+    "[[ xxabc =~ '(a)' ]]; [[ q =~ '(a)' ]]",
+    "[[ xxabc =~ '^' ]]",
+    "[[ $'abcd\\nef' =~ '^(.+)$' ]]",
+    "[[ AA =~ '(a)' ]]",
+    "unsetopt casematch; [[ AA =~ '(a)' ]]",
+    "match=(aa bb); [[ abc =~ 'b' ]]",
+    "[[ ab =~ '((a)(b))' ]]",
+    "[[ aaab =~ '(a+)(a*)(b)' ]]",
+    "[[ xbb =~ '(a)|(b+)' ]]",
+    "[[ a =~ '(a)(b)?' ]]",
+    "[[ ab =~ '(a)(b)' ]]; [[ xc =~ '(c)' ]]",
+    "[[ ab =~ '(a)(b)' ]]; [[ xyz =~ z ]]",
+    "s=abc; p='^([a-z]+)$'; [[ $s =~ $p ]]",
+    "s=abc123; [[ $s =~ ^([a-z]+)([0-9]+)$ ]]",
+    "[[ 'x a b' =~ '([a-z] [a-z])$' ]]",
+    "[[ '$(print hi >&2)' =~ '^(.+)$' ]]",
+    "[[ abc =~ '([[:alpha:]]+)' ]]",
+    "[[ abc =~ '(a)' && $MATCH = a ]]",
+    "[[ abc =~ '(a)' && $match[1] = a ]]",
+    "[[ z =~ '(z)' ]]; [[ x = y && abc =~ '(a)' ]]",
+    "[[ z =~ '(z)' ]]; [[ x = x || abc =~ '(a)' ]]",
+    "[[ ! x =~ '(x)' ]]",
+    "MBEGIN=xx; MEND=xx; [[ abc =~ '(b)' ]]",
+    "setopt nocasematch; [[ ABb =~ '(b+)' ]]",
+    "[[ abc =~ \"(a)\" ]]; ( [[ xyz =~ \"(z)\" ]]; print $MATCH $match )",
+    "f(){ local MATCH; local -a match; [[ ab =~ '(b)' ]]; print $MATCH $match; }; [[ x =~ '(x)' ]]; f",
+)):
+    cases.append((f"regex capture {i}", script+"; "+capture_state))
+for i, script in enumerate((
+    "[[ abc =~ '(b)' ]]; print ${(t)MATCH} ${(t)MBEGIN} ${(t)MEND} ${(t)match} ${(t)mbegin} ${(t)mend}",
+    "setopt bashrematch; [[ a =~ a ]]; print $+MATCH $+match \"${(qq)BASH_REMATCH[@]}\"",
+    "setopt bashrematch; [[ xab =~ '(a)(x)?(b)' ]]; print $+MATCH $+match \"${(qq)BASH_REMATCH[@]}\"",
+    "setopt bashrematch; [[ xab =~ '(a)(b)' ]]; [[ xyz =~ q ]]; print $+MATCH $+match \"${(qq)BASH_REMATCH[@]}\"",
+    "setopt bashrematch; ( [[ xx =~ '(x+)' ]]; print $BASH_REMATCH )",
+    "setopt nocasematch bashrematch; setopt; print $options[casematch] $options[bashrematch]",
+    "[[ ab =~ '(a)' ]]; [[ xyz =~ '[' ]]; print $? $MATCH $match",
+    "[[ ab =~ '(a)' ]]; [[ xyz =~ '' ]]; print $? $MATCH $match",
+)):
+    cases.append((f"regex mode {i}", script))
+for i, script in enumerate((
+    "[[ ééabc =~ '(b)' ]]",
+    "[[ 一二三 =~ '(二)(三)' ]]",
+    "[[ x🌀ab =~ '(.)(a)(b)' ]]",
+    "[[ ééabc =~ '((é+)(abc))(d)?' ]]",
+)):
+    cases.append((f"regex UTF-8 {i}", script+"; "+capture_state))
+
+for i, script in enumerate((
+    "[[ abc =~ '(?i)abc' ]]",
+    "[[ abc =~ 'a|' ]]",
+    "[[ abc =~ '()' ]]",
+    "[[ abc =~ 'a+?' ]]",
+    "[[ abc =~ '(?:a)' ]]",
+    "[[ x =~ '(' ]]",
+    "[[ x =~ ')' ]]",
+    "[[ x =~ 'a||x' ]]",
+    "[[ x =~ 'x{0,}' ]]",
+    "[[ x =~ '()x' ]]",
+    "[[ x =~ '\\x' ]]",
+    "[[ x =~ '[[:alpha:]]' ]]",
+    "[[ a =~ 'a{0,300}' ]]",
+    "[[ a =~ 'a{0,255}' ]]",
+    "[[ abc =~ 'b+' && $match = x ]]",
+    "[[ abc =~ '(b+)' && $match = b ]]",
+    "[[ abc =~ '(b+)' && $MBEGIN -eq 2 ]]",
+    "setopt nocasematch; ( [[ ABC =~ '(b)' ]]; print $MATCH )",
+    "setopt bashrematch; [[ ab =~ '(a)' ]] && print $BASH_REMATCH; unsetopt bashrematch; [[ bc =~ '(b)' ]] && print $MATCH $match $BASH_REMATCH",
+    "[[ abc =~ '(b)' ]]; [[ q =~ '[' || $match = b ]]",
+    "readonly MATCH=foo; [[ abc =~ '(b)' ]]",
+    "readonly match=foo; [[ abc =~ '(b)' ]]",
+    "[[ abc =~ 'a**' ]]",
+    "[[ abc =~ '(a|)' ]]",
+    "[[ abc =~ '[a|]' ]]",
+    "[[ 'abc+123' =~ '([a-z]+)\\+([[:digit:]]+)' ]]",
+    "[[ xd =~ '\\d' ]]",
+    "[[ 1 =~ '\\d' ]]",
+    "[[ x =~ '([[:alpha:]]|[0-9])' ]]",
+    "[[ xyz =~ 'x{1,2}' ]]",
+    "[[ '(a)' =~ '\\((a)\\)' ]]",
+    "[[ 'abc|xy' =~ '(abc)\\|(xy)' ]]",
+    "[[ a =~ 'a{0,}' ]]",
+    "[[ 'abc' =~ '([[a])' ]]",
+    "[[ 'abc' =~ '(ab|a)c' ]]",
+    "[[ 'abc' =~ '([a-z]+)(c)' ]]",
+    "[[ 'x' =~ '[^]]' ]]",
+    "[[ 'x' =~ '[]x]' ]]",
+    "[[ a =~ '^[[:alpha:]]$' ]]",
+    "[[ 'a?b' =~ 'a\\?b' ]]",
+    "[[ 'a*b' =~ 'a\\*b' ]]",
+    "[[ 'a|b' =~ '(a[|]b)' ]]",
+    "[[ abc =~ '(a)' ]]; [[ q =~ 'q|x' ]]",
+)):
+    cases.append((f"regex expression {i}", script+"; print -r -- $? $MATCH $match"))
+
 # Alias views filter one shared hash, except for the separate suffix hash.
 for opt, table, keys, threshold in (("", "aliases", "a x b y", 44),
                                     ("-g", "galiases", "a x b y", 44),
@@ -6780,7 +6883,7 @@ with tempfile.TemporaryDirectory() as d:
                     Path(cwd,'job').write_text(s+'\n')
                     invocation=[*argv[:-1],'./job']
                 # Unicode handling depends on the active locale.
-                run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith(('dollar quote UTF-8 ', 'scalar write UTF-8 ', 'case locale UTF-8 ')) else env
+                run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith(('regex UTF-8 ', 'dollar quote UTF-8 ', 'scalar write UTF-8 ', 'case locale UTF-8 ')) else env
                 if k.startswith('command hash '):
                     run_env = dict(env, PATH='/bin:/usr/bin')
                 if k == 'home parameter 0':

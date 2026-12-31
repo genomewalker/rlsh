@@ -225,7 +225,7 @@ func testTerm(cfg *expand.Config, expr syntax.TestExpr) (bool, error) {
 		case ">":
 			return a > b, nil
 		case "=~":
-			return regexp.MatchString(b, a)
+			return regexTest(env, a, b)
 		case "-nt", "-ot", "-ef":
 			return testFiles(a, op, b), nil
 		case "-eq", "-ne", "-ge", "-gt", "-le", "-lt":

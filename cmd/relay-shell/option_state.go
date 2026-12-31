@@ -6,6 +6,7 @@ import (
 )
 
 type optionState struct {
+	bashRematch, noCaseMatch                                                            bool
 	allExport, noFunctionArgZero, noHashCmds                                            bool
 	rcExpandParam                                                                       bool
 	autoPushd, pushdMinus, pushdIgnoreDups, pushdSilent, pushdToHome                    bool
@@ -27,7 +28,7 @@ func (m *machine) applyOptions(o optionState) {
 	m.extra = o
 }
 
-var optionNames = strings.Fields("aliases allexport autopushd caseglob casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots hashcmds hashdirs localoptions localpatterns localtraps multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shwordsplit unset")
+var optionNames = strings.Fields("aliases allexport autopushd bashrematch caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots hashcmds hashdirs localoptions localpatterns localtraps multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shwordsplit unset")
 
 func optionKey(name string) string {
 	return strings.ReplaceAll(strings.ToLower(name), "_", "")
@@ -56,6 +57,10 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 		return &o.pushdSilent, neg
 	case "pushdtohome":
 		return &o.pushdToHome, neg
+	case "bashrematch":
+		return &o.bashRematch, neg
+	case "casematch":
+		return &o.noCaseMatch, !neg
 	case "caseglob":
 		return &o.noCaseGlob, !neg
 	case "casepaths":
