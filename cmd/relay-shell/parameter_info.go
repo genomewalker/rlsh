@@ -66,7 +66,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		special, hidden = true, true
 	case "funcstack":
 		special, hidden, readonly = true, true, true
-	case "PATH", "path", "FPATH", "fpath", "CDPATH", "cdpath", "HOME", "TERM", "IFS", "0", "pipestatus":
+	case "HOME", "TERM", "IFS", "0", "pipestatus":
 		special = true
 	case "SHLVL":
 		kind, special = "integer", true
@@ -106,9 +106,6 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 			}
 		}
 	}
-	if pathPeer(name) != "" {
-		out.WriteString("-tied")
-	}
 	if m != nil {
 		switch m.caseFlags[name] {
 		case "l":
@@ -122,6 +119,10 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	}
 	if readonly {
 		out.WriteString("-readonly")
+	}
+	if pathPeer(name) != "" {
+		special = true
+		out.WriteString("-tied")
 	}
 	if m != nil && (kind == "scalar" || kind == "integer") {
 		if st := m.varState(name); st.exported || st.pending {

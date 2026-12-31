@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -146,11 +147,24 @@ func native(home string, args []string) error {
 	// Native children inherit the parent's shell variables, including
 	// deliberately unset redirection defaults.
 	if len(args) == 0 || args[0] != "--child" {
-		// Zsh starts with a zero-element cdpath. An inherited CDPATH,
-		// even an empty one, instead splits into one or more entries.
-		if _, ok := m.lookupVar("CDPATH"); !ok {
-			if err := m.setArray("cdpath", []string{}); err != nil {
+		// The system Zsh 5.9 on macOS resets MODULE_PATH even if it
+		// was exported by the caller. This is parameter compatibility
+		// only. Native mode never loads binaries from this path.
+		if runtime.GOOS == "darwin" {
+			if err := m.unsetVar("MODULE_PATH"); err != nil {
 				return err
+			}
+			if err := m.setArray("module_path", []string{"/usr/lib/zsh/5.9"}); err != nil {
+				return err
+			}
+		}
+		// Empty defaults have zero entries. An inherited empty scalar
+		// represents one empty entry instead.
+		for _, name := range []string{"CDPATH", "FIGNORE", "MAILPATH", "MANPATH", "PSVAR"} {
+			if _, ok := m.lookupVar(name); !ok {
+				if err := m.setArray(pathPeer(name), []string{}); err != nil {
+					return err
+				}
 			}
 		}
 		if _, ok := m.lookupVar("NULLCMD"); !ok {

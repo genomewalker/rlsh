@@ -114,8 +114,8 @@ func (m *machine) setVar(k, v string) error {
 	if pathScalar(k) != "" {
 		return m.setArray(k, []string{v})
 	}
-	if k == "PATH" || k == "FPATH" || k == "CDPATH" {
-		delete(m.arrays, pathPeer(k))
+	if peer := pathPeer(k); peer != "" {
+		delete(m.arrays, peer)
 		if m.unique[k] {
 			v = strings.Join(uniqueValues(strings.Split(v, ":")), ":")
 		}
@@ -391,16 +391,27 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 	return nil
 }
 
-func pathScalar(name string) string {
-	if name == "path" || name == "fpath" || name == "cdpath" {
-		return strings.ToUpper(name)
-	}
-	return ""
+// Zsh's built-in colon-separated scalar/array pairs share the same
+// assignment and scope rules, even for values unrelated to directories.
+var tiedScalars = map[string]string{
+	"PATH": "path", "FPATH": "fpath", "CDPATH": "cdpath",
+	"MANPATH": "manpath", "MAILPATH": "mailpath", "FIGNORE": "fignore",
+	"PSVAR": "psvar", "MODULE_PATH": "module_path",
 }
 
+var tiedArrays = func() map[string]string {
+	names := make(map[string]string, len(tiedScalars))
+	for scalar, array := range tiedScalars {
+		names[array] = scalar
+	}
+	return names
+}()
+
+func pathScalar(name string) string { return tiedArrays[name] }
+
 func pathPeer(name string) string {
-	if name == "PATH" || name == "FPATH" || name == "CDPATH" {
-		return strings.ToLower(name)
+	if array := tiedScalars[name]; array != "" {
+		return array
 	}
 	return pathScalar(name)
 }

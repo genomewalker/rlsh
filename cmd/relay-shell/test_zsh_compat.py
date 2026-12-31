@@ -5083,6 +5083,34 @@ for name in ['CDPATH','PATH','FPATH']:
         tie_print.append(("@='a::c:'; "+op).replace('@',name).replace('~',peer))
 cases.extend(('tied declaration '+str(i),c) for i,c in enumerate(tie_print))
 
+# Built-in colon-separated parameters with empty defaults. MODULE_PATH
+# has a platform-specific default. Check the system Zsh on macOS.
+tied_names = ('MANPATH', 'MAILPATH', 'FIGNORE', 'PSVAR', 'MODULE_PATH')
+for scalar in tied_names:
+    array = scalar.lower()
+    show = (f'print -r -- "${{+{scalar}}}:${{+{array}}}:$#{array}:${scalar}:'
+            f'${{(t){scalar}}}:${{(t){array}}}"; print -rl -- "${array}[1,-1]"; '
+            f'typeset -p {scalar} {array}')
+    setups = [
+        f'{scalar}=a::b:', f"{array}=('a b' c '' '*')", f'export {scalar}=a:b',
+        f'{array}=()', f'typeset -U {array}; {array}=(a a b)',
+        f'typeset -U {scalar}; {scalar}=a:a:b', f'{scalar}=a:b; readonly {scalar}',
+        f'{scalar}=a:b; readonly {array}', f'{scalar}=a:b; unset {array}',
+        f'{array}=(a b); unset {scalar}', f'{scalar}=x:y; {array}+=(z)',
+        f'{scalar}=a:b; (unset {scalar}; print ${{+{array}}})',
+    ]
+    if scalar != 'MODULE_PATH' or sys.platform == 'darwin':
+        cases.append(('builtin tie '+scalar+' default',show))
+    for i,pre in enumerate(setups):
+        cases.append((f'builtin tie {scalar} {i}',pre+'; '+show))
+    for local in [f'local {scalar}=a:b', f'local -a {array}=(b c)', f'local -x {scalar}=a:b']:
+        cases.append((f'builtin tie {scalar} {local}',
+                      f'{scalar}=a:b; f(){{ {local}; {show}; }}; f; {show}'))
+    if scalar == 'MODULE_PATH' and sys.platform != 'darwin':
+        continue  # Distribution-specific module installation directories.
+    for i in range(2):
+        cases.append((f'builtin tie {scalar} inherited {i}',show))
+
 with tempfile.TemporaryDirectory() as d:
     env=dict(os.environ, HOME=d,LC_ALL="C",PWD=d,GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',RLSH_NO_PROFILE="1")
     # Replacement operands must never run as separate commands. Check
@@ -5140,12 +5168,18 @@ with tempfile.TemporaryDirectory() as d:
                     run_env.pop("CDPATH", None)
                     if k.startswith("cdpath inherited "):
                         run_env["CDPATH"] = cd_inherited[int(k.split()[-1])]
+                if k.startswith("builtin tie "):
+                    run_env = dict(env)
+                    name = k.split()[2]
+                    run_env.pop(name, None)
+                    if " inherited " in k:
+                        run_env[name] = ("", "a::b:")[int(k[-1])]
                 p=sp.run([*invocation,'two words','','$(echo injected)'],env=run_env,cwd=cwd,timeout=10,capture_output=True,
                          input=b'input\n' if k.startswith(("standard streams ", "script background ")) else None)
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:
