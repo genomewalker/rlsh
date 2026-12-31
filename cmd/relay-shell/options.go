@@ -91,15 +91,13 @@ func (m *machine) childOptions(body *bytes.Buffer) error {
 	for _, name := range opts.listOptions(true, true) {
 		body.WriteString("setopt " + name + "\n")
 	}
-	for name, suppress := range m.lazy {
+	for name, spec := range m.lazy {
 		if m.procedures[name] == nil {
 			opt := "-"
-			if suppress {
+			if spec.unalias {
 				opt += "U"
 			}
-			if m.lazyZ[name] {
-				opt += "z"
-			}
+			opt += spec.mode
 			if opt == "-" {
 				opt = "--"
 			}

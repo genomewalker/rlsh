@@ -48,7 +48,7 @@ type machine struct {
 	globalAliases, suffixAliases     map[string]string
 	aliasOrder, suffixOrder          assocOrder
 	commandText, stdinScript         bool
-	lazy, lazyZ                      map[string]bool
+	lazy                             map[string]autoloadSpec
 	suppressAliases                  bool
 	extra                            optionState
 	stack                            []string
@@ -1562,7 +1562,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		// External programs expand redirections after the fork in Zsh.
 		if len(st.Redirs) > 0 && len(c.argv) > 0 && env.stageWrites == nil {
 			name := c.argv[0]
-			if c.anonymous == nil && !listed(nativeBuiltins, name) && name != "exec" && m.procedures[name] == nil && !m.lazy[name] {
+			if _, lazy := m.lazy[name]; c.anonymous == nil && !listed(nativeBuiltins, name) && name != "exec" && m.procedures[name] == nil && !lazy {
 				isolate()
 			}
 		}

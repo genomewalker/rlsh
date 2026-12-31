@@ -39,11 +39,17 @@ func (m *machine) functionBody(name string) (string, bool) {
 				return "", false
 			}
 		}
+		if m.lazy[name].pendingCall() {
+			if b.Len() > 0 {
+				b.WriteByte('\n')
+			}
+			b.WriteString("\t" + name + ` "$@"`)
+		}
 		return b.String(), true
 	}
-	if suppress, ok := m.lazy[name]; ok {
+	if spec, ok := m.lazy[name]; ok {
 		body := "builtin autoload -X"
-		if suppress {
+		if spec.unalias {
 			body += "U"
 		}
 		return body, true
@@ -63,8 +69,10 @@ func (m *machine) showFunctionWidth(name string, width int) bool {
 	}
 	if _, lazy := m.lazy[name]; lazy && m.procedures[name] == nil {
 		body = "\t# undefined\n\t" + body
-		if m.lazyZ[name] {
-			body += "z"
+		spec := m.lazy[name]
+		body += spec.mode
+		if spec.dir != "" {
+			body += " " + spec.dir
 		}
 	}
 	if width >= 0 && width <= 4096 && (width == 0 || strings.Count(body, "\t") <= (8<<20)/width) {
@@ -89,9 +97,28 @@ func (m *machine) copyFunction(from, to string) int {
 		return 1
 	}
 	if _, ok := m.lazy[from]; ok && m.procedures[from] == nil {
-		if err := m.loadFunction(from); err != nil {
+		if err := m.prepareFunction(from, false); err != nil {
 			m.reportCommandError("", err)
 			return 1
+		}
+		// Copy needs the actual definition, so ksh setup runs in the caller.
+		if spec := m.lazy[from]; spec.init {
+			setup := m.procedures[from]
+			delete(m.procedures, from)
+			spec.init = false
+			m.lazy[from] = spec
+			saved := m.suppressAliases
+			m.suppressAliases = spec.unalias
+			m.eval(setup, from)
+			m.suppressAliases = saved
+			if m.procedures[from] == nil {
+				if remaining, ok := m.lazy[from]; ok {
+					remaining.copyFailed = true
+					m.lazy[from] = remaining
+				}
+				m.reportCommandError("", fmt.Errorf("%s: function not defined by file", from))
+				return 1
+			}
 		}
 	}
 	body := m.procedures[from]
@@ -100,12 +127,11 @@ func (m *machine) copyFunction(from, to string) int {
 		return 1
 	}
 	m.procedures[to] = body
-	if suppress, ok := m.lazy[from]; ok {
-		m.lazy[to] = suppress
+	if spec, ok := m.lazy[from]; ok {
+		m.lazy[to] = spec
 	} else {
 		delete(m.lazy, to)
 	}
-	delete(m.lazyZ, to)
 	return 0
 }
 
@@ -191,7 +217,6 @@ func (m *machine) functionCommand(cmd string, args []string) int {
 
 func (m *machine) removeFunction(name string) {
 	delete(m.lazy, name)
-	delete(m.lazyZ, name)
 	delete(m.procedures, name)
 	delete(m.functions, name)
 }

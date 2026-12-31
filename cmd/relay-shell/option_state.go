@@ -8,7 +8,7 @@ import (
 type optionState struct {
 	bashRematch, noCaseMatch                                                            bool
 	allExport, noFunctionArgZero, noHashCmds                                            bool
-	rcExpandParam                                                                       bool
+	rcExpandParam, kshAutoload                                                          bool
 	autoPushd, pushdMinus, pushdIgnoreDups, pushdSilent, pushdToHome                    bool
 	noCaseGlob, casePaths, numericGlobSort, noClobber, chaseDots, chaseLinks            bool
 	extendedGlob, noPromptPercent, promptBang, noMultios                                bool
@@ -28,7 +28,7 @@ func (m *machine) applyOptions(o optionState) {
 	m.extra = o
 }
 
-var optionNames = strings.Fields("aliases allexport autopushd bashrematch caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots hashcmds hashdirs localoptions localpatterns localtraps multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shwordsplit unset")
+var optionNames = strings.Fields("aliases allexport autopushd bashrematch caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots hashcmds hashdirs kshautoload localoptions localpatterns localtraps multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shwordsplit unset")
 
 func optionKey(name string) string {
 	return strings.ReplaceAll(strings.ToLower(name), "_", "")
@@ -83,6 +83,8 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 		return &o.globDots, neg
 	case "functionargzero":
 		return &o.noFunctionArgZero, !neg
+	case "kshautoload":
+		return &o.kshAutoload, neg
 	case "localoptions":
 		return &o.localOptions, neg
 	case "localpatterns":

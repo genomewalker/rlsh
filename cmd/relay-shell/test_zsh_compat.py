@@ -7577,6 +7577,22 @@ for body in ('print "$0:$1"', 'print hello; print "$@"', 'echo hi | cat', ':'):
 for query in ('unfunction f; g hi','functions +; functions g','g one | cat','(g arg)'):
     cases.append((f'function table {len(cases)}', 'fpath=(.); print \'echo "$0:$1"\' >f; autoload -Uz f; functions -c f g; '+query))
 
+for mode in ('-Uk', '-Uk +X', '-Uz', '-U', '-k', '-Uzk'):
+    for init in ('print "body:$1"', 'print init; foo(){ print "$0:$1"; }', 'local x=set; foo(){ print "$x:$1"; }; shift', 'foo(){ print ok; }; return 3'):
+        cases.append((f'autoload mode {len(cases)}', f"fpath=(.); print -r -- '{init}' >foo; autoload {mode} foo; print status=$?; foo a b; print $?; foo c; print $?"))
+for args in ('autoload -Uk foo; functions foo; print -r -- $functions[foo]', 'autoload foo; setopt kshautoload; foo', 'setopt kshautoload; autoload -Uz foo; foo', 'autoload -k foo; foo | cat; foo', 'autoload -k foo; (foo); foo', 'autoload -Uk foo; foo; print $?; print "foo(){ print fixed; }" >foo; foo'):
+    cases.append((f'autoload mode {len(cases)}', "fpath=(.); print 'print init; foo(){ print ok; }' >foo; "+args))
+for mode in ('-Uk', '-Uk +X'):
+    for init in ('print first', 'print init; foo(){ print call:$1; }'):
+        for tail in ('functions -c foo bar; bar a; foo b', 'foo a | cat; foo b', '(foo a); foo b', 'foo a; print "foo(){ print fixed; }" >foo; foo b'):
+            cases.append((f'autoload mode {len(cases)}', f"fpath=(.); print -r -- '{init}' >foo; autoload {mode} foo; "+tail))
+    cases.append((f'autoload mode {len(cases)}', f"fpath=(.); print 'print first' >foo; autoload {mode} foo; functions -c foo bar; functions foo; (foo; bar); bar; foo"))
+for mode in ('-rUz', '-RUz'):
+    for tail in ('foo', '(foo); foo', 'foo | cat', 'print "$(foo)"', 'cd two; foo', 'print "print updated" >one/foo; foo', 'rm one/foo; foo || print failed', 'unfunction foo; autoload -Uz foo; foo'):
+        cases.append((f'autoload path {len(cases)}', f"mkdir one two; print 'print one' >one/foo; print 'print two' >two/foo; fpath=(one); autoload {mode} foo; fpath=(two); "+tail))
+    cases.append((f'autoload path {len(cases)}', f"fpath=(.); autoload {mode} foo || print failed; print 'print later' >foo; foo"))
+cases.append(('autoload path quoted', """d='a $(touch marker)'; mkdir "$d"; print 'print ok' >"$d/foo"; fpath=("$d"); autoload -r foo; fpath=(); (foo); foo | cat; [[ ! -e marker ]]"""))
+
 unset_cases=[]
 for setup in ('uf(){ :; }; uf=one; uf2(){ :; }; uf2=two; ', 'autoload -Uz uf; export uf=one; uf2=(a b); ', 'typeset -A uf=(k value); uf2=two; ', ''):
     for arg in ('', '-f', '-v', '-m', '-x', 'uf', '- uf', '-- uf', '-v uf', '-f uf', '-f -- uf', '-fv uf', '-vf uf', '-m "uf*"', '-m "uf?"', '-m "uf[2]"', '-m "uf*" "uf*"', '-m "uf*" miss', '-m "miss*"', '-fm "uf*"', '-mf "uf?"', '-f miss uf', 'miss uf', '-vm "uf*"', '-m "[" uf', '-fm "[" uf', 'invalid-name uf', '1', 'uf uf2', '-f uf uf2'):

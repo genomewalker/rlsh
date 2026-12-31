@@ -784,6 +784,7 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		}
 	}
 	b, err := json.Marshal(struct {
+		Autoloads     map[string]childAutoload     `json:"autoloads,omitempty"`
 		OptPosition   int                          `json:"optPosition,omitempty"`
 		OptOffset     int                          `json:"optOffset,omitempty"`
 		Locals        []string                     `json:"locals,omitempty"`
@@ -804,7 +805,7 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		Vars          map[string]string   `json:"vars,omitempty"`
 		Pending       []string            `json:"pending,omitempty"`
 		Unique        []string            `json:"unique,omitempty"`
-	}{m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, m.assoc, m.assocOrders, m.cmdHash.snapshot(), m.detachedDirs, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
+	}{m.childAutoloads(), m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, m.assoc, m.assocOrders, m.cmdHash.snapshot(), m.detachedDirs, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
@@ -818,6 +819,7 @@ func (m *machine) loadShellVars(child bool) {
 	}
 	_ = os.Unsetenv(shellVarsKey)
 	var in struct {
+		Autoloads              map[string]childAutoload
 		OptPosition, OptOffset int
 		Locals                 []string
 		ContextLocals          map[string]bool
@@ -839,6 +841,9 @@ func (m *machine) loadShellVars(child bool) {
 	}
 	if json.Unmarshal([]byte(raw), &in) != nil {
 		return
+	}
+	if child {
+		m.restoreAutoloads(in.Autoloads)
 	}
 	// Grouped options can straddle the native child boundary.
 	if child && in.OptPosition > 0 && in.OptOffset >= 0 {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"mvdan.cc/sh/v3/syntax"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
@@ -15,8 +16,75 @@ import (
 // Never admit arbitrary argument text or path components as program text.
 var functionName = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_-]*$")
 
+type autoloadSpec struct {
+	unalias    bool
+	mode       string // "k", "z" or follow KSH_AUTOLOAD at load time
+	dir        string // absolute directory retained by -r or -R
+	init       bool   // run lazy ksh setup in the first call frame
+	eager      *bool  // +X copies share one pending call after setup
+	copyFailed bool   // undefined placeholder after failed ksh copy
+}
+
+func (s autoloadSpec) pendingCall() bool { return s.eager != nil && *s.eager }
+
+// Child shells recreate parsed bodies from their prelude. Pass paths and
+// first-call state separately, grouping copies of the same eager body.
+type childAutoload struct {
+	Dir                 string
+	Group               int
+	Unalias, CopyFailed bool
+}
+
+func (m *machine) childAutoloads() map[string]childAutoload {
+	var out map[string]childAutoload
+	groups := map[*bool]int{}
+	for name, spec := range m.lazy {
+		var entry childAutoload
+		if spec.pendingCall() && m.procedures[name] != nil {
+			if groups[spec.eager] == 0 {
+				groups[spec.eager] = len(groups) + 1
+			}
+			entry.Group, entry.Unalias = groups[spec.eager], spec.unalias
+		} else if m.procedures[name] == nil && (spec.copyFailed || spec.dir != "") {
+			entry.Dir, entry.CopyFailed = spec.dir, spec.copyFailed
+		} else {
+			continue
+		}
+		if out == nil {
+			out = map[string]childAutoload{}
+		}
+		out[name] = entry
+	}
+	return out
+}
+
+func (m *machine) restoreAutoloads(in map[string]childAutoload) {
+	if len(in) == 0 || len(in) > maxArraySize {
+		return
+	}
+	groups := map[int]*bool{}
+	if m.lazy == nil {
+		m.lazy = map[string]autoloadSpec{}
+	}
+	for name, entry := range in {
+		if !functionName.MatchString(name) {
+			continue
+		}
+		if entry.Group > 0 {
+			if groups[entry.Group] == nil {
+				pending := true
+				groups[entry.Group] = &pending
+			}
+			m.lazy[name] = autoloadSpec{mode: "k", unalias: entry.Unalias, eager: groups[entry.Group]}
+		} else if entry.Dir == "" || (filepath.IsAbs(entry.Dir) && !strings.ContainsRune(entry.Dir, 0)) {
+			m.lazy[name] = autoloadSpec{dir: entry.Dir, copyFailed: entry.CopyFailed}
+		}
+	}
+}
+
 func (m *machine) autoload(argv []string) error {
-	eager, unalias, zsh := false, false, false
+	var eager, unalias, resolve, require bool
+	var mode string
 	for len(argv) > 0 && (strings.HasPrefix(argv[0], "-") || argv[0] == "+X") {
 		flag := argv[0]
 		argv = argv[1:]
@@ -31,8 +99,14 @@ func (m *machine) autoload(argv []string) error {
 			switch f {
 			case 'U':
 				unalias = true
-			case 'z':
-				zsh = true
+			case 'k', 'z':
+				if mode != "" && mode != string(f) {
+					return fmt.Errorf("autoload: invalid option(s)")
+				}
+				mode = string(f)
+			case 'r', 'R':
+				resolve = true
+				require = require || f == 'R'
 			default:
 				return fmt.Errorf("autoload: unsupported flag %c", f)
 			}
@@ -47,29 +121,41 @@ func (m *machine) autoload(argv []string) error {
 		}
 	}
 	if m.lazy == nil {
-		m.lazy = map[string]bool{}
+		m.lazy = map[string]autoloadSpec{}
 	}
-	if m.lazyZ == nil {
-		m.lazyZ = map[string]bool{}
-	}
+	var first error
 	for _, name := range argv {
 		if m.procedures[name] != nil {
 			continue
 		}
-		m.lazy[name] = unalias
-		m.lazyZ[name] = zsh
-		if eager {
-			if err := m.loadFunction(name); err != nil {
+		spec := m.lazy[name]
+		spec.unalias = spec.unalias || unalias
+		if mode != "" {
+			spec.mode = mode
+		}
+		if resolve && !eager && spec.dir == "" {
+			dir, err := m.functionDir(name)
+			if err == nil {
+				spec.dir, err = filepath.Abs(dir)
+			}
+			if err != nil && require {
+				m.interrupted = true
 				return err
 			}
 		}
+		m.lazy[name] = spec
+		if eager {
+			if err := m.prepareFunction(name, true); err != nil && first == nil {
+				first = err
+			}
+		}
 	}
-	return nil
+	return first
 }
 
 // Parse the entire file before installing any definition. A file may
 // contain a function body, or a single definition of the named function.
-func functionFile(name, text string) (*syntax.Stmt, error) {
+func functionFile(name, text string, ksh bool) (*syntax.Stmt, error) {
 	var stmts []*syntax.Stmt
 	next := func() (string, error) {
 		if text == "" {
@@ -90,7 +176,7 @@ func functionFile(name, text string) (*syntax.Stmt, error) {
 		}
 		stmts = append(stmts, list...)
 	}
-	if len(stmts) == 1 {
+	if !ksh && len(stmts) == 1 {
 		s := stmts[0]
 		if f, ok := s.Cmd.(*syntax.FuncDecl); ok && f.Name.Value == name && !s.Background && len(s.Redirs) == 0 {
 			return f.Body, nil
@@ -99,12 +185,15 @@ func functionFile(name, text string) (*syntax.Stmt, error) {
 	return &syntax.Stmt{Cmd: &syntax.Block{Stmts: stmts}}, nil
 }
 
-func (m *machine) loadFunction(name string) error {
+func (m *machine) functionDir(name string) (string, error) {
 	dirs, ok := m.arrays["fpath"]
 	if !ok {
 		if v, set := m.lookupVar("FPATH"); set {
 			dirs = strings.Split(v, ":")
 		}
+	}
+	if dir := m.lazy[name].dir; dir != "" {
+		dirs = []string{dir}
 	}
 	for _, dir := range dirs {
 		if dir == "" {
@@ -116,29 +205,50 @@ func (m *machine) loadFunction(name string) error {
 			continue
 		}
 		if err != nil {
-			return err
+			return "", err
 		}
-		if !info.Mode().IsRegular() {
-			continue
+		if info.Mode().IsRegular() {
+			return dir, nil
 		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		body, err := functionFile(name, string(data))
-		if err != nil {
-			return err
-		}
-		if m.procedures == nil {
-			m.procedures = map[string]*syntax.Stmt{}
-		}
-		if !m.lazy[name] {
-			if err := m.expandAliases([]*syntax.Stmt{body}); err != nil {
-				return err
-			}
-		}
-		m.procedures[name] = body
+	}
+	return "", fmt.Errorf("%s: function definition file not found", name)
+}
+
+func (m *machine) loadFunction(name string) error {
+	if m.lazy[name].copyFailed {
 		return nil
 	}
-	return fmt.Errorf("%s: function definition file not found", name)
+	return m.prepareFunction(name, false)
+}
+
+func (m *machine) prepareFunction(name string, eager bool) error {
+	dir, err := m.functionDir(name)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(dir + "/" + name)
+	if err != nil {
+		return err
+	}
+	spec := m.lazy[name]
+	ksh := spec.mode == "k" || spec.mode == "" && m.extra.kshAutoload
+	spec.init, spec.eager, spec.copyFailed = ksh && !eager, nil, false
+	if ksh && eager {
+		spec.eager = &eager
+	}
+	body, err := functionFile(name, string(data), ksh)
+	if err != nil {
+		return err
+	}
+	if !spec.unalias {
+		if err := m.expandAliases([]*syntax.Stmt{body}); err != nil {
+			return err
+		}
+	}
+	if m.procedures == nil {
+		m.procedures = map[string]*syntax.Stmt{}
+	}
+	m.lazy[name] = spec
+	m.procedures[name] = body
+	return nil
 }

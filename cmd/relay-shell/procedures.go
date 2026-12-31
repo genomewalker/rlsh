@@ -39,8 +39,10 @@ func (m *machine) declareFunction(f *syntax.FuncDecl, s *syntax.Stmt) {
 	if m.procedures == nil {
 		m.procedures = make(map[string]*syntax.Stmt)
 	}
-	delete(m.lazy, f.Name.Value)
-	delete(m.lazyZ, f.Name.Value)
+	// A child prelude reinstalls the parsed +X file before its first call.
+	if !m.lazy[f.Name.Value].pendingCall() || m.procedures[f.Name.Value] != nil {
+		delete(m.lazy, f.Name.Value)
+	}
 	m.procedures[f.Name.Value] = f.Body
 	m.status = 0
 }
@@ -48,6 +50,10 @@ func (m *machine) declareFunction(f *syntax.FuncDecl, s *syntax.Stmt) {
 // Ordinary shell functions share the current directory and globals. Only
 // positional parameters and declarations explicitly marked local unwind.
 func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scratch *housekeeping.Scratch) {
+	if body == nil && m.lazy[argv[0]].copyFailed {
+		m.status = 0
+		return
+	}
 	depth := 1
 	if m.frame != nil {
 		depth += m.frame.depth
@@ -90,13 +96,36 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scr
 		m.zero = argv[0]
 	}
 	savedAliases := m.suppressAliases
-	m.suppressAliases = m.lazy[argv[0]]
+	name := argv[0]
+	spec := m.lazy[name]
+	m.suppressAliases = spec.unalias
 	source, base := m.sourceName, m.sourceBase
 	m.sourceName, m.sourceBase = argv[0], -int(body.Pos().Line())
 	outerTrap := m.exitTrap
 	m.exitTrap = nil
 	restoreContext := m.pushContext("shfunc")
+	// Lazy ksh initialization shares this frame, including locals and shifts.
+	// +X keeps the parsed file as a fallback and calls again after unwinding.
+	eager := spec.pendingCall()
+	if eager {
+		*spec.eager = false
+	} else if spec.init {
+		stored := spec
+		stored.init = false
+		m.lazy[name] = stored
+		delete(m.procedures, name)
+	}
 	m.eval(body, src)
+	var repeat []string
+	if eager && !m.stopList() {
+		repeat = append([]string{name}, m.args...)
+	} else if spec.init && !m.done && !m.interrupted {
+		if def := m.procedures[name]; def == nil {
+			m.fail(fmt.Errorf("%s: function not defined by file", name))
+		} else if !m.stopList() {
+			m.eval(def, src)
+		}
+	}
 	restoreContext()
 	m.sourceName, m.sourceBase = source, base
 	m.suppressAliases = savedAliases
@@ -130,6 +159,15 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scr
 	// executing their EXIT actions.
 	if m.interrupted {
 		m.exitAfterError = false
+	}
+	if repeat != nil && !m.stopList() {
+		// A replacement +X file must not start another setup after the
+		// frame has unwound, bypassing the function depth limit.
+		if def := m.procedures[name]; def != nil && !m.lazy[name].pendingCall() {
+			m.callFunction(def, repeat, src, scratch)
+		} else {
+			m.fail(fmt.Errorf("%s: function not defined by file", name))
+		}
 	}
 }
 
