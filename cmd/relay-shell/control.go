@@ -101,6 +101,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	filters := map[int]string{}
 	groups := map[int]string{}
 	searches := map[int]bool{}
+	writeSearches := map[int]bool{}
 	arrayPrefixes := map[int]string{}
 	arrayAppends := map[int]bool{}
 	modifierMasks := map[int]bool{}
@@ -280,6 +281,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		} else if pos, sub := modifierMask(src, at); sub != "" && masks[pos] == "" {
 			at, mask = pos, sub
 			modifierMasks[pos] = true
+		} else if pos, sub := assignmentSearchAt(src, at); sub != "" && masks[pos] == "" {
+			at, mask = pos, sub
+			writeSearches[at] = true
 		} else if pos, sub := searchAt(src, at); sub != "" && masks[pos] == "" {
 			at, mask = pos, sub
 			searches[at] = true
@@ -358,6 +362,18 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		syntax.Walk(st, func(n syntax.Node) bool {
 			switch b := n.(type) {
 			case *syntax.Assign:
+				if b.Name != nil && b.Index != nil {
+					start, end := b.Index.Pos(), b.Index.End()
+					i, j := int(start.Offset()), int(end.Offset())
+					src := in.source.String()
+					// Even valid arithmetic like (i)*c denotes a search in this position.
+					if i == int(b.Name.End().Offset())+1 && j > i && j < len(src) {
+						if sub := flaggedSubscript(src[i-1:j+1], "iIrRkKew"); sub != "" && len(sub) == j-i {
+							b.Index = &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{ValuePos: start, ValueEnd: end, Value: sub}}}
+							delete(writeSearches, i)
+						}
+					}
+				}
 				if b.Name != nil {
 					pos := int(b.Name.Pos().Offset())
 					if key := positions[pos]; key != "" && b.Name.Value == "_"+key[1:] {
@@ -516,7 +532,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	if (len(arrayPrefixes) > 0 || len(arrayAppends) > 0) && err == nil {
 		err = errors.New("invalid array element")
 	}
-	if len(searches) > 0 && err == nil {
+	if (len(searches) > 0 || len(writeSearches) > 0) && err == nil {
 		err = errors.New("invalid search subscript")
 	}
 	if len(filters) != 0 && err == nil {

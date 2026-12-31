@@ -194,12 +194,31 @@ func (f paramFlags) apply(values []string) ([]string, error) {
 	return out, nil
 }
 
-func (f paramFlags) entries(a map[string]string) []string {
+func (f paramFlags) entries(name string, a map[string]string) []string {
 	keys := make([]string, 0, len(a))
 	for k := range a {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	// Ordinary Zsh associative arrays start with 17 buckets. Go maps
+	// lack insertion history, so keep a deterministic order within ties.
+	buckets := uint32(17)
+	switch name {
+	case "aliases", "galiases", "saliases":
+		buckets = 23
+	case "parameters":
+		buckets = 151
+	}
+	for len(keys) >= int(buckets)*2 {
+		buckets *= 4
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		a, b := keys[i], keys[j]
+		x, y := parameterHash(a)%buckets, parameterHash(b)%buckets
+		if x != y {
+			return x < y
+		}
+		return a < b
+	})
 	if f.has("k") && !f.has("v") {
 		return keys
 	}

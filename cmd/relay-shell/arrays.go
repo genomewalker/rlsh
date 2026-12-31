@@ -156,9 +156,24 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string
 		}
 		return append(list, value), nil
 	}
-	idx, err := arrayIndexText(cfg, a.Index)
+	sub := assignmentSearch(a)
+	var idx string
+	if sub != "" {
+		idx, err = searchPosition(cfg, a, expand.Variable{Set: true, Kind: expand.Indexed, List: list}, sub)
+	} else {
+		idx, err = arrayIndexText(cfg, a.Index)
+	}
 	if err != nil {
 		return nil, err
+	}
+	if idx == "0" && strings.HasPrefix(sub, "(I)") {
+		if len(list) >= maxArraySize {
+			return nil, errors.New("array too large")
+		}
+		if a.Append {
+			value = "0" + value
+		}
+		return append([]string{value}, list...), nil
 	}
 	i, err := arrayOffset(idx, len(list))
 	if err != nil || i < 0 {
@@ -168,7 +183,11 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string
 		list = append(list, make([]string, i+1-len(list))...)
 	}
 	if a.Append {
-		value = list[i] + value
+		if strings.HasPrefix(sub, "(i)") || strings.HasPrefix(sub, "(I)") {
+			value = idx + value
+		} else {
+			value = list[i] + value
+		}
 	}
 	list[i] = value
 	return list, nil
@@ -196,6 +215,26 @@ func scalarAssignment(cfg *expand.Config, a *syntax.Assign, raw string) (string,
 	// Use the bounded numeric evaluator for each end of the range.
 	// In particular, never execute a subscript obtained from a variable.
 	left, right := a.Index, syntax.ArithmExpr(nil)
+	sub := assignmentSearch(a)
+	if sub != "" {
+		idx, e := searchPosition(cfg, a, expand.Variable{Set: true, Kind: expand.String, Str: raw}, sub)
+		if e != nil {
+			return "", e
+		}
+		if idx == "0" && sub[1] == 'I' {
+			// Zsh treats a missing reverse index as the range -1,0.
+			prefix := ""
+			if !a.Append && len(raw) > 0 {
+				n := 1
+				if !byteLocale(cfg.Env) {
+					_, n = utf8.DecodeLastRuneInString(raw)
+				}
+				prefix = raw[:len(raw)-n]
+			}
+			return prefix + value + raw, nil
+		}
+		left = &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: idx}}}
+	}
 	if pair, ok := left.(*syntax.BinaryArithm); ok && pair.Op.String() == "," {
 		left, right = pair.X, pair.Y
 	}
@@ -213,7 +252,9 @@ func scalarAssignment(cfg *expand.Config, a *syntax.Assign, raw string) (string,
 	if start == 0 && end == 0 {
 		return "", invalidScalarIndex(a.Name.Value)
 	}
-	bytes := byteLocale(cfg.Env)
+	// Zsh writes an index search result as a byte offset even when
+	// the search itself counts multibyte characters.
+	bytes := byteLocale(cfg.Env) || sub != "" && (sub[1] == 'i' || sub[1] == 'I')
 	size := len(raw)
 	if !bytes {
 		size = utf8.RuneCountInString(raw)
@@ -396,7 +437,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	// values. In ${${(P)name}[key]}, the outer lookup still has a map.
 	if indirectIndex && v.Kind == expand.Associative {
 		if w, ok := p.Index.(*syntax.Word); !ok || (w.Lit() != "@" && w.Lit() != "*") {
-			v = expand.Variable{Kind: expand.Indexed, Set: true, List: paramFlags{}.entries(v.Map)}
+			v = expand.Variable{Kind: expand.Indexed, Set: true, List: paramFlags{}.entries(name, v.Map)}
 		}
 	}
 	mods, consumed := pathModifiers(p, suffix)
@@ -494,7 +535,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		return nil, used, true, nil
 	}
 	if assoc && !single {
-		list = flags.entries(v.Map)
+		list = flags.entries(name, v.Map)
 		count = len(v.Map)
 	}
 	set := v.IsSet()

@@ -196,6 +196,10 @@ func compileZPattern(s string, extended bool) (zMatcher, error) {
 }
 
 func compilePathPattern(s string, extended, fold bool) (zMatcher, error) {
+	return compilePatternExpr(s, extended, fold, "^(?:", ")$")
+}
+
+func compilePatternExpr(s string, extended, fold bool, before, after string) (zMatcher, error) {
 	var m zMatcher
 	flags := "(?s)"
 	if fold {
@@ -207,7 +211,7 @@ func compilePathPattern(s string, extended, fold bool) (zMatcher, error) {
 	}
 	var b strings.Builder
 	finish := func() error {
-		rx, err := regexp.Compile(flags + "^(?:" + b.String() + ")$")
+		rx, err := regexp.Compile(flags + before + b.String() + after)
 		if err != nil {
 			return err
 		}

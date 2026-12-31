@@ -63,11 +63,11 @@ func assocAssignment(cfg *expand.Config, a *syntax.Assign, src string) (map[stri
 		return pairs, nil
 	}
 	if a.Index != nil && a.Array == nil {
-		key, err := assocKey(cfg, a.Index)
+		v, err := arrayLiteral(cfg, a.Value)
 		if err != nil {
 			return nil, err
 		}
-		v, err := arrayLiteral(cfg, a.Value)
+		key, err := assocWriteKey(cfg, a)
 		if err != nil {
 			return nil, err
 		}
@@ -138,11 +138,11 @@ func aliasAssignment(cfg *expand.Config, a *syntax.Assign, src string) (map[stri
 		}
 		return pairs, err
 	}
-	key, err := assocKey(cfg, a.Index)
+	value, err := arrayLiteral(cfg, a.Value)
 	if err != nil {
 		return nil, err
 	}
-	value, err := arrayLiteral(cfg, a.Value)
+	key, err := assocWriteKey(cfg, a)
 	if err != nil {
 		return nil, err
 	}

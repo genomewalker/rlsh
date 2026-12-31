@@ -22,11 +22,15 @@ type declQuery struct {
 // parameter table has 151 buckets before resizing. Break ties deterministically as Go
 // maps do not retain insertion order.
 func parameterBucket(s string) uint32 {
+	return parameterHash(s) % 151
+}
+
+func parameterHash(s string) uint32 {
 	var h uint32
 	for i := 0; i < len(s); i++ {
 		h = h*33 + uint32(s[i])
 	}
-	return h % 151
+	return h
 }
 
 func (m *machine) declarationNames() []string {
