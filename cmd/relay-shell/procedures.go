@@ -53,7 +53,7 @@ func (m *machine) setFunctionFile(name string, origin functionOrigin) {
 }
 
 func (m *machine) declareFunction(f *syntax.FuncDecl, s *syntax.Stmt) {
-	if !functionName.MatchString(f.Name.Value) || s.Background || len(s.Redirs) != 0 {
+	if (f.Name.Value != "-" && !functionName.MatchString(f.Name.Value)) || s.Background || len(s.Redirs) != 0 {
 		m.fail(fmt.Errorf("expected a foreground function definition"))
 		return
 	}

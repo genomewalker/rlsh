@@ -7,7 +7,7 @@ import (
 
 // Expand the command position once, before expanding operands. A quoted
 // name, substitution or array can supply one or several precommands.
-func (m *machine) commandFields(cfg *expand.Config, words []*syntax.Word) ([]string, error) {
+func (m *machine) commandFields(cfg *expand.Config, words []*syntax.Word, c *command) ([]string, error) {
 	fields := *cfg
 	var prefix, pending []string
 	next := func() error {
@@ -16,7 +16,7 @@ func (m *machine) commandFields(cfg *expand.Config, words []*syntax.Word) ([]str
 		pending = append(pending, values...)
 		return err
 	}
-	forced := false
+	forced, login := false, false
 	for {
 		if len(pending) == 0 {
 			if len(words) == 0 {
@@ -36,6 +36,11 @@ func (m *machine) commandFields(cfg *expand.Config, words []*syntax.Word) ([]str
 				forced = true
 				pending = pending[1:]
 				continue
+			case "-":
+				// Like exec -l, but without replacing the shell.
+				forced, login = false, true
+				pending = pending[1:]
+				continue
 			case "noglob":
 				// Consume builtin along with noglob. Its operand may
 				// itself be a function or an external command.
@@ -49,6 +54,11 @@ func (m *machine) commandFields(cfg *expand.Config, words []*syntax.Word) ([]str
 				forced = false
 				prefix = append(prefix, name)
 				pending = pending[1:]
+				if login {
+					// A preceding dash ends exec option parsing.
+					prefix = append(prefix, "-")
+					continue
+				}
 				for {
 					_, rest, err := parseExec(pending)
 					if err == nil && len(rest) > 0 {
@@ -72,6 +82,10 @@ func (m *machine) commandFields(cfg *expand.Config, words []*syntax.Word) ([]str
 			if !listed(nativeBuiltins, name) {
 				return append(prefix, name), nil
 			}
+		}
+		if login {
+			c.execOpts = &execOptions{login: true}
+			c.execName = name
 		}
 		prefix = append(prefix, pending...)
 		var args []string

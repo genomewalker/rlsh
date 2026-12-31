@@ -1606,7 +1606,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				c.argv = append(c.argv, value)
 			}
 		} else if args != nil {
-			c.argv, e = m.commandFields(cfg, args)
+			c.argv, e = m.commandFields(cfg, args, &c)
 			if e == nil && len(c.argv) == 0 && len(assignments) == 0 {
 				c.argv = []string{":"}
 			}
