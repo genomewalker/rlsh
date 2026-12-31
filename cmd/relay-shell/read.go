@@ -12,6 +12,10 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
+type invalidReadName string
+
+func (name invalidReadName) Error() string { return "not an identifier: " + string(name) }
+
 type readOptions struct {
 	buffer                     bool
 	raw, array, echo, echoOnly bool
@@ -21,9 +25,22 @@ type readOptions struct {
 	count                      int
 }
 
-func parseRead(args []string) (readOptions, []string, error) {
+func parseRead(args []string, getln bool) (readOptions, []string, error) {
 	o := readOptions{delimiter: "\n"}
-	for len(args) > 0 && len(args[0]) > 1 && args[0][0] == '-' {
+	if getln {
+		o.raw, o.buffer = true, true
+	}
+	completion := false
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		if args[0] == "-" {
+			if getln {
+				args = args[1:]
+			}
+			break
+		}
+		if getln && startsWithDigit(args[0][1:]) {
+			break
+		}
 		flags := args[0][1:]
 		args = args[1:]
 		if flags == "-" {
@@ -32,6 +49,18 @@ func parseRead(args []string) (readOptions, []string, error) {
 		for len(flags) > 0 {
 			f := flags[0]
 			flags = flags[1:]
+			if getln {
+				switch f {
+				case 'n':
+					continue
+				case 'c', 'l':
+					completion = true
+					continue
+				case 'A', 'e', 'E':
+				default:
+					return o, nil, fmt.Errorf("bad option: -%c", f)
+				}
+			}
 			switch f {
 			case 'z':
 				o.buffer = true
@@ -41,7 +70,7 @@ func parseRead(args []string) (readOptions, []string, error) {
 				o.array = true
 			case 'e', 'E':
 				o.echo = true
-				o.echoOnly = f == 'e'
+				o.echoOnly = f == 'e' || (getln && o.echoOnly)
 			case 's':
 				o.silent = true
 			case 'k':
@@ -89,6 +118,14 @@ func parseRead(args []string) (readOptions, []string, error) {
 			}
 		}
 	}
+	if completion {
+		return o, nil, fmt.Errorf("no loaded module provides read for completion context")
+	}
+	if getln && len(args) > 0 {
+		if name, _, ok := strings.Cut(args[0], "?"); ok {
+			args = append([]string{name}, args[1:]...)
+		}
+	}
 	if len(args) == 0 {
 		if o.array {
 			args = []string{"reply"}
@@ -100,10 +137,16 @@ func parseRead(args []string) (readOptions, []string, error) {
 		args = args[:1]
 	}
 	if o.array && len(args) > 1 {
+		if getln {
+			return o, nil, fmt.Errorf("only one array argument allowed")
+		}
 		return o, nil, fmt.Errorf("read: only one array argument allowed")
 	}
 	for _, name := range args {
 		if !syntax.ValidName(name) {
+			if getln {
+				return o, nil, invalidReadName(name)
+			}
 			return o, nil, fmt.Errorf("read: not an identifier: %s", name)
 		}
 	}
@@ -198,7 +241,7 @@ func ifsFields(line, ifs string, raw, byteMode bool, limit int, trimLeading bool
 }
 
 func (m *machine) readLine(cfg *expand.Config, args, assignments []string, files [10]*os.File) error {
-	o, names, err := parseRead(args)
+	o, names, err := parseRead(args[1:], args[0] == "getln")
 	if err != nil {
 		return err
 	}

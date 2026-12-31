@@ -692,7 +692,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 		}
 	} else {
 		switch cmd {
-		case "exit", "bye", "logout", "times", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
+		case "exit", "bye", "logout", "times", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
 			prefix += cmd + ":"
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -1888,18 +1888,25 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 		}
-		if canInline && i == len(cmds)-1 && a[0] == "read" {
+		if canInline && i == len(cmds)-1 && (a[0] == "read" || a[0] == "getln") {
 			var files [10]*os.File
 			c.readFiles = &files
 			c.inline = func() {
-				if err := m.readLine(cfg, a[1:], c.env, files); err != nil {
-					m.fail(err)
+				if err := m.readLine(cfg, a, c.env, files); err != nil {
+					if _, invalid := err.(invalidReadName); invalid {
+						m.interrupted = true
+						m.fail(err)
+					} else if a[0] == "getln" {
+						m.failCommand("getln", err)
+					} else {
+						m.fail(err)
+					}
 				}
 			}
 			continue
 		}
 		switch a[0] {
-		case "float", "integer", "unset", "functions", "unfunction", "whence", "which", "where", "umask", "type", "command", "alias", "unalias", "read", "setopt", "unsetopt":
+		case "float", "integer", "unset", "functions", "unfunction", "whence", "which", "where", "umask", "type", "command", "alias", "unalias", "read", "getln", "setopt", "unsetopt":
 			if canInline && i == len(cmds)-1 {
 				c.inline = func() {
 					if a[0] == "unset" {
@@ -2109,7 +2116,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "exit", "bye", "logout", "times":
+		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "exit", "bye", "logout", "times", "pushln":
 			if !canInline || i != len(cmds)-1 {
 				var program bytes.Buffer
 				if err := m.childOptions(&program); err != nil {
@@ -2265,6 +2272,12 @@ func (m *machine) builtin(a, previousPipe []string) error {
 		return m.returnFrom(a, prev)
 	case "break", "continue":
 		return m.jumpLoop(a)
+	case "pushln":
+		args := a[1:]
+		if len(args) > 0 && args[0] == "--" {
+			args = args[1:]
+		}
+		m.status = m.runPrint(append([]string{"print", "-z", "--"}, args...), nil)
 	case "times":
 		if len(a) > 1 && (len(a) != 2 || a[1] != "--") {
 			return errors.New("too many arguments")

@@ -7642,6 +7642,20 @@ for op in (
 ):
     cases.append((f'umask scope {len(cases)}', 'umask 022; '+op+'; umask'))
 
+for op in ('pushln', 'pushln --', 'pushln -', 'pushln -n x', 'pushln -- -n x',
+           r"pushln 'a\tb\nc'", 'pushln ""', 'pushln a "" b', 'builtin pushln x y',
+           'true | pushln x', 'pushln x | cat', 'pushln x >out', '(pushln x)',
+           'getln', 'getln -', 'getln --', 'getln x y', 'getln -A', 'getln -A arr',
+           'getln -e x', 'getln -E x', 'getln -n x', 'getln -eE x', 'getln -r',
+           'getln -A x y', 'getln -c', 'getln -l', 'getln -z', 'getln -k',
+           'builtin getln x', 'getln -e | cat', 'true | getln x', 'getln "x?prompt"',
+           'getln 1bad', 'getln -- -x', 'getln -3', 'getln x -a',
+           'getln x >out', 'whence -w pushln getln'):
+    cases.append((f'line stack {len(cases)}',
+                  r"pushln first; print -rz -- 'a\tb c'; "+op+
+                  '; print -r -- "$?:<$REPLY><$reply><$arr><$x><$y>"'
+                  '; getln; print -r -- "$?:<$REPLY>"; read -rz; print -r -- "$?:<$REPLY>"'))
+
 for op in (
     'times', 'builtin times', 'times --', 'times | cat', 'true | times',
     'times >usage; cat usage; rm usage', 'print -r -- "$(times)"',
@@ -8793,7 +8807,7 @@ with tempfile.TemporaryDirectory() as d:
                     stdout=stdout.replace(os.fsencode(Path(cwd).resolve()), b'<work>')
                 out.append((p.returncode,stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

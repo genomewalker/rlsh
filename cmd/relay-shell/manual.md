@@ -354,6 +354,10 @@ Use `-d` to choose a delimiter, `-d ''` for NUL, and `-u` to select
 an open descriptor. `-e` prints fields and `-E` prints and assigns them.
 A partial record at EOF is assigned with status 1.
 
+Use `pushln` to put a line on the buffer stack and `getln` to take the most
+recent line. They share the stack with `print -z` and `read -z`. For example,
+`pushln alpha beta` followed by `getln first second` assigns both words.
+
 Use `read -k` for one key from the controlling terminal or `read -k2` for
 two. To read from a specific descriptor, use `read -u0 -k2`. An explicit
 descriptor keeps the terminal's normal line buffering. Fixed-length reads
