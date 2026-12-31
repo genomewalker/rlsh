@@ -698,6 +698,7 @@ type command struct {
 	replace      bool
 	execOpts     *execOptions
 	execName     string
+	defaultPath  bool
 	processPipes []*processPipe
 	jobText      string
 	printBuiltin bool
@@ -1687,18 +1688,23 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			c.argv = a
 			forceBuiltin = true
 		}
-		if a[0] == "command" && (len(a) < 2 || a[1] != "-v" && a[1] != "-V") {
-			a = a[1:]
-			if len(a) > 0 && a[0] == "--" {
-				a = a[1:]
+		if a[0] == "command" {
+			args, mode, system := commandOptions(a[1:])
+			if mode == 0 {
+				if len(args) == 0 {
+					m.status = 0
+					return
+				}
+				c.argv = args
+				c.execName = args[0]
+				c.defaultPath = system
+				// Carry the original argv[0] through lookup and redirect
+				// helpers. Only an explicit exec sets c.replace.
+				if c.execOpts == nil {
+					c.execOpts = &execOptions{}
+				}
+				continue
 			}
-			if len(a) == 0 {
-				m.status = 0
-				return
-			}
-			c.argv = a
-			c.execName = a[0]
-			continue
 		}
 		if canInline && i == len(cmds)-1 && a[0] == "read" {
 			var files [10]*os.File

@@ -5662,6 +5662,46 @@ with tempfile.TemporaryDirectory() as cwd:
                      input=b'', capture_output=True, timeout=5)
         assert out.returncode == 1 and not Path(cwd, 'sentinel').exists(), (source, out)
 
+# command -p searches the system directories without changing the child's PATH.
+command_forms = ('-p -v','-p -V','-pv','-Vp','-vp','-v -p','-v','-V','-p -v --','-v -V')
+command_names = ('print','echo','cat','sh','if','/bin/ls','./script','nosuch_r_test',
+                 'echo cat nosuch_r_test','nosuch_r_test cat','')
+command_checks = ['PATH=/no; command '+op+' '+name for op in command_forms for name in command_names]
+command_checks += ['alias hey=ls; custom(){ :; }; command '+op+' '+name
+                   for op in ('-pv','-pV','-v')
+                   for name in ('for','if','time',"'[['",'{','do','hey','custom','script',
+                                '/bin/cat','/usr/bin/ls','./script','../script','././script',
+                                './missing','ls cat true false echo printf test pwd')]
+command_checks += ['PATH=/no; '+c for c in [
+    'command -p -- echo yes', 'command -p', 'command -p print ok',
+    'command -p /bin/echo yes', '''command -p sh -c 'echo "$PATH"' ''',
+    'command -p echo ok | /bin/cat', 'command -p echo ok >file; /bin/cat file',
+    'command -v -q cat', 'command -v -a echo', 'command -p -v echo | /bin/cat',
+    'command -p -v cat | /bin/cat', 'command -p -v sh >file; /bin/cat file',
+    'command -p echo ok & wait', 'command -p nosuch_r_test',
+    'command -p -v ./ls ../bin/ls .//cat /bin/sh', 'command -pV time integer',
+    'command -p -- /bin/echo hello', "PATH=/custom command -p sh -c 'echo $PATH'",
+    'echo hello | command -p cat', 'command -p echo hi | command -p cat',
+    'command -pv -- ls', 'command -pV ./missing', 'command -pv ./no_such',
+    'command -pV /bin/cat', 'command -p true && print yes', 'command -p -v ls | /bin/cat',
+    'command -p -v ls >file; /bin/cat file', 'exec command -p echo yes', 'echo $(command -pv cat)',
+    "command -p -- sh -c 'echo $0'", "command -p sh -c 'echo $0' >file & wait; /bin/cat file",
+    "exec -a choice command -p sh -c 'echo $0'", "command -p sh -c 'echo $0' | /bin/cat",
+]]
+command_checks += ["command sh -c 'echo $0'", "command -p -- sh -c 'echo $0'"]
+for source in command_checks:
+    check_context(['-fc',source+'; print -r -- rc=$?', 'job'])
+
+with tempfile.TemporaryDirectory() as cwd:
+    shadow = Path(cwd,'echo')
+    shadow.write_text('#!/bin/sh'+chr(10)+'echo shadow'+chr(10))
+    shadow.chmod(0o755)
+    for shell in (zsh,exe):
+        result = sp.run([shell, '-fc', 'command echo ordinary; command -p echo system; command -p ./echo'],
+                        cwd=cwd, env=dict(HOME=cwd,PATH=cwd,LC_ALL='C'),
+                        input=b'', capture_output=True, timeout=5)
+        assert (result.returncode,result.stdout,result.stderr)==(0,b'shadow\nsystem\nshadow\n',b''),result
+
 with tempfile.TemporaryDirectory() as d:
     env=dict(os.environ, HOME=d,LC_ALL="C",PWD=d,GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',RLSH_NO_PROFILE="1")
     # Replacement operands must never run as separate commands. Check

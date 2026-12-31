@@ -22,9 +22,24 @@ func listed(words, name string) bool {
 
 type resolution struct{ kind, value string }
 
-func (m *machine) resolveName(name string, pathOnly, all bool) []resolution {
+func (m *machine) resolveName(name string, pathOnly, all, system bool) []resolution {
 	var found []resolution
 	add := func(kind, value string) { found = append(found, resolution{kind, value}) }
+	if system {
+		// Reporting under command -p checks only builtins and the
+		// standard search path, even for operands containing slashes.
+		if listed(nativeBuiltins, name) {
+			add("builtin", name)
+		} else {
+			for _, dir := range filepath.SplitList(standardCommandPath) {
+				if path, err := exec.LookPath(dir + "/" + name); err == nil {
+					add("command", path)
+					break
+				}
+			}
+		}
+		return found
+	}
 	if !pathOnly {
 		if v, ok := m.aliasValue(name); ok {
 			add("alias", v)
@@ -59,11 +74,48 @@ func (m *machine) resolveName(name string, pathOnly, all bool) []resolution {
 	return found
 }
 
+// Zsh searches the system directories for command -p, including when
+// reporting a name with -v or -V. Unknown options leave the command intact.
+const standardCommandPath = "/usr/bin:/bin:/usr/sbin:/sbin"
+
+func commandOptions(words []string) (args []string, mode byte, system bool) {
+	args = words
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		flag := args[0]
+		args = args[1:]
+		if flag == "--" || flag == "-" {
+			break
+		}
+		for _, ch := range flag[1:] {
+			switch ch {
+			case 'p':
+				system = true
+			case 'v':
+				if mode == 0 {
+					mode = 'C'
+				}
+			case 'V':
+				mode = 'v'
+			default:
+				return words, 0, false
+			}
+		}
+	}
+	return
+}
+
 func (m *machine) whence(a []string) int {
 	mode := map[string]byte{"type": 'v', "which": 'c', "command": 'C'}[a[0]]
 	pathOnly, all, functions := false, false, false
 	args := a[1:]
-	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+	system := false
+	if a[0] == "command" {
+		args, mode, system = commandOptions(args)
+		if len(args) == 0 {
+			return 1
+		}
+	}
+	for a[0] != "command" && len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		flag := args[0]
 		args = args[1:]
 		if flag == "--" || flag == "-" {
@@ -97,7 +149,7 @@ func (m *machine) whence(a []string) int {
 	}
 	rc := 0
 	for _, name := range args {
-		matches := m.resolveName(name, pathOnly, all)
+		matches := m.resolveName(name, pathOnly, all, system)
 		if len(matches) == 0 {
 			rc = 1
 			if mode == 'w' {

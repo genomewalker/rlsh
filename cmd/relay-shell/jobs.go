@@ -781,6 +781,10 @@ func (m *machine) jobControl(a []string) error {
 func commandPath(c command) (string, error) {
 	name := c.argv[0]
 	if !strings.ContainsRune(name, '/') {
+		// Only change lookup. The program still inherits the caller's PATH.
+		if c.defaultPath {
+			c.env = []string{"PATH=" + standardCommandPath}
+		}
 		for i := len(c.env) - 1; i >= 0; i-- {
 			path, ok := strings.CutPrefix(c.env[i], "PATH=")
 			if !ok {
