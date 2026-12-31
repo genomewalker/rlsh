@@ -562,6 +562,12 @@ user widgets, file descriptor handlers and custom vi command maps.
 
 Use `vared -p 'Title> ' title` to edit a parameter at the prompt.
 Press Enter to store the edit or Ctrl-C to keep the original value.
+Ctrl-D on an empty line offers completion. With `-e` it returns
+status 1 and leaves the parameter unchanged. History navigation
+starts empty. Use `-h` to recall printable, single-line commands,
+including the current command. Consecutive duplicates count once.
+The editor does not save parameter edits to command history.
+
 Use `-c` to create a scalar, `-ca` for an indexed array and `-cA`
 for an associative array. Array edits use `IFS` separators. Escape
 a separator or a backslash with a backslash. Quotes are literal.

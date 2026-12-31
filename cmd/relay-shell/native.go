@@ -669,7 +669,7 @@ func (m *machine) interactive(root string) error {
 	signal.Notify(sig, syscall.SIGTSTP, syscall.SIGINT, syscall.SIGQUIT)
 	defer signal.Stop(sig)
 	m.signals = sig
-	cfg := &readline.Config{HistoryFile: filepath.Join(root, "native-history"), HistoryLimit: 5000, DisableAutoSaveHistory: true, AutoComplete: m, InterruptPrompt: "^C"}
+	cfg := &readline.Config{HistoryLimit: 5000, DisableAutoSaveHistory: true, AutoComplete: m, InterruptPrompt: "^C"}
 	keys := newEditorInput()
 	cfg.Stdin = keys
 	bridge := keys.attach(cfg)
@@ -687,7 +687,17 @@ func (m *machine) interactive(root string) error {
 		return e
 	}
 	defer ed.Close()
+	// Start with an in-memory history for parameter editing. Both
+	// configurations must be initialized before the first command.
+	// Creating one later would close and reload the command history.
+	// Keep the terminal and vi parser on their original shared config.
 	bridge.editor = ed
+	bridge.scratch = cfg
+	commands := cfg.Clone()
+	commands.HistoryFile = filepath.Join(root, "native-history")
+	if _, err := ed.Operation.SetConfig(commands); err != nil {
+		return err
+	}
 	m.editor = bridge
 	defer func() { m.editor = nil }()
 	for !m.done {
@@ -739,8 +749,10 @@ func (m *machine) interactive(root string) error {
 		// the same line still see changes made by earlier commands.
 		before, attrErr := unix.IoctlGetTermios(0, getTTYAttrs)
 		multi := false
+		bridge.current = line
 		err = m.inputLine(events, line, func() (string, error) {
 			multi = true
+			bridge.current = ""
 			ed.SetPrompt(m.editorPrompt("PS2", "... > "))
 			if events != nil {
 				fmt.Print("\x1b]133;P;k=s\a")

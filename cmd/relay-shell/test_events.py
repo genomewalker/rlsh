@@ -78,6 +78,14 @@ with tempfile.TemporaryDirectory() as tmp:
                 check(b"g(){ zle && BUFFER='print done'; CURSOR=999; zle backward-char; RBUFFER='E'; zle accept-line; }; zle -N demo g\r", ok)
                 data = check(b'$(touch widget-bad)\x18f', ok)
                 assert b'133;C\adonE\r' in data and not Path('widget-bad').exists(), data[-350:]
+                check(b"val=''; vared val\r\x04abc\r", ok)
+                data = check(b'print $val\r', ok)
+                assert b'133;C\aabc\r' in data, data[-350:]
+                check(b"val=base; vared -h val\r\x10\x15private-edit\r", ok)
+                data = check(b"print $val\r", ok)
+                assert b'133;C\aprivate-edit\r' in data, data[-350:]
+                data = check(b"\x10", [], b"print $val")
+                check(b"\x03", [cwd,A,B])
                 check(b"val=base; vared -p EDIT val\r\x02!\r", ok)
                 data = check(b'print $val\r', ok)
                 assert b'133;C\abas!e\r' in data, data[-350:]
@@ -141,6 +149,10 @@ with tempfile.TemporaryDirectory() as tmp:
             else:
                 raise AssertionError('timeout exiting')
             assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 7
+            if term != "dumb":
+                history, = Path(tmp).rglob("native-history")
+                saved = history.read_bytes()
+                assert b"private-edit" not in saved and b"vared -h val" in saved
             expected = [] if term == 'dumb' else [C, b'133;D;7']
             assert re.findall(rb'\x1b\]([^\a]*)\a', tail) == expected, tail[-250:]
         finally:

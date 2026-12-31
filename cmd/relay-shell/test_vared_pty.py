@@ -1,11 +1,17 @@
 """Compare parameter values after real terminal edits with local Zsh."""
-import errno, os, pty, select, sys, tempfile, time
+import errno, os, pty, select, signal, sys, tempfile, time
 from pathlib import Path
 
 cases = [
     (r"a=(one 'two words' 'x\y')", "a", r" new\ word"),
     ("a=(x '' y)", "a", "   "),
     ("a=()", "a", ""),
+    ("a=keep", "a", "\x10!"),
+    ("a=keep", "a", "\x1b[A!"),
+    ("a=old", "-h a", "\x10"),
+    ("a=next", "-h a", "\x10\x10"),
+    ("a=abc", "a", "\x02\x04"),
+    ("a=abc", "-e a", "\x02\x04"),
     ("a=(first second)", "'a[-1]'", " two"),
     ("a=(first)", "'a[3]'", "third"),
     ("a=abc", "'a[2]'", "long"),
@@ -49,12 +55,23 @@ def run(shell):
             until(prompt)
             results = []
             for setup, target, edit in cases:
-                command = f"unset a IFS; {setup or ':'}; vared -p ED''IT {target}; typeset -p a >out\r"
+                # Compare recalled commands literally, independent of how
+                # typeset quotes adjacent apostrophes or exclamation marks.
+                output = 'print -r -- "$a"' if edit.startswith(("\x10", "\x1b")) else "typeset -p a"
+                command = f"unset a IFS; {setup or ':'}; vared -p ED''IT {target}; {output} >out\r"
                 os.write(fd, command.encode())
                 until(b"EDIT")
                 os.write(fd, edit.encode() + b"\r")
+                if len(shell) == 1:
+                    # Resizing during a command-history switch must be safe.
+                    os.kill(pid, signal.SIGWINCH)
                 until(prompt)
                 results.append(Path(home, "out").read_bytes())
+            os.write(fd, b"a=keep; vared -e -p ED''IT a; print -r -- $? $a >out\r")
+            until(b"EDIT")
+            os.write(fd, b"\x15\x04")
+            until(prompt)
+            assert Path(home, "out").read_bytes() == b"1 keep\n"
             assert not Path(home, "bad").exists()
             os.write(fd, b"exit 0\r")
             # Drain the terminal before waiting. A child can block restoring

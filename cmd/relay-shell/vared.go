@@ -133,6 +133,24 @@ func (m *machine) vared(args []string) error {
 	if !utf8.ValidString(draft) || strings.IndexFunc(draft, unicode.IsControl) >= 0 {
 		return fmt.Errorf("expected a single line of printable text")
 	}
+	// Isolate navigation, incremental search and uncommitted edits.
+	// In particular, accepting a recalled line must never cause the
+	// outer prompt to save the edited value as a command.
+	commands, err := b.editor.Operation.SetConfig(b.scratch)
+	if err != nil {
+		return err
+	}
+	defer b.editor.Operation.SetConfig(commands)
+	b.editor.ResetHistory()
+	defer b.editor.ResetHistory()
+	if flags['h'] {
+		for _, event := range m.events.events {
+			b.recall(event.text)
+		}
+		b.recall(b.current)
+	}
+	b.listEmpty.Store(!flags['e'])
+	defer b.listEmpty.Store(false)
 	b.editor.SetVimMode(b.input.configure(m.keys, m.widgets))
 	b.editor.SetPrompt(m.renderEditorPrompt(values['p']))
 	line, err := m.readEditor(b, draft, "vared")
@@ -177,6 +195,13 @@ func (m *machine) vared(args []string) error {
 		return m.setOrderedAssoc(name, pairs, order)
 	default:
 		return err
+	}
+}
+
+// Imported events can contain terminal controls or multiple lines.
+func (b *widgetBridge) recall(line string) {
+	if line != "" && utf8.ValidString(line) && strings.IndexFunc(line, unicode.IsControl) < 0 {
+		b.editor.SaveHistory(line)
 	}
 }
 

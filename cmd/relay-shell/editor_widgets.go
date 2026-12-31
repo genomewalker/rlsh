@@ -17,11 +17,16 @@ type lineEdit struct {
 	next rune
 }
 type widgetBridge struct {
-	input    *editorInput
-	settled  syncatomic.Pointer[chan struct{}]
-	editor   *readline.Instance
-	requests chan *lineEdit
-	replies  chan struct{}
+	input     *editorInput
+	scratch   *readline.Config
+	current   string
+	draft     string
+	listEmpty syncatomic.Bool
+	empty     syncatomic.Bool
+	settled   syncatomic.Pointer[chan struct{}]
+	editor    *readline.Instance
+	requests  chan *lineEdit
+	replies   chan struct{}
 }
 
 // Readline's terminal pauses after Ctrl-D until the operation explicitly
@@ -30,8 +35,20 @@ type widgetBridge struct {
 // pause to Bell (no buffer mutation) to reach the post-key listener.
 func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 	b := &widgetBridge{input: r, requests: make(chan *lineEdit), replies: make(chan struct{})}
+	// Readline's width callback touches search and completion state
+	// replaced by SetConfig and used by the input loop. Coalesce
+	// SIGWINCH and apply it at the next prompt or before the next key.
+	var resized syncatomic.Bool
+	var resize func()
+	cfg.FuncOnWidthChanged = func(update func()) {
+		resize = update
+		readline.DefaultOnWidthChanged(func() { resized.Store(true) })
+	}
 	var key *widgetKey
 	cfg.FuncFilterInputRune = func(c rune) (rune, bool) {
+		if resized.Swap(false) {
+			resize()
+		}
 		// Readline v1.5.1 delivers the result before its final GetConfig
 		// call. Wait for the associated listener before reconfiguring vi
 		// mode. A key consumed by search or completion produces no result
@@ -52,11 +69,26 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 				key = w
 				return readline.CharBell, true
 			}
+			if b.listEmpty.Load() && b.empty.Load() && b.editor.Operation.IsNormalMode() {
+				// The terminal paused for Ctrl-D. Tab does not resume it.
+				b.editor.Terminal.KickRead()
+				return readline.CharTab, true
+			}
 		}
 		return c, true
 	}
 	cfg.SetListener(func(line []rune, pos int, c rune) ([]rune, int, bool) {
+		// SetBuffer redraws immediately. Wait for the initial callback
+		// after EnterRawMode so the tty cannot consume early edits.
+		if c == 0 {
+			resized.Store(false)
+			resize()
+			if b.draft != "" {
+				b.editor.Operation.SetBuffer(b.draft)
+			}
+		}
 		if c != 0 {
+			b.empty.Store(len(line) == 0)
 			if ch := b.settled.Swap(nil); ch != nil {
 				close(*ch)
 			}
@@ -71,6 +103,7 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 		<-b.replies
 		r.resume.Store(e.next)
 		b.editor.Terminal.KickRead()
+		b.empty.Store(len(e.line) == 0)
 		return e.line, e.pos, true
 	})
 	return b
@@ -79,16 +112,15 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 // Readline waits for its input goroutine. Service callbacks synchronously
 // here, where command state, traps and job control live.
 func (m *machine) readEditor(b *widgetBridge, draft, context string) (string, error) {
+	b.empty.Store(draft == "")
 	var line string
 	var err error
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		if draft == "" {
-			line, err = b.editor.Readline()
-		} else {
-			line, err = b.editor.ReadlineWithDefault(draft)
-		}
+		b.draft = draft
+		line, err = b.editor.Readline()
+		b.draft = ""
 	}()
 	for {
 		select {
