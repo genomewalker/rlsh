@@ -4846,6 +4846,23 @@ for opt in ("", "setopt numericglobsort; ", "setopt nocaseglob; ", "setopt nullg
             cases.append((f"array glob {opt}{assign}{pat})",
                           "touch a1 a9 a10 A1 a2 b5 b4 c8 1t 2p aa ba; "
                           + opt + assign + pat + '); print -rl -- "$v[@]"'))
+# Double brackets parse operators before expansion. Verify both logical
+# grouping and that the skipped terms cannot create files.
+conditions = [
+    '! x && ""', '! "" || x', '"" && x || x', 'x || "" && ""',
+    '! ( x && "" )', '! ! x && x', '! x && -o bogus', '! -o bogus',
+    '-o bogus || x', '-o bogus && x', '-o bogus || ""', '-o bogus || -o other',
+    'x || -n "$(print run >bad)"', '! x && -n "$(print run >bad)"',
+    '"" && -n "$(print run >bad)" || -n "$(print chosen >good)"',
+    'n -eq 2', '1+2 -ge n+1', 'n+1 -lt 4', '16#f -eq 15',
+    'missing -eq 0', '-c /dev/null', '-b /dev/null', '-t 1', '-t 1+2',
+]
+conditions += ['-v '+v for v in ('a[1]', 'a[2]', 'a[3]', 'a[-1]', 'a[*]', 'a[@]', 'RANDOM', 'status')]
+conditions += ['-o '+v for v in ('interactive', 'i', 'm', 's', 'f', 'nomatch', 'no_nomatch', 'NO_INTERACTIVE', 'shinstdin')]
+conditions += ['-'+op+' .' for op in 'bcgGkOu']
+cases.extend(("double bracket "+str(i), "n=2; a=(x y); [[ "+expr+" ]]; print rc=$?")
+             for i,expr in enumerate(conditions))
+
 # The single-bracket builtin receives expanded words, including literal
 # wildcard characters. Compare its status and diagnostics to test as well.
 test_words = [
@@ -5897,7 +5914,7 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

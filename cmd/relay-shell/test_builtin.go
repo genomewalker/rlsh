@@ -333,6 +333,10 @@ func (p *testParser) binary(a, op, b string) bool {
 		p.err = err
 		return false
 	}
+	return compareIntegers(i, op, j)
+}
+
+func compareIntegers(i int, op string, j int) bool {
 	switch op {
 	case "-eq":
 		return i == j

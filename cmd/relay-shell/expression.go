@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
@@ -62,6 +61,10 @@ func (m *machine) expression(s *syntax.Stmt, cfg *expand.Config) {
 	switch x := s.Cmd.(type) {
 	case *syntax.TestClause:
 		ok, err = testExpression(cfg, x.X)
+		if _, unknown := err.(unknownTestOption); unknown {
+			m.status = 3
+			return
+		}
 	case *syntax.ArithmCmd:
 		cfg.Env = arithmeticEnv{cfg.Env.(wordEnv), m, new(int)}
 		var n int
@@ -90,9 +93,98 @@ func testWord(cfg *expand.Config, expr syntax.TestExpr) (string, error) {
 	return arrayLiteral(cfg, w)
 }
 
-// Evaluate only the selected branch. A substitution in a skipped test must
-// never run. Test operands do not undergo field splitting or pathname expansion.
+// The parser nests logical operators on the right, including under !.
+// Read one term at a time so ! binds before &&, then ||. Parentheses
+// start a fresh expression. Never expand a word on a skipped branch.
 func testExpression(cfg *expand.Config, expr syntax.TestExpr) (bool, error) {
+	var pass bool
+	var err error
+	eval := true
+	for {
+		negate := false
+		for {
+			u, ok := expr.(*syntax.UnaryTest)
+			if !ok || u.Op != syntax.TsNot {
+				break
+			}
+			negate = !negate
+			expr = u.X
+		}
+		left := expr
+		b, logical := expr.(*syntax.BinaryTest)
+		logical = logical && (b.Op == syntax.AndTest || b.Op == syntax.OrTest)
+		if logical {
+			left = b.X
+		}
+		if eval {
+			pass, err = testTerm(cfg, left)
+			if err != nil {
+				if _, ok := err.(unknownTestOption); !ok {
+					return false, err
+				}
+				pass = false
+			} else if negate {
+				pass = !pass
+			}
+		}
+		if !logical {
+			return pass, err
+		}
+		if b.Op == syntax.OrTest {
+			if pass {
+				return true, nil
+			}
+			eval = true
+		} else {
+			eval = pass
+		}
+		expr = b.Y
+	}
+}
+
+// An unknown option produces status 3, even under negation. An OR
+// alternative may still supply the final status.
+type unknownTestOption string
+
+func (name unknownTestOption) Error() string { return "no such option: " + string(name) }
+
+func testOption(env wordEnv, name string) (bool, error) {
+	if len(name) == 1 {
+		if opt := optionLetters[rune(name[0])]; opt != "" {
+			name = opt
+		} else {
+			switch name {
+			case "i", "m", "Z":
+				return env.machine.tty, nil
+			case "s":
+				return env.machine.tty || !env.machine.commandText && env.machine.sourceName == "", nil
+			case "x", "v", "n", "r":
+				return false, nil
+			}
+		}
+	}
+	if p, _ := env.opts.lookup(name); p != nil {
+		return env.opts.enabled(name), nil
+	}
+	key := optionKey(name)
+	neg := strings.HasPrefix(key, "no")
+	switch strings.TrimPrefix(key, "no") {
+	case "interactive", "monitor", "zle":
+		return env.machine.tty != neg, nil
+	case "shinstdin", "stdin":
+		return (env.machine.tty || !env.machine.commandText && env.machine.sourceName == "") != neg, nil
+	case "hashdirs", "rcs", "login", "restricted", "xtrace", "verbose":
+		return neg, nil
+	case "exec":
+		return !neg, nil
+	}
+	err := unknownTestOption(name)
+	env.machine.reportCommandError("", err)
+	return false, err
+}
+
+func testTerm(cfg *expand.Config, expr syntax.TestExpr) (bool, error) {
+	env := cfg.Env.(wordEnv)
 	switch x := expr.(type) {
 	case *syntax.ParenTest:
 		return testExpression(cfg, x.X)
@@ -100,59 +192,21 @@ func testExpression(cfg *expand.Config, expr syntax.TestExpr) (bool, error) {
 		v, err := arrayLiteral(cfg, x)
 		return v != "", err
 	case *syntax.UnaryTest:
-		if x.Op == syntax.TsNot {
-			v, err := testExpression(cfg, x.X)
-			return !v, err
-		}
 		v, err := testWord(cfg, x.X)
 		if err != nil {
 			return false, err
 		}
-		switch x.Op {
-		case syntax.TsOptSet:
-			env, _ := cfg.Env.(wordEnv)
-			return env.opts.enabled(v), nil
-		case syntax.TsNempStr:
-			return v != "", nil
-		case syntax.TsEmpStr:
-			return v == "", nil
-		case syntax.TsVarSet:
-			return cfg.Env.Get(v).Set, nil
-		case syntax.TsSmbLink:
-			f, err := os.Lstat(v)
-			return err == nil && f.Mode()&os.ModeSymlink != 0, nil
-		case syntax.TsRead, syntax.TsWrite, syntax.TsExec:
-			mode := map[syntax.UnTestOperator]uint32{syntax.TsRead: 4, syntax.TsWrite: 2, syntax.TsExec: 1}[x.Op]
-			return syscall.Access(v, mode) == nil, nil
-		case syntax.TsExists, syntax.TsRegFile, syntax.TsDirect, syntax.TsNoEmpty, syntax.TsSocket, syntax.TsNmPipe:
-			f, err := os.Stat(v)
-			if err != nil {
-				return false, nil
-			}
-			switch x.Op {
-			case syntax.TsRegFile:
-				return f.Mode().IsRegular(), nil
-			case syntax.TsDirect:
-				return f.IsDir(), nil
-			case syntax.TsNoEmpty:
-				return f.Size() > 0, nil
-			case syntax.TsSocket:
-				return f.Mode()&os.ModeSocket != 0, nil
-			case syntax.TsNmPipe:
-				return f.Mode()&os.ModeNamedPipe != 0, nil
-			}
-			return true, nil
+		if x.Op == syntax.TsOptSet {
+			return testOption(env, v)
 		}
-		return false, fmt.Errorf("unsupported test %s", x.Op)
+		p := testParser{env: env}
+		pass := p.unary(x.Op.String(), v)
+		if p.fatal {
+			env.machine.interrupted = true
+		}
+		return pass, p.err
 	case *syntax.BinaryTest:
 		op := x.Op.String()
-		if op == "&&" || op == "||" {
-			a, err := testExpression(cfg, x.X)
-			if err != nil || a == (op == "||") {
-				return a, err
-			}
-			return testExpression(cfg, x.Y)
-		}
 		a, err := testWord(cfg, x.X)
 		if err != nil {
 			return false, err
@@ -182,28 +236,15 @@ func testExpression(cfg *expand.Config, expr syntax.TestExpr) (bool, error) {
 		case "-nt", "-ot", "-ef":
 			return testFiles(a, op, b), nil
 		case "-eq", "-ne", "-ge", "-gt", "-le", "-lt":
-			i, err := integerNumber(a)
+			i, _, err := integerValue(env, a)
 			if err != nil {
 				return false, err
 			}
-			j, err := integerNumber(b)
+			j, _, err := integerValue(env, b)
 			if err != nil {
 				return false, err
 			}
-			switch op {
-			case "-eq":
-				return i == j, nil
-			case "-ne":
-				return i != j, nil
-			case "-ge":
-				return i >= j, nil
-			case "-gt":
-				return i > j, nil
-			case "-le":
-				return i <= j, nil
-			case "-lt":
-				return i < j, nil
-			}
+			return compareIntegers(i, op, j), nil
 		}
 		return false, fmt.Errorf("unsupported comparison %s", op)
 	}
