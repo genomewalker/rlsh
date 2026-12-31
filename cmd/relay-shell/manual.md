@@ -578,8 +578,12 @@ including the current command. Consecutive duplicates count once.
 The editor does not save parameter edits to command history.
 
 Use `-c` to create a scalar, `-ca` for an indexed array and `-cA`
-for an associative array. Array edits use `IFS` separators. Escape
-a separator or a backslash with a backslash. Quotes are literal.
+for an associative array. Array edits use `IFS` separators. Within
+a word, a backslash quotes a separator or another backslash.
+At the start of the line or after separating whitespace, Zsh
+consumes one leading backslash and skips any following IFS
+whitespace. For example, with the default IFS, `a \ b` gives two
+words, while `a\ b` gives one. Quotes are literal.
 An associative array needs alternating keys and values.
 
 To keep spaces or empty values intact, edit one entry with

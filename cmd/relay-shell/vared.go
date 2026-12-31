@@ -320,34 +320,65 @@ func varedJoin(st varState, ifs string) string {
 	return b.String()
 }
 
-// Unlike read, vared quotes only separators and backslashes. Protect other
-// backslashes before splitting. A final IFS space ends the previous field
-// without starting another one, unlike a non-whitespace separator.
+// vared treats a backslash at the start of a whitespace-delimited
+// field as a field marker. It can introduce an empty field. After
+// a non-space separator the next field has already started.
 func varedFields(line, ifs string) []string {
-	var b strings.Builder
-	quoted, lastWasData := false, false
-	for _, r := range line {
-		if !quoted && r == '\\' {
-			quoted = true
-			continue
-		}
-		sep := strings.ContainsRune(ifs, r)
-		if quoted {
-			if r != '\\' && !sep {
-				b.WriteByte('\\')
+	skipSpace := func() {
+		for line != "" {
+			r, n := utf8.DecodeRuneInString(line)
+			if !ifsSpace(ifs, r) {
+				break
 			}
-			b.WriteByte('\\')
+			line = line[n:]
 		}
-		b.WriteRune(r)
-		if !quoted && sep && ifsSpace(ifs, r) {
-			continue
-		}
-		lastWasData = quoted || !sep
-		quoted = false
 	}
-	fields := ifsFields(b.String(), ifs, false, false, maxArraySize+2, true)
-	if fields[len(fields)-1] == "" && (lastWasData || len(fields) == 1) {
-		fields = fields[:len(fields)-1]
+	var fields []string
+	slashSep := strings.ContainsRune(ifs, '\\')
+	skipSpace()
+	afterSep := false
+	for (line != "" || afterSep) && len(fields) <= maxArraySize {
+		if !afterSep && strings.HasPrefix(line, "\\") {
+			line = line[1:]
+			skipSpace()
+			if slashSep {
+				fields = append(fields, "")
+				afterSep = true
+				continue
+			}
+		}
+		var word strings.Builder
+		for line != "" {
+			r, n := utf8.DecodeRuneInString(line)
+			if r == '\\' {
+				// With the default IFS a trailing backslash quotes
+				// the NUL terminator and contributes no data.
+				if len(line) == 1 && strings.ContainsRune(ifs, 0) {
+					line = ""
+					break
+				}
+				next, size := utf8.DecodeRuneInString(line[1:])
+				if size > 0 && (next == '\\' || strings.ContainsRune(ifs, next)) {
+					word.WriteString(line[1 : 1+size])
+					line = line[1+size:]
+					continue
+				}
+			}
+			if strings.ContainsRune(ifs, r) {
+				break
+			}
+			word.WriteString(line[:n])
+			line = line[n:]
+		}
+		fields = append(fields, word.String())
+		// Whitespace around a non-space separator is part of it.
+		skipSpace()
+		r, n := utf8.DecodeRuneInString(line)
+		afterSep = n > 0 && strings.ContainsRune(ifs, r)
+		if afterSep {
+			line = line[n:]
+			skipSpace()
+		}
 	}
 	return fields
 }
