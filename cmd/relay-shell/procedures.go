@@ -5,6 +5,7 @@ import (
 	"github.com/genomewalker/rlsh/internal/housekeeping"
 	"mvdan.cc/sh/v3/syntax"
 	"strconv"
+	"strings"
 )
 
 type savedLocal struct {
@@ -102,6 +103,45 @@ func (m *machine) restoreLocals(locals map[string]savedLocal) {
 			delete(m.types, k)
 		}
 	}
+}
+
+// Save both sides of tied parameters before a temporary assignment.
+func (m *machine) rememberVariable(saved map[string]savedLocal, name string) {
+	for _, k := range []string{name, pathPeer(name)} {
+		if _, ok := saved[k]; k != "" && !ok {
+			kind, typed := m.types[k]
+			saved[k] = savedLocal{m.varState(k), kind, typed, m.unique[k], m.caseFlags[k], m.readonly[k]}
+		}
+	}
+}
+
+// Prefixes are exported for the entire call, including its EXIT trap.
+// Unlike a local declaration they preserve existing scalar attributes.
+func (m *machine) withFunctionPrefix(prefix []string, bases map[string]int, call func()) {
+	if len(prefix) == 0 {
+		call()
+		return
+	}
+	saved := make(map[string]savedLocal)
+	defer m.restoreLocals(saved)
+	for _, pair := range prefix {
+		k, v, _ := strings.Cut(pair, "=")
+		m.rememberVariable(saved, k)
+		if pathScalar(k) == "" {
+			if _, indexed := m.arrays[k]; indexed || m.assoc[k] != nil {
+				m.markUnique(k, false)
+			}
+			m.markPending(k)
+		}
+		if base := bases[k]; base != 0 && isIntegerKind(m.types[k]) {
+			m.types[k] = integerKind(base)
+		}
+		if err := m.setVar(k, v); err != nil {
+			m.fail(err)
+			return
+		}
+	}
+	call()
 }
 
 func (m *machine) saveLocal(k string) {

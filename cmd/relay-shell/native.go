@@ -1557,30 +1557,53 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		}
 		if _, lazy := m.lazy[a[0]]; !forceBuiltin && (lazy || m.procedures[a[0]] != nil) {
 			body := m.procedures[a[0]]
-			if canInline && !single && i == len(cmds)-1 && len(c.env) == 0 {
-				c.inline = func() { m.callWithPipes(c.processPipes, body, a, src, nil) }
-				continue
-			}
-			if len(cmds) > 1 || s.Background {
-				// Use the normal stage plumbing for pipes, signals and status.
-				// Even the function name travels as data, outside the program.
-				var program bytes.Buffer
-				if err := m.childOptions(&program); err != nil {
-					m.fail(err)
-					return
-				}
-				start := program.Len()
-				program.WriteString(`"$0" "$@"`)
-				c.env = append(c.env, m.shellVarsEnv()...)
-				c.argv = m.childCommand(&program, start, a[0], a[1:])
-				continue
-			}
-			if !single || len(c.env) > 0 {
-				m.fail(errors.New("run standalone functions in the foreground without redirects or assignment prefixes"))
+			prefix := c.env
+			if single {
+				m.withFunctionPrefix(prefix, c.integerBases, func() {
+					m.callWithPipes(c.processPipes, body, a, src, scratch)
+				})
 				return
 			}
-			m.callWithPipes(c.processPipes, body, a, src, scratch)
-			return
+			if canInline && i == len(cmds)-1 {
+				c.env = nil
+				c.inline = func() {
+					m.withFunctionPrefix(prefix, c.integerBases, func() {
+						m.callWithPipes(c.processPipes, body, a, src, nil)
+					})
+				}
+				continue
+			}
+			// Use the normal stage plumbing for pipes, signals and status.
+			// Even the function name travels as data, outside the program.
+			var program bytes.Buffer
+			if err := m.childOptions(&program); err != nil {
+				m.fail(err)
+				return
+			}
+			start := program.Len()
+			program.WriteString(`"$0" "$@"`)
+			// Snapshot the converted exports and corresponding raw values
+			// together, before unwinding the parent for the next stage.
+			ready := false
+			m.withFunctionPrefix(prefix, c.integerBases, func() {
+				c.env = nil
+				for _, pair := range prefix {
+					k, _, _ := strings.Cut(pair, "=")
+					if scalar := pathScalar(k); scalar != "" {
+						k = scalar
+					}
+					if v, ok := os.LookupEnv(k); ok {
+						c.env = append(c.env, k+"="+v)
+					}
+				}
+				c.env = append(c.env, m.shellVarsEnv()...)
+				ready = true
+			})
+			if !ready {
+				return
+			}
+			c.argv = m.childCommand(&program, start, a[0], a[1:])
+			continue
 		}
 		if f, ok := m.functions[a[0]]; ok && !forceBuiltin {
 			if len(f.params) != len(a)-1 {

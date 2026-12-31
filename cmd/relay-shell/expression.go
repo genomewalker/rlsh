@@ -38,12 +38,7 @@ func (e arithmeticEnv) Set(name string, v expand.Variable) error {
 		return fmt.Errorf("expected a scalar arithmetic variable %q", name)
 	}
 	if e.stageWrites != nil {
-		for _, k := range []string{name, pathPeer(name)} {
-			if _, saved := e.stageWrites[k]; k != "" && !saved {
-				kind, typed := e.shell.types[k]
-				e.stageWrites[k] = savedLocal{e.shell.varState(k), kind, typed, e.shell.unique[k], e.shell.caseFlags[k], e.shell.readonly[k]}
-			}
-		}
+		e.shell.rememberVariable(e.stageWrites, name)
 	}
 	kind := e.shell.types[name]
 	// Zsh creates an integer on first arithmetic assignment, but does
