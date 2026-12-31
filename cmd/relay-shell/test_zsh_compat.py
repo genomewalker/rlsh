@@ -4894,6 +4894,59 @@ cases.extend(("inherited locals "+str(i), src) for i,src in enumerate([
     "f(){ local -x Foo148=hi; (env | grep -E '^(RLSH_SHELL_VARS|Foo148)='); }; f",
     'f(){ local x=local; (g(){ local -i x=3; print $parameters[x]; }; g; print $parameters[x] $x); }; f',
 ]))
+cases.extend([
+    ('function prefix indexed child', 'x=(one two); f(){ env | grep ^x=; }; x=val f; print $x ${(t)x}; env | grep ^x='),
+    ('function prefix assoc child', 'typeset -A x; x[k]=old; f(){ env | grep ^x=; }; x=val f; print $x[k] ${(t)x}; env | grep ^x='),
+])
+cases.extend(("option cursor "+str(i), src) for i,src in enumerate([
+    'print "$OPTIND:$+OPTIND:$parameters[OPTIND]:$OPTARG:$+OPTARG:$parameters[OPTARG]"',
+    'OPTIND=2+2; print $OPTIND',
+    'OPTIND+=3; print $OPTIND',
+    'OPTIND=0; print $OPTIND; getopts ab o -ab; print $o $OPTIND',
+    'OPTIND=-1; print $OPTIND; getopts ab o -ab; print $o $OPTIND',
+    'OPTIND=8; getopts ab o -ab; print $? $OPTIND',
+    'unset OPTIND OPTARG; print "$OPTIND:$+OPTIND:$parameters[OPTIND]:$OPTARG:$+OPTARG:$parameters[OPTARG]"',
+    'unset OPTIND; OPTIND=3+3; print $OPTIND $parameters[OPTIND]',
+    'unset OPTIND OPTARG; getopts a: o -aB; print $OPTIND $OPTARG $o $+OPTIND $+OPTARG',
+    'getopts ab o -ab; OPTIND=1; getopts ab o -ab; print $OPTIND $o',
+    'getopts ab o -ab; OPTIND=$OPTIND; getopts ab o -ab; print $OPTIND $o',
+    'getopts ab o -ab; (( OPTIND=1 )); getopts ab o -ab; print $OPTIND $o',
+    'getopts ab o -ab; (getopts ab o -ab; print $o); print "$(getopts ab o -ab; print $o)"; getopts ab o -ab; print $o',
+    'getopts ab o -ab; f(){ getopts ab o -ab; print $o; }; f; getopts ab o -ab; print $o',
+    'f(){ local OPTIND; print "$OPTIND:$parameters[OPTIND]"; }; f',
+    'f(){ local OPTIND=3+3; print "$OPTIND:$parameters[OPTIND]"; }; f',
+    'f(){ local OPTARG; print "$OPTARG:$parameters[OPTARG]"; }; f',
+    'export OPTIND=3+2; print $OPTIND $parameters[OPTIND]; env | grep ^OPTIND=',
+    'OPTIND=7; f(){ print $OPTIND; OPTIND=5; }; f; print $OPTIND',
+    'OPTARG=orig; f(){ print $OPTARG; getopts c: o -cX; }; f; print $OPTARG',
+    'unset OPTARG; getopts ab o -ab; print "$o:$OPTARG:$+OPTARG:$parameters[OPTARG]"',
+    'getopts ab o -ab; unset OPTIND; getopts ab o -ab; print $o $OPTIND',
+    'OPTIND=3; set -- -a -b -c; getopts abc o; print $o $OPTIND',
+    'typeset -p OPTIND OPTARG',
+    'getopts ab o -ab; OPTIND=1; getopts ab o -ab; print $o',
+    'OPTIND=2; unset OPTIND; getopts ab o -a -b; print $o $+OPTIND; getopts ab o -a -b; print $? $o $+OPTIND',
+    'unset OPTIND; f(){ print $+OPTIND $OPTIND; }; f; print $+OPTIND',
+    'getopts a: o -a1; unset OPTIND; getopts b o -a -b; print $o $+OPTIND',
+    'OPTIND=4; f(){ unset OPTIND; }; f; print $OPTIND $+OPTIND',
+    'OPTIND=4; f(){ local OPTIND; getopts a o -a; print $o $OPTIND; }; f; print $OPTIND',
+    'OPTIND=4; f(){ local OPTIND=2; getopts abc o -a -b -c; print $o $OPTIND; }; f; print $OPTIND',
+    'unset OPTIND; getopts a o -a; getopts a o -a; print $? $+OPTIND; OPTIND=1; getopts a o -a; print $? $o $OPTIND',
+    'export OPTIND=2; unset OPTIND; OPTIND=1; print $parameters[OPTIND]',
+    'unset OPTARG; OPTARG=foo; print $parameters[OPTARG]',
+    'getopts ab o -ab; OPTIND=2; OPTIND=1; getopts ab o -ab; print $o',
+    'getopts ab o -ab; OPTIND=0; getopts ab o -ab; print $o',
+    'OPTIND=2; unset OPTIND; (getopts ab o -a -b; print $o $+OPTIND)',
+    "env | grep '^OPTIND='; print $parameters[OPTIND]",
+    'unset OPTIND; f(){ OPTIND=9; }; f; print $OPTIND $+OPTIND',
+    'OPTIND=4; f(){ export OPTIND=7; }; f; print $parameters[OPTIND] $OPTIND',
+    'OPTIND=4; f(){ unset OPTIND; }; f; getopts abc o -a -b -c -b; print $o $+OPTIND',
+    'readonly OPTIND; f(){ print $OPTIND; }; f; print $?',
+    'readonly OPTIND; getopts ab o -ab; print $? $o $OPTIND',
+    'readonly OPTARG; getopts a: o -axy; print $? $o $OPTARG',
+    'readonly OPTIND; (OPTIND=3) 2>/dev/null; print $? $OPTIND',
+    'readonly OPTARG; (OPTARG=bad) 2>/dev/null; print $? $OPTARG',
+    'readonly OPTIND; getopts a: o -aX; print $o $OPTARG $OPTIND; (OPTIND=2) 2>/dev/null; print $?',
+]))
 cases.extend(("shell level "+str(i), src) for i,src in enumerate([
     'print -r -- $SHLVL $parameters[SHLVL] $parameters[OLDPWD]; [[ "$OLDPWD" == "$PWD" && "$PWD" == "$(pwd -P)" ]] && print correct-directory || exit 77',
     'SHLVL=2+2; print $SHLVL',
@@ -6034,6 +6087,8 @@ with tempfile.TemporaryDirectory() as d:
                     invocation=[*argv[:-1],'./job']
                 # Unicode handling depends on the active locale.
                 run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith(('dollar quote UTF-8 ', 'scalar write UTF-8 ', 'case locale UTF-8 ')) else env
+                if k == 'option cursor 37':
+                    run_env = dict(env, OPTIND='77', OPTARG='inherited')
                 if k == 'shell level 0':
                     run_env = dict(env, PWD='/etc', OLDPWD='/tmp')
                 if k.startswith(("cdpath ", "tied declaration ")):

@@ -8,6 +8,17 @@ import (
 	"unicode/utf8"
 )
 
+func (m *machine) optionCursor(raw string) (int, int) {
+	pos, _ := strconv.Atoi(raw)
+	if pos < 1 {
+		return 1, 0
+	}
+	if pos != m.optPosition {
+		return pos, 0
+	}
+	return pos, m.optOffset
+}
+
 // OPTIND points to a group until the next call consumes its last
 // option. Keep the byte offset private to the invoking function.
 func (m *machine) getopts(a []string) error {
@@ -20,18 +31,19 @@ func (m *machine) getopts(a []string) error {
 	if len(a) > 2 {
 		args = a[2:]
 	}
-	raw, _ := m.lookupVar("OPTIND")
-	pos, _ := strconv.Atoi(raw)
-	if pos < 1 {
-		pos = 1
+	raw, visible := m.lookupVar("OPTIND")
+	pos, off := m.optionCursor(raw)
+	if !visible && m.optPosition > 0 {
+		pos, off = m.optPosition, m.optOffset
 	}
-	off := m.optOffset
-	if pos != m.optPosition {
-		off = 0
-	}
+	// Internal cursor updates, unlike script assignments, also apply
+	// to read-only special parameters. dest still uses normal assignment.
 	advance := func(i, j int) error {
 		m.optPosition, m.optOffset = i, j
-		return m.setVar("OPTIND", strconv.Itoa(i))
+		if !visible {
+			return nil
+		}
+		return m.storeScalar("OPTIND", strconv.Itoa(i))
 	}
 	m.status = 1
 	for pos <= len(args) {
@@ -84,8 +96,10 @@ func (m *machine) getopts(a []string) error {
 		if err := advance(pos, off); err != nil {
 			return err
 		}
-		if err := m.setVar("OPTARG", arg); err != nil {
-			return err
+		if _, visible := m.lookupVar("OPTARG"); visible {
+			if err := m.storeScalar("OPTARG", arg); err != nil {
+				return err
+			}
 		}
 		if err := m.assign(dest, value, ""); err != nil {
 			return err

@@ -130,12 +130,17 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 				continue
 			}
 			delete(m.ties, k)
-			// Unsetting SHLVL hides its value but preserves its special
-			// integer and export attributes for a subsequent assignment.
-			levelExport := false
-			if k == "SHLVL" {
+			// Unset special parameters retain their type and export
+			// attributes. getopts also keeps its private cursor.
+			keepExport := false
+			if k == "OPTIND" {
+				if raw, ok := m.lookupVar(k); ok {
+					m.optPosition, m.optOffset = m.optionCursor(raw)
+				}
+			}
+			if k == "SHLVL" || k == "OPTIND" || k == "OPTARG" {
 				state := m.varState(k)
-				levelExport = state.exported || state.pending
+				keepExport = state.exported || state.pending
 			} else {
 				delete(m.types, k)
 			}
@@ -143,7 +148,7 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 			delete(m.caseFlags, k)
 			if err := m.unsetVar(k); err != nil {
 				rc = fail("%v", err)
-			} else if levelExport {
+			} else if keepExport {
 				m.markPending(k)
 			}
 		}

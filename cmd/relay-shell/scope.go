@@ -285,7 +285,7 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 
 func (m *machine) declareItem(variant string, opts declOptions, it declItem, scoped, isLocal bool) error {
 	k, export := it.name, opts.export
-	if k == "SHLVL" && (scoped && !isLocal || !it.naked || opts.integer) {
+	if (k == "SHLVL" || k == "OPTIND") && (scoped && !isLocal || !it.naked || opts.integer) {
 		opts.integer, opts.base = true, 10
 	}
 	// Declarations without a value have the export attribute but no
@@ -681,6 +681,8 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		}
 	}
 	b, err := json.Marshal(struct {
+		OptPosition   int                          `json:"optPosition,omitempty"`
+		OptOffset     int                          `json:"optOffset,omitempty"`
 		Locals        []string                     `json:"locals,omitempty"`
 		ContextLocals map[string]bool              `json:"contextLocals,omitempty"`
 		Ties          []parameterTie               `json:"ties,omitempty"`
@@ -694,7 +696,7 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		Vars          map[string]string            `json:"vars,omitempty"`
 		Pending       []string                     `json:"pending,omitempty"`
 		Unique        []string                     `json:"unique,omitempty"`
-	}{sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.caseFlags, m.rawExports, bases, integers, m.assoc, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
+	}{m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.caseFlags, m.rawExports, bases, integers, m.assoc, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
@@ -708,21 +710,26 @@ func (m *machine) loadShellVars(child bool) {
 	}
 	_ = os.Unsetenv(shellVarsKey)
 	var in struct {
-		Locals        []string
-		ContextLocals map[string]bool
-		Ties          []parameterTie
-		Readonly      []string
-		Cases, Raw    map[string]string
-		Bases         map[string]int `json:"bases,omitempty"`
-		Integers      []string
-		Unique        []string
-		Assoc         map[string]map[string]string `json:"assoc,omitempty"`
-		Arrays        map[string][]string          `json:"arrays,omitempty"`
-		Vars          map[string]string            `json:"vars"`
-		Pending       []string                     `json:"pending"`
+		OptPosition, OptOffset int
+		Locals                 []string
+		ContextLocals          map[string]bool
+		Ties                   []parameterTie
+		Readonly               []string
+		Cases, Raw             map[string]string
+		Bases                  map[string]int `json:"bases,omitempty"`
+		Integers               []string
+		Unique                 []string
+		Assoc                  map[string]map[string]string `json:"assoc,omitempty"`
+		Arrays                 map[string][]string          `json:"arrays,omitempty"`
+		Vars                   map[string]string            `json:"vars"`
+		Pending                []string                     `json:"pending"`
 	}
 	if json.Unmarshal([]byte(raw), &in) != nil {
 		return
+	}
+	// Grouped options can straddle the native child boundary.
+	if child && in.OptPosition > 0 && in.OptOffset >= 0 {
+		m.optPosition, m.optOffset = in.OptPosition, in.OptOffset
 	}
 	if child && len(in.Locals) > 0 {
 		m.inheritedLocals = make(map[string]bool)

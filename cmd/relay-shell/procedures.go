@@ -56,12 +56,30 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scr
 		return
 	}
 	index, pos, off := m.varState("OPTIND"), m.optPosition, m.optOffset
-	m.optPosition, m.optOffset = 0, 0
-	if err := m.setVar("OPTIND", "1"); err != nil {
-		m.fail(err)
-		return
+	if index.set {
+		pos, off = m.optionCursor(index.value)
 	}
-	defer func() { m.restoreVar("OPTIND", index); m.optPosition, m.optOffset = pos, off }()
+	m.optPosition, m.optOffset = 0, 0
+	if index.set {
+		if err := m.storeScalar("OPTIND", "1"); err != nil {
+			m.fail(err)
+			return
+		}
+	}
+	defer func() {
+		// A function scopes the cursor, but changes to the visibility and
+		// export attribute of OPTIND survive unless explicitly localized.
+		if _, set := m.lookupVar("OPTIND"); set {
+			value := index.value
+			if !index.set {
+				value = strconv.Itoa(max(1, pos))
+			}
+			if err := m.storeScalar("OPTIND", value); err != nil {
+				m.fail(err)
+			}
+		}
+		m.optPosition, m.optOffset = pos, off
+	}()
 	savedOpts := m.options()
 	m.stack = append([]string{argv[0]}, m.stack...)
 	prev, args, zero := m.frame, m.args, m.zero
@@ -175,6 +193,12 @@ func (m *machine) withCommandPrefix(prefix []string, bases map[string]int, expor
 		if pathScalar(k) == "" {
 			if _, indexed := m.arrays[k]; indexed || m.assoc[k] != nil {
 				m.markUnique(k, false)
+				// Start a fresh binding before marking the function prefix
+				// for export. storeScalar drops an old array's export flag.
+				if _, tied := m.ties[k]; export && !tied && !m.readonly[k] {
+					delete(m.arrays, k)
+					delete(m.assoc, k)
+				}
 			}
 			if export {
 				m.markPending(k)

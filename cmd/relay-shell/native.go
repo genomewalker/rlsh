@@ -162,9 +162,19 @@ func native(home string, args []string) error {
 		m.types = make(map[string]string)
 	}
 	m.types["SHLVL"] = integerKind(10)
+	m.types["OPTIND"] = integerKind(10)
 	// Native children inherit the parent's shell variables, including
 	// deliberately unset redirection defaults.
 	if !child {
+		// Zsh starts its option cursor at one regardless of an inherited
+		// OPTIND. OPTARG, in contrast, may come from the environment.
+		if err := m.unsetVar("OPTIND"); err != nil {
+			return err
+		}
+		m.setShell("OPTIND", "1")
+		if _, ok := m.lookupVar("OPTARG"); !ok {
+			m.setShell("OPTARG", "")
+		}
 		// Only a new shell increments SHLVL. Native child processes
 		// implement subshells, which retain the parent's level.
 		level := inheritedShellLevel(os.Getenv("SHLVL"))
@@ -769,14 +779,6 @@ func (e wordEnv) Get(name string) expand.Variable {
 
 func (e wordEnv) rawVariable(name string) expand.Variable {
 	var value string
-	if (name == "OPTIND" || name == "OPTARG") && e.machine != nil {
-		if _, set := e.machine.lookupVar(name); !set {
-			if name == "OPTIND" {
-				return shellString("1")
-			}
-			return shellString("")
-		}
-	}
 	if name == "LINENO" && e.machine != nil {
 		return expand.Variable{Set: true, Kind: expand.String, Str: strconv.Itoa(e.machine.sourceLine)}
 	}
