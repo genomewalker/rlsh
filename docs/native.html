@@ -444,9 +444,15 @@ An associative array needs alternating keys and values.</p>
 <code>vared 'items[-1]'</code> or <code>vared 'colors[sky]'</code>. Integer subscripts
 also select characters in scalars. The native editor accepts
 printable single-line values and uses the main keymap. Widgets
-see <code>CONTEXT=vared</code>. Use explicit Zsh for computed subscripts,
-ranges, alternate terminals, right prompts and custom start and
-finish widgets.</p>
+see <code>CONTEXT=vared</code>.</p>
+<p>Use <code>vared -i prepare -f finish title</code> to run a widget before editing
+and another before saving. For example, <code>vared -i beginning-of-line title</code>
+starts at the first character. The finish widget sees the cursor where
+you pressed Enter and can change the saved value. Cancelling skips it.
+By default, <code>vared</code> uses <code>zle-line-init</code> and <code>zle-line-finish</code> if defined.
+An empty widget name skips that hook for this edit.</p>
+<p>Use explicit Zsh for computed subscripts, ranges, alternate terminals
+and right prompts.</p>
 <p>Set <code>PROMPT</code> (also <code>PS1</code> or <code>prompt</code>) to customize the native prompt.
 Use <code>PROMPT2</code> or <code>PS2</code> for continuation lines. For example, put
 <code>PROMPT='%F{green}%1~%f %(?.ok.!%?) &gt; '</code> in your native profile.

@@ -586,9 +586,17 @@ To keep spaces or empty values intact, edit one entry with
 `vared 'items[-1]'` or `vared 'colors[sky]'`. Integer subscripts
 also select characters in scalars. The native editor accepts
 printable single-line values and uses the main keymap. Widgets
-see `CONTEXT=vared`. Use explicit Zsh for computed subscripts,
-ranges, alternate terminals, right prompts and custom start and
-finish widgets.
+see `CONTEXT=vared`.
+
+Use `vared -i prepare -f finish title` to run a widget before editing
+and another before saving. For example, `vared -i beginning-of-line title`
+starts at the first character. The finish widget sees the cursor where
+you pressed Enter and can change the saved value. Cancelling skips it.
+By default, `vared` uses `zle-line-init` and `zle-line-finish` if defined.
+An empty widget name skips that hook for this edit.
+
+Use explicit Zsh for computed subscripts, ranges, alternate terminals
+and right prompts.
 
 Set `PROMPT` (also `PS1` or `prompt`) to customize the native prompt.
 Use `PROMPT2` or `PS2` for continuation lines. For example, put

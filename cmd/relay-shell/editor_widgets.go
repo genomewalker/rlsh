@@ -6,6 +6,7 @@ import (
 	"strings"
 	syncatomic "sync/atomic"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/chzyer/readline"
 )
@@ -22,6 +23,8 @@ type widgetBridge struct {
 	scratch   *readline.Config
 	current   string
 	draft     string
+	cursor    syncatomic.Int64
+	initial   syncatomic.Pointer[lineEdit]
 	listEmpty syncatomic.Bool
 	empty     syncatomic.Bool
 	settled   syncatomic.Pointer[chan struct{}]
@@ -88,6 +91,17 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 				b.editor.Operation.SetBuffer(b.draft)
 			}
 		}
+		// Readline resets the line before reporting Enter. Preserve the
+		// last cursor for finish widgets, including edits made by widgets.
+		if c != 0 && c != readline.CharEnter && c != readline.CharCtrlJ {
+			b.cursor.Store(int64(pos))
+		}
+		if c == readline.CharBell {
+			if e := b.initial.Swap(nil); e != nil {
+				b.cursor.Store(int64(e.pos))
+				return e.line, e.pos, true
+			}
+		}
 		if c != 0 {
 			b.empty.Store(len(line) == 0)
 			if ch := b.settled.Swap(nil); ch != nil {
@@ -104,6 +118,7 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 		<-b.replies
 		r.resume.Store(e.next)
 		b.editor.Terminal.KickRead()
+		b.cursor.Store(int64(e.pos))
 		b.empty.Store(len(e.line) == 0)
 		return e.line, e.pos, true
 	})
@@ -114,6 +129,7 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 // here, where command state, traps and job control live.
 func (m *machine) readEditor(b *widgetBridge, draft, context string) (string, error) {
 	b.empty.Store(draft == "")
+	b.cursor.Store(int64(utf8.RuneCountInString(draft)))
 	var line string
 	var err error
 	done := make(chan struct{})
@@ -175,7 +191,13 @@ func (m *machine) runWidget(e *lineEdit, context string) {
 	m.types["CURSOR"] = integerKind(10)
 	m.editing = e
 	e.sync(m)
-	m.callWidget(e.function, nil)
+	if e.function == "" {
+		if err := e.action(m, []string{e.name}); err != nil {
+			m.fail(err)
+		}
+	} else {
+		m.callWidget(e.function, nil)
+	}
 }
 
 // Use the normal function frame, including its recursion limit. Nested

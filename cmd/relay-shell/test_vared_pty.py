@@ -46,6 +46,22 @@ cases.extend((widget % action, "a", "\x18g") for action in [
     "zle backward-delete-char -n 4", "zle nest -n 0", "zle nest -n -3",
 ])
 
+hook = ("f(){ print -r -- $WIDGET $WIDGETFUNC $CONTEXT ${#KEYS} $CURSOR $BUFFER >>trace; "
+        "LBUFFER+=X; }; zle -N init f; zle -N finish f; a=go")
+cases.extend((hook, opts+" a", keys) for opts, keys in [
+    ("-i init -f finish", "a"), ("-i init -f finish", "\x02b"),
+    ("-f finish", "\x02"), ("-i missing -f finish", "d"),
+    ("-i init -f missing", "e"), ("-i beginning-of-line -f finish", "a"),
+    ("-i beginning-of-line -f backward-delete-char", "a"),
+    ("-i beginning-of-line -f finish", ""), ("-i init -f finish", ""),
+    ("-i init -f finish -e", "\x15\x04"),
+])
+defaults = (hook + "; g(){ [[ $CONTEXT == vared ]] && f; }; "
+            "zle -N zle-line-init g; zle -N zle-line-finish g")
+cases.extend((defaults, opts+" a", "b") for opts in [
+    "", "-i init", "-f finish", "-i missing -f missing", "-i '' -f ''",
+])
+
 def run(shell):
     with tempfile.TemporaryDirectory() as home:
         pid, fd = pty.fork()
@@ -53,6 +69,9 @@ def run(shell):
             os.chdir(home)
             env = dict(HOME=home, TERM="xterm", PATH="/usr/bin:/bin", PS1="READY>",
                        LC_ALL="en_US.UTF-8", RLSH_NO_PROFILE="1")
+            # A race build starts a separate instrumented helper for each
+            # redirected print. Avoid a one-second exit delay per helper.
+            env["GORACE"] = "atexit_sleep_ms=0"
             os.execve(shell[0], shell, env)
 
         def until(marker):
@@ -75,14 +94,16 @@ def run(shell):
                 command = f"unset a IFS; {setup or ':'}; vared -p ED''IT {target}; {output} >out\r"
                 os.write(fd, command.encode())
                 until(b"EDIT")
-                os.write(fd, edit.encode() + b"\r")
+                os.write(fd, edit.encode() + (b"" if edit == "\x15\x04" else b"\r"))
                 if len(shell) == 1:
                     # Resizing during a command-history switch must be safe.
                     os.kill(pid, signal.SIGWINCH)
                 until(prompt)
                 trace = Path(home, "trace")
+                if edit == "\x18g":
+                    assert trace.is_file(), setup
                 results.append((Path(home, "out").read_bytes(),
-                                trace.read_bytes() if edit == "\x18g" else None))
+                                trace.read_bytes() if trace.exists() else None))
                 trace.unlink(missing_ok=True)
             os.write(fd, b"a=keep; vared -e -p ED''IT a; print -r -- $? $a >out\r")
             until(b"EDIT")
