@@ -158,6 +158,7 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 				delete(m.types, k)
 			}
 			delete(m.unique, k)
+			delete(m.justifications, k)
 			delete(m.caseFlags, k)
 			if err := m.unsetVar(k); err != nil {
 				rc = fail("%v", err)

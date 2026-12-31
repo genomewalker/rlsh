@@ -11,6 +11,7 @@ import (
 // Keep inspection distinct from declaration. In particular, typeset -p
 // inside a function must not introduce a local binding.
 type declQuery struct {
+	justify        justifyMode
 	caseFlag       string
 	readonly, tied bool
 	variant        string
@@ -96,7 +97,7 @@ func (m *machine) printDeclarations(q declQuery) int {
 			if q.tied && m.tiedPeer(k) == "" {
 				continue
 			}
-			if (!q.readonly || m.readonly[k]) && (q.caseFlag == "" || m.caseFlags[k] == q.caseFlag) {
+			if m.justifications[k].Mode&q.justify == q.justify && (!q.readonly || m.readonly[k]) && (q.caseFlag == "" || m.caseFlags[k] == q.caseFlag) {
 				names = append(names, k)
 			}
 		}
@@ -157,7 +158,11 @@ func declarationQuote(v string) string {
 
 func (m *machine) listAttribute(flag string) {
 	for _, k := range m.declarationNames() {
-		if flag[1:] == "r" && !m.readonly[k] || flag[1:] != "r" && m.caseFlags[k] != flag[1:] {
+		if bit := justifyBit(flag[1]); bit != 0 {
+			if m.justifications[k].Mode&bit == 0 {
+				continue
+			}
+		} else if flag[1:] == "r" && !m.readonly[k] || flag[1:] != "r" && m.caseFlags[k] != flag[1:] {
 			continue
 		}
 		if flag[0] == '+' {
@@ -242,11 +247,20 @@ func (m *machine) declarationParts(k string, st varState) (string, string) {
 		value = declarationQuote(st.value)
 	}
 	flag := m.caseFlags[k]
+	if w := m.justifications[k].flags(); w != "" {
+		if strings.HasPrefix(flags, "i") && len(flags) > 1 {
+			flags += " -"
+		}
+		flags += w
+		if flag != "" || m.readonly[k] || exported && (local || array) || m.unique[k] || m.tiedPeer(k) != "" {
+			flags += " -"
+		}
+	}
 	if m.readonly[k] {
 		flag += "r"
 	}
 	if flag != "" {
-		if strings.HasPrefix(flags, "i") && len(flags) > 1 {
+		if strings.HasPrefix(flags, "i") && len(flags) > 1 && m.justifications[k].Mode == 0 {
 			flags += " -"
 		}
 		flags += flag

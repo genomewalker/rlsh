@@ -137,6 +137,10 @@ func (m *machine) setVar(k, v string) error {
 
 // A write through the array side uses its own -U attribute, not the scalar's.
 func (m *machine) storeScalar(k, v string) error {
+	if j := m.justifications[k]; j.Mode != 0 && j.Width == 0 && v != "" {
+		j.Width = inferredWidth(v)
+		m.markJustify(k, j)
+	}
 	if k == "PATH" {
 		m.cmdHash = commandHashes{}
 	}
@@ -150,7 +154,7 @@ func (m *machine) storeScalar(k, v string) error {
 	if _, ok := os.LookupEnv(k); ok || m.pending[k] {
 		delete(m.vars, k)
 		delete(m.pending, k)
-		return m.storeEnv(k, v, m.displayScalar(k, v))
+		return m.storeEnv(k, v, m.caseScalar(k, v))
 	}
 	m.setShell(k, v)
 	return nil
@@ -163,7 +167,7 @@ func (m *machine) exportVar(k string) error {
 	if v, ok := m.vars[k]; ok {
 		delete(m.vars, k)
 		delete(m.pending, k)
-		return m.storeEnv(k, v, m.displayScalar(k, v))
+		return m.storeEnv(k, v, m.caseScalar(k, v))
 	}
 	if _, ok := os.LookupEnv(k); !ok {
 		// zsh: an exported name without a value is set but empty and
@@ -307,6 +311,17 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 		autoPending = scoped && !isLocal || !st.set && !st.indexed && st.assoc == nil
 		export = export || autoPending
 	}
+	// A change of underlying scalar type discards prior justification.
+	if (!scoped || isLocal) && (opts.integer && !isIntegerKind(m.types[k]) || opts.clearInteger && isIntegerKind(m.types[k])) {
+		delete(m.justifications, k)
+	}
+	widthChange := opts.justify.Mode != 0 || opts.clearJustify != 0
+	if widthChange {
+		if scoped && !isLocal {
+			m.saveLocal(k)
+		}
+		m.changeJustify(k, opts)
+	}
 	caseChange := opts.lower != 0 || opts.upper != 0
 	if caseChange {
 		if scoped && !isLocal {
@@ -324,7 +339,7 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 		}
 		m.markCase(k, flag)
 	}
-	if caseChange || opts.readonly != 0 {
+	if widthChange || caseChange || opts.readonly != 0 {
 		if it.naked && !export && variant != "export" && (!scoped || isLocal) && !opts.integer && !opts.clearInteger && !opts.unique && !opts.clearUnique && !it.indexed && it.assoc == nil {
 			st := m.declarationState(k)
 			if st.set || st.indexed || st.assoc != nil {
@@ -546,6 +561,12 @@ func (m *machine) storeEnv(k, raw, v string) error {
 	return nil
 }
 func (m *machine) displayScalar(k, v string) string {
+	if j := m.justifications[k]; j.Mode != 0 {
+		v = j.format(v, byteLocale(wordEnv{machine: m, shell: m.vars}))
+	}
+	return m.caseScalar(k, v)
+}
+func (m *machine) caseScalar(k, v string) string {
 	switch m.caseFlags[k] {
 	case "l":
 		return parameterCase(v, 'L', byteLocale(wordEnv{machine: m, shell: m.vars}))
@@ -566,6 +587,8 @@ func (m *machine) markCase(k, flag string) {
 }
 
 type declOptions struct {
+	justify                                                                          justification
+	clearJustify                                                                     justifyMode
 	tied                                                                             bool
 	lower, upper, readonly                                                           int
 	base                                                                             int
@@ -579,6 +602,20 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 	}
 	for i := 0; i < len(flags); i++ {
 		f := flags[i]
+		if widthFlag(f) && i+1 < len(flags) && startsWithDigit(flags[i+1]) {
+			i++
+			f += flags[i]
+		}
+		if len(f) > 1 && (f[0] == '-' || f[0] == '+') && strings.ContainsAny(f, "LRZ") {
+			var err error
+			f, err = opts.parseJustify(variant, f)
+			if err != nil {
+				return opts, err
+			}
+			if len(f) == 1 {
+				continue
+			}
+		}
 		if integerBaseFlag(f) && i+1 < len(flags) && startsWithDigit(flags[i+1]) {
 			i++
 			f = f[:strings.IndexByte(f, 'i')+1] + flags[i]
@@ -691,7 +728,7 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		}
 	}
 	sort.Strings(integers)
-	if len(locals) == 0 && len(m.readonly) == 0 && len(m.caseFlags) == 0 && len(m.rawExports) == 0 && len(integers) == 0 && len(m.unique) == 0 && len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 {
+	if len(locals) == 0 && len(m.readonly) == 0 && len(m.justifications) == 0 && len(m.caseFlags) == 0 && len(m.rawExports) == 0 && len(integers) == 0 && len(m.unique) == 0 && len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 {
 		return nil
 	}
 	var ties []parameterTie
@@ -707,6 +744,7 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		ContextLocals map[string]bool              `json:"contextLocals,omitempty"`
 		Ties          []parameterTie               `json:"ties,omitempty"`
 		Readonly      []string                     `json:"readonly,omitempty"`
+		Widths        map[string]justification     `json:"widths,omitempty"`
 		Cases         map[string]string            `json:"cases,omitempty"`
 		Raw           map[string]string            `json:"raw,omitempty"`
 		Bases         map[string]int               `json:"bases,omitempty"`
@@ -719,7 +757,7 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		Vars          map[string]string   `json:"vars,omitempty"`
 		Pending       []string            `json:"pending,omitempty"`
 		Unique        []string            `json:"unique,omitempty"`
-	}{m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.caseFlags, m.rawExports, bases, integers, m.assoc, m.assocOrders, m.cmdHash.snapshot(), m.detachedDirs, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
+	}{m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, integers, m.assoc, m.assocOrders, m.cmdHash.snapshot(), m.detachedDirs, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
@@ -738,6 +776,7 @@ func (m *machine) loadShellVars(child bool) {
 		ContextLocals          map[string]bool
 		Ties                   []parameterTie
 		Readonly               []string
+		Widths                 map[string]justification
 		Cases, Raw             map[string]string
 		Bases                  map[string]int `json:"bases,omitempty"`
 		Integers               []string
@@ -822,6 +861,14 @@ func (m *machine) loadShellVars(child bool) {
 		if k != contextScalar && k != contextArray && namePattern.MatchString(k) {
 			if _, exported := os.LookupEnv(k); !exported {
 				m.setShell(k, v)
+			}
+		}
+	}
+	for k, j := range in.Widths {
+		if namePattern.MatchString(k) && j.Width >= 0 && j.Width <= maxJustifyWidth {
+			switch j.Mode {
+			case 0, justifyLeft, justifyRight, justifyZeros, justifyLeft | justifyZeros:
+				m.markJustify(k, j)
 			}
 		}
 	}

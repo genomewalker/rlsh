@@ -180,6 +180,7 @@ func (m *machine) declareTie(variant string, opts declOptions, items []declItem,
 		}
 		delete(m.ties, replaced)
 		delete(m.unique, replaced)
+		delete(m.justifications, replaced)
 		delete(m.caseFlags, replaced)
 		delete(m.types, replaced)
 	}

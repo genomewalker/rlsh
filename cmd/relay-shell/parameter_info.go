@@ -105,6 +105,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		out.WriteString("-local")
 	}
 	if m != nil {
+		out.WriteString(m.justifications[name].description())
 		switch m.caseFlags[name] {
 		case "l":
 			out.WriteString("-lower")

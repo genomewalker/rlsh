@@ -15,6 +15,7 @@ type savedLocal struct {
 	kind     string
 	typed    bool
 	unique   bool
+	justify  justification
 	caseFlag string
 	readonly bool
 }
@@ -137,6 +138,7 @@ func (m *machine) restoreLocals(locals map[string]savedLocal) {
 		m.restoreVar(k, old.state)
 		m.bindTie(k, old.tie)
 		m.markUnique(k, old.unique)
+		m.markJustify(k, old.justify)
 		m.markCase(k, old.caseFlag)
 		m.markReadonly(k, old.readonly)
 		if old.typed {
@@ -154,7 +156,7 @@ func (m *machine) rememberVariable(saved map[string]savedLocal, name string) {
 			kind, typed := m.types[k]
 			saved[k] = savedLocal{
 				tie: m.ties[k], state: m.varState(k), kind: kind, typed: typed, unique: m.unique[k],
-				caseFlag: m.caseFlags[k], readonly: m.readonly[k], peerOnly: k != name,
+				justify: m.justifications[k], caseFlag: m.caseFlags[k], readonly: m.readonly[k], peerOnly: k != name,
 			}
 		}
 	}
@@ -233,6 +235,7 @@ func (m *machine) saveLocal(k string) {
 		m.saveBinding(m.frame.locals, k)
 	}
 	delete(m.readonly, k)
+	delete(m.justifications, k)
 	delete(m.caseFlags, k)
 	delete(m.unique, k)
 	delete(m.types, k)

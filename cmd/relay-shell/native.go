@@ -76,6 +76,7 @@ type machine struct {
 	ties                             map[string]parameterTie
 	unique                           map[string]bool
 	readonly                         map[string]bool
+	justifications                   map[string]justification
 	caseFlags, rawExports            map[string]string
 	exe, goal, draft, runRef         string
 	status                           int
@@ -1219,7 +1220,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					if printing {
 						query.names = append(query.names, f)
 						endFlags = true
-					} else if !endFlags && len(flags) > 0 && integerBaseFlag(flags[len(flags)-1]) && startsWithDigit(f) {
+					} else if !endFlags && len(flags) > 0 && (integerBaseFlag(flags[len(flags)-1]) || widthFlag(flags[len(flags)-1])) && startsWithDigit(f) {
 						flags = append(flags, f)
 					} else {
 						// Split an expanded scalar once. Neither the name nor the
@@ -1268,8 +1269,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 				for _, f := range flags {
 					query.readonly = query.readonly || strings.Contains(f, "r")
+					for i := 1; i < len(f); i++ {
+						query.justify |= justifyBit(f[i])
+					}
 					query.tied = query.tied || strings.Contains(f, "T")
-					if strings.Trim(f[1:], "pmgaAixUlurT") != "" {
+					if strings.Trim(f[1:], "pmgaAixUlurTLRZ") != "" {
 						return errors.New("unsupported declaration flag")
 					}
 					if strings.Contains(f, "l") {
@@ -1300,6 +1304,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			if len(assignments) == 0 && len(flags) == 0 && c.variant == "readonly" {
 				flags = []string{"-r"}
+			}
+			if len(assignments) == 0 && len(flags) > 0 && len(flags[0]) >= 2 && justifyBit(flags[0][1]) != 0 {
+				c.inline = func() { m.listAttribute(flags[0][:2]); m.status = 0 }
+				break
 			}
 			if len(assignments) == 0 && len(flags) == 1 && len(flags[0]) == 2 && strings.ContainsAny(flags[0], "lur") {
 				c.inline = func() { m.listAttribute(flags[0]); m.status = 0 }
