@@ -65,12 +65,31 @@ func (m *machine) functionSourceParameter(k string) bool {
 	return (k == "functions_source" || k == "dis_functions_source") && !m.localParameter(k) && m.lazyParams[k] != paramRemoved
 }
 
+// An explicit module load restores an autoload placeholder removed by unset.
+func (m *machine) widgetParameter(name string) bool {
+	if name != "widgets" || m.localParameter(name) {
+		return false
+	}
+	const mod = "zsh/zleparameter"
+	if m.loadedModules[mod] != nil {
+		return !m.loadedModules.removed(mod, "p:widgets")
+	}
+	return m.lazyParams[name] != paramRemoved
+}
+
 func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 	m := e.machine
 	if m == nil {
 		return nil, false
 	}
 	switch name {
+	case "widgets":
+		const mod = "zsh/zleparameter"
+		if !m.widgetParameter(name) {
+			return nil, false
+		}
+		m.modules().load(mod)["p:widgets"] = true
+		return m.widgets.parameters(), true
 	case "history":
 		if m.localParameter(name) {
 			return nil, false

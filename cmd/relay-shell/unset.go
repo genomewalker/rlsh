@@ -82,7 +82,7 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 		}
 		// Zsh allows removing individual association keys even when
 		// replacing or unsetting the entire association is forbidden.
-		if (m.functionSourceParameter(name) || m.dynamicArrayParameter(name)) && m.lazyParams[name] == paramUnloaded {
+		if (m.functionSourceParameter(name) || m.dynamicArrayParameter(name) || (m.widgetParameter(name) && m.loadedModules["zsh/zleparameter"] == nil)) && m.lazyParams[name] == paramUnloaded {
 			if indexed {
 				m.reportCommandError("", invalidScalarIndex(name))
 				rc = 1
@@ -91,7 +91,7 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 			}
 			continue
 		}
-		if (name == "modules" || name == "parameters" || name == "history" || name == "HISTCMD" || name == "termcap" || name == "terminfo") && !m.localParameter(name) || m.functionSourceParameter(name) || m.dynamicArrayParameter(name) {
+		if (name == "modules" || name == "parameters" || name == "history" || name == "HISTCMD" || m.widgetParameter(name) || name == "termcap" || name == "terminfo") && !m.localParameter(name) || m.functionSourceParameter(name) || m.dynamicArrayParameter(name) {
 			if indexed {
 				m.reportCommandError("", readonlyError(strings.TrimSuffix(sub, "]")))
 				m.interrupted = true

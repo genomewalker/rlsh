@@ -71,7 +71,7 @@ func newEditorInput() *editorInput {
 
 // Publish an immutable snapshot between prompts. In particular, a second
 // command pasted with the first must see the first command's bindings.
-func (r *editorInput) configure(keys *keyMaps) bool {
+func (r *editorInput) configure(keys *keyMaps, widgets widgetChanges) bool {
 	var root *keyNode
 	var vi bool
 	if keys != nil {
@@ -92,6 +92,10 @@ func (r *editorInput) configure(keys *keyMaps) bool {
 					}
 				}
 				for k, v := range t.Changes {
+					if !v.Macro {
+						w, _ := widgets.lookup(v.Widget)
+						v.Widget = w.Builtin
+					}
 					root.add(keyBytes(k), v)
 				}
 			}

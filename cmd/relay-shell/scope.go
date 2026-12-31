@@ -92,7 +92,7 @@ type readonlyError string
 
 func (k readonlyError) Error() string { return "read-only variable: " + string(k) }
 func (m *machine) checkWritable(k string) error {
-	if m.readonly[k] || (k == "modules" || k == "parameters" || k == "history" || k == "HISTCMD" || k == "termcap" || k == "terminfo") && !m.localParameter(k) || m.functionSourceParameter(k) || m.dynamicArrayParameter(k) {
+	if m.readonly[k] || (k == "modules" || k == "parameters" || k == "history" || k == "HISTCMD" || m.widgetParameter(k) || k == "termcap" || k == "terminfo") && !m.localParameter(k) || m.functionSourceParameter(k) || m.dynamicArrayParameter(k) {
 		return readonlyError(k)
 	}
 	return nil
@@ -262,7 +262,7 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 	}
 	for _, it := range items {
 		k := it.name
-		if !scoped && ((k == "modules" || k == "parameters" || k == "history" || k == "HISTCMD" || k == "termcap" || k == "terminfo") && !m.localParameter(k) || m.functionSourceParameter(k) || m.dynamicArrayParameter(k)) {
+		if !scoped && ((k == "modules" || k == "parameters" || k == "history" || k == "HISTCMD" || m.widgetParameter(k) || k == "termcap" || k == "terminfo") && !m.localParameter(k) || m.functionSourceParameter(k) || m.dynamicArrayParameter(k)) {
 			if m.functionSourceParameter(k) && m.lazyParams[k] == paramUnloaded && it.naked && it.assoc != nil {
 				return declarationError{variant, k + ": can't change type of autoloaded parameter"}
 			}

@@ -399,9 +399,16 @@ or <code>bindkey -d</code> to reset the keymaps. Select basic vi editing with
 editor uses Readline defaults plus explicit main-map bindings for
 cursor movement, deletion, history, completion, search and macros.
 It waits up to 400 ms for a longer binding. Ctrl-C remains available
-to cancel input. Custom widget names can be stored but do nothing
-in the editor. Use explicit Zsh for full ZLE actions, custom widgets
-and vi command-map customization.</p>
+to cancel input.</p>
+<p>Use <code>zle -A .backward-char left</code> and <code>bindkey '^Xb' left</code> to bind
+an alias of a supported editor action. The dotted name refers to the
+original built-in. Inspect definitions with <code>zle -lL</code> or
+<code>print $widgets[left]</code> and remove an alias with <code>zle -D left</code>.
+The widget registry also records function and completion definitions
+from <code>zle -N</code> and <code>zle -C</code>. The list from <code>zle -la</code> includes the Zsh
+5.9 names even when Readline has no matching action. Use explicit Zsh
+to run widget functions, completion widgets, file descriptor handlers
+or custom vi command maps.</p>
 <p>Set <code>PROMPT</code> (also <code>PS1</code> or <code>prompt</code>) to customize the native prompt.
 Use <code>PROMPT2</code> or <code>PS2</code> for continuation lines. For example, put
 <code>PROMPT='%F{green}%1~%f %(?.ok.!%?) &gt; '</code> in your native profile.

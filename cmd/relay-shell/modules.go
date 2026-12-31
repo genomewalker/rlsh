@@ -10,19 +10,21 @@ import (
 // Only expose features implemented by the native shell. A module name is
 // always a table key. It is never a filename or a request to invoke Zsh.
 var moduleFeatures = map[string][]string{
-	"zsh/main":      nil,
-	"zsh/termcap":   {"b:echotc", "p:termcap"},
-	"zsh/terminfo":  {"b:echoti", "p:terminfo"},
-	"zsh/zle":       {"b:bindkey"},
-	"zsh/complete":  nil,
-	"zsh/rlimits":   {"b:limit", "b:ulimit", "b:unlimit"},
-	"zsh/zutil":     {"b:zformat", "b:zparseopts", "b:zstyle"},
-	"zsh/parameter": strings.Fields("p:aliases p:builtins p:commands p:dirstack p:dis_aliases p:dis_builtins p:dis_functions p:dis_functions_source p:dis_galiases p:dis_reswords p:dis_saliases p:funcfiletrace p:funcsourcetrace p:funcstack p:functions p:functions_source p:functrace p:galiases p:modules p:nameddirs p:options p:parameters p:reswords p:saliases"),
+	"zsh/main":         nil,
+	"zsh/termcap":      {"b:echotc", "p:termcap"},
+	"zsh/terminfo":     {"b:echoti", "p:terminfo"},
+	"zsh/zle":          {"b:bindkey", "b:zle"},
+	"zsh/zleparameter": {"p:widgets"},
+	"zsh/complete":     nil,
+	"zsh/rlimits":      {"b:limit", "b:ulimit", "b:unlimit"},
+	"zsh/zutil":        {"b:zformat", "b:zparseopts", "b:zstyle"},
+	"zsh/parameter":    strings.Fields("p:aliases p:builtins p:commands p:dirstack p:dis_aliases p:dis_builtins p:dis_functions p:dis_functions_source p:dis_galiases p:dis_reswords p:dis_saliases p:funcfiletrace p:funcsourcetrace p:funcstack p:functions p:functions_source p:functrace p:galiases p:modules p:nameddirs p:options p:parameters p:reswords p:saliases"),
 }
 
 var moduleDependency = map[string]string{
-	"zsh/zutil":    "zsh/complete",
-	"zsh/complete": "zsh/zle",
+	"zsh/zleparameter": "zsh/zle",
+	"zsh/zutil":        "zsh/complete",
+	"zsh/complete":     "zsh/zle",
 }
 
 var builtinModule = func() map[string]string {
@@ -100,6 +102,7 @@ func (m *machine) unloadModule(mod string) error {
 	}
 	if mod == "zsh/zle" {
 		m.keys = nil
+		m.widgets = nil
 	}
 	if mod == "zsh/zutil" {
 		m.styles = nil

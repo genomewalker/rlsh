@@ -32,7 +32,7 @@ func TestEditorKeys(t *testing.T) {
 	} {
 		// Force a new underlying read for every byte, including UTF-8.
 		r := &editorInput{raw: bufio.NewReader(iotest.OneByteReader(strings.NewReader(c.in))), ready: func() bool { return c.ready }}
-		r.configure(m.keys)
+		r.configure(m.keys, m.widgets)
 		b, err := io.ReadAll(io.LimitReader(r, 128))
 		if err != nil || string(b) != c.out {
 			t.Errorf("%q: got %q, %v; want %q", c.in, b, err, c.out)
@@ -46,7 +46,7 @@ func TestEditorChangeBetweenLines(t *testing.T) {
 	if err := m.bindkey([]string{"-s", "x", "old"}); err != nil {
 		t.Fatal(err)
 	}
-	r.configure(m.keys)
+	r.configure(m.keys, m.widgets)
 	b := make([]byte, 2)
 	if _, err := io.ReadFull(r, b); err != nil || string(b) != "a\r" {
 		t.Fatalf("first: %q, %v", b, err)
@@ -54,7 +54,7 @@ func TestEditorChangeBetweenLines(t *testing.T) {
 	if err := m.bindkey([]string{"-s", "x", "new"}); err != nil {
 		t.Fatal(err)
 	}
-	r.configure(m.keys)
+	r.configure(m.keys, m.widgets)
 	rest, err := io.ReadAll(r)
 	if err != nil || string(rest) != "new\r" {
 		t.Fatalf("second: %q, %v", rest, err)

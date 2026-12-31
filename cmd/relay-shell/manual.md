@@ -531,9 +531,17 @@ Keymap listings describe the Zsh 5.9 tables and your changes. The native
 editor uses Readline defaults plus explicit main-map bindings for
 cursor movement, deletion, history, completion, search and macros.
 It waits up to 400 ms for a longer binding. Ctrl-C remains available
-to cancel input. Custom widget names can be stored but do nothing
-in the editor. Use explicit Zsh for full ZLE actions, custom widgets
-and vi command-map customization.
+to cancel input.
+
+Use `zle -A .backward-char left` and `bindkey '^Xb' left` to bind
+an alias of a supported editor action. The dotted name refers to the
+original built-in. Inspect definitions with `zle -lL` or
+`print $widgets[left]` and remove an alias with `zle -D left`.
+The widget registry also records function and completion definitions
+from `zle -N` and `zle -C`. The list from `zle -la` includes the Zsh
+5.9 names even when Readline has no matching action. Use explicit Zsh
+to run widget functions, completion widgets, file descriptor handlers
+or custom vi command maps.
 
 Set `PROMPT` (also `PS1` or `prompt`) to customize the native prompt.
 Use `PROMPT2` or `PS2` for continuation lines. For example, put
