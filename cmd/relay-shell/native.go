@@ -40,6 +40,7 @@ type machine struct {
 	definitionFile                   string // file currently defining functions, independent of $0 and diagnostic frames
 	functionFiles                    map[string]functionOrigin
 	childLines                       map[*syntax.Stmt]int
+	pendingLines                     []int
 	functionOrder                    assocOrder
 	sourceBase, sourceLine           int
 	commandEnd                       int
@@ -430,6 +431,7 @@ func native(home string, args []string) error {
 		m.commandEnd = 1 + strings.Count(strings.TrimRight(args[1], " \t\r\n"), "\n")
 		if job := m.background.subshell; job != nil {
 			m.sourceBase = job.LineOffset
+			m.pendingLines = job.Lines
 			m.commandEnd += job.LineOffset
 		}
 		if stageLine >= 0 {
@@ -744,6 +746,12 @@ func (m *machine) line(src string, next func() (string, error)) error {
 			return err
 		}
 		src = full
+		if len(m.pendingLines) > 0 {
+			if len(stmts) == 1 {
+				m.restoreNested(stmts[0], m.pendingLines)
+			}
+			m.pendingLines = nil
+		}
 		if !m.preparsed || m.textDepth > 0 {
 			reader := m
 			if m.commandText && m.textDepth == 0 {
@@ -952,6 +960,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	defer func() { m.sourceLine = previous }()
 	if s.Negated {
 		positive := *s
+		if line, ok := m.childLines[s]; ok {
+			m.childLines[&positive] = line
+			defer delete(m.childLines, &positive)
+		}
 		positive.Negated = false
 		m.testList([]*syntax.Stmt{&positive}, src)
 		if !m.stopList() {
@@ -976,6 +988,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		m.testList([]*syntax.Stmt{b.X}, src)
 		if !m.stopList() && (m.status == 0) == (b.Op == syntax.AndStmt) {
 			tail := *b.Y
+			if line, ok := m.childLines[b.Y]; ok {
+				m.childLines[&tail] = line
+				defer delete(m.childLines, &tail)
+			}
 			tail.Background, tail.Coprocess = s.Background, s.Coprocess
 			m.eval(&tail, src)
 		}
@@ -1031,15 +1047,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			return nil
 		}
-		var buf bytes.Buffer
-		if err := m.childOptions(&buf); err != nil {
+		argv, err := m.subshellCommand(sub.Stmts, false, preceding)
+		if err != nil {
 			return err
 		}
-		start := buf.Len()
-		if err := m.printChildList(&buf, sub.Stmts); err != nil {
-			return err
-		}
-		argv := m.subshellCommand(&buf, start, false, m.childOffset(sub.Stmts), preceding)
 		c := exec.Command(m.exe, argv[1:]...)
 		c.ExtraFiles = withProcessPipes(m.descriptors[:], m.functionPipes)[3:]
 		c.Env = append(os.Environ(), m.substitutionEnv("cmdsubst")...)
@@ -1047,7 +1058,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		c.Stdin = os.Stdin
 		c.Stdout = w
 		c.Stderr = os.Stderr
-		err := c.Run()
+		err = c.Run()
 		if c.ProcessState != nil {
 			subStatus = c.ProcessState.ExitCode()
 			if subStatus >= 0 {

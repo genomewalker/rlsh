@@ -7640,6 +7640,10 @@ for body in ('foo(){ '+show+'; a; }', ':\nfoo()\n{\n'+show+'\n a\n}'):
 for op in ('print "$(a; a)"', '(a; a)', 'cat <(a; a)'):
     for tail in ('b', '(b)', 'b | cat'):
         trace_cases.append('a(){ '+show+'; }\nb(){\n :\n '+op+'\n}; '+tail)
+for group in ('a; a\na','a\n\n\na','if true; then a; a; fi','a\n:; a; a\n a','a; true && a; false || a; ! a'):
+    for sub in ('print "$(%s)"','cat <(%s)','(%s)'):
+        for tail in ('b','(b)','b | cat'):
+            trace_cases.append('a(){ '+show+'; }\nb(){\n :\n '+(sub%group)+'\n}; '+tail)
 cases.extend((f'function trace {i}', prog) for i,prog in enumerate(trace_cases))
 source_info='print -r -- "<${functions_source[$f]-M}>" "<${functions_source[bar]-M}>" "${+functions_source[$f]}" "${(ok)functions_source}"'
 for mode in ('-Uz', '-r', '-R', '+X', '-k'):

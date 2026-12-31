@@ -126,33 +126,44 @@ func (m *machine) childOptions(body *bytes.Buffer) error {
 // Keep argv out of the source and keep the body inside a single compound
 // command so line-level prompt shortcuts cannot reinterpret its words.
 func (m *machine) subshell(sub *syntax.Subshell, src string) {
-	var body bytes.Buffer
-	if err := m.childOptions(&body); err != nil {
+	argv, err := m.subshellCommand(sub.Stmts, sub == m.finalSub, wordEnv{zero: m.zero, args: m.args})
+	if err != nil {
 		m.fail(err)
 		return
 	}
-	start := body.Len()
-	body.WriteString("{ ")
-	if err := m.printChildList(&body, sub.Stmts); err != nil {
-		m.fail(err)
-		return
-	}
-	body.WriteString("\n}")
-	argv := m.subshellCommand(&body, start, sub == m.finalSub, m.childOffset(sub.Stmts), wordEnv{zero: m.zero, args: m.args})
 	m.status = m.spawn([]command{{argv: argv, env: m.shellVarsEnv()}}, false, false, src, nil)
 }
 
-func (m *machine) childOffset(stmts []*syntax.Stmt) int {
-	if len(stmts) == 0 {
-		return 0
+func (m *machine) subshellCommand(stmts []*syntax.Stmt, final bool, env wordEnv) ([]string, error) {
+	var body bytes.Buffer
+	if err := m.childOptions(&body); err != nil {
+		return nil, err
 	}
-	return max(-1, m.sourceBase+m.stmtLine(stmts[0])-1)
-}
-
-func (m *machine) subshellCommand(body *bytes.Buffer, start int, final bool, offset int, env wordEnv) []string {
+	start := body.Len()
 	t := m.jobTable()
-	raw, _ := json.Marshal(subshellJob{Current: t.current, Previous: t.previous, Final: final, LineOffset: offset})
-	return m.childWithHeader(body, start, env.zero, env.args, "@job:"+string(raw)+"\n")
+	job := subshellJob{Current: t.current, Previous: t.previous, Final: final}
+	if len(stmts) > 0 {
+		// Parse the list as a unit. The printer can split semicolon lists or
+		// collapse blank lines, so carry relative positions in traversal order.
+		file := &syntax.File{Stmts: stmts}
+		first := m.stmtLine(stmts[0])
+		job.LineOffset = max(-1, m.sourceBase+first-1)
+		body.WriteString("{ ")
+		if err := printChild(&body, file); err != nil {
+			return nil, err
+		}
+		body.WriteString("\n}")
+		lines := m.statementLines(file)
+		if len(lines) > 1 {
+			job.Lines = make([]int, 1, len(lines)+1)
+			job.Lines[0] = 1 // generated block
+			for _, line := range lines {
+				job.Lines = append(job.Lines, 1+line-first)
+			}
+		}
+	}
+	raw, _ := json.Marshal(job)
+	return m.childWithHeader(&body, start, env.zero, env.args, "@job:"+string(raw)+"\n"), nil
 }
 
 func (m *machine) childCommand(body *bytes.Buffer, start int, zero string, args []string) []string {

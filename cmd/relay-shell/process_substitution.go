@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"github.com/genomewalker/rlsh/internal/housekeeping"
@@ -20,15 +19,10 @@ type processPipe struct {
 }
 
 func (m *machine) processSubstitution(sub *syntax.ProcSubst, env wordEnv) (*processPipe, error) {
-	var body bytes.Buffer
-	if err := m.childOptions(&body); err != nil {
+	argv, err := m.subshellCommand(sub.Stmts, false, env)
+	if err != nil {
 		return nil, err
 	}
-	start := body.Len()
-	if err := m.printChildList(&body, sub.Stmts); err != nil {
-		return nil, err
-	}
-	argv := m.subshellCommand(&body, start, false, m.childOffset(sub.Stmts), env)
 	child := exec.Command(m.exe, argv[1:]...)
 	frame := "insubst"
 	if sub.Op == syntax.CmdIn {

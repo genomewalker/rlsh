@@ -13,6 +13,7 @@ import (
 type subshellJob struct {
 	Current, Previous int
 	LineOffset        int
+	Lines             []int `json:",omitempty"`
 	Final             bool
 }
 

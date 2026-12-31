@@ -97,6 +97,13 @@ func (m *machine) stmtLine(st *syntax.Stmt) int {
 }
 
 func (m *machine) recordNested(o *functionOrigin, body *syntax.Stmt) {
+	lines := m.statementLines(body)
+	if len(lines) > 1+len(o.Lines) {
+		o.Nested = lines
+	}
+}
+
+func (m *machine) statementLines(body syntax.Node) []int {
 	var lines []int
 	syntax.Walk(body, func(n syntax.Node) bool {
 		if st, ok := n.(*syntax.Stmt); ok {
@@ -104,9 +111,7 @@ func (m *machine) recordNested(o *functionOrigin, body *syntax.Stmt) {
 		}
 		return true
 	})
-	if len(lines) > 1+len(o.Lines) {
-		o.Nested = lines
-	}
+	return lines
 }
 
 func (m *machine) restoreNested(body *syntax.Stmt, lines []int) {
