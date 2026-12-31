@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/pattern"
@@ -15,7 +16,7 @@ import (
 )
 
 // Restrict parser recovery to a trailing qualifier on an existing word.
-const qualifierSyntax = "\\((?:#q|(?:#q)?(?:[ND./@*^-]|[oO][nmL]|\\[-?[0-9]{1,9}(?:,-?[0-9]{1,9})?\\])+)\\)"
+const qualifierSyntax = "\\((?:#q|(?:#q)?(?:[ND./@*^-]|[oO][nmLacN]|\\[-?[0-9]{1,9}(?:,-?[0-9]{1,9})?\\])+)\\)"
 
 var qualifierPrefix = regexp.MustCompile("^" + qualifierSyntax)
 var qualifierSuffix = regexp.MustCompile(qualifierSyntax + "$")
@@ -68,46 +69,76 @@ func splitQualifier(w *syntax.Word) (*syntax.Word, string) {
 
 // Apply the file tests before sorting and slicing. A range that selects
 // nothing from existing matches is not a NOMATCH error.
-var qualifierModifier = regexp.MustCompile("\\[[^]]+\\]|[oO][nmL]")
+var qualifierModifier = regexp.MustCompile("\\[[^]]+\\]|[oO][nmLacN]")
 
-func filterGlob(values []string, q string) ([]string, string, string) {
-	var order, span string
-	tests := qualifierModifier.ReplaceAllStringFunc(strings.TrimPrefix(q[1:len(q)-1], "#q"), func(s string) string {
+func parseGlobModifiers(q string) (tests, order, span string) {
+	var keys strings.Builder
+	tests = qualifierModifier.ReplaceAllStringFunc(strings.TrimPrefix(q[1:len(q)-1], "#q"), func(s string) string {
 		if s[0] == '[' {
 			span = s[1 : len(s)-1]
 		} else {
-			order = s
+			keys.WriteString(s)
 		}
 		return ""
 	})
-	kept := values[:0]
-	for _, v := range values {
-		if qualifies(v, tests) {
-			kept = append(kept, v)
-		}
-	}
-	return kept, order, span
+	return tests, keys.String(), span
 }
 
-func orderGlob(values []string, order, span string) []string {
-	switch order {
-	case "On":
-		slices.Reverse(values)
-	case "om", "Om", "oL", "OL":
-		keys := make(map[string]int64, len(values))
-		for _, name := range values {
-			if fi, err := os.Lstat(name); err == nil {
-				keys[name] = fi.Size()
-				if order[1] == 'm' {
-					keys[name] = -fi.ModTime().UnixNano()
+// File.ReadDir preserves filesystem order for oN and for equal sort keys.
+func readDirectoryOrder(path string) ([]os.DirEntry, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.ReadDir(-1)
+}
+
+type globMetadata struct {
+	size, modified, accessed, changed int64
+}
+
+func orderGlob(values []string, order, span string, numeric bool) []string {
+	unsorted := len(order) >= 2 && order[1] == 'N'
+	if !unsorted && order != "" && len(values) > 1 {
+		var meta map[string]globMetadata
+		if strings.ContainsAny(order, "macL") {
+			meta = make(map[string]globMetadata, len(values))
+			for _, name := range values {
+				if fi, err := os.Lstat(name); err == nil {
+					access, change := globTimes(fi.Sys().(*syscall.Stat_t))
+					meta[name] = globMetadata{size: fi.Size(), modified: fi.ModTime().UnixNano(), accessed: access.Nano(), changed: change.Nano()}
 				}
 			}
 		}
 		slices.SortStableFunc(values, func(a, b string) int {
-			if order[0] == 'O' {
-				a, b = b, a
+			x, y := meta[a], meta[b]
+			for i := 0; i < len(order); i += 2 {
+				var c int
+				switch order[i+1] {
+				case 'n':
+					if numeric {
+						c = compareNumbered(a, b, false)
+					} else {
+						c = strings.Compare(a, b)
+					}
+				case 'L':
+					c = cmp.Compare(x.size, y.size)
+				case 'm':
+					c = cmp.Compare(y.modified, x.modified)
+				case 'a':
+					c = cmp.Compare(y.accessed, x.accessed)
+				case 'c':
+					c = cmp.Compare(y.changed, x.changed)
+				}
+				if c != 0 {
+					if order[i] == 'O' {
+						return -c
+					}
+					return c
+				}
 			}
-			return cmp.Compare(keys[a], keys[b])
+			return 0
 		})
 	}
 	if span == "" {
@@ -127,6 +158,10 @@ func orderGlob(values []string, order, span string) []string {
 	start, stop := max(1, index(left)), min(len(values), index(right))
 	if start > stop {
 		return nil
+	}
+	// Zsh counts unsorted ranges from the end of the directory stream.
+	if unsorted {
+		return values[len(values)-stop : len(values)-start+1]
 	}
 	return values[start-1 : stop]
 }
@@ -182,26 +217,38 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 	}
 	// Distinguish zero matches from a file literally named like the pattern.
 	opts.NullGlob = true
-	values, err := expandGlob(&opts, pattern, env.opts.globDots || strings.Contains(q, "D"), q != "")
+	var tests, order, span string
+	if q != "" {
+		tests, order, span = parseGlobModifiers(q)
+		if order != "" {
+			opts.ReadDir2 = readDirectoryOrder
+		}
+	}
+	values, err := expandGlob(&opts, pattern, env.opts.globDots || strings.Contains(tests, "D"), q != "", order != "")
 	if err != nil {
 		return nil, err
 	}
 	// Sort a single expansion before applying qualifier spans and
 	// reverse order. Equal numeric runs use their original spelling.
-	if env.opts.numericGlobSort && len(values) > 1 {
+	if order == "" && env.opts.numericGlobSort && len(values) > 1 {
 		slices.SortFunc(values, func(a, b string) int { return compareNumbered(a, b, false) })
 	}
 	if q != "" {
 		if strings.HasPrefix(q, "(#q") && !env.opts.extendedGlob {
 			return nil, fmt.Errorf("unknown file attribute: #")
 		}
-		kept, order, span := filterGlob(values, q)
+		kept := values[:0]
+		for _, name := range values {
+			if qualifies(name, tests) {
+				kept = append(kept, name)
+			}
+		}
 		if len(kept) > 0 {
-			return orderGlob(kept, order, span), nil
+			return orderGlob(kept, order, span, env.opts.numericGlobSort), nil
 		}
 		values = kept
 	}
-	if len(values) > 0 || cfg.NullGlob || strings.Contains(q, "N") {
+	if len(values) > 0 || cfg.NullGlob || strings.Contains(tests, "N") {
 		return values, nil
 	}
 	literal, err := expand.Literal(&opts, pattern)
@@ -217,7 +264,7 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 // The library globstar walker enters hidden directories and follows
 // directory symlinks. Zsh **/ does neither. Keep the written prefix
 // (including ./) and only traverse links named by an ordinary component.
-func walkGlob(cfg *expand.Config, expr string, dots, zsh, extended bool) ([]string, error) {
+func walkGlob(cfg *expand.Config, expr string, dots, zsh, extended, raw bool) ([]string, error) {
 	env, _ := cfg.Env.(wordEnv)
 	fold := env.opts.noCaseGlob
 	dirs := []string{""}
@@ -295,7 +342,9 @@ func walkGlob(cfg *expand.Config, expr string, dots, zsh, extended bool) ([]stri
 			out = append(out, name)
 		}
 	}
-	slices.Sort(out)
+	if !raw {
+		slices.Sort(out)
+	}
 	return out, nil
 }
 
@@ -306,14 +355,14 @@ func dirName(prefix string) string {
 	return prefix
 }
 
-func expandGlob(cfg *expand.Config, w *syntax.Word, dots, qualified bool) ([]string, error) {
+func expandGlob(cfg *expand.Config, w *syntax.Word, dots, qualified, raw bool) ([]string, error) {
 	if cfg.ReadDir2 != nil {
 		env, _ := cfg.Env.(wordEnv)
 		if expr, active, err := zPattern(cfg, w, env.opts.extendedGlob, qualified); active {
 			if err != nil {
 				return nil, err
 			}
-			return walkGlob(cfg, expr, dots, true, env.opts.extendedGlob)
+			return walkGlob(cfg, expr, dots, true, env.opts.extendedGlob, raw)
 		}
 		for _, p := range w.Parts {
 			if lit, ok := p.(*syntax.Lit); ok && (dots || strings.Contains(lit.Value, "**")) {
@@ -322,7 +371,7 @@ func expandGlob(cfg *expand.Config, w *syntax.Word, dots, qualified bool) ([]str
 					return nil, err
 				}
 				if (dots && pattern.HasMeta(expr, 0)) || strings.Contains("/"+expr, "/**/") {
-					return walkGlob(cfg, expr, dots, false, false)
+					return walkGlob(cfg, expr, dots, false, false, raw)
 				}
 				break
 			}

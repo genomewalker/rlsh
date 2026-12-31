@@ -4276,6 +4276,30 @@ esac"""),
 ]
 
 # Observe ordered results, optional and empty values, and the caller's argv.
+# Keep file times distinct for single-key sorts. Use an explicit name
+# tiebreaker for equal keys, since libc qsort need not be stable.
+glob_dates = (
+    "printf 123 > x1; printf 12 > x10; printf 1 > x2; "
+    "touch -mt 201901010000 x2; touch -mt 202001010000 x1; touch -mt 202101010000 x10; "
+    "touch -at 201901010000 x1; touch -at 202001010000 x10; touch -at 202101010000 x2; "
+)
+for key in "oa Oa om Om oL OL on On oLon oLOn omon Omon oaon Oaon".split():
+    for span in ("", "[1]", "[-1]", "[1,2]"):
+        cases.append((f"glob order {key}{span}", glob_dates + f"print -r -- x*({key}{span})"))
+for key in "oLon oLOn OLon OLOn omon omOn Omon OmOn".split():
+    cases.append((f"glob order tied {key}",
+                  "touch -t 202002020202 x1 x2 x10 x11 x3 x4 x5 x8 x6 x0 x9 x7; "
+                  f"setopt numericglobsort; print -- x*({key})"))
+for key in ("oc", "Oc"):
+    cases.append((f"glob order change {key}", f"touch x2; sleep 0.02; touch x1; print -- x*({key})"))
+for key in ("oN", "ON"):
+    # Compare slices to the directory stream in this same working directory.
+    cases.append((f"glob order directory {key}",
+                  "touch x1 x2 x10 x3; setopt numericglobsort; "
+                  f"a=(x*({key})); print -- ${{(on)a}}; "
+                  f"b=(x*({key}[1])); [[ $a[-1] == $b[1] ]] && print ok"))
+    cases.append((f"glob order unmatched {key}", f"print -- missing*({key})"))
+
 for index, (params, specs) in enumerate([
     ("-abc -a -- -a", "a b c"),
     ("-abx -c", "a b c"),
@@ -4399,7 +4423,7 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:
