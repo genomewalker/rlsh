@@ -25,7 +25,8 @@ func globGroup(s string, comparison bool) string {
 	}
 	depth := 0
 	alternative := false
-	for i, c := range s {
+	for i := 0; i < len(s); i++ {
+		c := rune(s[i])
 		switch {
 		case c == '(':
 			depth++
@@ -47,6 +48,12 @@ func globGroup(s string, comparison bool) string {
 		// Allow a negated bracket class and literal alternative endings.
 		case c == '^' && s[i-1] == '[':
 		case c == '~' && i+1 < len(s) && (s[i+1] == '|' || s[i+1] == ')'):
+		case c == '<':
+			g := numericPattern.FindString(s[i:])
+			if g == "" {
+				return ""
+			}
+			i += len(g) - 1
 		case groupChar(c):
 		default:
 			return ""
@@ -116,7 +123,7 @@ func zPattern(cfg *expand.Config, w *syntax.Word, extended, forced bool) (string
 			s := v.Value
 			meta = meta || pattern.HasMeta(s, 0)
 			tilde = tilde || strings.Contains(s, "~") && !strings.HasPrefix(s, "~/")
-			if strings.Contains(s, "(") || extended && strings.ContainsAny(s, "^#") {
+			if strings.Contains(s, "(") || strings.Contains(s, "<") && hasNumericPattern(s) || extended && strings.ContainsAny(s, "^#") {
 				active = true
 			}
 		case *syntax.ExtGlob:
@@ -171,7 +178,7 @@ func patternText(cfg *expand.Config, w *syntax.Word, forced bool) (string, error
 func escapeZPattern(s string) string {
 	var b strings.Builder
 	for _, c := range s {
-		if strings.ContainsRune("\\*?[]^#~()|", c) {
+		if strings.ContainsRune("\\*?[]^#~()|<>", c) {
 			b.WriteByte('\\')
 		}
 		b.WriteRune(c)
@@ -332,6 +339,14 @@ func compilePatternExpr(s string, extended, fold bool, before, after string) (zM
 				atom = "(?-i:" + expr + ")"
 			}
 			s = s[end+1:]
+		case s[0] == '<' && numericPattern.MatchString(s):
+			bounds := numericPattern.FindStringSubmatch(s)
+			var err error
+			atom, err = numericRangeExpr(bounds[1], bounds[2])
+			if err != nil {
+				return m, err
+			}
+			s = s[len(bounds[0]):]
 		case s[0] == '*':
 			atom = ".*"
 			s = s[1:]

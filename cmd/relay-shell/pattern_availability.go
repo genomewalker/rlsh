@@ -100,6 +100,10 @@ func patternHasOperators(expr string, extended bool) bool {
 		switch expr[i] {
 		case '\\':
 			i++
+		case '<':
+			if numericPattern.MatchString(expr[i:]) {
+				return true
+			}
 		case '*', '?', '[', '(':
 			return true
 		case '^', '#':

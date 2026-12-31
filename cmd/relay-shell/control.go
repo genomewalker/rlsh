@@ -421,7 +421,10 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 		}
 		if mask == "" {
-			at, mask = globGroupAt(src, at)
+			at, mask = numericPatternAt(src, at, e.Text)
+			if mask == "" {
+				at, mask = globGroupAt(src, at)
+			}
 			if mask == "" || masks[at] != "" {
 				break
 			}
