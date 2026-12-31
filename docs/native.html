@@ -418,9 +418,17 @@ it to the end of the new prefix. Inspect <code>WIDGET</code>, <code>WIDGETFUNC</
 to submit the result or <code>zle send-break</code> to cancel. Ordinary control
 characters and newlines in assignments are rejected. The terminal
 stays in editor mode, so use functions that do not read terminal input.</p>
+<p>A widget can call another user widget with <code>zle name -- arg1 arg2</code>.
+Both edit the same line. The call returns the function's status.
+By default, <code>WIDGET</code> and <code>WIDGETFUNC</code> describe the original binding.
+Use <code>zle name -w</code> to expose the called widget's name and function
+during the call. Use <code>-K keymap</code> to set the temporary <code>KEYMAP</code> value,
+<code>-n count</code> to set <code>NUMERIC</code> or <code>-N</code> to clear it. Character movement
+and deletion use this count. For example, <code>zle backward-char -n 2</code>
+moves up to two characters left.</p>
 <p>The registry lists Zsh 5.9 names even when Readline has no matching
-action. Use explicit Zsh for completion widgets (<code>zle -C</code>), nested
-user widgets, file descriptor handlers and custom vi command maps.</p>
+action. Use explicit Zsh for completion widgets (<code>zle -C</code>), file
+descriptor handlers and custom vi command maps.</p>
 <p>Use <code>vared -p 'Title&gt; ' title</code> to edit a parameter at the prompt.
 Press Enter to store the edit or Ctrl-C to keep the original value.
 Ctrl-D on an empty line offers completion. With <code>-e</code> it returns

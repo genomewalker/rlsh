@@ -556,9 +556,18 @@ to submit the result or `zle send-break` to cancel. Ordinary control
 characters and newlines in assignments are rejected. The terminal
 stays in editor mode, so use functions that do not read terminal input.
 
+A widget can call another user widget with `zle name -- arg1 arg2`.
+Both edit the same line. The call returns the function's status.
+By default, `WIDGET` and `WIDGETFUNC` describe the original binding.
+Use `zle name -w` to expose the called widget's name and function
+during the call. Use `-K keymap` to set the temporary `KEYMAP` value,
+`-n count` to set `NUMERIC` or `-N` to clear it. Character movement
+and deletion use this count. For example, `zle backward-char -n 2`
+moves up to two characters left.
+
 The registry lists Zsh 5.9 names even when Readline has no matching
-action. Use explicit Zsh for completion widgets (`zle -C`), nested
-user widgets, file descriptor handlers and custom vi command maps.
+action. Use explicit Zsh for completion widgets (`zle -C`), file
+descriptor handlers and custom vi command maps.
 
 Use `vared -p 'Title> ' title` to edit a parameter at the prompt.
 Press Enter to store the edit or Ctrl-C to keep the original value.

@@ -32,6 +32,20 @@ cases = [
     ("a=(a b)", "a", " $(touch\\ bad)"),
 ]
 
+widget = ("helper(){ print -r -- inner $WIDGET $WIDGETFUNC ${NUMERIC-none} $KEYMAP $CONTEXT ${#KEYS} $# \"$@\" >>trace; "
+          "LBUFFER+=left; zle backward-char; return 7; }; "
+          "outer(){ print -r -- before $WIDGET $WIDGETFUNC ${NUMERIC-none} $KEYMAP $CONTEXT ${#KEYS} >>trace; "
+          "%s; print -r -- after $? ${NUMERIC-none} $KEYMAP $WIDGET $WIDGETFUNC $CURSOR >>trace; RBUFFER+=right; }; "
+          "zle -N nest helper; zle -N run outer; bindkey '^Xg' run; a=go")
+cases.extend((widget % action, "a", "\x18g") for action in [
+    "zle nest", "zle nest -- abc 'two words'", "zle nest abc",
+    "zle nest -w", "zle nest -w -- abc", "zle nest -N", "zle nest -n 2",
+    "zle nest -q", "zle nest -K viins", "zle nest -K nope", "zle nest -- -n 3",
+    "zle nest -wn 3", "zle nest -n 2 -N", "zle nest -n 3; zle nest",
+    "zle backward-char -n 9", "zle forward-char", "zle delete-char -n -2",
+    "zle backward-delete-char -n 4", "zle nest -n 0", "zle nest -n -3",
+])
+
 def run(shell):
     with tempfile.TemporaryDirectory() as home:
         pid, fd = pty.fork()
@@ -66,7 +80,10 @@ def run(shell):
                     # Resizing during a command-history switch must be safe.
                     os.kill(pid, signal.SIGWINCH)
                 until(prompt)
-                results.append(Path(home, "out").read_bytes())
+                trace = Path(home, "trace")
+                results.append((Path(home, "out").read_bytes(),
+                                trace.read_bytes() if edit == "\x18g" else None))
+                trace.unlink(missing_ok=True)
             os.write(fd, b"a=keep; vared -e -p ED''IT a; print -r -- $? $a >out\r")
             until(b"EDIT")
             os.write(fd, b"\x15\x04")

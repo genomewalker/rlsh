@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	syncatomic "sync/atomic"
 	"unicode"
 
@@ -154,7 +155,7 @@ func (m *machine) runWidget(e *lineEdit, context string) {
 	for k, v := range map[string]string{
 		"BUFFER": "", "LBUFFER": "", "RBUFFER": "", "CURSOR": "",
 		"WIDGET": e.name, "WIDGETFUNC": e.function, "KEYS": e.keys,
-		"KEYMAP": "main", "CONTEXT": context,
+		"KEYMAP": "main", "CONTEXT": context, "NUMERIC": "",
 	} {
 		m.saveBinding(saved, k)
 		delete(m.ties, k)
@@ -164,7 +165,9 @@ func (m *machine) runWidget(e *lineEdit, context string) {
 		delete(m.unique, k)
 		m.markReadonly(k, v != "")
 		m.unsetVar(k)
-		m.setShell(k, v)
+		if k != "NUMERIC" {
+			m.setShell(k, v)
+		}
 	}
 	if m.types == nil {
 		m.types = map[string]string{}
@@ -172,7 +175,12 @@ func (m *machine) runWidget(e *lineEdit, context string) {
 	m.types["CURSOR"] = integerKind(10)
 	m.editing = e
 	e.sync(m)
-	name := e.function
+	m.callWidget(e.function, nil)
+}
+
+// Use the normal function frame, including its recursion limit. Nested
+// calls edit the same line and propagate the function's exit status.
+func (m *machine) callWidget(name string, args []string) {
 	if _, ok := m.lazy[name]; ok && m.procedures[name] == nil && !m.disabledFunctions[name] {
 		if err := m.loadFunction(name); err != nil {
 			m.fail(err)
@@ -180,7 +188,7 @@ func (m *machine) runWidget(e *lineEdit, context string) {
 		}
 	}
 	if body := m.procedures[name]; body != nil && !m.disabledFunctions[name] {
-		m.callFunction(body, []string{name}, name, nil)
+		m.callFunction(body, append([]string{name}, args...), name, nil)
 	} else {
 		m.fail(fmt.Errorf("zle: no such shell function: %s", name))
 	}
@@ -228,7 +236,63 @@ func (e *lineEdit) action(m *machine, args []string) error {
 	if len(args) == 0 {
 		return nil
 	}
-	w, _ := m.widgets.lookup(args[0])
+	name, args := args[0], args[1:]
+	w, _ := m.widgets.lookup(name)
+	saved := map[string]savedLocal{}
+	defer m.restoreLocals(saved)
+	set := func(k, v string) {
+		m.saveBinding(saved, k)
+		m.setShell(k, v)
+	}
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		opts := args[0][1:]
+		args = args[1:]
+		if opts == "" || opts == "-" {
+			break
+		}
+		for _, c := range opts {
+			switch c {
+			case 'w':
+				set("WIDGET", name)
+				set("WIDGETFUNC", w.Function)
+			case 'N':
+				m.saveBinding(saved, "NUMERIC")
+				if err := m.unsetVar("NUMERIC"); err != nil {
+					return err
+				}
+			case 'K', 'n':
+				if len(args) == 0 {
+					return fmt.Errorf("argument required: -%c", c)
+				}
+				arg := args[0]
+				args = args[1:]
+				if c == 'K' {
+					if m.keys == nil {
+						m.initKeys()
+					}
+					if _, ok := m.keys.Names[arg]; !ok {
+						return fmt.Errorf("no such keymap: %s", arg)
+					}
+					set("KEYMAP", arg)
+				} else {
+					n, _ := strconv.ParseInt(arg, 10, 32)
+					set("NUMERIC", strconv.FormatInt(n, 10))
+				}
+			default:
+				return fmt.Errorf("bad option: -%c", c)
+			}
+		}
+	}
+	if w.Function != "" && w.Completion == "" {
+		m.callWidget(w.Function, args)
+		return nil
+	}
+	// Bound cursor arithmetic by the line length, even for large counts.
+	count := 1
+	if value, ok := m.lookupVar("NUMERIC"); ok {
+		n, _ := strconv.Atoi(value)
+		count = max(-len(e.line), min(len(e.line), n))
+	}
 	switch w.Builtin {
 	case "accept-line":
 		e.next = readline.CharEnter
@@ -239,31 +303,23 @@ func (e *lineEdit) action(m *machine, args []string) error {
 	case "end-of-line":
 		e.pos = len(e.line)
 	case "backward-char":
-		e.pos--
+		e.pos -= count
 	case "forward-char":
-		e.pos++
+		e.pos += count
 	case "kill-line":
 		e.line = e.line[:e.pos]
 	case "kill-whole-line":
 		e.line = nil
-	case "backward-delete-char", "vi-backward-delete-char":
-		if e.pos == 0 {
-			m.status = 1
-			return nil
+	case "backward-delete-char", "vi-backward-delete-char", "delete-char":
+		if w.Builtin != "delete-char" {
+			count = -count
 		}
-		e.line = append(e.line[:e.pos-1:e.pos-1], e.line[e.pos:]...)
-		e.pos--
-	case "delete-char":
-		if e.pos == len(e.line) {
-			m.status = 1
-			return nil
-		}
-		e.line = append(e.line[:e.pos:e.pos], e.line[e.pos+1:]...)
+		end := max(0, min(len(e.line), e.pos+count))
+		lo, hi := min(e.pos, end), max(e.pos, end)
+		e.line = append(e.line[:lo:lo], e.line[hi:]...)
+		e.pos = lo
 	default:
-		return fmt.Errorf("unsupported widget: %s", args[0])
-	}
-	if e.pos < 0 || e.pos > len(e.line) {
-		m.status = 1
+		return fmt.Errorf("unsupported widget: %s", name)
 	}
 	e.sync(m)
 	return nil
