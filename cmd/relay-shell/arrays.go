@@ -520,7 +520,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	name, filter := splitFilter(name)
 	zip := strings.HasPrefix(filter, ":^")
 	idx := ""
-	if zip {
+	if zip || filter == ":" && p.Repl != nil {
 		if i := strings.LastIndexByte(name, '['); i > 0 {
 			if idx = interleaveIndex(name[i:]); idx != "" {
 				name = name[:i]
@@ -552,7 +552,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	}
 	hasDefault := defaultOperator(p.Exp)
 
-	if !namePattern.MatchString(name) && !flagged && !inner && !(name == "" && hasDefault) && !(hasDefault && positionalName(name)) && !(nested != nil && positionalName(name)) {
+	if !namePattern.MatchString(name) && !flagged && !inner && !(name == "" && hasDefault) && !((hasDefault || nested != nil || filter != "") && positionalName(name)) {
 		return nil, 0, false, nil
 	}
 	v := env.Get(name)
@@ -902,7 +902,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 				list = []string{""}
 			}
 		}
-	} else if filter != "" {
+	} else if filter != "" && p.Repl == nil {
 		if quoted && !flags.has("@") && !length && !scalar {
 			list = []string{strings.Join(list, sep)}
 			scalar = true
@@ -927,11 +927,20 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			list = []string{joined}
 			scalar = true
 		}
-		list, err = transformElements(cfg, p, flags, list)
+		mode := partialMatch
+		if filter == ":" {
+			mode = wholeScalar
+			if !single && !scalar {
+				mode = wholeElements
+			}
+		}
+		list, err = transformElements(cfg, p, flags, list, mode)
 		if err != nil {
 			return nil, 0, false, err
 		}
-		if (single || scalar) && len(list) > 0 {
+		if mode == wholeElements {
+			count = len(list)
+		} else if (single || scalar) && len(list) > 0 {
 			count = padLength(list[0], bytes)
 		}
 	}

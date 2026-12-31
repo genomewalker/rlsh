@@ -378,6 +378,20 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			if start >= 0 && namePattern.MatchString(src[start+3:at-1]) && masks[start+2] == "" {
 				at, mask = start+2, "#"
 			}
+		} else if at > 0 && e.Text == "/ must follow an expression" && strings.HasPrefix(src[at-1:], ":/") {
+			// Leave both pattern and replacement in the parser. Only
+			// restore the colon on a confirmed parameter name.
+			end := at
+			at--
+			if at > 0 && src[at-1] == ']' {
+				if i := strings.LastIndexByte(src[:at-1], '['); i >= 0 && interleaveIndex(src[i:at]) != "" {
+					at = i
+				}
+			} else if at >= 3 && src[at-3:at-1] == "$"+"{" && strings.ContainsRune("@*", rune(src[at-1])) {
+				masks[at-1] = src[at-1 : at]
+			}
+			mask = src[at:end]
+			filters[end] = mask
 		} else if strings.HasPrefix(src[at:], ":#") {
 			mask = ":"
 			filters[at+1] = mask

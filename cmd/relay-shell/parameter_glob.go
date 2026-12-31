@@ -10,10 +10,18 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
+type subjectMode uint8
+
+const (
+	partialMatch subjectMode = iota
+	wholeScalar
+	wholeElements
+)
+
 // A substitution takes the first successful alternative, even when a
 // later alternative could match more characters. # and % instead choose
 // the shortest matching prefix and suffix, respectively.
-func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, flags paramFlags, expr string, list []string) ([]string, error) {
+func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, flags paramFlags, expr string, list []string, mode subjectMode) ([]string, error) {
 	expr = env.opts.disabledPatterns.quote(expr)
 	bytes := byteLocale(env)
 	if bytes {
@@ -35,6 +43,9 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, flags pa
 					expr = strings.TrimPrefix(expr, "%")
 				}
 			}
+		}
+		if mode != partialMatch {
+			prefix, suffix = true, true
 		}
 		short = flags.has("S")
 		reverse = short && suffix && !prefix
@@ -98,10 +109,11 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, flags pa
 	search := globSearch{zMatcher: m, prefix: prefix, suffix: suffix, short: short,
 		reverse: reverse, all: all, exact: exact, replace: p.Repl != nil}
 	report := p.Repl == nil && strings.ContainsAny(flags.opts, "MBEN")
-	out := make([]string, len(list))
+	out := make([]string, 0, len(list))
 	remaining := 16 << 20
 	work := 64 << 20
-	for i, original := range list {
+elements:
+	for _, original := range list {
 		subject := original
 		if bytes {
 			subject = matchBytes(original)
@@ -146,8 +158,9 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, flags pa
 				break
 			}
 			if report {
-				out[i] = flags.trimReport(original, start, end, bytes)
-				remaining -= len(out[i])
+				value := flags.trimReport(original, start, end, bytes)
+				out = append(out, value)
+				remaining -= len(value)
 				original = ""
 				break
 			}
@@ -156,6 +169,11 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, flags pa
 				if err != nil {
 					return nil, err
 				}
+			}
+			// :/ removes matched elements on an empty replacement.
+			// Keep unmatched empty elements and scalar results intact.
+			if mode == wholeElements && replacement == "" {
+				continue elements
 			}
 			remaining -= start + len(replacement)
 			if remaining < 0 {
@@ -192,7 +210,7 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, flags pa
 		}
 		if !report {
 			b.WriteString(original)
-			out[i] = b.String()
+			out = append(out, b.String())
 		}
 	}
 	return out, nil
