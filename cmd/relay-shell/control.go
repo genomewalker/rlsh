@@ -261,14 +261,14 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 		}
 		var mask string
-		if e.Text == "arrays cannot be nested" && src[at] == '(' {
+		if e.Text == "arrays cannot be nested" && at > 0 && src[at-1:at+1] == "=(" {
 			// Bash rejects name[index]=(words). Mask only the subscript,
 			// then require an array assignment at this exact parenthesis.
 			end := at - 1
 			if end > 0 && src[end-1] == '+' {
 				end--
 			}
-			if end < 3 || src[at-1] != '=' || src[end-1] != ']' || arraySlices[at] != 0 {
+			if end < 3 || src[end-1] != ']' || arraySlices[at] != 0 {
 				break
 			}
 			open := strings.LastIndexByte(src[:end-1], '[')
