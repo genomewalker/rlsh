@@ -91,7 +91,7 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 			}
 			continue
 		}
-		if (name == "modules" || name == "parameters") && !m.localParameter(name) || m.functionSourceParameter(name) || m.dynamicArrayParameter(name) {
+		if (name == "modules" || name == "parameters" || name == "termcap" || name == "terminfo") && !m.localParameter(name) || m.functionSourceParameter(name) || m.dynamicArrayParameter(name) {
 			if indexed {
 				m.reportCommandError("", readonlyError(strings.TrimSuffix(sub, "]")))
 				m.interrupted = true

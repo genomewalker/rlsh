@@ -6,6 +6,94 @@ if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 cases = [
+('terminal builtin 0', 'whence -w echotc echoti; print $builtins[echotc] $builtins[echoti]; zmodload'),
+('terminal builtin 1', 'echoti colors; echoti cols; echoti lines; zmodload'),
+('terminal builtin 2', 'echotc Co; echotc co; echotc li; zmodload'),
+('terminal builtin 3', 'echoti bold; echoti sgr0; echoti cup 2 3; echoti clear; print END'),
+('terminal builtin 4', 'echotc md; echotc me; echotc cm 2 3; echotc cl; print END'),
+('terminal builtin 5', 'echoti nonexistent; print $?; echotc nonsense; print $?'),
+('terminal builtin 6', 'echoti; print $?; echotc; print $?'),
+('terminal builtin 7', 'echoti am; print $?; echotc am; print $?'),
+('terminal builtin 8', 'echoti cup; print $?; echotc cm; print $?'),
+('terminal builtin 9', 'echoti setaf 2; echotc AF 2; print END'),
+('terminal builtin 10', 'echoti -s bad; print $?; echotc -s bad; print $?'),
+('terminal builtin 11', 'print $terminfo[colors] $termcap[Co]; zmodload'),
+('terminal builtin 12', 'echoti colors; zmodload -Fl zsh/terminfo; echotc Co; zmodload -Fl zsh/termcap'),
+('terminal builtin 13', 'echoti am 1; echoti colors 3; echoti bold foo; echoti setaf x; echoti cup 2; print END'),
+('terminal builtin 14', 'echoti cup -2 004; echoti cup 0x10 4+2; echoti cup 1 2 3 4 5 6 7 8 9 10; print $?'),
+('terminal builtin 15', 'echotc AF 2 4; echotc AF 12 4; echotc cm 4 9 2; echotc md 4; echotc co 4; print $?'),
+('terminal builtin 16', 'echotc ch 3; echotc DO 2; echotc UP 2; echotc AB 1; echotc ho; print $?'),
+('terminal builtin 17', 'echotc cm x y; echotc cm -1 4; echotc cm 3; echotc cl x y; print $?'),
+('terminal builtin 18', 'echoti bw; echoti hc; echoti ncv; echoti kf100; echotc hc; echotc bw; echotc xx; echotc zz; print $?'),
+('terminal builtin 19', 'print -r -- $terminfo[am]:$terminfo[bw]:$terminfo[hc]:$terminfo[colors]:$terminfo[clear]:$terminfo[cup]:$terminfo[zz]'),
+('terminal builtin 20', 'print -r -- $termcap[am]:$termcap[bw]:$termcap[hc]:$termcap[Co]:$termcap[me]:$termcap[cm]:$termcap[AF]:$termcap[zz]'),
+('terminal builtin 21', 'print $+terminfo[bw] $+terminfo[zz] $+termcap[zz] $+termcap[bw] $+terminfo[ncv]; print ${(t)terminfo} ${(t)termcap}'),
+('terminal builtin 22', 'TERM=dumb; echoti colors; echoti cols; echoti am; echoti bold; echotc Co; echotc li; print -r -- $terminfo[colors] $termcap[Co]'),
+('terminal builtin 23', 'TERM=nosuchterm; echoti colors; echotc Co; print $terminfo[am] $termcap[co]'),
+('terminal builtin 24', 'print $parameters[terminfo] $parameters[termcap]; print $terminfo[colors]; zmodload -Fl zsh/terminfo; print $parameters[terminfo]'),
+('terminal builtin 25', 'COLUMNS=64 LINES=34; echoti cols; echoti lines; echotc co; echotc li; echotc color; echotc clear; echotc colors'),
+('terminal builtin 26', 'echoti setaf; echotc as; echotc op; echotc ue; print END'),
+('terminal builtin 27', 'echoti setaf 0x10; echoti setaf 01; echoti setaf -1; print END'),
+('terminal builtin 28', 'unset TERM; echoti colors; print $?; echotc co; print $?; print $terminfo[am] $termcap[co]'),
+('terminal builtin 29', 'TERM=nosuchterm; echoti colors; print $?; echotc co; print $?; echoti; print $?; print $+terminfo[am] $+termcap[co]'),
+('terminal builtin 30', 'TERM=dumb; print $terminfo[cols] $terminfo[lines] $termcap[li]; echoti lines; echotc bs; echotc os; echotc PT; echoti OTbs; print $?'),
+('terminal builtin 31', 'print $termcap[bs] $termcap[pt] $termcap[MT] $termcap[co] $termcap[color] $termcap[cl] $terminfo[OTbs] $termcap[xn]; echotc bs; echotc pt; echotc MT; echotc xn'),
+('terminal builtin 32', 'echoti am 1 2 3 4 5 6 7 8 9 10; echoti colors 1 2 3 4 5 6 7 8 9 10; echoti cup 1 2 3 4 5 6 7 8 9; print $?'),
+('terminal builtin 33', 'echotc AF 1 2 3; echotc AF 1 2 3 4; echotc AF 1 2 3 4 5; echotc AF 1 2 3 4 5 6; echotc AF 1 2 3 4 5 6 7 8 9 10; print $?'),
+('terminal builtin 34', 'echotc cs 1 4; echotc cm 9 7; echotc co 1; echotc am 1; echotc c; echotc up; print $?'),
+('terminal builtin 35', 'echoti bold; TERM=dumb; echoti bold; print $?; TERM=xterm; echoti colors; print $?'),
+('terminal builtin 36', 'print $parameters[terminfo]; zmodload; print $+termcap; zmodload; unset termcap; print $?'),
+('terminal builtin 37', 'echoti cup 2 3; echotc cm 2 3; echoti lines; echoti cols; print $COLUMNS $LINES'),
+('terminal builtin 38', 'echotc me; echotc se; print -r -- $termcap[se] $termcap[ue] $termcap[bc] $termcap[le]; echotc bc; print $?'),
+('terminal builtin 39', 'echoti -- colors; echotc -- Co; print $?'),
+('terminal builtin 40', 'echoti longname; print $?; echoti reset; print $?; echoti init; print $?'),
+('terminal builtin 41', 'PATH=/nope; echoti cup 2 3; echotc cl; print $terminfo[lines]'),
+('terminal builtin 42', 'zmodload zsh/terminfo; zmodload -Fl zsh/terminfo; zmodload -u zsh/terminfo; print $terminfo[am]; zmodload -Fl zsh/terminfo'),
+('terminal builtin 43', 'zmodload zsh/termcap; zmodload -Fl zsh/termcap; zmodload -u zsh/termcap; print $termcap[co]; zmodload -Fl zsh/termcap'),
+('terminal builtin 44', 'print $terminfo[colors]; (TERM=dumb; print $terminfo[colors] $termcap[co]); print $terminfo[colors]'),
+('terminal builtin 45', 'print $terminfo[colors]; terminfo[colors]=42; print bad'),
+('terminal builtin 46', 'termcap[co]=42; print bad'),
+('terminal builtin 47', 'print $terminfo[colors]; unset terminfo; print bad'),
+('terminal builtin 48', 'print $termcap[am]; unset termcap; print bad'),
+('terminal builtin 49', 'print $+terminfo $+termcap; zmodload; print $builtins[echoti] $builtins[echotc]'),
+('terminal builtin 50', 'builtin echoti colors; command -v echotc; echoti bold >out; echotc cm 4 2 >>out; cat out'),
+('terminal builtin 51', 'echoti cup 1 4 | cat; echotc cm 1 4 | cat; print $pipestatus'),
+('terminal builtin 52', 'print $terminfo[cols] $terminfo[lines] $termcap[li]; echoti lines; echotc bs; echotc os; echoti OTbs; print $?'),
+('terminal builtin 53', 'echoti setaf 7; echoti setaf 8; echoti setaf 16; echoti setab 253; print END'),
+('terminal builtin 54', 'echoti sgr 1; echoti sgr 1 1 1 1 1 1 1 1 1; print END'),
+('terminal builtin 55', 'echotc cm 7 11; echotc cs 1 10; echotc ch 1; echotc DO 3; print END'),
+('terminal builtin 56', 'echotc me; echotc se; print -r -- $termcap[se] $termcap[ue] $termcap[bc] $termcap[le]; echotc bc; print $?'),
+('terminal builtin 57', 'echoti - colors; echotc - Co; print $?'),
+('terminal builtin 58', 'TERM=vt100; echoti bold; echotc md; echoti sgr0; echotc me; echoti clear; echotc cl; print END'),
+('terminal builtin 59', 'TERM=vt100; echoti cup 0 0; echotc cm 4 0; echoti cup; print -r -- $termcap[cm] $terminfo[cup] $termcap[me]'),
+('terminal builtin 60', 'TERM=vt100; echoti colors; echoti am; echoti cols; echoti lines; echotc li; echotc Co; echotc co; echotc am; print $?'),
+('terminal builtin 61', 'TERM=vt100; echoti setaf 2; echoti setab 3; echotc AF 2; echotc AB 3; print $?'),
+('terminal builtin 62', 'TERM=vt100; print -r -- $terminfo[bel] $termcap[bl] $terminfo[cr] $terminfo[smcup] $terminfo[cnorm] $terminfo[civis] $termcap[cl]'),
+('terminal builtin 63', 'TERM=dumb; echoti bold; echotc md; echoti sgr0; echotc me; echoti clear; echotc cl; print END'),
+('terminal builtin 64', 'TERM=dumb; echoti cup 0 0; echotc cm 4 0; echoti cup; print -r -- $termcap[cm] $terminfo[cup] $termcap[me]'),
+('terminal builtin 65', 'TERM=dumb; echoti colors; echoti am; echoti cols; echoti lines; echotc li; echotc Co; echotc co; echotc am; print $?'),
+('terminal builtin 66', 'TERM=dumb; echoti setaf 2; echoti setab 3; echotc AF 2; echotc AB 3; print $?'),
+('terminal builtin 67', 'TERM=dumb; print -r -- $terminfo[bel] $termcap[bl] $terminfo[cr] $terminfo[smcup] $terminfo[cnorm] $terminfo[civis] $termcap[cl]'),
+('terminal builtin 68', 'TERM=xterm; echoti bold; echotc md; echoti sgr0; echotc me; echoti clear; echotc cl; print END'),
+('terminal builtin 69', 'TERM=xterm; echoti cup 0 0; echotc cm 4 0; echoti cup; print -r -- $termcap[cm] $terminfo[cup] $termcap[me]'),
+('terminal builtin 70', 'TERM=xterm; echoti colors; echoti am; echoti cols; echoti lines; echotc li; echotc Co; echotc co; echotc am; print $?'),
+('terminal builtin 71', 'TERM=xterm; echoti setaf 2; echoti setab 3; echotc AF 2; echotc AB 3; print $?'),
+('terminal builtin 72', 'TERM=xterm; print -r -- $terminfo[bel] $termcap[bl] $terminfo[cr] $terminfo[smcup] $terminfo[cnorm] $terminfo[civis] $termcap[cl]'),
+('terminal builtin 73', 'TERM=ansi; echoti bold; echotc md; echoti sgr0; echotc me; echoti clear; echotc cl; print END'),
+('terminal builtin 74', 'TERM=ansi; echoti cup 0 0; echotc cm 4 0; echoti cup; print -r -- $termcap[cm] $terminfo[cup] $termcap[me]'),
+('terminal builtin 75', 'TERM=ansi; echoti colors; echoti am; echoti cols; echoti lines; echotc li; echotc Co; echotc co; echotc am; print $?'),
+('terminal builtin 76', 'TERM=ansi; echoti setaf 2; echoti setab 3; echotc AF 2; echotc AB 3; print $?'),
+('terminal builtin 77', 'TERM=ansi; print -r -- $terminfo[bel] $termcap[bl] $terminfo[cr] $terminfo[smcup] $terminfo[cnorm] $terminfo[civis] $termcap[cl]'),
+('terminal builtin 78', 'TERM=screen; echoti bold; echotc md; echoti sgr0; echotc me; echoti clear; echotc cl; print END'),
+('terminal builtin 79', 'TERM=screen; echoti cup 0 0; echotc cm 4 0; echoti cup; print -r -- $termcap[cm] $terminfo[cup] $termcap[me]'),
+('terminal builtin 80', 'TERM=screen; echoti colors; echoti am; echoti cols; echoti lines; echotc li; echotc Co; echotc co; echotc am; print $?'),
+('terminal builtin 81', 'TERM=screen; echoti setaf 2; echoti setab 3; echotc AF 2; echotc AB 3; print $?'),
+('terminal builtin 82', 'TERM=screen; print -r -- $terminfo[bel] $termcap[bl] $terminfo[cr] $terminfo[smcup] $terminfo[cnorm] $terminfo[civis] $termcap[cl]'),
+('terminal builtin 83', 'TERM=xterm-256color; echoti bold; echotc md; echoti sgr0; echotc me; echoti clear; echotc cl; print END'),
+('terminal builtin 84', 'TERM=xterm-256color; echoti cup 0 0; echotc cm 4 0; echoti cup; print -r -- $termcap[cm] $terminfo[cup] $termcap[me]'),
+('terminal builtin 85', 'TERM=xterm-256color; echoti colors; echoti am; echoti cols; echoti lines; echotc li; echotc Co; echotc co; echotc am; print $?'),
+('terminal builtin 86', 'TERM=xterm-256color; echoti setaf 2; echoti setab 3; echotc AF 2; echotc AB 3; print $?'),
+('terminal builtin 87', 'TERM=xterm-256color; print -r -- $terminfo[bel] $termcap[bl] $terminfo[cr] $terminfo[smcup] $terminfo[cnorm] $terminfo[civis] $termcap[cl]'),
 ('byte split 0', 'LC_ALL=C; a=(\'é\' \'猫x\'); IFS=:; set -- "${(s::)a}"; print -r -- $#; print -rl -- "$@"'),
 ('byte split 1', 'LC_ALL=C; a=(\'é\' \'猫x\'); IFS=:; set -- "${(@s::)a}"; print -r -- $#; print -rl -- "$@"'),
 ('byte split 2', 'LC_ALL=C; a=(\'é\' \'猫x\'); IFS=:; set -- "${(s::V)a}"; print -r -- $#; print -rl -- "$@"'),
@@ -9370,6 +9458,10 @@ with tempfile.TemporaryDirectory() as d:
                     invocation=[*argv[:-1],'./job']
                 # Unicode handling depends on the active locale.
                 run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith(('glob capture UTF-8 ', 'regex UTF-8 ', 'dollar quote UTF-8 ', 'scalar write UTF-8 ', 'case locale UTF-8 ', 'word subscript UTF-8 ')) else env
+                if k.startswith('terminal builtin '):
+                    run_env = dict(env, TERM='xterm-256color')
+                    run_env.pop('LINES',None)
+                    run_env.pop('COLUMNS',None)
                 if k.startswith('command hash '):
                     run_env = dict(env, PATH='/bin:/usr/bin')
                 if k == 'home parameter 0':
@@ -9421,7 +9513,7 @@ with tempfile.TemporaryDirectory() as d:
                     stdout=stdout.replace(os.fsencode(Path(cwd).resolve()), b'<work>')
                 out.append((p.returncode,stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("zmodload builtin ", "limit builtin ", "ulimit builtin ", "kill builtin ", "zformat builtin ", "pattern availability ", "reserved parse ", "reserved availability ", "function availability ", "alias availability ", "builtin availability ", "ttyctl builtin ", "line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("terminal builtin ", "zmodload builtin ", "limit builtin ", "ulimit builtin ", "kill builtin ", "zformat builtin ", "pattern availability ", "reserved parse ", "reserved availability ", "function availability ", "alias availability ", "builtin availability ", "ttyctl builtin ", "line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

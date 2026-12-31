@@ -11,6 +11,8 @@ import (
 // always a table key. It is never a filename or a request to invoke Zsh.
 var moduleFeatures = map[string][]string{
 	"zsh/main":      nil,
+	"zsh/termcap":   {"b:echotc", "p:termcap"},
+	"zsh/terminfo":  {"b:echoti", "p:terminfo"},
 	"zsh/zle":       nil,
 	"zsh/complete":  nil,
 	"zsh/rlimits":   {"b:limit", "b:ulimit", "b:unlimit"},

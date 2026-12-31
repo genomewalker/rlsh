@@ -56,6 +56,7 @@ type machine struct {
 	commandAliases                   aliasSnapshot
 	lazyParams                       map[string]lazyParamState
 	loadedModules                    moduleState
+	terminalDB                       *terminalData
 	globalAliases, suffixAliases     map[string]string
 	disabledAliases                  map[string]bool
 	disabledSuffixes                 map[string]bool
@@ -793,7 +794,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 		}
 	} else {
 		switch cmd {
-		case "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zmodload", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "ulimit", "limit", "unlimit", "setopt", "unsetopt":
+		case "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zmodload", "echoti", "echotc", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "ulimit", "limit", "unlimit", "setopt", "unsetopt":
 			prefix += cmd + ":"
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -1048,6 +1049,9 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 			}
 		}
 		if !ok {
+			if name == "COLUMNS" || name == "LINES" {
+				return shellString("0")
+			}
 			return expand.Variable{}
 		}
 		value = v
@@ -2242,7 +2246,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
+		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "echoti", "echotc", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
 			if !canInline || i != len(cmds)-1 {
 				var program bytes.Buffer
 				if err := m.childOptions(&program); err != nil {
@@ -2447,6 +2451,8 @@ func (m *machine) builtin(a, previousPipe []string) error {
 		}
 	case "zmodload":
 		m.status = m.zmodload(a[1:])
+	case "echoti", "echotc":
+		return m.echoTerminal(a[0] == "echotc", a[1:])
 	case "zformat":
 		return m.zformat(a[1:])
 	case "zstyle":

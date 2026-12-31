@@ -729,7 +729,15 @@ with `zmodload -Fl zsh/rlimits` or test for an enabled builtin with
 to restore it or unload the module with `zmodload -u zsh/rlimits` to
 restore automatic loading.
 
-The native registry covers `zsh/main`, `zsh/rlimits` and the implemented
+Use `echoti colors` to query color support or `echoti cup 2 3` to position
+the cursor. The termcap equivalents are `echotc Co` and `echotc cm 2 3`.
+Inspect raw templates in the read-only `$terminfo` and `$termcap` tables.
+The native shell uses the system database through `/usr/bin/infocmp`
+and expands numeric parameters with `/usr/bin/tput`. It ignores custom
+database paths. Use explicit Zsh for private databases.
+
+The native registry covers `zsh/main`, `zsh/rlimits`, `zsh/termcap`,
+`zsh/terminfo` and the implemented
 features of `zsh/parameter` and `zsh/zutil`. The entries for `zsh/zle`
 and `zsh/complete` track dependencies only. No shared objects are loaded.
 Use explicit Zsh mode for external modules and Zsh editor widgets.

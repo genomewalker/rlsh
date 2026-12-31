@@ -790,6 +790,11 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 				return nil, 0, false, err
 			}
 		} else if assoc {
+			if name == "termcap" {
+				if e, ok := env.(wordEnv); ok && e.machine != nil && !e.machine.localParameter(name) && e.assoc[name] == nil {
+					idx = terminalKey(idx)
+				}
+			}
 			value, set = v.Map[idx]
 			// Zsh returns a set, empty scalar for an unknown source key,
 			// without adding the key to the enumerated function table.

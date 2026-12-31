@@ -71,6 +71,17 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 		return nil, false
 	}
 	switch name {
+	case "termcap", "terminfo":
+		mod := "zsh/" + name
+		if m.localParameter(name) || m.loadedModules.removed(mod, "p:"+name) {
+			return nil, false
+		}
+		m.modules().load(mod)["p:"+name] = true
+		t := m.terminalCapabilities()
+		if name == "termcap" {
+			return t.legacy, true
+		}
+		return t.info, true
 	case "galiases", "saliases", "aliases", "dis_aliases", "dis_galiases", "dis_saliases", "builtins", "dis_builtins", "commands", "functions", "dis_functions", "functions_source", "dis_functions_source", "parameters", "modules":
 	default:
 		return nil, false
