@@ -60,10 +60,6 @@ func (m *machine) setOptions(args []string) error {
 			switch c {
 			case 'f':
 				// Zsh -f disables startup files. Native mode never reads .zshrc.
-			case 'e':
-				opts.errexit = on
-			case 'u':
-				opts.nounset = on
 			case 'o':
 				if i != len(flag)-2 || len(args) == 0 {
 					return fail
@@ -73,7 +69,13 @@ func (m *machine) setOptions(args []string) error {
 				}
 				args = args[1:]
 			default:
-				return fail
+				name, ok := optionLetters[c]
+				if !ok {
+					return fail
+				}
+				if err := option(name, on); err != nil {
+					return err
+				}
 			}
 		}
 	}

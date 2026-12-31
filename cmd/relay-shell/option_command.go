@@ -8,9 +8,9 @@ import (
 // Zsh uses its own option letters outside sh emulation.
 var optionLetters = map[rune]string{
 	'3': "nonomatch", '4': "globdots", 'C': "noclobber",
-	'D': "pushdtohome", 'E': "pushdsilent", 'G': "nullglob",
-	'N': "autopushd", 'e': "errexit", 'f': "norcs", 'u': "nounset",
-	'w': "chaselinks",
+	'D': "pushdtohome", 'E': "pushdsilent", 'F': "noglob", 'G': "nullglob",
+	'N': "autopushd", 'P': "rcexpandparam", 'e': "errexit", 'f': "norcs", 'u': "nounset",
+	'w': "chaselinks", 'y': "shwordsplit",
 }
 
 func (m *machine) optionCommand(cmd string, args []string) error {

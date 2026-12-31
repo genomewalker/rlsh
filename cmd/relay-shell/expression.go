@@ -164,7 +164,13 @@ func testOption(env wordEnv, name string) (bool, error) {
 				return env.machine.tty, nil
 			case "s":
 				return env.machine.tty || !env.machine.commandText && env.machine.sourceName == "", nil
-			case "x", "v", "n", "r":
+			// These tests expose Zsh defaults. Keep them separate from
+			// optionLetters, which also authorizes changing an option.
+			case "5", "6", "9", "X":
+				return true, nil
+			case "x", "v", "n", "r", "a", "d", "g", "h", "k", "l", "p", "t",
+				"B", "H", "I", "J", "K", "L", "M", "O", "Q", "R", "S", "T", "U", "V", "W", "Y",
+				"0", "1", "2", "7", "8":
 				return false, nil
 			}
 		}
@@ -173,15 +179,22 @@ func testOption(env wordEnv, name string) (bool, error) {
 		return env.opts.enabled(name), nil
 	}
 	key := optionKey(name)
-	neg := strings.HasPrefix(key, "no")
-	switch strings.TrimPrefix(key, "no") {
+	neg := strings.HasPrefix(key, "no") && key != "notify"
+	if neg {
+		key = key[2:]
+	}
+	switch key {
 	case "interactive", "monitor", "zle":
 		return env.machine.tty != neg, nil
 	case "shinstdin", "stdin":
 		return (env.machine.tty || !env.machine.commandText && env.machine.sourceName == "") != neg, nil
-	case "hashdirs", "rcs", "login", "restricted", "xtrace", "verbose":
+	case "hashdirs", "rcs", "login", "restricted", "xtrace", "verbose", "allexport", "histignorespace",
+		"histignoredups", "interactivecomments", "privileged", "singlecommand", "rmstarsilent",
+		"ignorebraces", "autocd", "sunkeyboardhack", "singlelinezle", "correctall", "pathdirs",
+		"longlistjobs", "recexact", "cdablevars", "mailwarning", "autoresume", "menucomplete",
+		"correct", "printexitvalue", "ignoreeof", "markdirs":
 		return neg, nil
-	case "exec":
+	case "exec", "globalrcs", "beep", "banghist", "promptcr", "listtypes", "badpattern", "notify", "bgnice", "autolist":
 		return !neg, nil
 	}
 	err := unknownTestOption(name)

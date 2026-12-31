@@ -4871,6 +4871,15 @@ conditions += [
 conditions += ['-v '+v for v in ('a[1]', 'a[2]', 'a[3]', 'a[-1]', 'a[*]', 'a[@]', 'RANDOM', 'status')]
 conditions += ['-o '+v for v in ('interactive', 'i', 'm', 's', 'f', 'nomatch', 'no_nomatch', 'NO_INTERACTIVE', 'shinstdin')]
 conditions += ['-'+op+' .' for op in 'bcgGkOu']
+cases.extend(("double bracket option "+str(i), src) for i,src in enumerate([
+    'for k in ' + ' '.join('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') + '; do [[ -o "$k" ]]; print "$k=$?"; done',
+    'for k in notify nonotify no_notify bgnice nobgnice LIST_TYPES listtypes autolist noautolist noglobalrcs nobeep nobanghist nopromptcr nobadpattern; do [[ -o "$k" ]]; print "$k=$?"; done',
+    'setopt -FPy; [[ -o F && -o P && -o y ]]; print $?; unsetopt -FPy; [[ -o F || -o P || -o y ]]; print $?',
+    'set -FPy; a=(a b); v="one two"; print -l -- *.missing x${a}y $v; set +FPy; print -l -- x${a}y $v',
+    'set -34CDENGPuwy; setopt; set +34CDENGPuwy; setopt',
+    'f() { setopt localoptions; set -FPy; [[ -o F && -o P && -o y ]]; print $?; }; f; [[ -o F || -o P || -o y ]]; print $?',
+    'set -FPy; ( [[ -o F && -o P && -o y ]]; print $? ); print "$( [[ -o F && -o P && -o y ]]; print $? )"',
+]))
 cases.extend(("double bracket "+str(i), "n=2; a=(x y); [[ "+expr+" ]]; print rc=$?")
              for i,expr in enumerate(conditions))
 

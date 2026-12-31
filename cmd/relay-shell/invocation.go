@@ -32,8 +32,6 @@ func (m *machine) invocation(args []string) ([]string, error) {
 			case 's':
 				stdin = true
 			case 'f': // Native noninteractive commands already skip startup files.
-			case 'e', 'u':
-				opts = append(opts, "-"+string(ch))
 			case 'o':
 				if i != len(flag)-2 || len(args) == 0 {
 					return nil, errors.New("expected -o OPTION")
@@ -41,7 +39,10 @@ func (m *machine) invocation(args []string) ([]string, error) {
 				opts = append(opts, "-o", args[0])
 				args = args[1:]
 			default:
-				return nil, errors.New("unsupported shell option: " + flag)
+				if _, ok := optionLetters[ch]; !ok {
+					return nil, errors.New("unsupported shell option: " + flag)
+				}
+				opts = append(opts, "-"+string(ch))
 			}
 		}
 		if command {
