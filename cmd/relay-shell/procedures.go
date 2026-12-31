@@ -29,6 +29,7 @@ func (m *machine) declareFunction(f *syntax.FuncDecl, s *syntax.Stmt) {
 		m.procedures = make(map[string]*syntax.Stmt)
 	}
 	delete(m.lazy, f.Name.Value)
+	delete(m.lazyZ, f.Name.Value)
 	m.procedures[f.Name.Value] = f.Body
 	m.status = 0
 }

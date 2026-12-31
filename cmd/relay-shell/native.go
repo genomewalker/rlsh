@@ -38,7 +38,7 @@ type machine struct {
 	preparsed                        bool
 	commandAliases                   map[string]string
 	commandText                      bool
-	lazy                             map[string]bool
+	lazy, lazyZ                      map[string]bool
 	suppressAliases                  bool
 	extra                            optionState
 	stack                            []string
@@ -449,7 +449,7 @@ func (m *machine) reportCommandError(cmd string, e error) {
 	prefix := clean(name) + ":"
 	message := e.Error()
 	switch cmd {
-	case "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
+	case "functions", "unfunction", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
 		prefix += cmd + ":"
 		message = strings.TrimPrefix(message, cmd+": ")
 	}
@@ -979,7 +979,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			c.variant = x.Variant.Value
 			var flags []string
 			query := declQuery{variant: c.variant}
-			printing, endFlags := false, false
+			printing, endFlags, funcs := false, false, false
 			for _, a := range x.Args {
 				if a.Name == nil && a.Naked && a.Value != nil {
 					f, err := arrayLiteral(cfg, a.Value)
@@ -992,7 +992,8 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					}
 					if !endFlags && len(f) > 1 && (f[0] == '-' || f[0] == '+') {
 						flags = append(flags, f)
-						printing = printing || strings.ContainsRune(f, 'p')
+						funcs = funcs || (c.variant == "typeset" || c.variant == "declare") && strings.ContainsRune(f, 'f')
+						printing = funcs || printing || strings.ContainsRune(f, 'p')
 						continue
 					}
 					if printing {
@@ -1007,7 +1008,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					continue
 				}
 				if printing {
-					if a.Name == nil || a.Index != nil {
+					if a.Name == nil || a.Index != nil || funcs && !a.Naked {
 						return errors.New("expected a variable name")
 					}
 					query.names = append(query.names, a.Name.Value)
@@ -1019,6 +1020,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			if printing {
 				if len(assignments) > 0 {
 					return errors.New("place -p before variable names")
+				}
+				if funcs {
+					c.inline = func() { m.status = m.functionCommand(c.variant, append(flags, query.names...)) }
+					break
 				}
 				for _, f := range flags {
 					if strings.Trim(f[1:], "pmgaAixU") != "" {
@@ -1335,10 +1340,12 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			continue
 		}
 		switch a[0] {
-		case "whence", "which", "type", "command", "alias", "unalias", "read", "setopt", "unsetopt":
+		case "functions", "unfunction", "whence", "which", "type", "command", "alias", "unalias", "read", "setopt", "unsetopt":
 			if canInline && i == len(cmds)-1 {
 				c.inline = func() {
-					if a[0] == "setopt" || a[0] == "unsetopt" {
+					if a[0] == "functions" || a[0] == "unfunction" {
+						m.status = m.functionCommand(a[0], a[1:])
+					} else if a[0] == "setopt" || a[0] == "unsetopt" {
 						if err := m.builtin(a, env.pipeline); err != nil {
 							m.failCommand(a[0], err)
 						}
@@ -1545,7 +1552,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "autoload", "unfunction", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "path-unique", "integer", "let", "bind", "exit", "unset", "goal", "resume", "again", "fg", "bg":
+		case "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "path-unique", "integer", "let", "bind", "exit", "unset", "goal", "resume", "again", "fg", "bg":
 			if !single || len(c.env) > 0 {
 				m.fail(errors.New("stateful command must run alone in foreground"))
 				return
@@ -1668,14 +1675,6 @@ func (m *machine) builtin(a, previousPipe []string) error {
 		m.args = m.args[n:]
 	case "autoload":
 		return m.autoload(a[1:])
-	case "unfunction":
-		for _, name := range a[1:] {
-			if _, ok := m.lazy[name]; !ok && m.procedures[name] == nil {
-				return fmt.Errorf("no such function: %s", name)
-			}
-			delete(m.lazy, name)
-			delete(m.procedures, name)
-		}
 	case "emulate":
 		if err := m.emulate(a[1:]); err != nil {
 			m.interrupted = true

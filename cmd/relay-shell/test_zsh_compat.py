@@ -4338,6 +4338,15 @@ for start in ('typeset -A a=(', 'typeset -A a=(a A b B); a+=(', 'typeset -A a=(a
         cmd = 'k=a; x=(hi bye); ' + start + body + '); print ${#a}; printf "<%s>" "$a[a]" "$a[b]" "$a[c]"'
         cases.append((f"append entry {len(cases)}", cmd))
 
+for setup in ('f(){ print "$@"; }; ', 'f(){ print one; echo two; }; z(){ :; }; aa(){ echo foo; }; ', 'f(){ echo hi | cat; }; ', 'autoload -Uz f; ', 'autoload f; '):
+    for query in ('functions', 'functions +', 'functions f', 'functions + f', 'functions -- f', 'functions -m "f*"', 'functions -m "n*"; print $?', 'functions missing; print $?', 'functions f missing; print $?', 'typeset -f f', 'typeset +f f', 'typeset -f', 'typeset +f', 'typeset -fm "f*"', 'typeset +fm "f*"', 'typeset -fp f', 'whence -f f', 'which f', 'print -r -- "$functions[f]"', 'functions f | cat', 'functions f >out; cat out', 'print "$(functions f)"', 'unfunction f; print $+functions[f]', 'unfunction -m "f*"; functions +', 'unfunction no f; print $?:$+functions[f]', 'unfunction -m "z*"; print $?', 'functions -c f; print $?', 'functions -c missing f; print $?'):
+        cases.append((f'function table {len(cases)}', setup+query))
+for body in ('print "$0:$1"', 'print hello; print "$@"', 'echo hi | cat', ':'):
+    for query in ('functions -c f g; g ok', 'functions -c f g; unfunction f; g hi', 'functions -c f g; f(){ echo changed; }; g one', 'functions -c f f; f two', 'functions -c f g; functions g', 'g(){ :; }; functions -c f g; g ok', 'functions -c f g; (g test)', 'functions -c f g; g a | cat', 'functions -c f g; print $+functions[g]'):
+        cases.append((f'function table {len(cases)}', 'f(){ '+body+'; }; '+query))
+for query in ('unfunction f; g hi','functions +; functions g','g one | cat','(g arg)'):
+    cases.append((f'function table {len(cases)}', 'fpath=(.); print \'echo "$0:$1"\' >f; autoload -Uz f; functions -c f g; '+query))
+
 for index, (params, specs) in enumerate([
     ("-abc -a -- -a", "a b c"),
     ("-abx -c", "a b c"),
@@ -4461,7 +4470,7 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

@@ -84,9 +84,15 @@ func (m *machine) childOptions(body *bytes.Buffer) error {
 	}
 	for name, suppress := range m.lazy {
 		if m.procedures[name] == nil {
-			opt := "-z"
+			opt := "-"
 			if suppress {
-				opt = "-Uz"
+				opt += "U"
+			}
+			if m.lazyZ[name] {
+				opt += "z"
+			}
+			if opt == "-" {
+				opt = "--"
 			}
 			body.WriteString("autoload " + opt + " " + name + "\n")
 		}

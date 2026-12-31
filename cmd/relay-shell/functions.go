@@ -1,0 +1,179 @@
+package main
+
+import (
+	"fmt"
+	"mvdan.cc/sh/v3/syntax"
+	"strings"
+)
+
+func (m *machine) functionNames() []string {
+	names := map[string]bool{}
+	for k := range m.lazy {
+		names[k] = true
+	}
+	for k := range m.procedures {
+		names[k] = true
+	}
+	for k := range m.functions {
+		names[k] = true
+	}
+	return sortedKeys(names)
+}
+
+// This rendering is for introspection only. Copies retain the parsed
+// definition and never execute a string produced by the display printer.
+func (m *machine) functionBody(name string) (string, bool) {
+	if stmt := m.procedures[name]; stmt != nil {
+		list := []*syntax.Stmt{stmt}
+		if block, ok := stmt.Cmd.(*syntax.Block); ok {
+			list = block.Stmts
+		}
+		var b strings.Builder
+		printer := syntax.NewPrinter()
+		for i, s := range list {
+			if i > 0 {
+				b.WriteByte('\n')
+			}
+			b.WriteByte('\t')
+			if err := printer.Print(&b, s); err != nil {
+				return "", false
+			}
+		}
+		return b.String(), true
+	}
+	if suppress, ok := m.lazy[name]; ok {
+		body := "builtin autoload -X"
+		if suppress {
+			body += "U"
+		}
+		return body, true
+	}
+	f, ok := m.functions[name]
+	return f.body, ok
+}
+
+func (m *machine) showFunction(name string) bool {
+	body, ok := m.functionBody(name)
+	if !ok {
+		return false
+	}
+	if _, lazy := m.lazy[name]; lazy && m.procedures[name] == nil {
+		body = "\t# undefined\n\t" + body
+		if m.lazyZ[name] {
+			body += "z"
+		}
+	}
+	fmt.Printf("%s () {\n%s\n}\n", name, body)
+	return true
+}
+
+func (m *machine) copyFunction(from, to string) int {
+	// Destinations can be emitted in childOptions, so enforce exactly
+	// the same grammar as a parsed definition before touching the table.
+	if !functionName.MatchString(to) {
+		m.reportCommandError("functions", fmt.Errorf("invalid function name: %s", to))
+		return 1
+	}
+	if _, ok := m.lazy[from]; ok && m.procedures[from] == nil {
+		if err := m.loadFunction(from); err != nil {
+			m.reportCommandError("", err)
+			return 1
+		}
+	}
+	body := m.procedures[from]
+	if body == nil {
+		m.reportCommandError("functions", fmt.Errorf("no such function: %s", from))
+		return 1
+	}
+	m.procedures[to] = body
+	if suppress, ok := m.lazy[from]; ok {
+		m.lazy[to] = suppress
+	} else {
+		delete(m.lazy, to)
+	}
+	delete(m.lazyZ, to)
+	return 0
+}
+
+func (m *machine) functionCommand(cmd string, args []string) int {
+	remove := cmd == "unfunction"
+	match, brief, copyDef := false, false, false
+	fail := func(format string, a ...any) int { m.reportCommandError(cmd, fmt.Errorf(format, a...)); return 1 }
+	for len(args) > 0 && (strings.HasPrefix(args[0], "-") || strings.HasPrefix(args[0], "+")) {
+		flag := args[0]
+		args = args[1:]
+		if flag == "--" || flag == "-" || flag == "+" {
+			brief = brief || flag == "+"
+			break
+		}
+		for _, ch := range flag[1:] {
+			switch {
+			case ch == 'm':
+				match = true
+			case !remove && ch == 'c' && cmd == "functions":
+				copyDef = true
+			case !remove && ch == 'f' && cmd != "functions":
+				brief = flag[0] == '+'
+			case !remove && ch == 'p' && cmd != "functions":
+			default:
+				return fail("bad option: %c%c", flag[0], ch)
+			}
+		}
+	}
+	if copyDef {
+		if len(args) != 2 {
+			return fail("-c: requires two arguments")
+		}
+		return m.copyFunction(args[0], args[1])
+	}
+	if len(args) == 0 {
+		if remove {
+			return fail("not enough arguments")
+		}
+		args = m.functionNames()
+	} else if match {
+		all := m.functionNames()
+		var names []string
+		for _, pat := range args {
+			matcher, err := compileZPattern(pat, m.options().extendedGlob)
+			if err != nil {
+				return fail("bad pattern: %s", pat)
+			}
+			for _, k := range all {
+				if matcher.matches(k) {
+					names = append(names, k)
+				}
+			}
+		}
+		if remove && len(names) == 0 {
+			return 1
+		}
+		args = names
+	}
+	rc := 0
+	for _, name := range args {
+		_, lazy := m.lazy[name]
+		_, native := m.functions[name]
+		if !lazy && !native && m.procedures[name] == nil {
+			if remove && match {
+				continue
+			}
+			if remove {
+				fail("no such hash table element: %s", name)
+			}
+			rc = 1
+			continue
+		}
+		if remove {
+			delete(m.lazy, name)
+			delete(m.lazyZ, name)
+			delete(m.procedures, name)
+			delete(m.functions, name)
+		} else if brief {
+			fmt.Println(name)
+		} else if !m.showFunction(name) {
+			rc = 1
+		}
+	}
+	return rc
+}

@@ -16,7 +16,7 @@ import (
 var functionName = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_-]*$")
 
 func (m *machine) autoload(argv []string) error {
-	eager, unalias := false, false
+	eager, unalias, zsh := false, false, false
 	for len(argv) > 0 && (strings.HasPrefix(argv[0], "-") || argv[0] == "+X") {
 		flag := argv[0]
 		argv = argv[1:]
@@ -32,6 +32,7 @@ func (m *machine) autoload(argv []string) error {
 			case 'U':
 				unalias = true
 			case 'z':
+				zsh = true
 			default:
 				return fmt.Errorf("autoload: unsupported flag %c", f)
 			}
@@ -48,11 +49,15 @@ func (m *machine) autoload(argv []string) error {
 	if m.lazy == nil {
 		m.lazy = map[string]bool{}
 	}
+	if m.lazyZ == nil {
+		m.lazyZ = map[string]bool{}
+	}
 	for _, name := range argv {
 		if m.procedures[name] != nil {
 			continue
 		}
 		m.lazy[name] = unalias
+		m.lazyZ[name] = zsh
 		if eager {
 			if err := m.loadFunction(name); err != nil {
 				return err

@@ -88,21 +88,8 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 			table[k] = "defined"
 		}
 	case "functions":
-		for k := range m.lazy {
-			table[k] = "builtin autoload -X"
-		}
-		for k, v := range m.functions {
-			table[k] = v.body
-		}
-		for k, v := range m.procedures {
-			var b strings.Builder
-			if err := syntax.NewPrinter().Print(&b, v); err == nil {
-				body := strings.TrimSpace(b.String())
-				if strings.HasPrefix(body, "{") && strings.HasSuffix(body, "}") {
-					body = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(body[1:len(body)-1]), ";"))
-				}
-				table[k] = "\t" + body
-			}
+		for _, k := range m.functionNames() {
+			table[k], _ = m.functionBody(k)
 		}
 	case "commands":
 		// Individual lookups resolve only the requested executable.

@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const nativeBuiltins = ": . alias unalias autoload unfunction emulate source eval return break continue shift getopts zparseopts zstyle setopt unsetopt set cd chdir dirs pushd popd exit unset fg bg jobs wait disown echo print printf read test true false pwd export local typeset declare integer let command builtin whence type which"
+const nativeBuiltins = ": . alias unalias autoload functions unfunction emulate source eval return break continue shift getopts zparseopts zstyle setopt unsetopt set cd chdir dirs pushd popd exit unset fg bg jobs wait disown echo print printf read test true false pwd export local typeset declare integer let command builtin whence type which"
 const reservedWords = "integer if then elif else fi for in while until case esac do done function time { } [[ ]] !"
 
 func listed(words, name string) bool {
@@ -61,7 +61,7 @@ func (m *machine) resolveName(name string, pathOnly, all bool) []resolution {
 
 func (m *machine) whence(a []string) int {
 	mode := map[string]byte{"type": 'v', "which": 'c', "command": 'C'}[a[0]]
-	pathOnly, all := false, false
+	pathOnly, all, functions := false, false, false
 	args := a[1:]
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		flag := args[0]
@@ -71,6 +71,12 @@ func (m *machine) whence(a []string) int {
 		}
 		for _, ch := range flag[1:] {
 			switch ch {
+			case 'f':
+				if a[0] != "whence" {
+					m.reportCommandError(a[0], fmt.Errorf("bad option: -f"))
+					return 1
+				}
+				functions = true
 			case 'p':
 				pathOnly = true
 			case 'a':
@@ -101,6 +107,10 @@ func (m *machine) whence(a []string) int {
 			}
 		}
 		for _, r := range matches {
+			if r.kind == "function" && (mode == 'c' || functions) {
+				m.showFunction(name)
+				continue
+			}
 			switch mode {
 			case 'w':
 				fmt.Println(name + ": " + r.kind)
