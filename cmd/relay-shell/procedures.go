@@ -9,6 +9,7 @@ import (
 )
 
 type savedLocal struct {
+	peerOnly bool // saved for restoration, not itself declared local
 	state    varState
 	kind     string
 	typed    bool
@@ -121,8 +122,29 @@ func (m *machine) rememberVariable(saved map[string]savedLocal, name string) {
 	for _, k := range []string{name, pathPeer(name)} {
 		if _, ok := saved[k]; k != "" && !ok {
 			kind, typed := m.types[k]
-			saved[k] = savedLocal{m.varState(k), kind, typed, m.unique[k], m.caseFlags[k], m.readonly[k]}
+			saved[k] = savedLocal{
+				state: m.varState(k), kind: kind, typed: typed, unique: m.unique[k],
+				caseFlag: m.caseFlags[k], readonly: m.readonly[k], peerOnly: k != name,
+			}
 		}
+	}
+}
+
+// Zsh restores a scoped tied parameter via the side that was bound.
+// Restoring an empty scalar re-splits it into one empty array element,
+// whereas restoring a zero-element array keeps it empty.
+func (m *machine) saveBinding(saved map[string]savedLocal, name string) {
+	old, exists := saved[name]
+	if exists {
+		old.peerOnly = false
+		saved[name] = old
+		return
+	}
+	m.rememberVariable(saved, name)
+	if peer := pathPeer(name); peer != "" && pathScalar(name) == "" && saved[name].state.set {
+		array := saved[peer]
+		array.state = varState{}
+		saved[peer] = array
 	}
 }
 
@@ -137,7 +159,7 @@ func (m *machine) withCommandPrefix(prefix []string, bases map[string]int, expor
 	defer m.restoreLocals(saved)
 	for _, pair := range prefix {
 		k, v, _ := strings.Cut(pair, "=")
-		m.rememberVariable(saved, k)
+		m.saveBinding(saved, k)
 		if pathScalar(k) == "" {
 			if _, indexed := m.arrays[k]; indexed || m.assoc[k] != nil {
 				m.markUnique(k, false)
@@ -158,18 +180,14 @@ func (m *machine) withCommandPrefix(prefix []string, bases map[string]int, expor
 }
 
 func (m *machine) saveLocal(k string) {
-	if _, saved := m.frame.locals[k]; saved {
+	if _, saved := m.frameLocal(k); saved {
 		return
 	}
-	kind, typed := m.types[k]
-	m.frame.locals[k] = savedLocal{m.varState(k), kind, typed, m.unique[k], m.caseFlags[k], m.readonly[k]}
+	m.saveBinding(m.frame.locals, k)
 	delete(m.readonly, k)
 	delete(m.caseFlags, k)
 	delete(m.unique, k)
 	delete(m.types, k)
-	if peer := pathPeer(k); peer != "" {
-		m.saveLocal(peer)
-	}
 }
 
 func (m *machine) returnFrom(argv []string, status int) error {

@@ -86,8 +86,8 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	}
 	if !v.IsSet() && !(m != nil && m.pending[name]) {
 		switch name {
-		case "argv", "status", "IFS", "FPATH", "fpath", "CDPATH", "cdpath":
-			if name == "fpath" || name == "cdpath" {
+		case "argv", "status", "IFS", "FPATH", "fpath":
+			if name == "fpath" {
 				kind = "array"
 			}
 		default:
@@ -100,7 +100,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	out.WriteString(kind)
 	if m != nil {
 		for f := m.frame; f != nil; f = f.parent {
-			if _, ok := f.locals[name]; ok {
+			if local, ok := f.locals[name]; ok && !local.peerOnly {
 				out.WriteString("-local")
 				break
 			}

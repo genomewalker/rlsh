@@ -146,6 +146,13 @@ func native(home string, args []string) error {
 	// Native children inherit the parent's shell variables, including
 	// deliberately unset redirection defaults.
 	if len(args) == 0 || args[0] != "--child" {
+		// Zsh starts with a zero-element cdpath. An inherited CDPATH,
+		// even an empty one, instead splits into one or more entries.
+		if _, ok := m.lookupVar("CDPATH"); !ok {
+			if err := m.setArray("cdpath", []string{}); err != nil {
+				return err
+			}
+		}
 		if _, ok := m.lookupVar("NULLCMD"); !ok {
 			m.setShell("NULLCMD", "cat")
 		}

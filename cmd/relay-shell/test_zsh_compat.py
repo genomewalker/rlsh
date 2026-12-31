@@ -5057,6 +5057,20 @@ for index, (params, specs) in enumerate([
         f'set -- {params}; v=(old); w=(old); typeset -A k=(keep it); '
         f'zparseopts -D -a v -A k {specs}; '
         'print -r -- "$? / $#v ${(j:,:)v} / $#w ${(j:,:)w} / ${(@ok)k} ${k[-a]} ${k[-b]} ${k[keep]} / $# $*"'))
+# CDPATH is a tied scalar. Its default array has zero entries, unlike
+# an inherited empty scalar, which represents one empty directory.
+cd_show='print -r -- "${+CDPATH}:${CDPATH-none}:${(t)CDPATH}:${+cdpath}:${#cdpath}:${(t)cdpath}"; /usr/bin/env | grep ^CDPATH=; :'
+cd_cases=[]
+for p in ['', 'CDPATH=', 'CDPATH=:here:', 'cdpath=()', "cdpath=('')", 'unset CDPATH','unset cdpath','CDPATH=foo; unset CDPATH','cdpath=(a b); unset cdpath','CDPATH=foo; unset cdpath','cdpath=(a b); unset CDPATH', 'cdpath+=(a b)', 'CDPATH+=hello', 'export CDPATH','export CDPATH; cdpath=(a b)','typeset -U cdpath; cdpath+=(a a b)', 'CDPATH=foo eval true', 'cdpath=x', 'CDPATH=foo; cdpath=()', 'CDPATH=foo; cdpath+=(b)', 'cdpath=(); CDPATH=x', 'CDPATH=; cdpath+=(a)']:
+ cd_cases.append((p+'; ' if p else '')+cd_show)
+for p in ['local CDPATH','local cdpath','local -a cdpath','local CDPATH=x','local -a cdpath=(d e)', 'unset cdpath','unset CDPATH']:
+ for before in ['', 'CDPATH=abc; ', 'cdpath=(a b); ']:
+  cd_cases.append(before+'f(){ '+p+'; '+cd_show+'; }; f; '+cd_show)
+for setup in ('', 'unset CDPATH; ', 'CDPATH=one:two; ', 'cdpath=(); ', 'export CDPATH=; '):
+    cd_cases.append(setup+'('+cd_show+'); '+cd_show)
+cases.extend(('cdpath scope '+str(i),c) for i,c in enumerate(cd_cases))
+cd_inherited=['',':','a:b:', 'a b::c']
+cases.extend(('cdpath inherited '+str(i),cd_show) for i in range(len(cd_inherited)))
 with tempfile.TemporaryDirectory() as d:
     env=dict(os.environ, HOME=d,LC_ALL="C",PWD=d,GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',RLSH_NO_PROFILE="1")
     # Replacement operands must never run as separate commands. Check
@@ -5109,12 +5123,17 @@ with tempfile.TemporaryDirectory() as d:
                     invocation=[*argv[:-1],'./job']
                 # Unicode handling depends on the active locale.
                 run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith(('dollar quote UTF-8 ', 'scalar write UTF-8 ', 'case locale UTF-8 ')) else env
+                if k.startswith("cdpath "):
+                    run_env = dict(env)
+                    run_env.pop("CDPATH", None)
+                    if k.startswith("cdpath inherited "):
+                        run_env["CDPATH"] = cd_inherited[int(k.split()[-1])]
                 p=sp.run([*invocation,'two words','','$(echo injected)'],env=run_env,cwd=cwd,timeout=10,capture_output=True,
                          input=b'input\n' if k.startswith(("standard streams ", "script background ")) else None)
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

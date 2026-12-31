@@ -309,7 +309,7 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 		}
 		return nil
 	}
-	if it.indexed {
+	if it.indexed || (it.naked && scoped && !isLocal && pathScalar(k) != "") {
 		if scoped && !isLocal {
 			m.saveLocal(k)
 		} else if _, exists := m.arrays[k]; (exists || pathScalar(k) != "") && it.naked {
@@ -364,6 +364,10 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 	}
 	if scoped && !isLocal {
 		m.saveLocal(k)
+		// A fresh local scalar also replaces the tied array view.
+		if peer := pathPeer(k); peer != "" && pathScalar(k) == "" {
+			delete(m.arrays, peer)
+		}
 		// The local hides the outer value and its export.
 		if err := m.unsetVar(k); err != nil {
 			return err
@@ -677,7 +681,7 @@ func (m *machine) frameLocal(k string) (savedLocal, bool) {
 		return savedLocal{}, false
 	}
 	v, ok := m.frame.locals[k]
-	return v, ok
+	return v, ok && !v.peerOnly
 }
 
 // zshQuote quotes a value for alias listings.
