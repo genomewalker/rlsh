@@ -19,6 +19,7 @@ const shellVarsKey = "RLSH_SHELL_VARS"
 
 type varState struct {
 	assoc                  map[string]string
+	order                  assocOrder
 	array                  []string
 	indexed                bool
 	value, environment     string
@@ -34,7 +35,7 @@ func (m *machine) lookupVar(k string) (string, bool) {
 
 func (m *machine) varState(k string) varState {
 	if a := m.assoc[k]; a != nil {
-		return varState{assoc: a, pending: m.pending[k]}
+		return varState{assoc: a, order: m.assocOrders[k], pending: m.pending[k]}
 	}
 	if list, ok := m.arrays[k]; ok {
 		return varState{indexed: true, array: list, pending: m.pending[k]}
@@ -56,6 +57,7 @@ func (m *machine) restoreVar(k string, st varState) {
 	}
 	if st.assoc != nil {
 		m.assoc[k] = st.assoc
+		m.rememberOrder(k, st.order)
 		return
 	}
 	if st.indexed {
@@ -144,6 +146,7 @@ func (m *machine) storeScalar(k, v string) error {
 	}
 	delete(m.arrays, k)
 	delete(m.assoc, k)
+	delete(m.assocOrders, k)
 	if _, ok := os.LookupEnv(k); ok || m.pending[k] {
 		delete(m.vars, k)
 		delete(m.pending, k)
@@ -194,6 +197,7 @@ func (m *machine) unsetVar(k string) error {
 	}
 	delete(m.arrays, k)
 	delete(m.assoc, k)
+	delete(m.assocOrders, k)
 	delete(m.vars, k)
 	delete(m.pending, k)
 	delete(m.rawExports, k)
@@ -221,6 +225,7 @@ func invalidDeclaration(variant, name string) error {
 
 type declItem struct {
 	assoc       map[string]string
+	order       assocOrder
 	indexed     bool
 	list        []string
 	name, value string
@@ -391,7 +396,7 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 			}
 			return nil
 		}
-		if err := m.setAssoc(k, it.assoc); err != nil {
+		if err := m.setOrderedAssoc(k, it.assoc, it.order); err != nil {
 			return err
 		}
 		return nil
@@ -707,13 +712,14 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		Bases         map[string]int               `json:"bases,omitempty"`
 		Integers      []string                     `json:"integers,omitempty"`
 		Assoc         map[string]map[string]string `json:"assoc,omitempty"`
+		Orders        map[string]assocOrder        `json:"orders,omitempty"`
 		CmdHash       commandHashes
 		DetachedDirs  map[string]string   `json:"detachedDirs,omitempty"`
 		Arrays        map[string][]string `json:"arrays,omitempty"`
 		Vars          map[string]string   `json:"vars,omitempty"`
 		Pending       []string            `json:"pending,omitempty"`
 		Unique        []string            `json:"unique,omitempty"`
-	}{m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.caseFlags, m.rawExports, bases, integers, m.assoc, m.cmdHash.snapshot(), m.detachedDirs, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
+	}{m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.caseFlags, m.rawExports, bases, integers, m.assoc, m.assocOrders, m.cmdHash.snapshot(), m.detachedDirs, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
@@ -737,6 +743,7 @@ func (m *machine) loadShellVars(child bool) {
 		Integers               []string
 		Unique                 []string
 		Assoc                  map[string]map[string]string `json:"assoc,omitempty"`
+		Orders                 map[string]assocOrder        `json:"orders,omitempty"`
 		CmdHash                commandHashes
 		DetachedDirs           map[string]string   `json:"detachedDirs,omitempty"`
 		Arrays                 map[string][]string `json:"arrays,omitempty"`
@@ -776,7 +783,13 @@ func (m *machine) loadShellVars(child bool) {
 	}
 	for k, a := range in.Assoc {
 		if _, exported := os.LookupEnv(k); !exported && namePattern.MatchString(k) && a != nil && len(a) <= maxArraySize {
-			_ = m.setAssoc(k, a)
+			var order assocOrder
+			if child {
+				if o, ok := in.Orders[k]; ok && o.valid(a) {
+					order = o
+				}
+			}
+			_ = m.setOrderedAssoc(k, a, order)
 		}
 	}
 	for k, list := range in.Arrays {

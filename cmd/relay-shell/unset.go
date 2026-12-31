@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -173,6 +174,12 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 func (m *machine) unsetElement(cfg *expand.Config, name, sub string) error {
 	if table := m.assoc[name]; table != nil {
 		delete(table, sub)
+		if o, ok := m.assocOrders[name]; ok {
+			if i := slices.Index(o.Keys, sub); i >= 0 {
+				o.Keys = slices.Delete(o.Keys, i, i+1)
+				m.assocOrders[name] = o
+			}
+		}
 		return nil
 	}
 	if m.aliasParameter(name) {

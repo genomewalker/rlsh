@@ -437,7 +437,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	// values. In ${${(P)name}[key]}, the outer lookup still has a map.
 	if indirectIndex && v.Kind == expand.Associative {
 		if w, ok := p.Index.(*syntax.Word); !ok || (w.Lit() != "@" && w.Lit() != "*") {
-			v = expand.Variable{Kind: expand.Indexed, Set: true, List: paramFlags{}.entries(name, v.Map)}
+			v = expand.Variable{Kind: expand.Indexed, Set: true, List: paramFlags{}.entries(env, name, v.Map)}
 		}
 	}
 	mods, consumed := pathModifiers(p, suffix)
@@ -535,7 +535,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		return nil, used, true, nil
 	}
 	if assoc && !single {
-		list = flags.entries(name, v.Map)
+		list = flags.entries(env, name, v.Map)
 		count = len(v.Map)
 	}
 	set := v.IsSet()

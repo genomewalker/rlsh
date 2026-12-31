@@ -119,7 +119,7 @@ func searchAssoc(cfg *expand.Config, p *syntax.ParamExp, table map[string]string
 		return nil, err
 	}
 	var values []string
-	for _, key := range (paramFlags{opts: "k"}).entries(p.Param.Value, table) {
+	for _, key := range (paramFlags{opts: "k"}).entries(env, p.Param.Value, table) {
 		value := key
 		if sub[1] == 'r' || sub[1] == 'R' {
 			value = table[key]

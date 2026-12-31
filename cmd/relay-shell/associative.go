@@ -6,11 +6,45 @@ import (
 	"maps"
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
+	"slices"
 )
 
 var errMissingPair = errors.New("missing associative value")
 
+// Keep keys oldest first. Zsh prepends new nodes in a bucket and
+// replaces existing values in place. Rehashing visits each chain from
+// head to tail and prepends again, reversing ties in the larger table.
+type assocOrder struct {
+	Keys    []string
+	Buckets uint32
+}
+
+func (o *assocOrder) insert(k string) {
+	if o.Buckets == 0 {
+		o.Buckets = 17
+	}
+	o.Keys = append(o.Keys, k)
+	if len(o.Keys) == 2*int(o.Buckets) {
+		o.Buckets *= 4
+		slices.Reverse(o.Keys)
+	}
+}
+
+func (m *machine) rememberOrder(name string, o assocOrder) {
+	if o.Buckets == 0 {
+		return
+	}
+	if m.assocOrders == nil {
+		m.assocOrders = make(map[string]assocOrder)
+	}
+	m.assocOrders[name] = o
+}
+
 func (m *machine) setAssoc(name string, pairs map[string]string) error {
+	return m.setOrderedAssoc(name, pairs, assocOrder{})
+}
+
+func (m *machine) setOrderedAssoc(name string, pairs map[string]string, order assocOrder) error {
 	if err := m.checkWritable(name); err != nil {
 		return err
 	}
@@ -24,6 +58,7 @@ func (m *machine) setAssoc(name string, pairs map[string]string) error {
 		m.assoc = make(map[string]map[string]string)
 	}
 	m.assoc[name] = pairs
+	m.rememberOrder(name, order)
 	return nil
 }
 
@@ -54,10 +89,25 @@ func assocKey(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
 }
 
 // Build a new map so failed updates never change the previous binding.
-func assocAssignment(cfg *expand.Config, a *syntax.Assign, src string) (map[string]string, error) {
+func assocAssignment(cfg *expand.Config, a *syntax.Assign, src string, order *assocOrder) (map[string]string, error) {
 	pairs := map[string]string{}
 	if a.Append || a.Index != nil {
 		maps.Copy(pairs, cfg.Env.Get(a.Name.Value).Map)
+		if env, ok := cfg.Env.(wordEnv); ok && order != nil && env.machine != nil {
+			*order = env.machine.assocOrders[a.Name.Value]
+			order.Keys = slices.Clone(order.Keys)
+			if len(order.Keys) != len(pairs) {
+				// A synthetic table has no insertion history.
+				*order = assocOrder{}
+				order = nil
+			}
+		}
+	}
+	put := func(key, value string) {
+		if _, exists := pairs[key]; !exists && order != nil {
+			order.insert(key)
+		}
+		pairs[key] = value
 	}
 	if a.Naked {
 		return pairs, nil
@@ -74,7 +124,7 @@ func assocAssignment(cfg *expand.Config, a *syntax.Assign, src string) (map[stri
 		if a.Append {
 			v = pairs[key] + v
 		}
-		pairs[key] = v
+		put(key, v)
 	} else if a.Array != nil && a.Index == nil {
 		var key string
 		pending := false
@@ -94,7 +144,7 @@ func assocAssignment(cfg *expand.Config, a *syntax.Assign, src string) (map[stri
 				if appendEntry(e, src) {
 					v = pairs[k] + v
 				}
-				pairs[k] = v
+				put(k, v)
 			} else {
 				if e.Value == nil {
 					return nil, errors.New("missing associative element")
@@ -105,7 +155,7 @@ func assocAssignment(cfg *expand.Config, a *syntax.Assign, src string) (map[stri
 				}
 				for _, v := range fields {
 					if pending {
-						pairs[key] = v
+						put(key, v)
 					} else {
 						key = v
 					}
@@ -132,7 +182,7 @@ func assocAssignment(cfg *expand.Config, a *syntax.Assign, src string) (map[stri
 // back would turn unrelated literal profile aliases into parsed shell text.
 func aliasAssignment(cfg *expand.Config, a *syntax.Assign, src string) (map[string]string, error) {
 	if a.Index == nil || a.Array != nil {
-		pairs, err := assocAssignment(cfg, a, src)
+		pairs, err := assocAssignment(cfg, a, src, nil)
 		if err == errMissingPair {
 			return nil, declarationError{"", "bad set of key/value pairs for associative array"}
 		}
@@ -150,4 +200,26 @@ func aliasAssignment(cfg *expand.Config, a *syntax.Assign, src string) (map[stri
 		value = cfg.Env.Get(a.Name.Value).Map[key] + value
 	}
 	return map[string]string{key: value}, nil
+}
+
+// A child may receive malformed shell state. Only use an order that is
+// a permutation of this table with a reachable bucket count.
+func (o assocOrder) valid(a map[string]string) bool {
+	if len(o.Keys) != len(a) || len(a) >= int(o.Buckets)*2 {
+		return false
+	}
+	for n := uint32(17); n <= maxArraySize*2; n *= 4 {
+		if n != o.Buckets {
+			continue
+		}
+		seen := make(map[string]bool, len(a))
+		for _, k := range o.Keys {
+			if _, ok := a[k]; !ok || seen[k] {
+				return false
+			}
+			seen[k] = true
+		}
+		return true
+	}
+	return false
 }

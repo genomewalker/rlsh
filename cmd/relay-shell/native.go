@@ -55,6 +55,7 @@ type machine struct {
 	cmdHash                          commandHashes
 	detachedDirs                     map[string]string
 	assoc                            map[string]map[string]string
+	assocOrders                      map[string]assocOrder
 	descriptors                      [10]*os.File
 	stdoutFailed                     bool
 	streamCopies                     []<-chan error
@@ -1037,6 +1038,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	var arrayName string
 	var arrayValues []string
 	var pairs map[string]string
+	var pairOrder assocOrder
 	var aliasIndexed, aliasAppend bool
 	last := s
 	for {
@@ -1351,11 +1353,12 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					return errors.New("use local or typeset with -a or -A and NAME or NAME=(values)")
 				}
 				if c.associative {
-					pairs, err := assocAssignment(&values, a, src)
+					var order assocOrder
+					pairs, err := assocAssignment(&values, a, src, &order)
 					if err != nil {
 						return err
 					}
-					c.decls = append(c.decls, declItem{name: a.Name.Value, assoc: pairs, naked: a.Naked})
+					c.decls = append(c.decls, declItem{name: a.Name.Value, assoc: pairs, order: order, naked: a.Naked})
 					continue
 				}
 				var list []string
@@ -1392,7 +1395,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 						aliasIndexed, aliasAppend = a.Index != nil, a.Append
 						pairs, err = aliasAssignment(&values, a, src)
 					} else {
-						pairs, err = assocAssignment(&values, a, src)
+						pairs, err = assocAssignment(&values, a, src, &pairOrder)
 					}
 					if err != nil {
 						return err
@@ -1659,7 +1662,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 						h.Entries[k] = v
 						h.Explicit[k] = true
 					}
-				} else if err := m.setAssoc(arrayName, pairs); err != nil {
+				} else if err := m.setOrderedAssoc(arrayName, pairs, pairOrder); err != nil {
 					m.fail(err)
 					return
 				}

@@ -4910,6 +4910,36 @@ cases.extend([
     ('function prefix indexed child', 'x=(one two); f(){ env | grep ^x=; }; x=val f; print $x ${(t)x}; env | grep ^x='),
     ('function prefix assoc child', 'typeset -A x; x[k]=old; f(){ env | grep ^x=; }; x=val f; print $x[k] ${(t)x}; env | grep ^x='),
 ])
+# Colliding keys exercise both insertion directions, replacement in place,
+# local restoration, child snapshots and the first match of a search.
+for keys in ("a r b s", "r a s b", "x g y h", "g x h y"):
+    declaration = "typeset -A t=(" + " ".join(k+" v"+k for k in keys.split()) + "); "
+    for i,op in enumerate([
+        'print ${(k)t} $t',
+        't[a]=new; print ${(k)t} $t',
+        '(print ${(k)t} $t)',
+        'print ${t[(i)*]} ${t[(r)*]}',
+        'print ${t[(I)*]} ${t[(R)*]}',
+        'print ${(kv)t}',
+        't+=(a new r more); print ${(kv)t}',
+        'unset "t[a]"; t[a]=back; print ${(kv)t}',
+        'f(){ local -A t=(r 1 a 2); print ${(kv)t}; }; f; print ${(kv)t}',
+        't=(a old r new a again); print ${(kv)t}',
+        't=([r]=one [a]=two); t[r]+=new; print ${(kv)t}',
+        'print "$(print ${(kv)t})"',
+        'unset t; typeset -A t=(r one a two); print ${(kv)t}',
+    ]):
+        cases.append(("assoc collision "+keys+" "+str(i), declaration+op))
+for n in (33,34,35,68,135,136,137):
+    declaration = "typeset -A t=(" + " ".join("k%d v%d"%(i,i) for i in range(n)) + "); "
+    for i,op in enumerate([
+        'print ${(k)t}',
+        't[k200]=last; print ${(k)t}',
+        'unset "t[k0]" "t[k1]"; print ${(k)t}',
+        '(print ${(k)t})',
+    ]):
+        cases.append(("assoc collision resize %d %d"%(n,i), declaration+op))
+
 cases.extend(("search assignment "+str(i), src) for i,src in enumerate([
     'alias a=x; aliases[(i)a]=foo; alias a',
     'alias a=x; aliases[(i)*]=foo; alias a',

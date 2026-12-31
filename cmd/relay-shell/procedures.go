@@ -198,6 +198,7 @@ func (m *machine) withCommandPrefix(prefix []string, bases map[string]int, expor
 				if _, tied := m.ties[k]; export && !tied && !m.readonly[k] {
 					delete(m.arrays, k)
 					delete(m.assoc, k)
+					delete(m.assocOrders, k)
 				}
 			}
 			if export {

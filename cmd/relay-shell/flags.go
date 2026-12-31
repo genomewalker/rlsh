@@ -194,13 +194,12 @@ func (f paramFlags) apply(values []string) ([]string, error) {
 	return out, nil
 }
 
-func (f paramFlags) entries(name string, a map[string]string) []string {
+func (f paramFlags) entries(env expand.Environ, name string, a map[string]string) []string {
 	keys := make([]string, 0, len(a))
 	for k := range a {
 		keys = append(keys, k)
 	}
-	// Ordinary Zsh associative arrays start with 17 buckets. Go maps
-	// lack insertion history, so keep a deterministic order within ties.
+	// Special tables without insertion history use deterministic ties.
 	buckets := uint32(17)
 	switch name {
 	case "aliases", "galiases", "saliases":
@@ -211,11 +210,24 @@ func (f paramFlags) entries(name string, a map[string]string) []string {
 	for len(keys) >= int(buckets)*2 {
 		buckets *= 4
 	}
+	var rank map[string]int
+	if e, ok := env.(wordEnv); ok && e.machine != nil {
+		if o, ok := e.machine.assocOrders[name]; ok && len(o.Keys) == len(keys) {
+			buckets = o.Buckets
+			rank = make(map[string]int, len(keys))
+			for i, k := range o.Keys {
+				rank[k] = i + 1
+			}
+		}
+	}
 	sort.Slice(keys, func(i, j int) bool {
 		a, b := keys[i], keys[j]
 		x, y := parameterHash(a)%buckets, parameterHash(b)%buckets
 		if x != y {
 			return x < y
+		}
+		if rank[a] != rank[b] {
+			return rank[a] > rank[b]
 		}
 		return a < b
 	})
