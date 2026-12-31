@@ -1154,7 +1154,19 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				c.argv = append(c.argv, value)
 			}
 		} else if args != nil {
-			c.argv, e = arrayFields(cfg, jobWords(args)...)
+			// The noglob precommand modifier applies only to argument
+			// expansion for this command, not to the following pipeline
+			// stage, nested commands or shell options.
+			fields := *cfg
+			for len(args) > 0 && args[0].Lit() == "noglob" {
+				fields.ReadDir2 = nil
+				args = args[1:]
+			}
+			if len(args) == 0 && len(assignments) == 0 {
+				c.argv = []string{":"}
+			} else {
+				c.argv, e = arrayFields(&fields, jobWords(args)...)
+			}
 		}
 		if e != nil {
 			return e

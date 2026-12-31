@@ -111,7 +111,7 @@ func zPattern(cfg *expand.Config, w *syntax.Word, extended, forced bool) (string
 		switch v := p.(type) {
 		case *syntax.Lit:
 			s := v.Value
-			meta = meta || strings.ContainsAny(s, "*?[")
+			meta = meta || pattern.HasMeta(s, 0)
 			tilde = tilde || strings.Contains(s, "~") && !strings.HasPrefix(s, "~/")
 			if strings.Contains(s, "(") || extended && strings.ContainsAny(s, "^#") {
 				active = true
@@ -119,6 +119,11 @@ func zPattern(cfg *expand.Config, w *syntax.Word, extended, forced bool) (string
 		case *syntax.ExtGlob:
 			active = true
 		}
+	}
+	// NO_CASE_GLOB changes expansion only for actual filename patterns.
+	// Plain command arguments must keep their spelling.
+	if env, ok := cfg.Env.(wordEnv); ok && env.opts.noCaseGlob {
+		active = active || meta
 	}
 	if !active && !(extended && meta && tilde) {
 		return "", false, nil
@@ -187,14 +192,22 @@ func (m zMatcher) matches(s string) bool {
 // regex syntax. The remaining characters are literal, including regex
 // punctuation. Separate negative patterns avoid backtracking/lookahead.
 func compileZPattern(s string, extended bool) (zMatcher, error) {
+	return compilePathPattern(s, extended, false)
+}
+
+func compilePathPattern(s string, extended, fold bool) (zMatcher, error) {
 	var m zMatcher
+	flags := "(?s)"
+	if fold {
+		flags = "(?is)"
+	}
 	if extended && strings.HasPrefix(s, "^") {
 		m.negate = true
 		s = s[1:]
 	}
 	var b strings.Builder
 	finish := func() error {
-		rx, err := regexp.Compile("(?s)^(?:" + b.String() + ")$")
+		rx, err := regexp.Compile(flags + "^(?:" + b.String() + ")$")
 		if err != nil {
 			return err
 		}
@@ -213,7 +226,7 @@ func compileZPattern(s string, extended bool) (zMatcher, error) {
 		case extended && s[0] == '^' && m.include == nil && !m.negate:
 			// For a fixed prefix, foo^bar matches foo* except foobar.
 			prefix := b.String()
-			rx, err := regexp.Compile("(?s)^(?:" + prefix + ").*$")
+			rx, err := regexp.Compile(flags + "^(?:" + prefix + ").*$")
 			if err != nil {
 				return m, err
 			}
@@ -230,7 +243,7 @@ func compileZPattern(s string, extended bool) (zMatcher, error) {
 			if !extended {
 				return m, fmt.Errorf("case flag requires extendedglob")
 			}
-			if s[2] == 'i' {
+			if s[2] == 'i' || fold {
 				b.WriteString("(?i)")
 			} else {
 				b.WriteString("(?-i)")
@@ -263,6 +276,10 @@ func compileZPattern(s string, extended bool) (zMatcher, error) {
 				return m, err
 			}
 			atom = expr
+			// Bracket expressions match the original case even with NO_CASE_GLOB.
+			if fold || extended {
+				atom = "(?-i:" + expr + ")"
+			}
 			s = s[end+1:]
 		case s[0] == '*':
 			atom = ".*"

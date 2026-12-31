@@ -218,6 +218,8 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 // directory symlinks. Zsh **/ does neither. Keep the written prefix
 // (including ./) and only traverse links named by an ordinary component.
 func walkGlob(cfg *expand.Config, expr string, dots, zsh, extended bool) ([]string, error) {
+	env, _ := cfg.Env.(wordEnv)
+	fold := env.opts.noCaseGlob
 	dirs := []string{""}
 	parts := strings.Split(expr, "/")
 	for i, part := range parts {
@@ -236,7 +238,9 @@ func walkGlob(cfg *expand.Config, expr string, dots, zsh, extended bool) ([]stri
 			}
 			continue
 		}
-		if !(zsh && strings.ContainsAny(part, "(^#~")) && !pattern.HasMeta(part, 0) && !strings.Contains(part, "\\") {
+		// With CASE_PATHS, only components containing a pattern are folded.
+		literal := !fold || env.opts.casePaths || part == "" || part == "." || part == ".."
+		if literal && !(zsh && strings.ContainsAny(part, "(^#~")) && !pattern.HasMeta(part, 0) && !strings.Contains(part, "\\") {
 			for j := range dirs {
 				dirs[j] += part
 				if more {
@@ -247,7 +251,7 @@ func walkGlob(cfg *expand.Config, expr string, dots, zsh, extended bool) ([]stri
 		}
 		var matches func(string) bool
 		if zsh {
-			m, err := compileZPattern(part, extended)
+			m, err := compilePathPattern(part, extended, fold)
 			if err != nil {
 				return nil, err
 			}
