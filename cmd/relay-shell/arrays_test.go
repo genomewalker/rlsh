@@ -110,3 +110,18 @@ func TestNestedKeyIndex(t *testing.T) {
 		}
 	}
 }
+
+func TestMaskMathName(t *testing.T) {
+	for _, sub := range []string{"1", "-2", "i", "$i", "(I)$name", "(i)[ab]*"} {
+		src := "(( $a[" + sub + "] ))"
+		names := map[int]string{}
+		if !maskMathName(src, 5, names, map[int]string{}, map[int]bool{}) || names[3] != "a" {
+			t.Errorf("failed to recognize %q", src)
+		}
+	}
+	for _, bad := range []string{"$a[]", "$a[", "$a[$(echo x)]", "$a[(I)$(echo x)]", "$a[i++]", "$a[1;exit]", "$a[(I)foo;exit]", "$a[" + strings.Repeat("1", 4096) + "]", "ab[1]", "$1[i]"} {
+		if maskMathName(bad, 2, map[int]string{}, map[int]string{}, map[int]bool{}) {
+			t.Errorf("accepted %.40q", bad)
+		}
+	}
+}

@@ -460,6 +460,11 @@ Scalar writes take effect in order. With `n=3`, `print $((n++)) $n` prints
 `3 4`. The unselected branches of logical and conditional operators skip
 arithmetic writes. Explicit nested expansions run before the outer calculation.
 
+Array reads use one-based indexing. With `a=(11 22 33)`, each of `a[2]`,
+`$a[2]` and `${a[2]}` gives 22 inside an arithmetic expression. Use
+`(( $a[(I)$value] ))` to test for a match. The last matching position
+is positive and a failed search returns zero.
+
     n=0
     while (( n < 3 )); do
         (( ++n ))

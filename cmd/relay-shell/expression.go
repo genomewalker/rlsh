@@ -392,8 +392,7 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 				// Resolve Zsh-specific numeric reads in the selected branch only.
 				// Keep the result as data, never parse it as arithmetic source.
 				flags, name := parseFlags(p.Param.Value)
-				idx, _ := p.Index.(*syntax.Word)
-				if p.Length && cfg.Env.Get(name).Kind == expand.Indexed || flags.has("+") || (name != p.Param.Value && strings.HasPrefix(name, "#") && len(name) > 1) || (idx != nil && (strings.HasPrefix(idx.Lit(), "(i)") || strings.HasPrefix(idx.Lit(), "(I)"))) {
+				if p.Index != nil || p.Length && cfg.Env.Get(name).Kind == expand.Indexed || flags.has("+") || (name != p.Param.Value && strings.HasPrefix(name, "#") && len(name) > 1) {
 					vals, _, _, err := arrayParam(cfg, p, nil, false, false, nil)
 					if err != nil || len(vals) == 0 {
 						return 0, err

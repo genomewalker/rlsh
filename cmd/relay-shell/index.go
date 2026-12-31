@@ -265,3 +265,46 @@ func restoreKeyIndex(expr syntax.ArithmExpr, indexes map[int]string) {
 		}
 	}
 }
+
+// The arithmetic parser accepts a[i] but rejects $a[i]. Give it a name
+// with the same byte length and require the complete indexed parameter
+// on the final parse. Keep ordinary index expressions in the parser.
+func maskMathName(src string, at int, names, masks map[int]string, searches map[int]bool) bool {
+	if at < 2 || at >= len(src) || src[at] != '[' {
+		return false
+	}
+	pos := strings.LastIndexByte(src[max(0, at-4096):at], '$')
+	if pos < 0 {
+		return false
+	}
+	pos += max(0, at-4096)
+	name := src[pos+1 : at]
+	if !namePattern.MatchString(name) || names[pos] != "" || masks[pos] != "" {
+		return false
+	}
+	if sub := searchSubscript(src[at:]); sub != "" {
+		if masks[at+1] != "" {
+			return false
+		}
+		masks[at+1] = sub
+		searches[at+1] = true
+	} else {
+		raw, _, ok := strings.Cut(src[at+1:min(len(src), at+4097)], "]")
+		digits := strings.TrimPrefix(raw, "-")
+		if !ok || !namePattern.MatchString(strings.TrimPrefix(raw, "$")) && (digits == "" || strings.Trim(digits, "0123456789") != "") {
+			return false
+		}
+	}
+	names[pos] = name
+	return true
+}
+
+func restoreMathName(p *syntax.ParamExp, names map[int]string) {
+	start := p.Param.Pos()
+	at := int(start.Offset())
+	if name := names[at]; name != "" && p.Short && p.Index != nil && p.Param.Value == "_"+name {
+		p.Param.Value = name
+		p.Param.ValuePos = syntax.NewPos(start.Offset()+1, start.Line(), start.Col()+1)
+		delete(names, at)
+	}
+}

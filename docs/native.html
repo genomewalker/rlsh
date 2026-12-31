@@ -337,6 +337,10 @@ It accepts hexadecimal, binary and explicit base literals such as <code>16#FF</c
 Scalar writes take effect in order. With <code>n=3</code>, <code>print $((n++)) $n</code> prints
 <code>3 4</code>. The unselected branches of logical and conditional operators skip
 arithmetic writes. Explicit nested expansions run before the outer calculation.</p>
+<p>Array reads use one-based indexing. With <code>a=(11 22 33)</code>, each of <code>a[2]</code>,
+<code>$a[2]</code> and <code>${a[2]}</code> gives 22 inside an arithmetic expression. Use
+<code>(( $a[(I)$value] ))</code> to test for a match. The last matching position
+is positive and a failed search returns zero.</p>
 <pre><code>n=0
 while (( n &lt; 3 )); do
     (( ++n ))

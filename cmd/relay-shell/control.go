@@ -109,6 +109,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	searches := map[int]bool{}
 	writeSearches := map[int]bool{}
 	keyIndexes := map[int]string{}
+	mathNames := map[int]string{}
 	arrayPrefixes := map[int]string{}
 	arrayAppends := map[int]bool{}
 	arraySlices := map[int]int{}
@@ -121,6 +122,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		}
 		for _, pos := range separators {
 			buf[pos] = ' '
+		}
+		for pos := range mathNames {
+			buf[pos] = '_'
 		}
 		for pos := range positions {
 			buf[pos] = '_'
@@ -319,6 +323,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		} else if key := nestedKeyIndex(src, at); e.Text == "[ must follow a name" && key != "" && masks[at] == "" {
 			mask = key
 			keyIndexes[at] = mask
+		} else if e.Text == "[ must follow a name" && maskMathName(src, at, mathNames, masks, searches) {
+			err = replay(syntax.LangBash)
+			continue
 		} else if pos, sub := assignmentSearchAt(src, at); sub != "" && masks[pos] == "" {
 			at, mask = pos, sub
 			writeSearches[at] = true
@@ -561,6 +568,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				if err == nil {
 					err = restoreModifiers(b, in.source.String(), modifierMasks)
 				}
+				restoreMathName(b, mathNames)
 				restoreKeyIndex(b.Index, keyIndexes)
 				// Even a valid arithmetic tree like (R)*b means a search
 				// in a parameter. Use only its span in the original input.
@@ -631,6 +639,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	}
 	if (len(arrayPrefixes) > 0 || len(arrayAppends) > 0 || len(arraySlices) > 0) && err == nil {
 		err = errors.New("invalid array element")
+	}
+	if len(mathNames) > 0 && err == nil {
+		err = errors.New("invalid arithmetic subscript")
 	}
 	if len(keyIndexes) > 0 && err == nil {
 		err = errors.New("invalid nested subscript")
