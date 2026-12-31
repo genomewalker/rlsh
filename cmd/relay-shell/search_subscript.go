@@ -13,11 +13,12 @@ import (
 // The search operand is a pattern. Keep the brackets in
 // the parser so the word retains its original position and boundaries.
 func searchSubscript(s string) string {
-	return flaggedSubscript(s, "iIrR")
+	return flaggedSubscript(s, "iIrRe")
 }
 
 type searchFlags struct {
 	mode       byte
+	literal    bool
 	nth, begin int
 	from       bool
 	pattern    string
@@ -35,7 +36,13 @@ func parseSearch(raw, modes string, cfg *expand.Config) (searchFlags, error) {
 		c := raw[0]
 		raw = raw[1:]
 		switch {
-		case c == ')' && f.mode != 0:
+		case c == ')':
+			if f.mode == 0 {
+				if !f.literal || !strings.Contains(modes, "e") {
+					return f, errIndex
+				}
+				f.mode = 'e'
+			}
 			f.pattern = raw
 			if f.nth < 0 {
 				f.nth = -f.nth
@@ -43,6 +50,8 @@ func parseSearch(raw, modes string, cfg *expand.Config) (searchFlags, error) {
 			}
 			f.nth = max(1, f.nth)
 			return f, nil
+		case c == 'e':
+			f.literal = true
 		case strings.IndexByte(modes, c) >= 0 && f.mode == 0:
 			f.mode = c
 		case c == 'n' || c == 'b':
@@ -189,6 +198,18 @@ func searchPattern(cfg *expand.Config, p *syntax.ParamExp, raw string) (string, 
 	return b.String(), nil
 }
 
+// With (e), metacharacters in both source and expanded operands are literal.
+func (f searchFlags) matcher(pat string, extended bool) (func(string) bool, error) {
+	if f.literal {
+		return func(s string) bool { return s == pat }, nil
+	}
+	m, err := compileZPattern(pat, extended)
+	if err != nil {
+		return nil, err
+	}
+	return m.matches, nil
+}
+
 // Associative i/I match keys, r/R match values. Uppercase
 // requests all matches. Use the same key order as ordinary expansion.
 func searchAssoc(cfg *expand.Config, p *syntax.ParamExp, table map[string]string, sub string) ([]string, error) {
@@ -201,7 +222,7 @@ func searchAssoc(cfg *expand.Config, p *syntax.ParamExp, table map[string]string
 		return nil, err
 	}
 	env, _ := cfg.Env.(wordEnv)
-	matcher, err := compileZPattern(pat, env.opts.extendedGlob)
+	matcher, err := f.matcher(pat, env.opts.extendedGlob)
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +232,7 @@ func searchAssoc(cfg *expand.Config, p *syntax.ParamExp, table map[string]string
 		if f.mode == 'r' || f.mode == 'R' {
 			value = table[key]
 		}
-		if matcher.matches(value) {
+		if matcher(value) {
 			values = append(values, value)
 			if f.mode == 'r' || f.mode == 'i' {
 				break
@@ -243,7 +264,7 @@ func findSearch(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, f sea
 	var value string
 	if v.Kind == expand.Indexed {
 		env, _ := cfg.Env.(wordEnv)
-		matcher, err := compileZPattern(pat, env.opts.extendedGlob)
+		matcher, err := f.matcher(pat, env.opts.extendedGlob)
 		if err != nil {
 			return "", false, err
 		}
@@ -256,7 +277,7 @@ func findSearch(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, f sea
 			step = -1
 		}
 		for i := start; i >= 0 && i < size; i += step {
-			if matcher.matches(v.List[i]) {
+			if matcher(v.List[i]) {
 				f.nth--
 				if f.nth != 0 {
 					continue
@@ -308,7 +329,7 @@ func findSearch(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, f sea
 // A start position limits the start of the match, not its end. In
 // particular, a reverse search at position 1 can match a whole word.
 func (f searchFlags) scalarOffset(subject, pat string, size int, last, extended bool) (int, error) {
-	glob := strings.ContainsAny(pat, "*?[]()^~#|"+string(rune(92)))
+	glob := !f.literal && strings.ContainsAny(pat, "*?[]()^~#|"+string(rune(92)))
 	if f.nth == 1 && !f.from {
 		at := -1
 		if glob {
@@ -443,21 +464,29 @@ func assignmentSearch(a *syntax.Assign) string {
 func searchPosition(cfg *expand.Config, a *syntax.Assign, v expand.Variable, f searchFlags) (string, error) {
 	p := &syntax.ParamExp{Param: a.Name}
 	if f.mode == 'e' || f.mode == 'w' {
-		v, err := searchPattern(cfg, p, f.pattern)
+		// Diagnose invalid expanded operands without parsing them as code.
+		val, err := searchPattern(cfg, p, f.pattern)
 		if err != nil {
 			return "", err
 		}
-		if strings.HasSuffix(v, "*") && namePattern.MatchString(strings.TrimSuffix(v, "*")) {
+		if strings.HasSuffix(val, "*") && namePattern.MatchString(strings.TrimSuffix(val, "*")) {
 			return "", declarationError{"", "bad math expression: operand expected at end of string"}
 		}
-		n, err := indexNumber(cfg, &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: v}}}, 0)
-		if err != nil {
-			return "", err
+		if val == "*" || val == "@" {
+			return "", declarationError{"", "bad math expression: operand expected at " + string(rune(96)) + val + "'"}
 		}
-		if n == 0 {
+		expr, err := syntax.NewParser().Arithmetic(strings.NewReader(f.pattern))
+		if err != nil || expr == nil || int(expr.End().Offset()) != len(strings.TrimRight(f.pattern, " \t")) {
+			return "", declarationError{"", errIndex.Error()}
+		}
+		idx, err := writeIndex(cfg, expr)
+		if err != nil {
+			return "", declarationError{"", err.Error()}
+		}
+		if idx == "0" {
 			return "", invalidScalarIndex(a.Name.Value)
 		}
-		return strconv.FormatInt(n, 10), nil
+		return idx, nil
 	}
 	mode := f.mode
 	f.mode = 'i'
@@ -508,7 +537,7 @@ func assocWriteKey(cfg *expand.Config, a *syntax.Assign) (string, error) {
 					}
 				}
 			} else {
-				matcher, e := compileZPattern(pat, env.opts.extendedGlob)
+				matcher, e := f.matcher(pat, env.opts.extendedGlob)
 				if e != nil {
 					return "", e
 				}
@@ -516,7 +545,7 @@ func assocWriteKey(cfg *expand.Config, a *syntax.Assign) (string, error) {
 					if f.mode == 'r' {
 						key = val
 					}
-					if matcher.matches(key) {
+					if matcher(key) {
 						matched = true
 						break
 					}

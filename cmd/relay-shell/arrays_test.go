@@ -13,6 +13,7 @@ func TestNativeArrays(t *testing.T) {
 		t.Setenv(key, "")
 	}
 	for _, tc := range []struct{ src, want string }{
+		{`a=(a b); a[1,2]=x; print "$a"`, "x\n"},
 		{`a=(one "two words" ""); a+=(four); print "$a[1]:${a[2]}:$a[-1]:${a[-2]}:$#a:${#a}:${#a[@]}:${#a[2]}"`, "one:two words:four::4:4:4:9\n"},
 		{`a=(a b); a[4]=d; a[2]+=x; a+=e; for v in "${a[@]}"; do print "<$v>"; done`, "<a>\n<bx>\n<>\n<d>\n<e>\n"},
 		{`a=("a b" "" "*" '$(false)'); for v in "$a[@]"; do print "<$v>"; done`, "<a b>\n<>\n<*>\n<$(false)>\n"},
@@ -48,7 +49,7 @@ func TestNativeArrayFields(t *testing.T) {
 }
 
 func TestInvalidIndexArithmeticPreservesArray(t *testing.T) {
-	for _, idx := range []string{"1/0", "1%0", "1<<33", "65536+1", "2**999", "i++", "1,2", "(65536*65536)+1", "i=2", "v"} {
+	for _, idx := range []string{"1/0", "1%0", "1<<33", "65536+1", "2**999", "i++", "1,2,3", "1,65537", "1,v", "1,i++", "(65536*65536)+1", "i=2", "v"} {
 		src := "i=1; v='1+1'; a=(a b); a[" + idx + "]=x || print rejected; print $a $i"
 		out, status, err := runCaseProgram(t, src)
 		if err != nil || status != 0 || out != "rejected\na b 1\n" {

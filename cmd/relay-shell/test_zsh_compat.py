@@ -6626,6 +6626,24 @@ for n in (33,34,35,68,135,136,137):
     ]):
         cases.append(("assoc collision resize %d %d"%(n,i), declaration+op))
 
+cases.extend(("literal search "+str(i), src) for i,src in enumerate([
+    'x=(aa "a*" ba "a?" aa); print ${x[(ie)a*]} ${x[(er)a?]} ${x[(Ie)a*]}',
+    'x=(aa "a*" ba "a*" aa); k="a*"; print ${x[(ein:2:)$k]} ${x[(ie)$k]}',
+    'x="abc?a*"; print ${x[(ie)?]} ${x[(Ie)*]} ${x[(er)a*]}',
+    'typeset -A x=("*" A "@" B "a*" C); k="*"; print ${x[(e)*]} ${x[(e)@]} $x[(e)$k] ${x[(e)a*]}',
+    'typeset -A x=("a*" "a?" aa ab ab "a*"); print ${x[(ie)a*]} ${x[(re)a?]}',
+    'x=(one two three); i=2; print ${x[(e)$i]} $x[(e)1+1] ${x[(e)-1]}',
+    'x=(one two three); x[(e)1+1]=X; print "$x"',
+    'x=(one two three); x[(e)*]=X; print bad',
+    'x=abc; k="@"; x[(e)$k]=X; print bad',
+    'x=abc; x[(e)1,2]=Z; print "$x"',
+    'x=(aa "a*" ba); x[(er)a*]=Z; print "$x"',
+    'x=(one two three); x[(e)1,2]=Z; print "$x"',
+    'x=(a b c d); x[-3,-2]=Z; print "$x"',
+    'x=(a b c d); x[3,1]=Z; x[2,3]+=W; print "$x"',
+    'x=(a b); x[4,6]=Z; print -r -- "${(j:,:)x}"',
+]))
+
 cases.extend(("search position "+str(i), src) for i,src in enumerate([
     'a=(aa b ab c ac); print ${a[(in:2:)a*]} ${a[(Rn:2:)a*]} ${a[(rn:-1:)a*]}',
     'a=(aa b ab c ac); print ${a[(ib:-2:)a*]} ${a[(Ib:2:)a*]} ${a[(ib:-6:)a*]}',

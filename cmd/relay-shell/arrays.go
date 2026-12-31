@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -71,6 +72,52 @@ func appendEntry(elem *syntax.ArrayElem, src string) bool {
 }
 
 var errArrayAssignmentIndex = errors.New("invalid array assignment index")
+
+// Writes allow one top-level range. Neither endpoint may mutate variables.
+func writeIndex(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
+	pair, ok := expr.(*syntax.BinaryArithm)
+	if !ok || pair.Op.String() != "," {
+		return arrayIndexText(cfg, expr)
+	}
+	l, err := arrayIndexText(cfg, pair.X)
+	if err != nil {
+		return "", err
+	}
+	r, err := arrayIndexText(cfg, pair.Y)
+	return l + "," + r, err
+}
+
+// Replace an inclusive range with one element. += extends the element
+// at the right boundary, independently of the left endpoint.
+func replaceArrayRange(a *syntax.Assign, list []string, left, right, value string) ([]string, error) {
+	lo, err := arrayOffset(left, len(list))
+	if err != nil {
+		return nil, err
+	}
+	hi, err := arrayOffset(right, len(list))
+	if err != nil {
+		return nil, err
+	}
+	if left == "0" && right == "0" {
+		return nil, invalidScalarIndex(a.Name.Value)
+	}
+	lo = max(0, lo)
+	if a.Append {
+		lo = max(0, hi)
+		if lo < len(list) && (hi >= 0 || right == "0") {
+			value = list[lo] + value
+		}
+	}
+	hi = min(len(list), max(lo, hi+1))
+	if lo+1+len(list)-hi > maxArraySize {
+		return nil, errors.New("array too large")
+	}
+	if lo > len(list) {
+		list = append(list, make([]string, lo-len(list))...)
+		hi = lo
+	}
+	return slices.Replace(list, lo, hi, value), nil
+}
 
 func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string, error) {
 	prev := cfg.Env.Get(a.Name.Value)
@@ -165,10 +212,13 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string
 		}
 		idx, err = searchPosition(cfg, a, expand.Variable{Set: true, Kind: expand.Indexed, List: list}, f)
 	} else {
-		idx, err = arrayIndexText(cfg, a.Index)
+		idx, err = writeIndex(cfg, a.Index)
 	}
 	if err != nil {
 		return nil, err
+	}
+	if left, right, pair := strings.Cut(idx, ","); pair {
+		return replaceArrayRange(a, list, left, right, value)
 	}
 	if idx == "0" && sub != "" {
 		if len(list) >= maxArraySize {
@@ -240,7 +290,11 @@ func scalarAssignment(cfg *expand.Config, a *syntax.Assign, raw string) (string,
 			}
 			return prefix + value + raw, nil
 		}
-		left = &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: idx}}}
+		first, last, pair := strings.Cut(idx, ",")
+		left = &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: first}}}
+		if pair {
+			right = &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: last}}}
+		}
 	}
 	if pair, ok := left.(*syntax.BinaryArithm); ok && pair.Op.String() == "," {
 		left, right = pair.X, pair.Y
@@ -477,6 +531,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		return nil, 0, false, expand.UnsetParameterError{Node: p, Message: "unbound variable"}
 	}
 	var search string
+	literalKey := false
 	if w, ok := p.Index.(*syntax.Word); ok && strings.HasPrefix(w.Lit(), "(") {
 		if sub := searchSubscript("[" + w.Lit() + "]"); sub == w.Lit() {
 			search = sub
@@ -487,6 +542,21 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	if search != "" {
 		if p.Short {
 			used += len(search) + 2
+		}
+		// A standalone (e) selects a single map entry even for * and @.
+		// On arrays and strings its operand is still an arithmetic index.
+		if raw, ok := strings.CutPrefix(search, "(e)"); ok {
+			var err error
+			if assoc {
+				literalKey = true
+				idx, err = searchPattern(cfg, p, raw)
+			} else {
+				idx, err = shortIndexText(cfg, raw)
+			}
+			if err != nil {
+				return nil, 0, false, err
+			}
+			search = ""
 		}
 	} else if p.Index != nil {
 		var err error
@@ -544,7 +614,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		list = nil
 	}
 	count := len(list)
-	single := (p.Index != nil || idx != "" || strings.HasPrefix(suffix, "[")) && idx != "@" && idx != "*"
+	single := literalKey || (p.Index != nil || idx != "" || strings.HasPrefix(suffix, "[")) && idx != "@" && idx != "*"
 	if assoc && (name == "commands" || name == "parameters") {
 		if e, ok := env.(interface {
 			lookupTable(string, string, bool) (map[string]string, bool)
