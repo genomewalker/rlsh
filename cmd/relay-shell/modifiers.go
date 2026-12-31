@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -14,18 +15,39 @@ import (
 // its exact source, including literal replacement text, in a word.
 type parameterModifier struct {
 	kind     byte
+	count    int
 	from, to string
 	all      bool
 }
 
 func parseModifiers(s string, braced bool) ([]parameterModifier, int) {
+	mods, i := scanModifiers(s, braced)
+	if braced && i != len(s) {
+		return nil, 0
+	}
+	return mods, i
+}
+
+func scanModifiers(s string, braced bool) ([]parameterModifier, int) {
 	var mods []parameterModifier
 	i := 0
 	for i+1 < len(s) && s[i] == ':' {
 		c := s[i+1]
 		if strings.IndexByte("htreulaAqQ", c) >= 0 {
-			mods = append(mods, parameterModifier{kind: c})
 			i += 2
+			m := parameterModifier{kind: c}
+			// Only braced expansions consume a component count.
+			if braced && (c == 'h' || c == 't') {
+				start := i
+				for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+					i++
+				}
+				if i > start {
+					n, _ := strconv.ParseUint(s[start:i], 10, 31) // saturates on overflow
+					m.count = int(n)
+				}
+			}
+			mods = append(mods, m)
 			continue
 		}
 		j := i + 1
@@ -76,9 +98,6 @@ func parseModifiers(s string, braced bool) ([]parameterModifier, int) {
 		}
 		mods = append(mods, parameterModifier{kind: 's', from: from, to: to, all: all})
 		i = j
-	}
-	if braced && i != len(s) {
-		return nil, 0
 	}
 	return mods, i
 }
@@ -180,7 +199,7 @@ func (m parameterModifier) apply(s string, bytes bool) (string, error) {
 		}
 		return strings.Replace(s, m.from, m.to, n), nil
 	}
-	return modifyPath(s, rune(m.kind)), nil
+	return modifyPath(s, rune(m.kind), m.count), nil
 }
 
 // Only mask complete modifier chains inside a braced name. Check
@@ -239,7 +258,7 @@ func restoreModifiers(p *syntax.ParamExp, src string, masked map[int]bool) error
 		return nil
 	}
 	raw := src[i-1 : j]
-	mods, used := parseModifiers(raw, false)
+	mods, used := scanModifiers(raw, true)
 	if used != len(raw) {
 		if startsSubstitution(raw[used:]) {
 			return errors.New("bad substitution")
@@ -256,7 +275,7 @@ func restoreModifiers(p *syntax.ParamExp, src string, masked map[int]bool) error
 	return nil
 }
 
-func modifyPath(s string, mod rune) string {
+func modifyPath(s string, mod rune, count int) string {
 	switch mod {
 	case 'q':
 		return quoteParameter(s, 0)
@@ -282,19 +301,52 @@ func modifyPath(s string, mod rune) string {
 		return path
 	case 'h', 't':
 		path := strings.TrimRight(s, "/")
-		last := strings.LastIndexByte(path, '/')
 		if mod == 't' {
-			return path[last+1:]
-		}
-		if last < 0 {
-			if path == "" && s != "" {
-				return s
+			end := len(path)
+			for {
+				last := strings.LastIndexByte(path[:end], '/')
+				if last < 0 || count <= 1 {
+					return path[last+1:]
+				}
+				end = len(strings.TrimRight(path[:last], "/"))
+				if end == 0 {
+					return path
+				}
+				count--
 			}
+		}
+		if path == "" && s != "" {
+			return "/"
+		}
+		if count > 0 {
+			// The root counts as one component. Preserve separators
+			// inside the retained prefix and trailing slashes on a full hit.
+			if strings.HasPrefix(s, "/") {
+				if count == 1 {
+					return "/"
+				}
+				count--
+			}
+			for i := 1; i < len(path); i++ {
+				if path[i] == '/' && path[i-1] != '/' {
+					count--
+					if count == 0 {
+						return s[:i]
+					}
+				}
+			}
+			return s
+		}
+		last := strings.LastIndexByte(path, '/')
+		if last < 0 {
 			return "."
 		}
 		head := strings.TrimRight(path[:last], "/")
 		if head == "" {
-			return path[:last+1]
+			if last == 1 {
+				return "//"
+			}
+			return "/"
 		}
 		return head
 	case 'r', 'e':
