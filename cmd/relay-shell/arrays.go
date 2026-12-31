@@ -719,6 +719,30 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		}
 		return []string{"0"}, used, true, nil
 	}
+	// Character conversion precedes length, case, splitting and quoting.
+	// Quoted arrays are joined first unless the expansion preserves fields.
+	if flags.has("#") {
+		if quoted && !length && !preserveFields && !flags.has("@") && idx != "@" && name != "@" && !single && !scalar {
+			join := sep
+			if flags.join != nil {
+				join = *flags.join
+			}
+			list = []string{strings.Join(list, join)}
+		}
+		e, _ := env.(wordEnv)
+		chars := make([]string, len(list))
+		for i, s := range list {
+			v, err := e.machine.parameterCharacter(s, bytes)
+			if err != nil {
+				return nil, 0, false, err
+			}
+			chars[i] = v
+		}
+		list = chars
+		if (single || scalar) && len(list) == 1 {
+			count = 1
+		}
+	}
 	// The last c, w or W selects how to count the modified values.
 	// Joining, splitting and quoting must not transform them first.
 	var countMode byte
@@ -838,8 +862,10 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	}
 	if nested == nil && !quoted && !keepEmpty || (flags.splits() && !flags.has("@")) {
 		var nonempty []string
-		for _, s := range list {
-			if s != "" {
+		// Inside quotes the first and last fields carry the surrounding
+		// word, even if the split removed all of their characters.
+		for i, s := range list {
+			if s != "" || quoted && flags.split != nil && len(list) > 1 && (i == 0 || i == len(list)-1) {
 				nonempty = append(nonempty, s)
 			}
 		}
