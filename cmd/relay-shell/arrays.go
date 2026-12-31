@@ -369,6 +369,15 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		name = strings.TrimSuffix(name, ":")
 	}
 	name, filter := splitFilter(name)
+	zip := strings.HasPrefix(filter, ":^")
+	idx := ""
+	if zip {
+		if i := strings.LastIndexByte(name, '['); i > 0 {
+			if idx = interleaveIndex(name[i:]); idx != "" {
+				name = name[:i]
+			}
+		}
+	}
 	inner := strings.HasPrefix(name, "$"+"{")
 	if strings.HasPrefix(name, "#$"+"{") || (filter != "" || flagged) && len(name) > 1 && strings.HasPrefix(name, "#") {
 		inner = strings.HasPrefix(name, "#$"+"{")
@@ -448,7 +457,6 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	if !v.IsSet() && !flags.has("+") && cfg.NoUnset && p.Exp == nil {
 		return nil, 0, false, expand.UnsetParameterError{Node: p, Message: "unbound variable"}
 	}
-	idx := ""
 	var search string
 	if w, ok := p.Index.(*syntax.Word); ok && strings.HasPrefix(w.Lit(), "(") {
 		if sub := searchSubscript("[" + w.Lit() + "]"); sub == w.Lit() {
@@ -517,7 +525,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		list = nil
 	}
 	count := len(list)
-	single := (p.Index != nil || strings.HasPrefix(suffix, "[")) && idx != "@" && idx != "*"
+	single := (p.Index != nil || idx != "" || strings.HasPrefix(suffix, "[")) && idx != "@" && idx != "*"
 	if assoc && (name == "commands" || name == "parameters") {
 		if e, ok := env.(interface {
 			lookupTable(string, string, bool) (map[string]string, bool)
@@ -609,7 +617,44 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		}
 		list, count = subsequence(list, scalar || single, count, start, end)
 	}
-	if filter != "" {
+	preserveFields := false
+	if zip {
+		ref, _ := arrayOperand(filter)
+		other := env.Get(ref)
+		if ref != "" && !other.IsSet() && cfg.NoUnset {
+			return nil, 0, false, expand.UnsetParameterError{Node: p, Message: ref + ": parameter not set"}
+		}
+		if ref != "" && other.IsSet() && (set || !scalar) {
+			right := other.List
+			switch other.Kind {
+			case expand.Associative:
+				right = []string{strings.Join(paramFlags{}.entries(env, ref, other.Map), " ")}
+			case expand.Indexed:
+			default:
+				right = []string{other.Str}
+			}
+			// In double quotes Zsh joins only the left input. The resulting
+			// pairs remain distinct even without the @ flag.
+			if quoted && !flags.has("@") && idx != "@" && !length && !scalar && !single {
+				join := sep
+				if flags.join != nil {
+					join = *flags.join
+				}
+				list = []string{strings.Join(list, join)}
+			}
+			var err error
+			list, err = interleave(list, right, strings.HasPrefix(filter, ":^^"))
+			if err != nil {
+				return nil, 0, false, err
+			}
+			count = len(list)
+			scalar, single = false, false
+			preserveFields = true
+			if quoted && !length && !flags.has("@") && idx != "@" && len(list) == 0 {
+				list = []string{""}
+			}
+		}
+	} else if filter != "" {
 		if quoted && !flags.has("@") && !length && !scalar {
 			list = []string{strings.Join(list, sep)}
 			scalar = true
@@ -638,7 +683,6 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			count = utf8.RuneCountInString(list[0])
 		}
 	}
-	preserveFields := false
 	keepEmpty := false
 	if hasDefault {
 		var replaced bool
@@ -676,7 +720,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		return []string{strconv.Itoa(n)}, used, true, nil
 	}
 	if flagged {
-		if quoted && !flags.has("@") && idx != "@" && name != "@" && flags.join == nil && !flags.splits() && !length && !single && !scalar && !assoc {
+		if quoted && !preserveFields && !flags.has("@") && idx != "@" && name != "@" && flags.join == nil && !flags.splits() && !length && !single && !scalar && !assoc {
 			list = []string{strings.Join(list, sep)}
 		}
 		var err error

@@ -148,7 +148,7 @@ func transformElements(cfg *expand.Config, p *syntax.ParamExp, list []string) ([
 func splitFilter(name string) (string, string) {
 	if i := strings.LastIndexByte(name, ':'); i > 0 {
 		op := name[i:]
-		if op == ":" || len(op) > 2 && (op[1] == '|' || op[1] == '*') && namePattern.MatchString(op[2:]) {
+		if _, ok := arrayOperand(op); op == ":" || ok {
 			return name[:i], op
 		}
 	}
@@ -203,4 +203,62 @@ func filterElements(cfg *expand.Config, p *syntax.ParamExp, list []string, op st
 		}
 	}
 	return result, nil
+}
+
+func arrayOperand(op string) (string, bool) {
+	if len(op) < 2 || op[0] != ':' {
+		return "", false
+	}
+	switch op[1] {
+	case '|', '*':
+		return op[2:], namePattern.MatchString(op[2:])
+	case '^':
+		ref := strings.TrimPrefix(op[2:], "^")
+		return ref, ref == "" || namePattern.MatchString(ref)
+	}
+	return "", false
+}
+
+func interleaveIndex(s string) string {
+	if len(s) < 3 || s[0] != '[' || s[len(s)-1] != ']' {
+		return ""
+	}
+	index := s[1 : len(s)-1]
+	if index == "@" || index == "*" {
+		return index
+	}
+	if _, err := strconv.Atoi(index); err == nil {
+		return index
+	}
+	return ""
+}
+
+// Cycle the shorter operand only for :^^. Empty inputs have no elements
+// to cycle. Bound the total bytes as well as the number of fields since
+// later transforms may copy every occurrence of a repeated value.
+func interleave(left, right []string, cycle bool) ([]string, error) {
+	n := min(len(left), len(right))
+	if cycle {
+		if n == 0 {
+			if len(left) == 0 {
+				return right, nil
+			}
+			return left, nil
+		}
+		n = max(len(left), len(right))
+	}
+	if n > maxArraySize/2 {
+		return nil, errors.New("array too large")
+	}
+	out := make([]string, 0, 2*n)
+	remaining := 16 << 20
+	for i := 0; i < n; i++ {
+		a, b := left[i%len(left)], right[i%len(right)]
+		remaining -= len(a) + len(b)
+		if remaining < 0 {
+			return nil, errors.New("interleaved result too large")
+		}
+		out = append(out, a, b)
+	}
+	return out, nil
 }

@@ -184,6 +184,11 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		if at < 0 || at >= len(src) || masks[at] != "" {
 			break
 		}
+		// A length expansion reports conflicting operators at the colon,
+		// while a normal expansion points to the following operator.
+		if src[at] == ':' && at+1 < len(src) && strings.ContainsRune("|*^", rune(src[at+1])) && e.Text == "cannot combine multiple parameter expansion operators" {
+			at++
+		}
 		// A preceding numeric assignment can hide an array RHS. Ask
 		// the parser which word started the call before the parenthesis.
 		if src[at] == '(' && e.Text == "a command can only contain words and redirects; encountered (" {
@@ -314,14 +319,26 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		} else if strings.HasPrefix(src[at:], ":#") {
 			mask = ":"
 			filters[at+1] = mask
-		} else if at > 0 && src[at-1] == ':' && (src[at] == '|' || src[at] == '*') {
-			if ref, _, ok := strings.Cut(src[at+1:], "}"); ok && namePattern.MatchString(ref) {
-				at--
-				if masks[at] != "" {
-					break
+		} else if at > 0 && src[at-1] == ':' && strings.ContainsRune("|*^", rune(src[at])) {
+			end := strings.IndexByte(src[at:], '}')
+			if end > 0 {
+				start := at - 1
+				op := src[start : at+end]
+				if _, ok := arrayOperand(op); ok {
+					// A subscript cannot be followed by extra name characters.
+					// Preserve simple literal indexes with the operator.
+					if op[1] == '^' && start > 0 && src[start-1] == ']' {
+						if i := strings.LastIndexByte(src[:start-1], '['); i >= 0 && interleaveIndex(src[i:start]) != "" {
+							start = i
+						}
+					}
+					if masks[start] != "" {
+						break
+					}
+					mask = src[start : at+end]
+					at = start
+					filters[at+len(mask)] = mask
 				}
-				mask = src[at : at+2+len(ref)]
-				filters[at+len(mask)] = mask
 			}
 		} else if src[at] == '(' {
 			mask = qualifierAt(src, at)
