@@ -53,6 +53,10 @@ func (m *machine) functionBody(name string) (string, bool) {
 }
 
 func (m *machine) showFunction(name string) bool {
+	return m.showFunctionWidth(name, -1)
+}
+
+func (m *machine) showFunctionWidth(name string, width int) bool {
 	body, ok := m.functionBody(name)
 	if !ok {
 		return false
@@ -62,6 +66,16 @@ func (m *machine) showFunction(name string) bool {
 		if m.lazyZ[name] {
 			body += "z"
 		}
+	}
+	if width >= 0 && width <= 4096 && (width == 0 || strings.Count(body, "\t") <= (8<<20)/width) {
+		lines := strings.Split(body, "\n")
+		for i, line := range lines {
+			leading := len(line) - len(strings.TrimLeft(line, "\t"))
+			if leading > 0 && leading*width <= 4096 {
+				lines[i] = strings.Repeat(" ", leading*width) + line[leading:]
+			}
+		}
+		body = strings.Join(lines, "\n")
 	}
 	fmt.Printf("%s () {\n%s\n}\n", name, body)
 	return true

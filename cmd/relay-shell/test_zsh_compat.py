@@ -5702,6 +5702,34 @@ with tempfile.TemporaryDirectory() as cwd:
                         input=b'', capture_output=True, timeout=5)
         assert (result.returncode,result.stdout,result.stderr)==(0,b'shadow\nsystem\nshadow\n',b''),result
 
+# whence, which and type accept different options and share output modes.
+lookup_setup = 'fn() { print ok; }; alias zz="print alias"; '
+lookup_names = ['fn',
+ 'zz',
+ 'cat',
+ 'echo',
+ 'if',
+ 'nosuch_r_test',
+ 'echo cat nosuch_r_test',
+ 'nosuch_r_test cat',
+ '']
+lookup_forms = ['whence ', 'whence -v', 'whence -a', 'whence -ca', 'whence -va', 'whence -aw', 'whence -wc',
+ 'whence -cv', 'whence -wv', 'whence -w', 'whence -f', 'whence -x2 -f', 'whence -vf',
+ 'whence -wf', 'whence -p', 'whence -pw', 'whence -ap', 'whence -z', 'whence -V', 'type ',
+ 'type -p', 'type -f', 'type -a', 'type -c', 'type -v', 'type -w', 'type -x2', 'which ',
+ 'which -p', 'which -f', 'which -a', 'which -c', 'which -v', 'which -w', 'which -x2']
+lookup_checks = [op+' '+name for op in lookup_forms for name in lookup_names]
+lookup_checks += ['whence -x', 'whence -x 4x fn', 'whence -x3a fn', 'whence -x 2 -f fn', 'whence -x +2 -f fn',
+ 'whence -fx0 fn', 'whence -fx-1 fn', 'whence -a /bin/ls ./script', 'whence -a ./localfile',
+ 'whence -w local readonly typeset integer export declare float array time repeat select coproc '
+ 'function nocorrect foreach end always command builtin',
+ 'whence -wa local typeset integer readonly export declare', 'whence -va /bin/ls missing',
+ 'whence -ap /bin/ls', 'whence -a echo missing', 'whence -v -', 'whence -av missing zz missing2',
+ 'whence -w missing cat', 'type -wf fn', 'command -V fn', 'type fn zz',
+ 'whence -a missing fn missing2', 'whence -a fn missing2', 'whence -f -w fn']
+for source in lookup_checks:
+    check_context(['-fc',lookup_setup+source+'; print rc=$?', 'job'])
+
 with tempfile.TemporaryDirectory() as d:
     env=dict(os.environ, HOME=d,LC_ALL="C",PWD=d,GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',RLSH_NO_PROFILE="1")
     # Replacement operands must never run as separate commands. Check

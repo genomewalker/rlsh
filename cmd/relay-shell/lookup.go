@@ -5,11 +5,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
 const nativeBuiltins = ": . alias unalias autoload functions unfunction emulate source eval exec trap return break continue shift getopts zparseopts zstyle setopt unsetopt set cd chdir dirs pushd popd exit unset fg bg jobs wait disown echo print printf read test true false pwd export readonly local typeset declare integer let command builtin whence type which"
-const reservedWords = "integer if then elif else fi for in while until case esac do done function time { } [[ ]] !"
+const reservedWords = "local typeset export declare readonly float repeat select coproc nocorrect foreach end integer if then elif else fi for in while until case esac do done function time { } [[ ]] !"
 
 func listed(words, name string) bool {
 	for _, w := range strings.Fields(words) {
@@ -59,7 +60,7 @@ func (m *machine) resolveName(name string, pathOnly, all, system bool) []resolut
 			return found[:1]
 		}
 	}
-	if all && !strings.Contains(name, "/") {
+	if all && !filepath.IsAbs(name) {
 		for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
 			if !filepath.IsAbs(dir) {
 				continue
@@ -111,46 +112,83 @@ func (m *machine) whence(a []string) int {
 	system := false
 	if a[0] == "command" {
 		args, mode, system = commandOptions(args)
-		if len(args) == 0 {
-			return 1
-		}
 	}
+	width := -1
+	fail := func(format string, values ...any) int {
+		m.reportCommandError(a[0], fmt.Errorf(format, values...))
+		return 1
+	}
+	flags := map[string]string{"whence": "acfvpwx", "type": "afpw", "which": "apwx"}[a[0]]
 	for a[0] != "command" && len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		flag := args[0]
 		args = args[1:]
 		if flag == "--" || flag == "-" {
 			break
 		}
-		for _, ch := range flag[1:] {
+		for i, ch := range flag[1:] {
+			if !strings.ContainsRune(flags, ch) {
+				return fail("bad option: -%c", ch)
+			}
 			switch ch {
-			case 'f':
-				if a[0] != "whence" {
-					m.reportCommandError(a[0], fmt.Errorf("bad option: -f"))
-					return 1
-				}
-				functions = true
 			case 'p':
 				pathOnly = true
+			case 'f':
+				functions = true
 			case 'a':
 				all = true
-			case 'w', 'c':
-				mode = byte(ch)
+			case 'w':
+				mode = 'w'
+			case 'c':
+				if mode != 'w' {
+					mode = 'c'
+				}
 			case 'v':
-				if a[0] != "command" {
+				if mode == 0 {
 					mode = 'v'
 				}
-			case 'V':
-				mode = 'v'
-			default:
-				fmt.Fprintf(os.Stderr, "rlsh: %s: invalid option %c\n", a[0], ch)
-				return 1
+			case 'x':
+				n := flag[2+i:]
+				if n == "" {
+					if len(args) == 0 {
+						return fail("argument expected: -x")
+					}
+					n, args = args[0], args[1:]
+				}
+				if n == "-" || n == "+" || n == "" {
+					n = "0"
+				}
+				v, err := strconv.Atoi(n)
+				if err != nil {
+					return fail("number expected after -x")
+				}
+				if v < 0 {
+					v = 0
+				}
+				if v > 4096 {
+					return fail("tab width too large")
+				}
+				width = v
+			}
+			if ch == 'x' {
+				break
 			}
 		}
 	}
+	if len(args) == 0 {
+		return 1
+	}
+	seen := false
 	rc := 0
 	for _, name := range args {
 		matches := m.resolveName(name, pathOnly, all, system)
 		if len(matches) == 0 {
+			// With -a, missing names are only reported until the first match.
+			if all && seen {
+				continue
+			}
+			if all && mode == 0 {
+				continue
+			}
 			rc = 1
 			if mode == 'w' {
 				fmt.Println(name + ": none")
@@ -159,8 +197,9 @@ func (m *machine) whence(a []string) int {
 			}
 		}
 		for _, r := range matches {
+			seen = true
 			if r.kind == "function" && (mode == 'c' || functions) {
-				m.showFunction(name)
+				m.showFunctionWidth(name, width)
 				continue
 			}
 			switch mode {
@@ -172,7 +211,11 @@ func (m *machine) whence(a []string) int {
 				case "alias":
 					desc = "an alias for " + r.value
 				case "function":
-					desc = "a shell function from " + m.zero
+					source := m.zero
+					if m.sourceName == "" {
+						source = "zsh"
+					}
+					desc = "a shell function from " + source
 					if _, ok := m.lazy[name]; ok && m.procedures[name] == nil {
 						desc = "an autoload shell function"
 					}
@@ -203,6 +246,9 @@ func (m *machine) whence(a []string) int {
 				fmt.Println(r.value)
 			}
 		}
+	}
+	if !seen {
+		return 1
 	}
 	return rc
 }
