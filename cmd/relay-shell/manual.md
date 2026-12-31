@@ -720,8 +720,11 @@ past the end and a failed backward search returns zero. A pattern can
 come from a variable, as in `${files[(i)$pattern]}`.
 
 For associative arrays, `(i)` matches keys and `(r)` matches values.
-The uppercase forms return all matches. Native lookup uses sorted key
-order, so the first of several matches may differ from Zsh. Scalar
+Use `(k)` to treat each key as a pattern and return the first matching
+value. The uppercase forms return all matches. For example,
+`${handlers[(K)$service][1]}` selects the first matching handler.
+A second numeric subscript can select a range such as `[1,2]`.
+Matches follow the table's enumeration order. Scalar
 searches support literal substrings. Search subscripts are read-only.
 Use a variable for patterns that need shell quoting or substitutions.
 

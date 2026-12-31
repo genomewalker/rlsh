@@ -563,7 +563,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 					i, j := int(start.Offset()), int(end.Offset())
 					src := in.source.String()
 					if i > 0 && j < len(src) && j > i && src[j] == ']' {
-						if sub := searchSubscript(src[i-1 : j+1]); sub != "" && len(sub) == j-i {
+						if sub, _ := searchSpan(src[i-1 : j+1]); sub != "" && len(sub) == j-i {
 							b.Index = &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{ValuePos: start, ValueEnd: end, Value: sub}}}
 							delete(searches, i)
 						}

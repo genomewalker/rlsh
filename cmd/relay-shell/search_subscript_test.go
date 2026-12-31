@@ -47,3 +47,14 @@ func TestWordSubscriptLimits(t *testing.T) {
 		t.Errorf("escaped index write got %q", got)
 	}
 }
+
+func TestSearchSelectionBoundaries(t *testing.T) {
+	for _, index := range []string{"$(echo bad)", "1+2", "i++", "1,$index", "1,2,3", "1;echo bad", "", "2`cmd`"} {
+		if span, sel := searchSpan("[(K)$name][" + index + "]"); span != "(K)$name" || sel != "" {
+			t.Errorf("accepted selection %q", index)
+		}
+	}
+	if span, sel := searchSpan("[(I)[ab]*][-2,-1]:-none"); span != "(I)[ab]*][-2,-1" || sel != "-2,-1" {
+		t.Errorf("wrong class or range %q %q", span, sel)
+	}
+}

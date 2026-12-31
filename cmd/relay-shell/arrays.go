@@ -606,11 +606,18 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	if !v.IsSet() && !flags.has("+") && cfg.NoUnset && p.Exp == nil {
 		return nil, 0, false, expand.UnsetParameterError{Node: p, Message: "unbound variable"}
 	}
-	var search string
+	var search, selection string
 	literalKey := false
 	if w, ok := p.Index.(*syntax.Word); ok && w.Lit() != "" {
-		if sub := searchSubscript("[" + w.Lit() + "]"); sub == w.Lit() {
+		token := "[" + w.Lit() + "]"
+		if sub, pick := searchSpan(token); sub == w.Lit() {
 			search = sub
+			if pick != "" {
+				search, selection = sub[:len(sub)-2-len(pick)], pick
+			}
+			if selection != "" && !assoc {
+				return nil, 0, false, errIndex
+			}
 		}
 	} else if p.Short {
 		search = searchSubscript(suffix)
@@ -749,7 +756,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	}
 	if search != "" && assoc {
 		var err error
-		list, err = searchAssoc(cfg, p, v.Map, search)
+		list, err = searchAssoc(cfg, p, v.Map, search, selection, flags)
 		if err != nil {
 			return nil, 0, false, err
 		}

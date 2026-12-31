@@ -13,7 +13,35 @@ import (
 // The search operand is a pattern. Keep the brackets in
 // the parser so the word retains its original position and boundaries.
 func searchSubscript(s string) string {
-	return flaggedSubscript(s, "iIrRew")
+	return flaggedSubscript(s, "iIrRkKew")
+}
+
+// A braced associative search can be followed by a numeric selection.
+// Mask the intervening brackets as part of the same parser span. Keep
+// pattern classes intact and never interpret an expanded value as an index.
+func searchSpan(s string) (span, selection string) {
+	sub := searchSubscript(s)
+	if len(sub) < 3 || sub[0] != '(' || sub[2] != ')' || !strings.ContainsRune("iIrRkK", rune(sub[1])) {
+		return sub, ""
+	}
+	start := len(sub) + 2
+	if start >= len(s) || s[start] != '[' || start >= 4096 {
+		return sub, ""
+	}
+	raw, _, closed := strings.Cut(s[start+1:min(len(s), 4097)], "]")
+	if !closed {
+		return sub, ""
+	}
+	first, last, pair := strings.Cut(raw, ",")
+	if _, err := strconv.Atoi(first); err != nil {
+		return sub, ""
+	}
+	if pair {
+		if _, err := strconv.Atoi(last); err != nil {
+			return sub, ""
+		}
+	}
+	return s[1 : start+1+len(raw)], raw
 }
 
 type searchFlags struct {
@@ -214,6 +242,9 @@ func searchAt(src string, at int) (int, string) {
 		return 0, ""
 	}
 	sub := searchSubscript(src[open:])
+	if src[i-1] != '$' {
+		sub, _ = searchSpan(src[open:])
+	}
 	if sub == "" || at > open+len(sub)+1 {
 		return 0, ""
 	}
@@ -266,10 +297,11 @@ func (f searchFlags) matcher(pat string, opts optionState) (func(string) bool, e
 	return m.matches, nil
 }
 
-// Associative i/I match keys, r/R match values. Uppercase
-// requests all matches. Use the same key order as ordinary expansion.
-func searchAssoc(cfg *expand.Config, p *syntax.ParamExp, table map[string]string, sub string) ([]string, error) {
-	f, err := parseSearch(sub, "iIrR", cfg)
+// Associative i/I match keys, r/R match values, and k/K interpret
+// each key as a pattern against the operand. Uppercase collects all
+// matches. Parameter flags choose which fields to return independently.
+func searchAssoc(cfg *expand.Config, p *syntax.ParamExp, table map[string]string, sub, selection string, flags paramFlags) ([]string, error) {
+	f, err := parseSearch(sub, "iIrRkK", cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -278,24 +310,72 @@ func searchAssoc(cfg *expand.Config, p *syntax.ParamExp, table map[string]string
 		return nil, err
 	}
 	env, _ := cfg.Env.(wordEnv)
-	matcher, err := f.matcher(pat, env.opts)
+	keyPatterns := f.mode == 'k' || f.mode == 'K'
+	byKey := f.mode == 'i' || f.mode == 'I'
+	keys := flags.has("k") || byKey && !flags.has("v")
+	values := !keys || flags.has("v")
+	var match func(string) bool
+	if !keyPatterns {
+		match, err = f.matcher(pat, env.opts)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var out []string
+	for _, key := range (paramFlags{opts: "k"}).entries(env, p.Param.Value, table) {
+		subject := table[key]
+		switch {
+		case keyPatterns:
+			match, err = f.matcher(key, env.opts)
+			if err != nil {
+				continue
+			}
+			subject = pat
+		case byKey:
+			subject = key
+		}
+		if !match(subject) {
+			continue
+		}
+		if keys {
+			out = append(out, key)
+		}
+		if values {
+			out = append(out, table[key])
+		}
+		if f.mode >= 'a' {
+			break
+		}
+	}
+	if selection == "" {
+		return out, nil
+	}
+	left, right, pair := strings.Cut(selection, ",")
+	start, err := arrayOffset(left, len(out))
 	if err != nil {
 		return nil, err
 	}
-	var values []string
-	for _, key := range (paramFlags{opts: "k"}).entries(env, p.Param.Value, table) {
-		value := key
-		if f.mode == 'r' || f.mode == 'R' {
-			value = table[key]
+	// A key-only result requests the index of the selected field.
+	if !values {
+		if pair {
+			return nil, errors.New("invalid subscript")
 		}
-		if matcher(value) {
-			values = append(values, value)
-			if f.mode == 'r' || f.mode == 'i' {
-				break
-			}
+		return []string{strconv.Itoa(start + 1)}, nil
+	}
+	end := start
+	if pair {
+		end, err = arrayOffset(right, len(out))
+		if err != nil {
+			return nil, err
+		}
+		if left == "0" {
+			start = 0
 		}
 	}
-	return values, nil
+	if start < 0 || start >= len(out) || end < start {
+		return nil, nil
+	}
+	return out[start:min(end+1, len(out))], nil
 }
 
 // Only source commas outside pattern classes split endpoints. In particular,
