@@ -44,6 +44,9 @@ func globGroup(s string, comparison bool) string {
 			}
 		case c == '|':
 			alternative = true
+		// Allow a negated bracket class and literal alternative endings.
+		case c == '^' && s[i-1] == '[':
+		case c == '~' && i+1 < len(s) && (s[i+1] == '|' || s[i+1] == ')'):
 		case groupChar(c):
 		default:
 			return ""
@@ -251,7 +254,9 @@ func compilePatternExpr(s string, extended, fold bool, before, after string) (zM
 			m.include = rx
 			s = s[1:]
 			continue
-		case extended && s[0] == '~' && b.Len() > 0 && len(s) > 1:
+		// An exclusion needs a right operand within the same branch.
+		case extended && s[0] == '~' && b.Len() > 0 && len(s) > 1 &&
+			(depth == 0 || s[1] != '|' && s[1] != ')'):
 			if err := finish(); err != nil {
 				return m, err
 			}
