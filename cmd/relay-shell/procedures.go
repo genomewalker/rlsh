@@ -9,6 +9,7 @@ import (
 )
 
 type savedLocal struct {
+	tie      parameterTie
 	peerOnly bool // saved for restoration, not itself declared local
 	state    varState
 	kind     string
@@ -106,6 +107,7 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scr
 func (m *machine) restoreLocals(locals map[string]savedLocal) {
 	for k, old := range locals {
 		m.restoreVar(k, old.state)
+		m.bindTie(k, old.tie)
 		m.markUnique(k, old.unique)
 		m.markCase(k, old.caseFlag)
 		m.markReadonly(k, old.readonly)
@@ -119,11 +121,11 @@ func (m *machine) restoreLocals(locals map[string]savedLocal) {
 
 // Save both sides of tied parameters before a temporary assignment.
 func (m *machine) rememberVariable(saved map[string]savedLocal, name string) {
-	for _, k := range []string{name, pathPeer(name)} {
+	for _, k := range []string{name, m.tiedPeer(name)} {
 		if _, ok := saved[k]; k != "" && !ok {
 			kind, typed := m.types[k]
 			saved[k] = savedLocal{
-				state: m.varState(k), kind: kind, typed: typed, unique: m.unique[k],
+				tie: m.ties[k], state: m.varState(k), kind: kind, typed: typed, unique: m.unique[k],
 				caseFlag: m.caseFlags[k], readonly: m.readonly[k], peerOnly: k != name,
 			}
 		}
@@ -183,7 +185,18 @@ func (m *machine) saveLocal(k string) {
 	if _, saved := m.frameLocal(k); saved {
 		return
 	}
-	m.saveBinding(m.frame.locals, k)
+	if _, ok := m.ties[k]; ok {
+		// A local hides only its own name, unlike a temporary prefix.
+		peer := m.tiedPeer(k)
+		_, saved := m.frame.locals[peer]
+		m.rememberVariable(m.frame.locals, k)
+		if !saved {
+			delete(m.frame.locals, peer)
+		}
+		delete(m.ties, k)
+	} else {
+		m.saveBinding(m.frame.locals, k)
+	}
 	delete(m.readonly, k)
 	delete(m.caseFlags, k)
 	delete(m.unique, k)

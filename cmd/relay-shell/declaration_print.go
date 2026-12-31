@@ -148,12 +148,24 @@ func (m *machine) declarationValue(k string, st varState) string {
 }
 func (m *machine) formatDeclaration(k string, st varState) string {
 	prefix, value := m.declarationParts(k, st)
-	if peer := pathPeer(k); peer != "" {
+	if peer := m.tiedPeer(k); peer != "" {
 		scalar, array := k, peer
-		if pathScalar(k) != "" {
+		if m.tiedScalar(k) != "" {
 			scalar, array = peer, k
 		} else {
 			_, value = m.declarationParts(array, m.declarationState(array))
+		}
+		if t, ok := m.ties[k]; ok {
+			sep := t.Sep
+			if m.ties[scalar] != t {
+				sep = ""
+			}
+			if sep == "\x00" {
+				sep = ""
+			}
+			if sep != ":" {
+				value += " " + declarationQuote(sep)
+			}
 		}
 		k = scalar + " " + array
 	}
@@ -218,7 +230,7 @@ func (m *machine) declarationParts(k string, st varState) (string, string) {
 	if st.exported && local {
 		flags += "x"
 	}
-	if pathPeer(k) != "" {
+	if m.tiedPeer(k) != "" {
 		flags += "T"
 	}
 	if flags != "" {

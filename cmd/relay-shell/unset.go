@@ -83,7 +83,10 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 		// replacing or unsetting the entire association is forbidden.
 		err := m.checkWritable(name)
 		if err == nil && !indexed {
-			err = m.checkWritable(pathPeer(name))
+			err = m.checkWritable(m.visiblePeer(name))
+			if err == nil {
+				err = m.unsetHiddenPeer(name)
+			}
 		}
 		if err != nil && !(indexed && m.assoc[name] != nil) {
 			m.reportCommandError("", err)
@@ -108,10 +111,11 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 			}
 			continue
 		}
-		for _, k := range []string{name, pathPeer(name)} {
+		for _, k := range []string{name, m.visiblePeer(name)} {
 			if k == "" {
 				continue
 			}
+			delete(m.ties, k)
 			delete(m.types, k)
 			delete(m.unique, k)
 			delete(m.caseFlags, k)

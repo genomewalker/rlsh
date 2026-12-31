@@ -5111,6 +5111,91 @@ for scalar in tied_names:
     for i in range(2):
         cases.append((f'builtin tie {scalar} inherited {i}',show))
 
+# User-defined ties. Inspect values, attribute flags, both printed
+# declarations and diagnostics after each operation.
+show='print -r -- "${+PAIR}:${+parts}:$#parts:$PAIR:${(t)PAIR}:${(t)parts}"; print -rl -- "$parts[@]"; typeset -p PAIR parts'
+user_ties = []
+for init in [
+    'typeset -T PAIR parts',
+    'typeset -T PAIR=a::b: parts',
+    'typeset -T PAIR parts=(a b)',
+    'typeset -T PAIR parts ,',
+    'typeset -xT PAIR parts',
+    'typeset -TU PAIR parts',
+]:
+    for op in ['', 'PAIR=x:y,z; ', "parts=('a b' c c '' '*'); ", 'PAIR=x; parts+=(b); ', 'parts=(); ', 'parts=(a b); (print $PAIR $#parts); ', 'unset parts; print ${+PAIR}:${+parts}; PAIR=next; ']:
+        user_ties.append(init+'; '+op+show)
+user_ties.extend([
+    'typeset -T PAIR parts; PAIR=one:two; f(){ local PAIR=x:y; '+show+'; }; f; '+show,
+    'f(){ typeset -T PAIR parts; parts=(a b); '+show+'; }; f; print ${+PAIR}:${+parts}',
+    'PAIR=old; typeset -T PAIR parts; '+show, 'typeset -T PAIR=a parts=(b)',
+    'typeset -T PAIR PAIR',
+    'typeset -T PAIR',
+    'typeset -T PAIR parts; typeset -T PAIR more',
+])
+for init in [
+    'parts=(a b); typeset -T PAIR parts',
+    'PAIR=x:y; parts=(a b); typeset -T PAIR parts',
+    'typeset -T PAIR= parts',
+    'export PAIR=x:y; typeset -T PAIR parts',
+    'typeset -T PAIR parts=(a b) "::"',
+    'typeset -T PAIR parts=(a b) "|"',
+    'typeset -T PAIR parts=(a b) ""',
+    'typeset -T PAIR parts=(a b); typeset -T PAIR parts ,',
+    'typeset -T PAIR parts=x:y',
+    'typeset -T PAIR parts; typeset -T MORE parts',
+    'typeset -Tr PAIR parts=(a b)',
+    'typeset -T PAIR parts=(a b); f(){ local -a parts=(c d); typeset -p PAIR parts; }; f',
+    'typeset -T PAIR parts=(a b); f(){ local PAIR=q; parts=(c d); print $PAIR; }; f',
+    'typeset -T PAIR parts=(a b); f(){ local -a parts; PAIR=w:z; print $#parts; }; f',
+    'typeset -T PAIR parts=(a b); f(){ typeset -T PAIR parts; typeset -p PAIR parts; }; f',
+    'typeset -T PAIR parts=(a b); parts=one',
+    'typeset -T PAIR parts; typeset -T PAIR more; print after',
+    'typeset -T PAIR parts , etc',
+    'export -T PAIR parts=(a b)',
+    'typeset -T PAIR parts=(a b) "="',
+    'typeset -T PAIR parts=(a b) " "',
+    'typeset -T PAIR parts=(a b) ,; typeset -T PAIR=x,y parts',
+    'typeset -T PAIR parts=(a b) ,; typeset -T PAIR parts=(x y)',
+    'typeset -T PAIR parts=(a b) ,; typeset -T PAIR parts',
+    'typeset -Tr PAIR=x:y parts',
+    'typeset -T PAIR parts=(a b) ,; (parts+=(x); print $PAIR)',
+    'typeset -T PAIR parts=(a b) ,; PAIR+=,c',
+]:
+    user_ties.append(init+'; '+show)
+for op in [
+    'readonly PAIR; parts=(c d)',
+    'readonly parts; PAIR=w:z',
+    'readonly PAIR; parts+=(c d)',
+    'readonly parts; PAIR+=:q',
+    'parts[1]=C',
+    'unset "parts[1]"',
+    'PAIR+=:c',
+    'f(){ local PAIR=q; parts=(c d); }; f',
+    'f(){ local -a parts=(q); PAIR=c:d; }; f',
+    'f(){ local PAIR=q; unset parts; }; f',
+    'f(){ local -a parts=(q); unset PAIR; }; f',
+    'f(){ local PAIR=q; typeset -p parts; }; f',
+    'f(){ local -a parts=(q); typeset -p PAIR; }; f',
+    'f(){ typeset -T OTHER parts=(X Y); print $OTHER:$PAIR; }; f',
+    'typeset -T MORE parts; typeset -p MORE',
+    'typeset -T PAIR parts=()',
+    'typeset -T PAIR parts ,',
+    'typeset -T PAIR=w:x parts',
+    'export PAIR; (parts+=(d); print $PAIR; typeset -p PAIR parts)',
+    '(PAIR=c:d; print $parts[2]; typeset -p PAIR parts)',
+    'print $(parts+=(z); print $PAIR)',
+    'typeset -U PAIR; PAIR=a:a:b',
+    'typeset -U parts; PAIR=a:a:b',
+    'typeset -U parts; parts=(a a b)',
+    'typeset -a parts',
+    'typeset PAIR',
+    'typeset -x PAIR',
+    'typeset -T PAIR parts; typeset -T PAIR parts',
+]:
+    user_ties.append('typeset -T PAIR parts=(a b); '+op+'; '+show)
+cases.extend(('user tie '+str(i),c) for i,c in enumerate(dict.fromkeys(user_ties)))
+
 with tempfile.TemporaryDirectory() as d:
     env=dict(os.environ, HOME=d,LC_ALL="C",PWD=d,GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',RLSH_NO_PROFILE="1")
     # Replacement operands must never run as separate commands. Check
@@ -5151,6 +5236,11 @@ with tempfile.TemporaryDirectory() as d:
             script = "vx=abc; i='$(touch marker)'; vx["+idx+"]=Y"
             p=sp.run([exe,'-fc',script],env=env,cwd=cwd,timeout=4,capture_output=True)
             assert p.returncode==1 and b'invalid or oversized array index' in p.stderr and not Path(cwd,'marker').exists(), (idx,p)
+    # Zsh 5.9 can crash in this prefix case. Assert restoration directly.
+    with tempfile.TemporaryDirectory(dir=d) as cwd:
+        script='typeset -T PAIR parts=(a b); PAIR=q:r print x; print -r -- "$PAIR" "$parts[@]"'
+        p=sp.run([exe,'-fc',script],env=env,cwd=cwd,timeout=4,capture_output=True)
+        assert (p.returncode,p.stdout,p.stderr)==(0,b'x\na:b a b\n',b''),p
     for k,s in cases:
         out=[]
         for argv in ([exe,'-c'],[zsh,'-f','-c']):
@@ -5179,7 +5269,7 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

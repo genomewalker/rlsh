@@ -123,6 +123,8 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	if pathPeer(name) != "" {
 		special = true
 		out.WriteString("-tied")
+	} else if m != nil && m.tiedPeer(name) != "" {
+		out.WriteString("-tied")
 	}
 	if m != nil && (kind == "scalar" || kind == "integer") {
 		if st := m.varState(name); st.exported || st.pending {

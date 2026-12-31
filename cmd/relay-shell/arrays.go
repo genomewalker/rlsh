@@ -31,6 +31,12 @@ func (m *machine) setArray(name string, list []string) error {
 	if m.types[name] != "" || name == "pipestatus" || name == "PIPESTATUS" {
 		return fmt.Errorf("cannot assign array to %s", name)
 	}
+	if t, ok := m.ties[name]; ok {
+		if name == t.Scalar {
+			return fmt.Errorf("cannot assign array to %s", name)
+		}
+		return m.storeTied(t, name, list)
+	}
 	if m.unique[name] {
 		list = uniqueValues(list)
 	}

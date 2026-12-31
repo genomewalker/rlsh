@@ -35,7 +35,7 @@ func (m *machine) assignBase(k, v, kind string, base int) error {
 	switch kind {
 	case "", "str":
 	case arithmeticKind:
-		if pathPeer(k) != "" || k == "pipestatus" || k == "PIPESTATUS" {
+		if m.tiedPeer(k) != "" || k == "pipestatus" || k == "PIPESTATUS" {
 			return errInteger
 		}
 		n, inferred, err := integerValue(wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc}, v)

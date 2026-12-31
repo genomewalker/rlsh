@@ -66,6 +66,7 @@ type machine struct {
 	types                            map[string]string
 	vars                             map[string]string
 	pending                          map[string]bool
+	ties                             map[string]parameterTie
 	unique                           map[string]bool
 	readonly                         map[string]bool
 	caseFlags, rawExports            map[string]string
@@ -1110,7 +1111,15 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 						// value goes back through the parser or word expansion.
 						key, value, set := strings.Cut(f, "=")
 						if set && key == "" {
-							return declarationError{"", "bad assignment"}
+							tieSep := false
+							if len(assignments) == 2 {
+								for _, flag := range flags {
+									tieSep = tieSep || strings.Contains(flag, "T")
+								}
+							}
+							if !tieSep {
+								return declarationError{"", "bad assignment"}
+							}
 						}
 						item := &syntax.Assign{Naked: !set, Name: &syntax.Lit{Value: key}}
 						if set {
@@ -1173,6 +1182,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				c.inline = func() { m.listAttribute(flags[0]); m.status = 0 }
 				break
 			}
+			if c.tied && len(assignments) == 0 {
+				c.inline = func() { m.listTies(); m.status = 0 }
+				break
+			}
 			c.declaration = len(assignments) > 0
 		default:
 			return errors.New("unsupported native statement, use rlsh zsh for compatibility")
@@ -1181,7 +1194,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		// but command arguments still expand against the original environment.
 		values := *cfg
 		local := env
-		for _, a := range assignments {
+		for pos, a := range assignments {
+			if c.tied && pos >= 2 && a.Name != nil {
+				c.decls = append(c.decls, declItem{name: a.Name.Value, naked: a.Naked})
+				continue
+			}
 			if a.Name != nil && c.variant != "" {
 				key := a.Name.Value
 				if a.Append {
@@ -1195,7 +1212,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 			}
 			if a.Name != nil && c.variant != "" && (c.indexed || c.associative || a.Array != nil) {
-				if c.integer || a.Index != nil || a.Append || c.export || c.variant == "export" || (!a.Naked && a.Array == nil) {
+				if c.integer || a.Index != nil || a.Append || (!c.tied && (c.export || c.variant == "export")) || (!a.Naked && a.Array == nil) {
 					return errors.New("use local or typeset with -a or -A and NAME or NAME=(values)")
 				}
 				if c.associative {
@@ -1898,7 +1915,7 @@ func (m *machine) snapshotPrefix(c *command, export bool) bool {
 		c.env = nil
 		for _, pair := range prefix {
 			k, _, _ := strings.Cut(pair, "=")
-			if scalar := pathScalar(k); scalar != "" {
+			if scalar := m.tiedScalar(k); scalar != "" {
 				k = scalar
 			}
 			if v, ok := os.LookupEnv(k); ok {

@@ -111,6 +111,12 @@ func (m *machine) setVar(k, v string) error {
 	if err := m.checkWritable(k); err != nil {
 		return err
 	}
+	if t, ok := m.ties[k]; ok {
+		if k == t.Array {
+			return m.setArray(k, []string{v})
+		}
+		return m.storeTied(t, k, strings.Split(v, t.Sep))
+	}
 	if pathScalar(k) != "" {
 		return m.setArray(k, []string{v})
 	}
@@ -198,6 +204,9 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 	// zsh GLOBAL_EXPORT: typeset -x in a function affects the global
 	// unless the name is already local there; local -x stays local.
 	scoped := !opts.global && m.frame != nil && (variant == "local" || (variant != "export" && !export))
+	if opts.tied {
+		return m.declareTie(variant, opts, items, scoped)
+	}
 	for _, it := range items {
 		k := it.name
 		_, isLocal := m.frameLocal(k)
@@ -329,7 +338,7 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 	if opts.integer {
 		_, existed := m.lookupVar(k)
 		fresh := scoped && !isLocal
-		if pathPeer(k) != "" {
+		if m.tiedPeer(k) != "" {
 			return errInteger
 		}
 		if scoped && !isLocal {
@@ -470,6 +479,7 @@ func (m *machine) markCase(k, flag string) {
 }
 
 type declOptions struct {
+	tied                                                                             bool
 	lower, upper, readonly                                                           int
 	base                                                                             int
 	global, unique, clearUnique, export, indexed, associative, integer, clearInteger bool
@@ -526,9 +536,10 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 				continue
 			}
 		}
-		if variant == "export" || len(f) < 2 || f[0] != '-' || strings.Trim(f[1:], "aAxgUi") != "" {
+		if variant == "export" && !strings.Contains(f, "T") || len(f) < 2 || f[0] != '-' || strings.Trim(f[1:], "aAxgUiT") != "" {
 			return opts, errors.New("use " + variant + " [-aAgilruUx] NAME[=value]")
 		}
+		opts.tied = opts.tied || strings.Contains(f, "T")
 		opts.global = opts.global || strings.Contains(f, "g")
 		opts.indexed = opts.indexed || strings.Contains(f, "a")
 		opts.associative = opts.associative || strings.Contains(f, "A")
@@ -551,6 +562,12 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 	if opts.integer && opts.upper > 0 {
 		opts.upper = 0
 	}
+	if opts.tied {
+		if opts.integer || opts.associative {
+			return opts, declarationOptionError{variant, "incompatible tied attributes"}
+		}
+		opts.indexed = false
+	}
 	return opts, nil
 }
 
@@ -570,7 +587,14 @@ func (m *machine) shellVarsEnv() []string {
 	if len(m.readonly) == 0 && len(m.caseFlags) == 0 && len(m.rawExports) == 0 && len(integers) == 0 && len(m.unique) == 0 && len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 {
 		return nil
 	}
+	var ties []parameterTie
+	for name, t := range m.ties {
+		if name == t.Scalar && m.ties[t.Array] == t {
+			ties = append(ties, t)
+		}
+	}
 	b, err := json.Marshal(struct {
+		Ties     []parameterTie               `json:"ties,omitempty"`
 		Readonly []string                     `json:"readonly,omitempty"`
 		Cases    map[string]string            `json:"cases,omitempty"`
 		Raw      map[string]string            `json:"raw,omitempty"`
@@ -581,7 +605,7 @@ func (m *machine) shellVarsEnv() []string {
 		Vars     map[string]string            `json:"vars,omitempty"`
 		Pending  []string                     `json:"pending,omitempty"`
 		Unique   []string                     `json:"unique,omitempty"`
-	}{sortedKeys(m.readonly), m.caseFlags, m.rawExports, bases, integers, m.assoc, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
+	}{ties, sortedKeys(m.readonly), m.caseFlags, m.rawExports, bases, integers, m.assoc, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
@@ -595,6 +619,7 @@ func (m *machine) loadShellVars() {
 	}
 	_ = os.Unsetenv(shellVarsKey)
 	var in struct {
+		Ties       []parameterTie
 		Readonly   []string
 		Cases, Raw map[string]string
 		Bases      map[string]int `json:"bases,omitempty"`
@@ -659,6 +684,7 @@ func (m *machine) loadShellVars() {
 			}
 		}
 	}
+	m.loadTies(in.Ties)
 	for _, k := range in.Readonly {
 		if namePattern.MatchString(k) {
 			if st := m.varState(k); st.set || st.indexed || st.assoc != nil {
