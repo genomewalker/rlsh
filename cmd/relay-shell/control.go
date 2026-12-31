@@ -342,6 +342,22 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 					filters[at+len(mask)] = mask
 				}
 			}
+		} else if e.Text == "case patterns must consist of words" && at > 0 && strings.HasPrefix(src[at-1:], "(#") {
+			// Bash consumes a leading case parenthesis and takes # as a comment.
+			at--
+			mask = globGroup(src[at:], true)
+			if mask != "" {
+				groups[at] = mask
+			}
+		} else if src[at] == '(' && (e.Text == "not a valid test operator: (" || e.Text == "case patterns must be separated with |") {
+			// A second or later literal group in the RHS of [[ ... ]].
+			// Never mask substitutions, quoted data or command separators.
+			if at > 0 && src[at-1] != '$' {
+				mask = globGroup(src[at:], true)
+				if mask != "" {
+					groups[at] = mask
+				}
+			}
 		} else if src[at] == '(' {
 			mask = qualifierAt(src, at)
 			if mask != "" {

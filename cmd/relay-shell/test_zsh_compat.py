@@ -5,6 +5,109 @@ zsh=shutil.which('zsh')
 if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 cases = [
+('glob capture 0', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)(a*)(d) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 1', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)(a*)(d)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 2', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)(a|ab)(*) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 3', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)(a|ab)(*)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 4', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)((a|b)##)(c)(d) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 5', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)((a|b)##)(c)(d)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 6', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)(x|(a*))(*) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 7', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)(x|(a*))(*)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 8', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)((x)|a)(*) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 9', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)((x)|a)(*)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 10', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)(a)(#B)(b)(#b)(*) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 11', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)(a)(#B)(b)(#b)(*)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 12', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)* ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 13', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)*"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 14', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#bm)(a*) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 15', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#bm)(a*)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 16', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#m)a* ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 17', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#m)a*"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 18', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)(*)(*) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 19', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)(*)(*)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 20', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)(?)# ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 21', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)(?)#"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 22', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)()(*) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 23', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)()(*)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 24', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)(abc)(d)(#m) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 25', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)(abc)(d)(#m)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 26', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)((#i)a)(*) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 27', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)((#i)a)(*)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 28', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)(a(#B)b)(cd) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 29', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)(a(#B)b)(cd)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 30', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)(a*)(d)~x ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 31', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)(a*)(d)~x"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 32', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)(a*)(d)~a* ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 33', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)(a*)(d)~a*"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 34', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#m)a(#M)* ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 35', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#m)a(#M)*"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 36', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)(a)(#B)(bcd) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 37', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)(a)(#B)(bcd)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 38', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)a*(d) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 39', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)a*(d)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 40', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)a(*) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 41', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)a(*)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 42', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)([[:alpha:]]##) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 43', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)([[:alpha:]]##)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 44', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#ib)(A*)(D) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 45', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#ib)(A*)(D)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 46', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)(a*)(x) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 47', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)(a*)(x)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 48', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)(a?)(?)(?) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 49', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)(a?)(?)(?)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 50', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#m)(#b)(a)(*) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 51', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#m)(#b)(a)(*)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 52', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)(?)##(?) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 53', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)(?)##(?)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 54', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)(a)(b)(c)(d) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 55', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)(a)(b)(c)(d)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 56', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)(a*)(d|) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 57', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)(a*)(d|)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 58', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#b)(a)(x)#(bcd) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 59', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#b)(a)(x)#(bcd)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 60', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; [[ $x = (#bm)(ab)(cd)(#M) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 61', 'setopt extendedglob; x=abcd; match=(old); MATCH=old; p="(#bm)(ab)(cd)(#M)"; [[ $x == ${~p} ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 62', 'setopt extendedglob; [[ abcd != (#bm)(a*) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 63', 'setopt extendedglob; [[ abcd = (a*)(d) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 64', 'setopt extendedglob; [[ abcd = a(b*) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 65', 'setopt extendedglob; setopt bashrematch; [[ abcd = (#bm)(a*) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 66', 'setopt extendedglob; [[ abcd = (#b)(a*)(d) && $match[2] = d ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 67', 'setopt extendedglob; case abcd in (#b)(a*)(d)) print hit;; esac; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 68', 'setopt extendedglob; case abcd in (#bm)(a*)) print hit;; esac; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 69', 'setopt extendedglob; p="(#b)(a*)(d)"; [[ abcd = $p ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 70', 'setopt extendedglob; p="(#b)(a*)(d)"; [[ abcd = "$p" ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 71', 'setopt extendedglob; [[ abcd = "(#b)(a*)(d)" ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 72', 'setopt extendedglob; [[ abcd = (#bm)(a*)(d) ]]; [[ abcd = (#bm)(z*) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 73', 'setopt extendedglob; [[ abcd = (#bm)(a*)(d) ]]; [[ a = (#b)(a) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 74', 'setopt extendedglob; [[ éåab = (#bm)(?)(*)(b) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture UTF-8 74', 'setopt extendedglob; [[ éåab = (#bm)(?)(*)(b) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture regex bytes', 'setopt extendedglob; [[ éåab =~ \'(.)(.*)(b)\' ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 75', 'setopt extendedglob; [[ "" = (#bm)(*) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 76', 'setopt extendedglob; [[ abcd = (#b)(a*)(d) ]]; [[ no = yes && x = (#b)(x) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 77', 'setopt extendedglob; [[ "a b" = (#bm)(a*)" "(b) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 78', 'setopt extendedglob; [[ "a b" = (#bm)(a*)(b) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 79', 'setopt extendedglob; [[ abcd = (#b)(a*)(d) ]] && print -r -- $match[1] $match[2]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 80', 'setopt extendedglob; [[ abcd = (#bm)(a*)(d) ]]; (print -r -- "$match" "$MATCH"); print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 81', 'setopt extendedglob; [[ abcd = (#bm)(a*)(d) ]]; f(){ local -a match; [[ xyz = (#b)(x)(*) ]]; print $match; }; f; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 82', 'setopt extendedglob; [[ a23 = (#b)([a-z])([0-9]##) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 83', 'setopt extendedglob; [[ foo.txt = (#b)(*).(txt|md) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 84', 'setopt extendedglob; [[ foo.txt = (#b)(*).(*) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 85', 'setopt extendedglob; [[ foo.txt = (#b)(*)".txt" ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 86', 'setopt extendedglob; [[ foo.txt = (#b)(*).(txt) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 87', 'setopt extendedglob; [[ a/b = (#b)(*)/(*) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 88', 'setopt extendedglob; [[ abcd = (#b)(a*)(d) ]]; [[ abcd = (#m)a* ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 89', 'setopt extendedglob; [[ x = (#b)(x) ]]; [[ x != (#b)(y) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 90', 'setopt extendedglob; [[ abc = (#b)(a)(b)(c) ]]; [[ x = (#b)(x) ]]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 91', 'setopt extendedglob; [[ 1 = (#mb)(1) ]]; print -r -- $parameters[MATCH] $parameters[match] $parameters[mbegin]; print -r -- $? "<$MATCH>" "$MBEGIN:$MEND" "${(j:,:)match}" "${(j:,:)mbegin}" "${(j:,:)mend}" "$parameters[MBEGIN]"'),
+('glob capture 92', 'setopt extendedglob; case abcd in (#m)a*) print hit;; esac; print -r -- $? "$MATCH" "$match" "$mbegin" "$mend"'),
+('glob capture 93', 'setopt extendedglob; case abcd in (#b)(a*)d) print hit;; esac; print -r -- $? "$MATCH" "$match" "$mbegin" "$mend"'),
+('glob capture 94', 'setopt extendedglob; [[ abcd = (#b)(a*)(d)~(z) ]]; print -r -- $? "$MATCH" "$match" "$mbegin" "$mend"'),
+('glob capture 95', 'setopt extendedglob; [[ abcd = (#b)(a*)(d)~(x)(*) ]]; print -r -- $? "$MATCH" "$match" "$mbegin" "$mend"'),
+('glob capture 96', 'setopt extendedglob; [[ abcd = (#b)(a*)(d)~(#m)x ]]; print -r -- $? "$MATCH" "$match" "$mbegin" "$mend"'),
+('glob capture 97', 'setopt extendedglob; [[ abcd = (#bm)(a*)(d)~(#M)x ]]; print -r -- $? "$MATCH" "$match" "$mbegin" "$mend"'),
+('glob capture 98', 'setopt extendedglob; [[ abcd = (#b)((#m)a)(bcd) ]]; print -r -- $? "$MATCH" "$match" "$mbegin" "$mend"'),
+('glob capture 99', 'setopt extendedglob; [[ abcd = (#bm)(a(#M)b)(cd) ]]; print -r -- $? "$MATCH" "$match" "$mbegin" "$mend"'),
+('glob capture 100', 'setopt extendedglob; [[ abcdefghijkl = (#b)(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)(l) ]]; print -r -- $? "$MATCH" "$match" "$mbegin" "$mend"'),
 ('fixed width 0', 'typeset -Z4 x=42; print -r -- "$parameters[x]" "<$x>" "$#x"; typeset -p x'),
 ('fixed width 1', 'typeset -Z4 x=42; for x in "" 3 12c a2 "   2" "  x " -13 +32 0123456; do print -rn -- "<$x>"; done; print'),
 ('fixed width 2', 'typeset -R 4 x=42; print -r -- "$parameters[x]" "<$x>" "$#x"; typeset -p x'),
@@ -6146,8 +6249,16 @@ test_commands += [
 for cond in ("-L link", "-h link", "-e link", "-f data", "-s data", "-s empty",
              "-N data", "-O data", "-G data", "link -ef data", "data -nt empty",
              "empty -ot data", "data -nt missing", "missing -ot data"):
+    if cond == "-N data":
+        # A concurrent reader can advance atime to the present between
+        # touch and test. Keep mtime ahead of both possible access times.
+        test_commands.append("print ok >data; touch -a -t 200101010000 data; "
+                             "touch -m -t 203701010000 data; ln -s data link; test -N data")
+        continue
     test_commands.append("touch -t 200001010000 empty; print ok >data; "
                          "touch -a -t 200101010000 data; ln -s data link; test " + cond)
+test_commands.append("print ok >data; touch -m -t 200101010000 data; "
+                     "touch -a -t 200201010000 data; test -N data")
 cases.extend(("test builtin "+str(i), cmd+"; print rc=$?") for i,cmd in enumerate(test_commands))
 
 cases.append(("array glob keyed", 'typeset -A a; a=([k]=val); print -- $a[k]'))
@@ -7159,7 +7270,7 @@ with tempfile.TemporaryDirectory() as d:
                     Path(cwd,'job').write_text(s+'\n')
                     invocation=[*argv[:-1],'./job']
                 # Unicode handling depends on the active locale.
-                run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith(('regex UTF-8 ', 'dollar quote UTF-8 ', 'scalar write UTF-8 ', 'case locale UTF-8 ')) else env
+                run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith(('glob capture UTF-8 ', 'regex UTF-8 ', 'dollar quote UTF-8 ', 'scalar write UTF-8 ', 'case locale UTF-8 ')) else env
                 if k.startswith('command hash '):
                     run_env = dict(env, PATH='/bin:/usr/bin')
                 if k == 'home parameter 0':

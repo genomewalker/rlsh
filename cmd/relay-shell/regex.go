@@ -13,17 +13,12 @@ import (
 // the subject as an arithmetic expression or shell assignment.
 func regexTest(env wordEnv, subject, pattern string) (matched bool, err error) {
 	m := env.machine
-	// Zsh stops expansion on a readonly capture but keeps the match status.
-	defer func() {
-		if _, blocked := err.(readonlyError); blocked {
-			m.reportCommandError("", err)
-			m.interrupted = true
-			matched, err = true, nil
-		}
-	}()
-
 	if m.interrupted {
 		return false, nil
+	}
+	original := subject
+	if byteLocale(env) {
+		subject, pattern = matchBytes(subject), matchBytes(pattern)
 	}
 	rx, err := compileTestRegex(pattern, env.opts.noCaseMatch)
 	if err != nil {
@@ -34,6 +29,25 @@ func regexTest(env wordEnv, subject, pattern string) (matched bool, err error) {
 	if bounds == nil {
 		return false, nil
 	}
+	if len(original) != len(subject) {
+		runeOffsets(subject, bounds)
+	}
+	return storeCaptures(env, original, bounds, true, env.opts.bashRematch)
+}
+
+// Glob captures use the same positions and arrays as regex matches,
+// but (#m) alone controls MATCH and BASH_REMATCH only applies to =~.
+func storeCaptures(env wordEnv, subject string, bounds []int, whole, bash bool) (matched bool, err error) {
+	m := env.machine
+	// Zsh stops expansion on a readonly capture but keeps the match status.
+	defer func() {
+		if _, blocked := err.(readonlyError); blocked {
+			m.reportCommandError("", err)
+			m.interrupted = true
+			matched, err = true, nil
+		}
+	}()
+
 	groups := make([]string, len(bounds)/2)
 	for i := range groups {
 		a, b := bounds[2*i], bounds[2*i+1]
@@ -41,20 +55,22 @@ func regexTest(env wordEnv, subject, pattern string) (matched bool, err error) {
 			groups[i] = subject[a:b]
 		}
 	}
-	if env.opts.bashRematch {
+	if bash {
 		return true, m.setArray("BASH_REMATCH", groups)
 	}
 	begin, end := capturePositions(subject, bounds, byteLocale(env))
-	if err := m.setVar("MATCH", groups[0]); err != nil {
-		return false, err
-	}
-	for i, key := range []string{"MBEGIN", "MEND"} {
-		kind := m.types[key]
-		if !env.Get(key).IsSet() {
-			kind = integerKind(10)
-		}
-		if err := m.assign(key, []string{begin[0], end[0]}[i], kind); err != nil {
+	if whole {
+		if err := m.setVar("MATCH", groups[0]); err != nil {
 			return false, err
+		}
+		for i, key := range []string{"MBEGIN", "MEND"} {
+			kind := m.types[key]
+			if !env.Get(key).IsSet() {
+				kind = integerKind(10)
+			}
+			if err := m.assign(key, []string{begin[0], end[0]}[i], kind); err != nil {
+				return false, err
+			}
 		}
 	}
 	// No parenthesized groups leaves earlier capture arrays alone.
@@ -77,23 +93,7 @@ func regexTest(env wordEnv, subject, pattern string) (matched bool, err error) {
 // for both positions. An empty participating group ends before its start.
 func capturePositions(subject string, bounds []int, bytes bool) ([]string, []string) {
 	if !bytes {
-		offsets := append([]int(nil), bounds...)
-		sort.Ints(offsets)
-		positions := make(map[int]int, len(bounds))
-		start, count := 0, 0
-		for _, off := range offsets {
-			if off < 0 {
-				continue
-			}
-			count += utf8.RuneCountInString(subject[start:off])
-			positions[off] = count
-			start = off
-		}
-		for i, off := range bounds {
-			if off >= 0 {
-				bounds[i] = positions[off]
-			}
-		}
+		runeOffsets(subject, bounds)
 	}
 	begin, end := make([]string, len(bounds)/2), make([]string, len(bounds)/2)
 	for i := range begin {
@@ -104,6 +104,48 @@ func capturePositions(subject string, bounds []int, bytes bool) ([]string, []str
 		begin[i], end[i] = strconv.Itoa(lo), strconv.Itoa(hi)
 	}
 	return begin, end
+}
+
+// Go regexps operate on runes. In a byte locale encode each non-ASCII
+// byte as a private-use rune, preserving ASCII operators and avoiding
+// Unicode case folding. Rune indices then map back to original bytes.
+func matchBytes(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] < utf8.RuneSelf {
+			continue
+		}
+		var b strings.Builder
+		b.WriteString(s[:i])
+		for ; i < len(s); i++ {
+			if s[i] < utf8.RuneSelf {
+				b.WriteByte(s[i])
+			} else {
+				b.WriteRune(0xe000 + rune(s[i]))
+			}
+		}
+		return b.String()
+	}
+	return s
+}
+
+func runeOffsets(subject string, bounds []int) {
+	offsets := append([]int(nil), bounds...)
+	sort.Ints(offsets)
+	positions := make(map[int]int, len(bounds))
+	start, count := 0, 0
+	for _, off := range offsets {
+		if off < 0 {
+			continue
+		}
+		count += utf8.RuneCountInString(subject[start:off])
+		positions[off] = count
+		start = off
+	}
+	for i, off := range bounds {
+		if off >= 0 {
+			bounds[i] = positions[off]
+		}
+	}
 }
 
 // Translate the host Zsh's extended regular expressions to Go's engine.

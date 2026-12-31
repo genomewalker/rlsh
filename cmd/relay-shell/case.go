@@ -69,11 +69,28 @@ func matchWord(cfg *expand.Config, w *syntax.Word, subject string) (bool, error)
 		if err != nil {
 			return false, err
 		}
+		original := subject
+		if byteLocale(env) {
+			subject, expr = matchBytes(subject), matchBytes(expr)
+		}
 		m, err := compileZPattern(expr, env.opts.extendedGlob)
 		if err != nil {
 			return false, err
 		}
-		return m.matches(subject), nil
+		if m.negate || !m.whole && m.captures == 0 {
+			return m.matches(subject), nil
+		}
+		bounds := m.include.FindStringSubmatchIndex(subject)
+		if bounds == nil || !m.allowed(subject) {
+			return false, nil
+		}
+		for len(bounds) < 2*(1+m.captures) {
+			bounds = append(bounds, -1, -1)
+		}
+		if len(original) != len(subject) {
+			runeOffsets(subject, bounds)
+		}
+		return storeCaptures(env, original, bounds, m.whole, false)
 	}
 	pat, err := expand.Pattern(cfg, w)
 	if err != nil {

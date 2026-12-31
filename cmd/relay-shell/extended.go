@@ -144,7 +144,7 @@ func zPattern(cfg *expand.Config, w *syntax.Word, extended, forced bool) (string
 			}
 		case *syntax.ExtGlob:
 			s := "(" + v.Pattern.Value + ")"
-			if globGroup(s, false) != s || v.Op != syntax.GlobZeroOrMore && v.Op != syntax.GlobZeroOrOne {
+			if globGroup(s, forced) != s || v.Op != syntax.GlobZeroOrMore && v.Op != syntax.GlobZeroOrOne {
 				return "", true, fmt.Errorf("unsupported glob group %s", s)
 			}
 			b.WriteString(v.Op.String()[:1] + s)
@@ -171,15 +171,18 @@ func escapeZPattern(s string) string {
 }
 
 type zMatcher struct {
-	include *regexp.Regexp
-	negate  bool
-	exclude []*regexp.Regexp
+	include  *regexp.Regexp
+	negate   bool
+	exclude  []*regexp.Regexp
+	captures int
+	whole    bool // (#m) records the whole match
 }
 
 func (m zMatcher) matches(s string) bool {
-	if m.include.MatchString(s) == m.negate {
-		return false
-	}
+	return m.include.MatchString(s) != m.negate && m.allowed(s)
+}
+
+func (m zMatcher) allowed(s string) bool {
 	for _, ex := range m.exclude {
 		if ex.MatchString(s) {
 			return false
@@ -223,6 +226,11 @@ func compilePatternExpr(s string, extended, fold bool, before, after string) (zM
 		b.Reset()
 		return nil
 	}
+	// (#b) is local to the enclosing group. Only the positive
+	// pattern produces submatches. Exclusions can veto the result.
+	capture := false
+	type groupState struct{ capture, whole bool }
+	var stack []groupState
 	depth := 0
 	for len(s) > 0 {
 		var atom string
@@ -243,20 +251,48 @@ func compilePatternExpr(s string, extended, fold bool, before, after string) (zM
 			}
 			s = s[1:]
 			continue
-		case strings.HasPrefix(s, "(#i)") || strings.HasPrefix(s, "(#I)"):
-			if !extended {
-				return m, fmt.Errorf("case flag requires extendedglob")
+		case extended && strings.HasPrefix(s, "(#"):
+			end := strings.IndexByte(s, ')')
+			if end < 3 {
+				return m, fmt.Errorf("invalid glob flags")
 			}
-			if s[2] == 'i' || fold {
-				b.WriteString("(?i)")
-			} else {
-				b.WriteString("(?-i)")
+			for _, flag := range s[2:end] {
+				switch flag {
+				case 'i', 'I':
+					if flag == 'i' || fold {
+						b.WriteString("(?i)")
+					} else {
+						b.WriteString("(?-i)")
+					}
+				case 'b', 'B':
+					capture = flag == 'b'
+				case 'm', 'M':
+					m.whole = flag == 'm'
+				default:
+					return m, fmt.Errorf("unsupported glob flag %c", flag)
+				}
 			}
-			s = s[4:]
+			s = s[end+1:]
 			continue
+		case strings.HasPrefix(s, "(#i)") || strings.HasPrefix(s, "(#I)"):
+			return m, fmt.Errorf("case flag requires extendedglob")
 		case s[0] == '(':
+			stack = append(stack, groupState{capture, m.whole})
 			depth++
-			b.WriteString("(?:")
+			// Zsh exposes at most nine groups. Groups in a rejected
+			// exclusion have positions -1 and no matching text.
+			if capture && m.captures < 9 {
+				m.captures++
+			} else {
+				b.WriteString("(?:")
+				s = s[1:]
+				continue
+			}
+			if m.include == nil {
+				b.WriteByte('(')
+			} else {
+				b.WriteString("(?:")
+			}
 			s = s[1:]
 			continue
 		case s[0] == '|' && depth > 0:
@@ -265,6 +301,8 @@ func compilePatternExpr(s string, extended, fold bool, before, after string) (zM
 			continue
 		case s[0] == ')' && depth > 0:
 			depth--
+			capture, m.whole = stack[depth].capture, stack[depth].whole
+			stack = stack[:depth]
 			atom = ")"
 			s = s[1:]
 		case s[0] == '[':
