@@ -19,9 +19,16 @@ const separatorArg = `:(?:[^:\n()$\x60\\]|` + separatorEscape + `)*:|/(?:[^/\n()
 const padWidth = `[a-zA-Z0-9_ +*%~-]*`
 const padArg = `[lr](?::` + padWidth + `:|/` + padWidth + `/|[.]` + padWidth + `[.])(?:` + separatorArg + `){0,2}`
 
-var flagPrefix = regexp.MustCompile(`^([+]|[(](q[+-]|` + padArg + `|[bkvULCoOu@fFMRBENSzQqtP%inawWp-]|[js](` + separatorArg + `))+[)])[~=^]*|^[~=^]+`)
+// Keep arithmetic delimiters separate from operators in the expression.
+// Only the source expression is parsed. Variable values remain data.
+const occurrenceExpr = `[a-zA-Z0-9_$ +*/%~<>-]*`
+const occurrenceArg = `I(?::` + occurrenceExpr + `:|/[a-zA-Z0-9_$ +*%~<>-]*/|[.]` + occurrenceExpr + `[.]|[+][a-zA-Z0-9_$ */%~<>-]*[+]|[|]` + occurrenceExpr + `[|])`
+
+var flagPrefix = regexp.MustCompile(`^([+]|[(](q[+-]|` + padArg + `|` + occurrenceArg + `|[bkvULCoOu@fFMRBENSzQqtP%inawWp-]|[js](` + separatorArg + `))+[)])[~=^]*|^[~=^]+`)
 
 type paramFlags struct {
+	occurrence          int
+	occurrenceExprs     []string
 	left, right         *paddingFlag
 	rc, noRC            bool
 	prompt              *promptContext
@@ -30,6 +37,30 @@ type paramFlags struct {
 	byteMode            bool
 	forceSplit, noSplit bool
 	join, split         *string
+}
+
+// Zsh evaluates every I flag, even when another I overrides it or
+// the expansion has no pattern operator.
+func (f *paramFlags) prepareOccurrence(cfg *expand.Config) error {
+	for _, raw := range f.occurrenceExprs {
+		f.occurrence = 0
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		expr, err := syntax.NewParser().Arithmetic(strings.NewReader(raw))
+		if err != nil {
+			return errors.New("invalid match number")
+		}
+		n, err := indexNumber(cfg, expr, 0)
+		if err != nil {
+			return errors.New("invalid match number")
+		}
+		if n < 0 {
+			n = -n
+		}
+		f.occurrence = int(n)
+	}
+	return nil
 }
 
 func parseFlags(s string) (paramFlags, string) {
@@ -63,6 +94,16 @@ func parseFlags(s string) (paramFlags, string) {
 				f.quoteStyle = 'b'
 			}
 			f.opts += "b"
+		case 'I':
+			if len(raw) < 2 {
+				return paramFlags{}, s
+			}
+			arg, rest, ok := strings.Cut(raw[1:], raw[:1])
+			if !ok {
+				return paramFlags{}, s
+			}
+			f.occurrenceExprs = append(f.occurrenceExprs, arg)
+			raw = rest
 		case 'l', 'r':
 			var pad *paddingFlag
 			pad, raw = parsePadding(raw, decode)

@@ -59,7 +59,15 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, flags pa
 	if suffix {
 		after += "$"
 	}
-	if reverse {
+	occurrence := flags.occurrence
+	if occurrence <= 1 || prefix || suffix && !short {
+		occurrence = 1
+	}
+	// Count right-to-left starts using a pattern pinned at each start.
+	countBack := reverse && occurrence > 1
+	if countBack {
+		before = "^" + before
+	} else if reverse {
 		before = "^.*(" + before
 		after += ")"
 	}
@@ -86,6 +94,8 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, flags pa
 			return nil, err
 		}
 	}
+	search := globSearch{zMatcher: m, prefix: prefix, suffix: suffix, short: short,
+		reverse: reverse, all: all, exact: exact, replace: p.Repl != nil}
 	report := p.Repl == nil && strings.ContainsAny(flags.opts, "MBEN")
 	out := make([]string, len(list))
 	remaining := 16 << 20
@@ -95,47 +105,44 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, flags pa
 		if bytes {
 			subject = matchBytes(original)
 		}
+		nth := occurrence
 		base := 0
 		var b strings.Builder
 		for {
-			var bounds []int
-			// With both anchors, S tries the empty suffix first.
-			if short && prefix && suffix && (m.include.MatchString("") != m.negate) && m.allowed("") {
-				bounds = m.include.FindStringSubmatchIndex("")
-				if m.negate {
-					bounds = []int{0, 0}
-				}
-				offsetGlobBounds(bounds, len(subject))
-			} else if exact {
-				bounds, err = m.globSpan(subject, prefix, suffix, short, reverse, &work)
-				if err != nil {
-					return nil, err
-				}
-			} else {
-				bounds = m.include.FindStringSubmatchIndex(subject)
-				if bounds != nil && reverse {
-					bounds = bounds[2:]
-				}
+			bounds, err := search.find(subject, nth, &work)
+			if err != nil {
+				return nil, err
 			}
+			nth = 1
 			found := bounds != nil
-			if !found {
-				if !report {
-					break
-				}
-				bounds = []int{0, 0}
+			scanned := 0
+			if found {
+				scanned = bounds[1]
+			} else {
+				// Skipped matches update Zsh's captures even when the
+				// requested occurrence never arrives. Never evaluate
+				// the replacement or report the skipped span on a miss.
+				bounds = search.skipped
 			}
-			scanned := bounds[1]
-			if len(subject) != len(original) {
+			if bounds != nil && len(subject) != len(original) {
 				runeOffsets(subject, bounds)
 			}
-			start, end := bounds[0], bounds[1]
-			if found && capturing {
+			// Captures convert bounds in place to character offsets.
+			// Keep the byte span for slicing the original string.
+			var start, end int
+			if found {
+				start, end = bounds[0], bounds[1]
+			}
+			if bounds != nil && capturing {
 				for len(bounds) < 2*(1+m.captures) {
 					bounds = append(bounds, -1, -1)
 				}
 				if _, err := storeCapturesAt(env, original, bounds, m.whole, false, base); err != nil {
 					return nil, err
 				}
+			}
+			if !found && !report {
+				break
 			}
 			if report {
 				out[i] = flags.trimReport(original, start, end, bytes)
@@ -284,6 +291,122 @@ func offsetGlobBounds(hit []int, start int) {
 	for i, pos := range hit {
 		if pos >= 0 {
 			hit[i] += start
+		}
+	}
+}
+
+type globSearch struct {
+	skipped []int
+	zMatcher
+	prefix, suffix, short, reverse bool
+	all, exact, replace            bool
+}
+
+// A single replacement considers overlapping starts. A global replacement
+// consumes the skipped matches before replacing the remaining occurrences.
+func (m *globSearch) find(s string, nth int, work *int) ([]int, error) {
+	m.skipped = nil
+	prefix, suffix, short, reverse := m.prefix, m.suffix, m.short, m.reverse
+	exact, all := m.exact, m.all
+	if short && prefix && suffix && (m.include.MatchString("") != m.negate) && m.allowed("") {
+		hit := m.include.FindStringSubmatchIndex("")
+		if m.negate {
+			hit = []int{0, 0}
+		}
+		offsetGlobBounds(hit, len(s))
+		return hit, nil
+	}
+	if nth == 1 {
+		if exact {
+			return m.globSpan(s, prefix, suffix, short, reverse, work)
+		}
+		hit := m.include.FindStringSubmatchIndex(s)
+		if hit != nil && reverse {
+			hit = hit[2:]
+		}
+		return hit, nil
+	}
+	start := 0
+	var fallback, emptyEnd []int
+	if reverse {
+		start = len(s)
+	}
+	for {
+		*work -= len(s) - start + 1
+		if *work < 0 {
+			return nil, errors.New("pattern search too large")
+		}
+		var hit []int
+		if exact {
+			var err error
+			hit, err = m.globSpan(s[start:], reverse, suffix, short, false, work)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			hit = m.include.FindStringSubmatchIndex(s[start:])
+		}
+		if hit != nil {
+			offsetGlobBounds(hit, start)
+			if reverse {
+				if start == len(s) {
+					emptyEnd = hit
+				} else if fallback == nil {
+					fallback = hit
+				}
+				if suffix && start < len(s) {
+					return hit, nil
+				}
+			} else {
+				// Global substitution starts replacing at the first zero-width
+				// match, except when the entire subject is empty.
+				if all && hit[0] == hit[1] {
+					if len(s) == 0 {
+						return nil, nil
+					}
+					return hit, nil
+				}
+				// A shortest search tries an initial empty match separately.
+				if short && hit[0] == 0 && hit[1] == 0 {
+					nth--
+				}
+				start = hit[0]
+			}
+			nth--
+			if nth <= 0 {
+				return hit, nil
+			}
+			m.skipped = hit
+			if all && hit[1] > start {
+				start = hit[1]
+				if start == len(s) {
+					return nil, nil
+				}
+				continue
+			}
+		} else if !reverse {
+			return nil, nil
+		}
+		if reverse {
+			if start == 0 {
+				if suffix && fallback == nil {
+					return emptyEnd, nil
+				}
+				return fallback, nil
+			}
+			_, n := utf8.DecodeLastRuneInString(s[:start])
+			start -= n
+		} else {
+			if start == len(s) {
+				// A longest single replacement tests the initial empty
+				// match last, after all candidate starts are exhausted.
+				if m.replace && !short && nth == 1 && hit != nil && hit[0] == hit[1] {
+					return m.find("", 1, work)
+				}
+				return nil, nil
+			}
+			_, n := utf8.DecodeRuneInString(s[start:])
+			start += n
 		}
 	}
 }

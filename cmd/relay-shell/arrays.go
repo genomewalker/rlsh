@@ -340,6 +340,9 @@ func (c *paramContext) split(value, ifs string, byteMode bool) ([]string, error)
 func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted, ordered bool, nested *nestedResult) ([]string, int, bool, error) {
 	env := cfg.Env
 	flags, name := parseFlags(p.Param.Value)
+	if err := flags.prepareOccurrence(cfg); err != nil {
+		return nil, 0, false, err
+	}
 	flagged := name != p.Param.Value
 	if !c.fields {
 		if flags.forceSplit || flags.noSplit {
