@@ -16,6 +16,11 @@ type execOptions struct {
 	name         *string
 }
 
+var (
+	errExecCommand = errors.New("exec requires a command to execute")
+	errExecName    = errors.New("exec flag -a requires a parameter")
+)
+
 func parseExec(args []string) (execOptions, []string, error) {
 	var opt execOptions
 	hadArgs := len(args) > 0
@@ -40,10 +45,10 @@ func parseExec(args []string) (execOptions, []string, error) {
 			case 'a':
 				if flags == "" {
 					if len(args) == 0 {
-						return opt, nil, errors.New("exec requires a command to execute")
+						return opt, nil, errExecCommand
 					}
 					if len(args) == 1 {
-						return opt, nil, errors.New("exec flag -a requires a parameter")
+						return opt, nil, errExecName
 					}
 					flags, args = args[0], args[1:]
 				}
@@ -56,7 +61,7 @@ func parseExec(args []string) (execOptions, []string, error) {
 		}
 	}
 	if len(args) == 0 && hadArgs {
-		return opt, nil, errors.New("exec requires a command to execute")
+		return opt, nil, errExecCommand
 	}
 	for len(args) > 0 && args[0] == "-" {
 		opt.login = true

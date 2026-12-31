@@ -1,0 +1,86 @@
+package main
+
+import (
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
+)
+
+// Expand the command position once, before expanding operands. A quoted
+// name, substitution or array can supply one or several precommands.
+func (m *machine) commandFields(cfg *expand.Config, words []*syntax.Word) ([]string, error) {
+	fields := *cfg
+	var prefix, pending []string
+	next := func() error {
+		values, err := arrayFields(&fields, words[0])
+		words = words[1:]
+		pending = append(pending, values...)
+		return err
+	}
+	forced := false
+	for {
+		if len(pending) == 0 {
+			if len(words) == 0 {
+				return prefix, nil
+			}
+			words = jobWords(words)
+			if err := next(); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		name := pending[0]
+		_, lazy := m.lazy[name]
+		if forced || (m.procedures[name] == nil && !lazy) {
+			switch name {
+			case "builtin":
+				forced = true
+				pending = pending[1:]
+				continue
+			case "noglob":
+				// Consume builtin along with noglob. Its operand may
+				// itself be a function or an external command.
+				forced = false
+				fields.ReadDir2 = nil
+				pending = pending[1:]
+				continue
+			case "exec":
+				// Keep exec and its options for the normal replacement
+				// path. Its command can start with further modifiers.
+				forced = false
+				prefix = append(prefix, name)
+				pending = pending[1:]
+				for {
+					_, rest, err := parseExec(pending)
+					if err == nil && len(rest) > 0 {
+						prefix = append(prefix, pending[:len(pending)-len(rest)]...)
+						pending = rest
+						break
+					}
+					if len(words) == 0 || err != nil && err != errExecCommand && err != errExecName {
+						// The execution path diagnoses incomplete and invalid options.
+						return append(prefix, pending...), nil
+					}
+					if err := next(); err != nil {
+						return nil, err
+					}
+				}
+				continue
+			}
+		}
+		if forced {
+			prefix = append(prefix, "builtin")
+			if !listed(nativeBuiltins, name) {
+				return append(prefix, name), nil
+			}
+		}
+		prefix = append(prefix, pending...)
+		var args []string
+		var err error
+		if name == "hash" {
+			args, err = hashFields(&fields, words)
+		} else {
+			args, err = arrayFields(&fields, words...)
+		}
+		return append(prefix, args...), err
+	}
+}

@@ -1606,28 +1606,15 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				c.argv = append(c.argv, value)
 			}
 		} else if args != nil {
-			// The noglob precommand modifier applies only to argument
-			// expansion for this command, not to the following pipeline
-			// stage, nested commands or shell options.
-			fields := *cfg
-			for len(args) > 0 && args[0].Lit() == "noglob" {
-				fields.ReadDir2 = nil
-				args = args[1:]
-			}
-			if len(args) == 0 && len(assignments) == 0 {
+			c.argv, e = m.commandFields(cfg, args)
+			if e == nil && len(c.argv) == 0 && len(assignments) == 0 {
 				c.argv = []string{":"}
-			} else {
-				if len(args) > 0 && (args[0].Lit() == "hash" || len(args) > 1 && args[0].Lit() == "builtin" && args[1].Lit() == "hash") {
-					c.argv, e = hashFields(&fields, args)
-				} else {
-					c.argv, e = arrayFields(&fields, jobWords(args)...)
-				}
 			}
 		}
 		if e != nil {
 			return e
 		}
-		if len(args) > 0 && len(c.argv) == 0 {
+		if len(args) > 0 && len(c.argv) == 0 && len(assignments) == 0 {
 			return errors.New("empty command")
 		}
 		// External programs expand redirections after the fork in Zsh.
@@ -1873,11 +1860,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		forceBuiltin := false
 		if a[0] == "builtin" {
 			a = a[1:]
-			if len(a) > 0 && a[0] == "--" {
-				a = a[1:]
-			}
-			if len(a) == 0 || !listed(nativeBuiltins, a[0]) {
-				m.fail(errors.New("no such builtin"))
+			if len(a) == 0 {
+				a = []string{":"}
+			} else if !listed(nativeBuiltins, a[0]) {
+				m.fail(fmt.Errorf("no such builtin: %s", a[0]))
 				return
 			}
 			c.argv = a
