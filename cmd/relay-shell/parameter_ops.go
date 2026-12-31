@@ -94,7 +94,7 @@ func removesPattern(e *syntax.Expansion) bool {
 
 // Keep the expanded pattern fixed across array elements. Capture patterns
 // need the original replacement word so it can see each match in turn.
-func transformElements(cfg *expand.Config, p *syntax.ParamExp, list []string) ([]string, error) {
+func transformElements(cfg *expand.Config, p *syntax.ParamExp, flags paramFlags, list []string) ([]string, error) {
 	var w *syntax.Word
 	if p.Repl != nil {
 		w = p.Repl.Orig
@@ -115,7 +115,7 @@ func transformElements(cfg *expand.Config, p *syntax.ParamExp, list []string) ([
 			return nil, err
 		}
 	}
-	return transformGlob(cfg, env, p, expr, list)
+	return transformGlob(cfg, env, p, flags, expr, list)
 }
 
 // Keep the operator in the name so the syntax printer can reproduce it

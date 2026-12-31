@@ -675,7 +675,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			list = []string{strings.Join(list, sep)}
 			scalar = true
 		}
-		list, err = transformElements(cfg, p, list)
+		list, err = transformElements(cfg, p, flags, list)
 		if err != nil {
 			return nil, 0, false, err
 		}

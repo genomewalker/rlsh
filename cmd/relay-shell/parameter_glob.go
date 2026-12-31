@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -12,7 +13,7 @@ import (
 // A substitution takes the first successful alternative, even when a
 // later alternative could match more characters. # and % instead choose
 // the shortest matching prefix and suffix, respectively.
-func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, expr string, list []string) ([]string, error) {
+func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, flags paramFlags, expr string, list []string) ([]string, error) {
 	bytes := byteLocale(env)
 	if bytes {
 		expr = matchBytes(expr)
@@ -77,6 +78,7 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, expr str
 			return nil, err
 		}
 	}
+	report := p.Repl == nil && strings.ContainsAny(flags.opts, "MBEN")
 	out := make([]string, len(list))
 	remaining := 16 << 20
 	work := 64 << 20
@@ -100,21 +102,31 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, expr str
 					bounds = bounds[2:]
 				}
 			}
-			if bounds == nil {
-				break
+			found := bounds != nil
+			if !found {
+				if !report {
+					break
+				}
+				bounds = []int{0, 0}
 			}
 			scanned := bounds[1]
 			if len(subject) != len(original) {
 				runeOffsets(subject, bounds)
 			}
 			start, end := bounds[0], bounds[1]
-			if capturing {
+			if found && capturing {
 				for len(bounds) < 2*(1+m.captures) {
 					bounds = append(bounds, -1, -1)
 				}
 				if _, err := storeCapturesAt(env, original, bounds, m.whole, false, base); err != nil {
 					return nil, err
 				}
+			}
+			if report {
+				out[i] = flags.trimReport(original, start, end, bytes)
+				remaining -= len(out[i])
+				original = ""
+				break
 			}
 			if p.Repl != nil && capturing {
 				replacement, err = arrayLiteral(cfg, p.Repl.With)
@@ -155,10 +167,39 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, expr str
 		if remaining < 0 {
 			return nil, errors.New("substitution result too large")
 		}
-		b.WriteString(original)
-		out[i] = b.String()
+		if !report {
+			b.WriteString(original)
+			out[i] = b.String()
+		}
 	}
 	return out, nil
+}
+
+// Zsh prints requested fields in MRBEN order regardless of flag order.
+// B and E are one-based positions with E just beyond the match. A miss
+// reports an empty match at the start and the complete original remainder.
+func (f paramFlags) trimReport(s string, start, end int, bytes bool) string {
+	var fields []string
+	if f.has("M") {
+		fields = append(fields, s[start:end])
+	}
+	if f.has("R") {
+		fields = append(fields, s[:start]+s[end:])
+	}
+	if !bytes {
+		end = utf8.RuneCountInString(s[:end])
+		start = utf8.RuneCountInString(s[:start])
+	}
+	if f.has("B") {
+		fields = append(fields, strconv.Itoa(start+1))
+	}
+	if f.has("E") {
+		fields = append(fields, strconv.Itoa(end+1))
+	}
+	if f.has("N") {
+		fields = append(fields, strconv.Itoa(end-start))
+	}
+	return strings.Join(fields, " ")
 }
 
 // Try complete spans only when a single regex cannot express the

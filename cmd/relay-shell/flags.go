@@ -19,7 +19,7 @@ const separatorArg = `:(?:[^:\n()$\x60\\]|` + separatorEscape + `)*:|/(?:[^/\n()
 const padWidth = `[a-zA-Z0-9_ +*%~-]*`
 const padArg = `[lr](?::` + padWidth + `:|/` + padWidth + `/|[.]` + padWidth + `[.])(?:` + separatorArg + `){0,2}`
 
-var flagPrefix = regexp.MustCompile(`^([+]|[(](q[+-]|` + padArg + `|[bkvULCoOu@fFMzQqtP%inawWp-]|[js](` + separatorArg + `))+[)])[~=^]*|^[~=^]+`)
+var flagPrefix = regexp.MustCompile(`^([+]|[(](q[+-]|` + padArg + `|[bkvULCoOu@fFMRBENzQqtP%inawWp-]|[js](` + separatorArg + `))+[)])[~=^]*|^[~=^]+`)
 
 type paramFlags struct {
 	left, right         *paddingFlag
