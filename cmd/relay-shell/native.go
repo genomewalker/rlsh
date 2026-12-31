@@ -431,8 +431,9 @@ func (m *machine) failCommand(cmd string, e error) {
 	var unset expand.UnsetParameterError
 	var missing missingCommand
 	var unmatched noMatch
+	var decl declarationError
 	var direct badDirectIndex
-	if errors.As(e, &direct) || errors.As(e, &unset) || errors.As(e, &unmatched) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) {
+	if errors.As(e, &decl) || errors.As(e, &direct) || errors.As(e, &unset) || errors.As(e, &unmatched) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) {
 		m.interrupted = true
 	}
 	m.pipe = nil
@@ -448,10 +449,20 @@ func (m *machine) reportCommandError(cmd string, e error) {
 	}
 	prefix := clean(name) + ":"
 	message := e.Error()
-	switch cmd {
-	case "unset", "functions", "unfunction", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
-		prefix += cmd + ":"
-		message = strings.TrimPrefix(message, cmd+": ")
+	var decl declarationError
+	var option declarationOptionError
+	if errors.As(e, &option) {
+		prefix += option.variant + ":"
+	} else if errors.As(e, &decl) {
+		if decl.variant != "" {
+			prefix += decl.variant + ":"
+		}
+	} else {
+		switch cmd {
+		case "unset", "functions", "unfunction", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
+			prefix += cmd + ":"
+			message = strings.TrimPrefix(message, cmd+": ")
+		}
 	}
 	if m.sourceLine > 0 && !m.tty {
 		prefix += strconv.Itoa(m.sourceLine) + ":"
@@ -918,6 +929,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		defer func() { m.restoreLocals(env.stageWrites) }()
 		var args []*syntax.Word
 		var assignments []*syntax.Assign
+		var expanded map[*syntax.Assign]string
 
 		childStage := func() error {
 			bare := *st
@@ -999,11 +1011,24 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					if printing {
 						query.names = append(query.names, f)
 						endFlags = true
-					} else if namePattern.MatchString(f) {
-						// Never reparse expanded names as assignments or subscripts.
-						assignments = append(assignments, &syntax.Assign{Naked: true, Name: &syntax.Lit{Value: f}})
-					} else {
+					} else if !endFlags && len(flags) > 0 && integerBaseFlag(flags[len(flags)-1]) && startsWithDigit(f) {
 						flags = append(flags, f)
+					} else {
+						// Split an expanded scalar once. Neither the name nor the
+						// value goes back through the parser or word expansion.
+						key, value, set := strings.Cut(f, "=")
+						if set && key == "" {
+							return declarationError{"", "bad assignment"}
+						}
+						item := &syntax.Assign{Naked: !set, Name: &syntax.Lit{Value: key}}
+						if set {
+							if expanded == nil {
+								expanded = make(map[*syntax.Assign]string)
+							}
+							expanded[item] = value
+						}
+						assignments = append(assignments, item)
+						endFlags = true
 					}
 					continue
 				}
@@ -1034,6 +1059,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				c.inline = func() { m.status = m.printDeclarations(query) }
 				break
 			}
+			if len(assignments) == 0 && (len(flags) == 1 && integerListFlag(flags[0]) || len(flags) == 2 && flags[0] == "-i" && startsWithDigit(flags[1])) {
+				c.inline = func() { m.listIntegers(); m.status = 0 }
+				break
+			}
 			var e error
 			if c.declOptions, e = declFlags(c.variant, flags); e != nil {
 				return e
@@ -1047,6 +1076,18 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		values := *cfg
 		local := env
 		for _, a := range assignments {
+			if a.Name != nil && c.variant != "" {
+				key := a.Name.Value
+				if a.Append {
+					key += "+"
+				}
+				if (c.integer && a.Array != nil) || ((c.indexed || c.associative) && !a.Naked && a.Array == nil) {
+					return declarationError{c.variant, key + ": inconsistent type for assignment"}
+				}
+				if !namePattern.MatchString(key) {
+					return invalidDeclaration(c.variant, key)
+				}
+			}
 			if a.Name != nil && c.variant != "" && (c.indexed || c.associative || a.Array != nil) {
 				if c.integer || a.Index != nil || a.Append || c.export || c.variant == "export" || (!a.Naked && a.Array == nil) {
 					return errors.New("use local or typeset with -a or -A and NAME or NAME=(values)")
@@ -1092,13 +1133,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				c.declaration = true
 				continue
 			}
-			if c.integer && a.Append {
-				return errInteger
-			}
-			if a.Name == nil || (a.Append && c.variant != "") {
+			if a.Name == nil {
 				return errors.New("use NAME=value")
 			}
-			v := ""
+			v := expanded[a]
 			if c.variant != "" && a.Naked {
 				c.decls = append(c.decls, declItem{name: a.Name.Value, naked: true})
 				continue
@@ -1340,14 +1378,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			continue
 		}
 		switch a[0] {
-		case "unset", "functions", "unfunction", "whence", "which", "type", "command", "alias", "unalias", "read", "setopt", "unsetopt":
+		case "integer", "unset", "functions", "unfunction", "whence", "which", "type", "command", "alias", "unalias", "read", "setopt", "unsetopt":
 			if canInline && i == len(cmds)-1 {
 				c.inline = func() {
 					if a[0] == "unset" {
 						m.status = m.unsetCommand(cfg, a[1:])
 					} else if a[0] == "functions" || a[0] == "unfunction" {
 						m.status = m.functionCommand(a[0], a[1:])
-					} else if a[0] == "setopt" || a[0] == "unsetopt" {
+					} else if a[0] == "integer" || a[0] == "setopt" || a[0] == "unsetopt" {
 						if err := m.builtin(a, env.pipeline); err != nil {
 							m.failCommand(a[0], err)
 						}
@@ -1554,7 +1592,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "path-unique", "integer", "let", "bind", "exit", "goal", "resume", "again", "fg", "bg":
+		case "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "path-unique", "let", "bind", "exit", "goal", "resume", "again", "fg", "bg":
 			if !single || len(c.env) > 0 {
 				m.fail(errors.New("stateful command must run alone in foreground"))
 				return

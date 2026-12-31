@@ -4360,6 +4360,32 @@ unset_cases+=['setopt extendedglob; ua=a; ub=b; unset -m "u(a|b)"; print "$?:$+u
 for i, script in enumerate(unset_cases):
     cases.append((f'unset command {i}', script))
 
+decl_cases=[]
+for decl in ('typeset','local','export','declare','integer','typeset -i','typeset -a','typeset -A'):
+ for word in ('vx+=2','"vx+=2"','"3bad"','"2bad=3"','"bad-name"','"bad-name=abc"','"vx=3"','"vx="','vx=2','"vx"','"$arg"'):
+  if decl=='typeset -i' and word in ('"3bad"','"2bad=3"'):
+   # With no variable after the base, Zsh lists integers including PID and RANDOM.
+   decl_cases.append('integer -i 16 vt=31; '+decl+' '+word+' | grep "^vt="; print "$pipestatus"')
+   continue
+  decl_cases.append("arg='vx=3'; "+decl+' '+word+'; print "next:$?:$vx"')
+ for wrap in ('f(){ @; print after; }; f','@ || print fallback','@ && print ok','(@)','@ | cat','if @; then print ok; fi'):
+  decl_cases.append(wrap.replace('@',decl+' vx+=2')+'; print next')
+for decl in ('typeset','declare','local','typeset -a','typeset -A','typeset -i'):
+ for word in ('vx+=(one two)','vx+=()'):
+  decl_cases.append(decl+' '+word+'; print next')
+for decl in ('typeset','export','local','declare'):
+ for val in ('two words','a=b=c','$HOME','$(print danger)','*','(a b)','a\\b'):
+  decl_cases.append("arg='vx="+val+"'; "+decl+' "$arg"; print -r -- "$vx"')
+decl_cases+=['typeset -i 16 vx=33; print $vx','typeset -i vx=(1 2); print next','typeset "vx=hello" vy="$vx"; print "$vx:$vy"','local "vx=one" vx=two; print "$vx"']
+for decl in ('typeset -i','integer -i','local -i','declare -i'):
+ for base in ('3bad','"2bad=3"','0','1','37','16','10','2'):
+  decl_cases.append(decl+' '+base+' vx=20; print "$?:$vx"')
+for decl in ('integer','integer -i 16','typeset -i','typeset -i37','local -i'):
+ decl_cases.append('integer vt=22; vx=33; '+decl+' | grep "^v[tx]="; print "$pipestatus"')
+decl_cases+=['vx=1; integer vx=3 | cat; print "$vx:$pipestatus"','true | integer vx=3; print "$vx:$pipestatus"','integer vx=3 >/dev/null; print "$vx:$?"']
+for i, script in enumerate(decl_cases):
+    cases.append((f'declaration argument {i}', script))
+
 for index, (params, specs) in enumerate([
     ("-abc -a -- -a", "a b c"),
     ("-abx -c", "a b c"),
@@ -4483,7 +4509,7 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

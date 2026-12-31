@@ -138,6 +138,25 @@ func (m *machine) unsetVar(k string) error {
 	return os.Unsetenv(k)
 }
 
+// These declaration errors abort the current script even without ERR_EXIT.
+type declarationError struct {
+	variant, message string
+}
+
+func (e declarationError) Error() string { return e.message }
+
+type declarationOptionError declarationError
+
+func (e declarationOptionError) Error() string { return e.message }
+
+func invalidDeclaration(variant, name string) error {
+	problem := "not valid in this context: "
+	if startsWithDigit(name) {
+		problem = "not an identifier: "
+	}
+	return declarationError{variant, problem + name}
+}
+
 type declItem struct {
 	assoc       map[string]string
 	indexed     bool
@@ -330,14 +349,17 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 	var opts declOptions
 	for i := 0; i < len(flags); i++ {
 		f := flags[i]
-		if strings.HasPrefix(f, "-") && strings.Contains(f, "i") && strings.Trim(f[1:], "ixg") == "" && i+1 < len(flags) && decimalBaseArg(flags[i+1]) {
+		if integerBaseFlag(f) && i+1 < len(flags) && startsWithDigit(flags[i+1]) {
 			i++
 			f = f[:strings.IndexByte(f, 'i')+1] + flags[i]
 		}
-		if j := strings.IndexByte(f, 'i'); j > 0 && decimalBaseArg(f[j+1:]) {
+		if j := strings.IndexByte(f, 'i'); j > 0 && startsWithDigit(f[j+1:]) {
+			if !decimalBaseArg(f[j+1:]) {
+				return opts, declarationOptionError{variant, "bad base value: " + f[j+1:]}
+			}
 			base, err := strconv.Atoi(f[j+1:])
 			if err != nil || base < 2 || base > 36 {
-				return opts, errInteger
+				return opts, declarationOptionError{variant, "invalid base (must be 2 to 36 inclusive): " + f[j+1:]}
 			}
 			opts.base = base
 			f = f[:j+1]

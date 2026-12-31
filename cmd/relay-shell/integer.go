@@ -148,13 +148,17 @@ func integerOperands(env wordEnv, expr syntax.ArithmExpr, depth int) bool {
 func (m *machine) declareInteger(args []string) error {
 	var flags []string
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
-		if strings.HasSuffix(args[0], "i") && len(args) > 1 && decimalBaseArg(args[1]) {
+		if strings.HasSuffix(args[0], "i") && len(args) > 1 && startsWithDigit(args[1]) {
 			flags = append(flags, args[0]+args[1])
 			args = args[2:]
 			continue
 		}
 		flags = append(flags, args[0])
 		args = args[1:]
+	}
+	if len(args) == 0 && (len(flags) == 0 || len(flags) == 1 && integerListFlag(flags[0])) {
+		m.listIntegers()
+		return nil
 	}
 	opts, err := declFlags("integer", append(flags, "-i"))
 	if err != nil {
@@ -167,7 +171,7 @@ func (m *machine) declareInteger(args []string) error {
 	for _, arg := range args {
 		k, v, set := strings.Cut(arg, "=")
 		if !namePattern.MatchString(k) {
-			return errInteger
+			return invalidDeclaration("integer", k)
 		}
 		items = append(items, declItem{name: k, value: v, naked: !set})
 	}
@@ -354,4 +358,25 @@ func signedRadix(op *syntax.BinaryArithm) (syntax.ArithmExpr, error) {
 
 func decimalBaseArg(s string) bool {
 	return s != "" && strings.Trim(s, "0123456789") == ""
+}
+
+func startsWithDigit(s string) bool { return len(s) > 0 && s[0] >= '0' && s[0] <= '9' }
+
+func integerBaseFlag(f string) bool {
+	return strings.HasPrefix(f, "-") && strings.Contains(f, "i") && strings.Trim(f[1:], "ixg") == ""
+}
+
+func integerListFlag(f string) bool {
+	return f == "-i" || strings.HasPrefix(f, "-i") && startsWithDigit(f[2:])
+}
+
+// As with typeset -p, list the parameters held by the native shell.
+func (m *machine) listIntegers() {
+	for _, k := range m.declarationNames() {
+		if isIntegerKind(m.types[k]) {
+			if n, err := integerNumber(m.varState(k).value); err == nil {
+				fmt.Printf("%s=%d\n", k, n)
+			}
+		}
+	}
 }
