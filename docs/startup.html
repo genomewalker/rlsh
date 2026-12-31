@@ -71,8 +71,15 @@ Use regular files owned by you and not writable by group or others. Set
 RLSH_NO_PROFILE=1 to bypass both modes’ profiles. Neither sources Bash startup
 files. For a native script, use rlsh --profile -c 'll' or rlsh --profile run FILE.
 Plain <code>-c</code>, <code>run</code> and piped input inherit the parent environment and skip both files.
-<code>rlsh -lc PROGRAM</code> is shorthand for <code>rlsh --profile -c PROGRAM</code>. It loads
-the native profile only. It does not start a system login shell.</p>
+<code>rlsh -lc PROGRAM</code> loads the same native profile as <code>rlsh --profile -c PROGRAM</code>
+and sets the shell's <code>login</code> option. Use <code>-flc</code> to set it without loading the
+profile. Neither invocation reads system Zsh login files.</p>
+<p>Use <code>exit</code> or <code>bye</code> to leave the shell. The <code>logout</code> builtin requires the
+<code>login</code> option. An optional status argument is an arithmetic expression.
+Functions and EXIT traps see the signed result. The parent process receives
+its low eight bits.</p>
+<p>Use <code>times</code> to print cumulative user and system CPU time. The first line
+covers the shell and the second covers children it has waited for.</p>
 <p>Use <code>rlsh ./check.rlsh arg</code> to run a script by path or <code>rlsh -- FILE</code>
 to mark an explicit filename. An executable script can start with
 <code>#!/usr/bin/env rlsh</code>. Use <code>rlsh -s -- arg</code> to read a script from stdin
@@ -102,10 +109,36 @@ unalias ll
 <code>unalias</code> to remove either one or <code>unalias -a</code> to remove all aliases.
 Script and profile files expand these aliases as each command is read.
 A single <code>-c</code> program uses the aliases available at its start. Quote a
-command name to skip expansion. Global and suffix aliases and compound
-replacement commands are unsupported. Use <code>command -v</code>, <code>type</code>, <code>which</code>
+command name to skip expansion. Use <code>alias -g</code> to expand a word anywhere
+in a command or <code>alias -s</code> to select a command by filename suffix. Alias
+replacements support simple command words only. Use <code>command -v</code>, <code>type</code>, <code>which</code>
 or <code>whence</code> for lookup. Use <code>command NAME</code> to run an executable or
 <code>builtin NAME</code> to bypass a function with the same name.</p>
+<p>Use <code>disable print</code> to remove a builtin from command lookup and <code>enable print</code>
+to restore it. Functions and external programs with the same name remain
+available. Run <code>disable</code> or <code>enable</code> alone to list the corresponding builtins.
+Use <code>-m</code> with quoted patterns to change several names at once. Subshells
+inherit the selection and can change it independently.</p>
+<p>Use <code>disable -r NAME</code> and <code>enable -r NAME</code> to change reserved-word lookup.
+A disabled word such as <code>if</code> can name a command in a subsequent <code>eval</code>,
+a new interactive command, or the next command read from a file. A single
+<code>-c</code> or <code>eval</code> string retains the grammar it started with.
+List the names with <code>disable -r</code> or <code>enable -r</code>. The arrays <code>dis_reswords</code> and
+<code>reswords</code> expose the same names in table order.</p>
+<p>Use <code>disable -p '*'</code> to make the star literal in patterns. The question
+mark still matches one character. List disabled operators with <code>disable -p</code>
+and restore the star with <code>enable -p '*'</code>. A function can set
+<code>LOCAL_PATTERNS</code> to restore the caller's pattern settings when it returns.
+The operator list includes KSH_GLOB forms for compatibility. Listing a
+form does not enable its syntax.</p>
+<p>Use <code>disable -f NAME</code> to hide a function or autoload and <code>enable -f NAME</code>
+to restore it. A builtin or executable of the same name can then run while
+the function is disabled. List hidden definitions with <code>disable -f</code> or read
+them from <code>dis_functions</code>. Their source paths appear in <code>dis_functions_source</code>.</p>
+<p>Use <code>disable -a NAME</code> for a regular or global alias and <code>disable -s EXT</code> for
+a suffix alias. List disabled aliases with <code>disable -a</code> or <code>disable -s</code>.
+Use the same flags with <code>enable</code> to restore them. The <code>dis_aliases</code>,
+<code>dis_galiases</code> and <code>dis_saliases</code> tables retain the disabled definitions.</p>
 <p>Use <code>print -r -- =cat</code> to print the executable path or <code>tools==cat:=ls</code>
 to store two paths separated by a colon. Arrays also accept executable
 paths, as in <code>tools=(=cat =ls)</code>. Quote the leading equals sign

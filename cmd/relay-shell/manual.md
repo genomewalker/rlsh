@@ -133,6 +133,8 @@ completion plugins and exact Zsh diagnostics.
 
 - Use `rlsh run FILE [ARG ...]` for scripts or `rlsh -c 'COMMAND'` for one command.
 - `relay-sh` starts the Flow query prompt. Use `relay-sh help` for syntax.
+- `rlsh --version` shows the native build and platform. A build without
+  version metadata shows `(devel)`. Use `rlsh --zsh --version` for Zsh.
 - `rlsh --help` shows launcher commands. The complete guide ships inside
   the executable. Use `rlsh --manual | less` to read it offline.
 
@@ -146,6 +148,12 @@ run `relay-shell --manual | less`. Inside, use `work manual | less`.
 Start with `rlsh` or `rlsh native`. Use `rlsh -c 'print hello | wc -c'` or
 `rlsh run FILE` for scripts. These modes parse commands and run processes
 directly. Use `rlsh zsh` for Zsh-specific syntax and plugins.
+
+Set native options before the program with `rlsh --pipe-fail -ec 'make | tee log'`
+or `rlsh -opipefail -ec 'make | tee log'`. Use `+e` or `+o pipefail` to
+turn an option off. Put all flags before `-c`. Apart from the informational
+requests `--help` and `--version`, the next argument is always the program.
+Pass a fixed name after it for `$0`, then any data for `$1`, `$2` and so on.
 
     bind n:int 3
     fn report word = print "$word-$n" | tr a-z A-Z

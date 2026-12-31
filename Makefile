@@ -1,7 +1,7 @@
 .PHONY: build test docs
 build:
 	mkdir -p dist/bin
-	go build -trimpath -buildvcs=false -o dist/bin/relay-shell ./cmd/relay-shell
+	go build -trimpath -o dist/bin/relay-shell ./cmd/relay-shell
 	cargo build --locked --release --manifest-path flow/Cargo.toml
 	cp flow/target/release/relay-sh dist/bin/relay-sh
 	ln -sf relay-shell dist/bin/rlsh

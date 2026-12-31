@@ -68,6 +68,11 @@ article{padding-top:28px}
 <p>Start with <code>rlsh</code> or <code>rlsh native</code>. Use <code>rlsh -c 'print hello | wc -c'</code> or
 <code>rlsh run FILE</code> for scripts. These modes parse commands and run processes
 directly. Use <code>rlsh zsh</code> for Zsh-specific syntax and plugins.</p>
+<p>Set native options before the program with <code>rlsh --pipe-fail -ec 'make | tee log'</code>
+or <code>rlsh -opipefail -ec 'make | tee log'</code>. Use <code>+e</code> or <code>+o pipefail</code> to
+turn an option off. Put all flags before <code>-c</code>. Apart from the informational
+requests <code>--help</code> and <code>--version</code>, the next argument is always the program.
+Pass a fixed name after it for <code>$0</code>, then any data for <code>$1</code>, <code>$2</code> and so on.</p>
 <pre><code>bind n:int 3
 fn report word = print "$word-$n" | tr a-z A-Z
 goal native-tour 'Check the report'
@@ -75,6 +80,10 @@ goal native-tour 'Check the report'
 compare
 work packet 'Review the recorded pipeline statuses'
 </code></pre>
+<p>On a terminal the native prompt sends OSC 133 prompt and command boundaries
+and the last command status. It reports the working directory with OSC 7,
+skipping paths with control characters. Set TERM=dumb to suppress these
+events. Scripts and command strings do not send them.</p>
 <p>Native scripts and the prompt support multiline if/elif/else,
 for, while and until loops, and continued pipelines. At the continuation
 prompt, Ctrl-C discards the unfinished command. Only single-line commands enter prompt history.
@@ -111,12 +120,27 @@ A temporary PATH assignment controls lookup for that command only.</p>
 <code>[[ ... ]]</code> condition under <code>set -u</code> stops the script with status 1.
 Some Zsh versions stop there with status 0. The native options errexit,
 nounset and pipefail also accept <code>setopt</code> and <code>unsetopt</code>.</p>
+<p>Use <code>umask</code> to print the file creation mask or <code>umask -S</code> to show the
+permissions it allows. Set it with an octal value or a symbolic mode
+such as <code>umask u=rwx,go=</code>. To restrict only one command's new files,
+use a subshell, for example <code>(umask 077; print private &gt;new-file)</code>.
+Changing the mask leaves existing files' permissions unchanged.</p>
 <p>Use <code>emulate -L zsh</code> inside a function to reset the supported options and
 restore the caller's settings on return. <code>setopt localoptions</code> keeps the
 incoming settings until you change them. Test options with
 <code>[[ -o pipefail ]]</code> or read <code>$options[pipefail]</code>. Native mode also supports
 GLOB_DOTS, SH_WORD_SPLIT, EQUALS and ALIASES. The option list covers the
 native subset. LOCAL_TRAPS and LOCAL_PATTERNS record option state only.</p>
+<p>Use <code>zformat -f</code> to substitute fields and test arithmetic values.
+Use <code>-F</code> for text conditions and <code>-a</code> to align labels in an array.</p>
+<pre><code>zformat -f line '%-8n %2(c.pair.other)' n:files c:2
+zformat -F detail '%(n.name %n.unnamed)' n:report
+zformat -a rows '  ' 'path:src' 'status:ready'
+print -rl -- "$line" "$detail" "$rows[@]"
+</code></pre>
+<p>Arithmetic fields use the same restricted expressions as <code>let</code>.
+The formatter rejects incomplete conditions, nesting beyond 64 levels,
+fields wider than 524288 bytes and output over 16 MiB.</p>
 <p>Use <code>zstyle</code> to store settings for matching contexts. More specific
 patterns win. For equal specificity the first definition wins.</p>
 <pre><code>zstyle ':report:*' fields path size
@@ -242,6 +266,9 @@ an array or omit the name for <code>reply</code> (array) or <code>REPLY</code> (
 Use <code>-d</code> to choose a delimiter, <code>-d ''</code> for NUL, and <code>-u</code> to select
 an open descriptor. <code>-e</code> prints fields and <code>-E</code> prints and assigns them.
 A partial record at EOF is assigned with status 1.</p>
+<p>Use <code>pushln</code> to put a line on the buffer stack and <code>getln</code> to take the most
+recent line. They share the stack with <code>print -z</code> and <code>read -z</code>. For example,
+<code>pushln alpha beta</code> followed by <code>getln first second</code> assigns both words.</p>
 <p>Use <code>read -k</code> for one key from the controlling terminal or <code>read -k2</code> for
 two. To read from a specific descriptor, use <code>read -u0 -k2</code>. An explicit
 descriptor keeps the terminal's normal line buffering. Fixed-length reads
@@ -546,13 +573,58 @@ second=$!
 wait "$first" || print -u2 'source check failed'
 wait "$second" || print -u2 'tests failed'
 </code></pre>
+<p>Use <code>zmodload</code> to list loaded native modules. A builtin such as
+<code>ulimit</code> loads just its own feature on first use. To enable the whole
+native resource module, run <code>zmodload zsh/rlimits</code>. Inspect its features
+with <code>zmodload -Fl zsh/rlimits</code> or test for an enabled builtin with
+<code>zmodload -Fe zsh/rlimits +b:ulimit</code>. Removing an active feature with
+<code>zmodload -F zsh/rlimits -b:ulimit</code> hides the command. Use <code>+b:ulimit</code>
+to restore it or unload the module with <code>zmodload -u zsh/rlimits</code> to
+restore automatic loading.</p>
+<p>Use <code>print -s 'print hello'</code> to add an event and <code>history -n</code> to list
+events without numbers. <code>fc -l</code> accepts event ranges and <code>-m</code> patterns.
+<code>fc -R file</code> reads a regular file up to 16 MiB. Listing or importing an
+event does not run it. <code>r</code>, <code>fc -s</code> and <code>fc -e -</code> execute selected commands.
+Use <code>fc -p</code> and <code>fc -P</code> to push and restore a separate history, or
+<code>fc -ap</code> inside a function to restore on return. Use explicit Zsh for
+external history editors, cross-shell history, file export and full
+interactive history expansion.</p>
+<p>Use <code>echoti colors</code> to query color support or <code>echoti cup 2 3</code> to position
+the cursor. The termcap equivalents are <code>echotc Co</code> and <code>echotc cm 2 3</code>.
+Inspect raw templates in the read-only <code>$terminfo</code> and <code>$termcap</code> tables.
+The native shell uses the system database through <code>/usr/bin/infocmp</code>
+and expands numeric parameters with <code>/usr/bin/tput</code>. It ignores custom
+database paths. Use explicit Zsh for private databases.</p>
+<p>The native registry covers <code>zsh/main</code>, <code>zsh/rlimits</code>, <code>zsh/termcap</code>,
+<code>zsh/terminfo</code> and the implemented
+features of <code>zsh/parameter</code> and <code>zsh/zutil</code>. The entries for <code>zsh/zle</code>
+and <code>zsh/complete</code> track dependencies only. No shared objects are loaded.
+Use explicit Zsh mode for external modules and Zsh editor widgets.</p>
+<p>Use <code>ulimit -a</code> to see soft resource limits and <code>ulimit -Ha</code> for ceilings.
+For example, <code>ulimit -n 128</code> sets the open file limit for the shell and
+its children. A hard-only change such as <code>ulimit -Hc 40</code> takes effect in
+children. Setting the soft limit also applies that ceiling to the shell.
+An unprivileged shell cannot raise a ceiling once the kernel applies it.
+Keep enough descriptors available for the shell's scratch files and pipes.</p>
+<p>Use <code>limit</code> to list resources by name. For example, <code>limit cputime 2:30</code>
+sets a CPU budget of 150 seconds for child commands. Size limits default
+to KiB and accept <code>k</code>, <code>m</code> and <code>g</code> suffixes. Use <code>limit -h</code> for ceilings,
+<code>unlimit cputime</code> to restore the soft limit to its ceiling, and <code>limit -s</code>
+to apply all pending limits to the current shell.</p>
 <p>Use <code>wait</code> without arguments to join all background jobs. Native scripts
 retain up to 4,096 completed statuses for later PID waits. Use <code>jobs</code>
-to list running jobs. Terminal job control via <code>fg</code> and <code>bg</code> requires
+to list running jobs. Use <code>kill -0 %1</code> to check a job, <code>kill -TERM %1</code> to
+signal it and <code>wait %1</code> to collect its status. Script job selectors target
+the remaining stages of the pipeline. Terminal job selectors target its
+process group. Use <code>kill -l</code> for names and <code>kill -l 143</code> to decode a status.
+Terminal job control via <code>fg</code> and <code>bg</code> requires
 the interactive prompt. Label a single foreground pipeline.
 Tab completes commands from PATH, including after a pipe, and quotes
 spaces in file names. Type a leading dot to include hidden files.
-A comma starts a Flow query.</p><footer><a href="#top">Back to top</a><a href="daily.html">Interactive Zsh</a></footer></article></main>
+A comma starts a Flow query.</p>
+<p>Use <code>ttyctl -f</code> to restore terminal settings after each interactive command
+line. Commands on the same line still see one another's changes. Use
+<code>ttyctl -u</code> to let changes persist again. Run <code>ttyctl</code> to see the current mode.</p><footer><a href="#top">Back to top</a><a href="daily.html">Interactive Zsh</a></footer></article></main>
 <script src="search.js"></script>
 <script>
 const input=document.querySelector('input'), results=document.querySelector('#results');

@@ -13,6 +13,8 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -149,6 +151,7 @@ const help = `Relay Shell   ·   rlsh
   rlsh cap [-b BYTES] PROGRAM [ARG ...]    bounded output, combined streams
   rlsh --profile -c PROGRAM   native script with personal startup
   rlsh          native prompt or stdin   rlsh zsh   compatibility prompt
+  rlsh --version         show native build and platform
   rlsh --zsh [ARG ...]   run Zsh with its own startup files and options
   rlsh -lc PROGRAM    load the native profile and set the login option
   rlsh -c 'program' [NAME ARG ...]   or   rlsh run FILE [ARG ...]
@@ -197,6 +200,28 @@ Only :label lines enter the journal. Ordinary history is separate. Omit secrets.
 
 func stateDir(home string) string { return filepath.Join(home, ".local", "state", "relay-shell") }
 
+// Use the Go module version stamped at build time. Source archives
+// without revision information are explicitly development builds.
+func printVersion() {
+	version := "(devel)"
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+		version = info.Main.Version
+	}
+	fmt.Printf("rlsh %s (%s/%s)\n", version, runtime.GOOS, runtime.GOARCH)
+}
+
+func showInfo(flag string) bool {
+	switch flag {
+	case "--version":
+		printVersion()
+	case "--help":
+		fmt.Println(help)
+	default:
+		return false
+	}
+	return true
+}
+
 func run(args []string) error {
 	if len(args) >= 2 && args[0] == "native" {
 		switch args[1] {
@@ -225,7 +250,15 @@ func run(args []string) error {
 		fmt.Print(manual)
 		return nil
 	}
-	if len(args) == 1 && (args[0] == "--help" || args[0] == "help") {
+	// Informational requests need neither a writable HOME nor a journal.
+	info := args
+	if len(info) > 0 && info[0] == "native" {
+		info = info[1:]
+	}
+	if len(info) > 0 && showInfo(info[0]) {
+		return nil
+	}
+	if len(args) == 1 && args[0] == "help" {
 		fmt.Println(help)
 		return nil
 	}

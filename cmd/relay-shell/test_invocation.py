@@ -9,6 +9,13 @@ import tempfile
 exe = str(Path(sys.argv[1]).absolute())
 with tempfile.TemporaryDirectory() as d:
     env = dict(os.environ, HOME=d, PWD=d, RLSH_NO_PROFILE="1")
+    for argv in (["--version"], ["native", "--version"], ["--version", "ignored"]):
+        got = sp.run([exe, *argv], cwd=d, env=env, input=b"touch marker",
+                     capture_output=True, timeout=5)
+        assert got.returncode == 0 and not got.stderr, got
+        assert got.stdout.startswith(b"rlsh ") and got.stdout.count(b"\n") == 1, got
+        version = got.stdout
+    assert not list(Path(d).iterdir())
     # Unsupported restrictions must not fall through to later writes.
     for command in ("setopt -n", "setopt -en", "setopt no_exec", "unsetopt exec",
                     "setopt -r", "setopt privileged", "setopt -m restricted",
@@ -33,7 +40,25 @@ with tempfile.TemporaryDirectory() as d:
         return sp.run(argv, input=data, text=True, capture_output=True, timeout=5,
                       cwd=d, env=env)
 
+    for flags in (["-f"], ["-c"], ["-fc"], ["-lc"], ["-o", "pipefail"]):
+        got = run([exe, *flags, "--version", "touch marker"])
+        assert got.returncode == 0 and got.stdout == version.decode() and not got.stderr, got
+    assert run([exe, "--zsh", "--version"]).stdout.startswith("zsh ")
+    for flags in (["-o", "--version"], ["--restricted"], ["--no-exec"], ["--bad-option"]):
+        got = run([exe, *flags, "-c", "touch marker"])
+        assert got.returncode != 0 and not got.stdout, got
+    for program in ("-e", "+e", "--", "--pipe-fail"):
+        run([exe, "-c", program, "touch marker"])
+    assert not Path(d, "marker").exists()
     checks = [
+        (["--pipe-fail", "-ec", "false | true; echo bad"], ""),
+        (["-oPIPE_FAIL", "-c", "false | true"], ""),
+        (["-o", "pipefail", "+opipefail", "-c", "false | true"], ""),
+        (["-e", "+e", "-c", "false; echo ok"], ""),
+        (["--no-unset", "-c", "print $RLSH_MISSING_TEST_VAR"], ""),
+        (["--no-rcs", "-c", body, "name", "--version"], ""),
+        (["-s", "--", "--version"], body),
+        (["./with space", "--version"], ""),
         (["-fuc", body, "name", *args], ""),
         (["-eu", "-o", "pipefail", "-c", "false | true; echo bad"], ""),
         (["-ec", "false; echo bad"], ""),

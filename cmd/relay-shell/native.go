@@ -466,6 +466,13 @@ func native(home string, args []string) error {
 	if e != nil {
 		return e
 	}
+	if !child && len(args) > 0 {
+		// After -c only recognize informational exits. Shifting past
+		// other flags could turn caller-supplied $0 data into code.
+		if showInfo(args[0]) || (args[0] == "-c" || args[0] == "-lc") && len(args) > 1 && showInfo(args[1]) {
+			return nil
+		}
+	}
 	if len(args) > 0 && args[0] == "-lc" {
 		m.extra.login = true
 		args = append([]string{"--profile", "-c"}, args[1:]...)
