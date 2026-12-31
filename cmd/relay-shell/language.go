@@ -49,7 +49,7 @@ func (m *machine) assignValue(k, v, kind string, base int, autoExport bool) erro
 		if m.tiedPeer(k) != "" || k == "pipestatus" || k == "PIPESTATUS" {
 			return errInteger
 		}
-		n, inferred, err := integerValue(wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc}, v)
+		n, inferred, err := parseIntegerValue(wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc}, v, true)
 		if err != nil {
 			return err
 		}

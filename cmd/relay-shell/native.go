@@ -1271,9 +1271,12 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					query.readonly = query.readonly || strings.Contains(f, "r")
 					for i := 1; i < len(f); i++ {
 						query.justify |= justifyBit(f[i])
+						if f[i] == 'F' || f[i] == 'E' {
+							query.floatMode = f[i]
+						}
 					}
 					query.tied = query.tied || strings.Contains(f, "T")
-					if strings.Trim(f[1:], "pmgaAixUlurTLRZ") != "" {
+					if strings.Trim(f[1:], "pmgaAixUlurTLRZFE") != "" {
 						return errors.New("unsupported declaration flag")
 					}
 					if strings.Contains(f, "l") {
@@ -1301,6 +1304,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			var e error
 			if c.declOptions, e = declFlags(c.variant, flags); e != nil {
 				return e
+			}
+			if len(assignments) == 0 && (c.declOptions.floatMode != 0 || c.declOptions.clearFloat != 0) {
+				opts := c.declOptions
+				c.inline = func() { m.listFloats(opts.floatMode|opts.clearFloat, opts.clearFloat != 0); m.status = 0 }
+				break
 			}
 			if len(assignments) == 0 && len(flags) == 0 && c.variant == "readonly" {
 				flags = []string{"-r"}
@@ -1475,7 +1483,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 				v = rawFloat(f)
 			} else if c.variant == "" && isIntegerKind(m.types[a.Name.Value]) {
-				n, base, err := integerValue(local, v)
+				n, base, err := parseIntegerValue(local, v, true)
 				if err != nil {
 					return err
 				}

@@ -67,7 +67,7 @@ func (m *machine) expression(s *syntax.Stmt, cfg *expand.Config) {
 		}
 	case *syntax.ArithmCmd:
 		if f, handled, e := m.floatArithmetic(x.X, nil); handled {
-			ok, err = f != 0, e
+			ok, err = f.number() != 0, e
 		} else {
 			cfg.Env = arithmeticEnv{cfg.Env.(wordEnv), m, new(int)}
 			var n int

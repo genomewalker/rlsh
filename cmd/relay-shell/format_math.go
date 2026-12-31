@@ -32,15 +32,21 @@ func (m *machine) formatExpression(s string) (float64, error) {
 	if err != nil || expr == nil || int(expr.End().Offset()) != len(s) {
 		return 0, errInteger
 	}
-	n, err := m.formatNode(expr, 0)
+	n, err := (numericEvaluator{machine: m}).formatNode(expr, 0)
 	return n.number(), err
 }
-func (m *machine) formatNode(expr syntax.ArithmExpr, depth int) (formatValue, error) {
+func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatValue, error) {
 	var zero formatValue
 	if depth > 64 {
 		return zero, errInteger
 	}
 	child := func(x syntax.ArithmExpr) (formatValue, error) { return m.formatNode(x, depth+1) }
+	if arithmeticWrite(expr) {
+		if !m.writable {
+			return zero, errInteger
+		}
+		return m.numericWrite(expr, depth)
+	}
 	switch x := expr.(type) {
 	case *syntax.Word:
 		s := x.Lit()
@@ -68,6 +74,8 @@ func (m *machine) formatNode(expr syntax.ArithmExpr, depth int) (formatValue, er
 			return zero, e
 		}
 		switch x.Op.String() {
+		case "!":
+			return numericTruth(n.number() == 0), nil
 		case "+":
 			return n, nil
 		case "-":
@@ -75,52 +83,101 @@ func (m *machine) formatNode(expr syntax.ArithmExpr, depth int) (formatValue, er
 			return n, nil
 		}
 	case *syntax.BinaryArithm:
+		if f, ok := signedExponent(x); ok {
+			return child(f)
+		}
 		a, e := child(x.X)
 		if e != nil {
 			return zero, e
+		}
+		op := x.Op.String()
+		switch op {
+		case "&&":
+			if int(a.number()) == 0 {
+				return zero, nil
+			}
+		case "||":
+			if int(a.number()) != 0 {
+				return formatValue{i: 1}, nil
+			}
+		case "?":
+			arms, ok := x.Y.(*syntax.BinaryArithm)
+			if !ok {
+				return zero, errInteger
+			}
+			if a.number() != 0 {
+				return child(arms.X)
+			}
+			return child(arms.Y)
+		case ",":
+			return child(x.Y)
 		}
 		b, e := child(x.Y)
 		if e != nil {
 			return zero, e
 		}
-		op := x.Op.String()
-		if !a.real && !b.real {
-			switch op {
-			case "+":
-				return formatValue{i: a.i + b.i}, nil
-			case "-":
-				return formatValue{i: a.i - b.i}, nil
-			case "*":
-				return formatValue{i: a.i * b.i}, nil
-			case "/", "%":
-				if b.i == 0 {
-					return zero, fmt.Errorf("division by zero")
-				}
-				if op == "/" {
-					return formatValue{i: a.i / b.i}, nil
-				}
-				return formatValue{i: a.i % b.i}, nil
-			}
-		}
-		l, r := a.number(), b.number()
-		var v float64
-		switch op {
-		case "+":
-			v = l + r
-		case "-":
-			v = l - r
-		case "*":
-			v = l * r
-		case "/":
-			v = l / r
-		case "%":
-			v = math.Mod(l, r)
-		case "**":
-			v = math.Pow(l, r)
-		default:
-			return zero, errInteger
-		}
-		return formatValue{f: v, real: true}, nil
+		return numericBinary(op, a, b)
 	}
 	return zero, errInteger
+}
+func numericTruth(v bool) formatValue {
+	if v {
+		return formatValue{i: 1}
+	}
+	return formatValue{}
+}
+func numericBinary(op string, a, b formatValue) (formatValue, error) {
+	var zero formatValue
+
+	if !a.real && !b.real {
+		switch op {
+		case "+":
+			return formatValue{i: a.i + b.i}, nil
+		case "-":
+			return formatValue{i: a.i - b.i}, nil
+		case "*":
+			return formatValue{i: a.i * b.i}, nil
+		case "/", "%":
+			if b.i == 0 {
+				return zero, fmt.Errorf("division by zero")
+			}
+			if op == "/" {
+				return formatValue{i: a.i / b.i}, nil
+			}
+			return formatValue{i: a.i % b.i}, nil
+		}
+	}
+	l, r := a.number(), b.number()
+	var v float64
+	switch op {
+	case "&&", "||":
+		return numericTruth(int(r) != 0), nil
+	case "<":
+		return numericTruth(l < r), nil
+	case ">":
+		return numericTruth(l > r), nil
+	case "==":
+		return numericTruth(l == r), nil
+	case "!=":
+		return numericTruth(l != r), nil
+	case "<=":
+		return numericTruth(l <= r), nil
+	case ">=":
+		return numericTruth(l >= r), nil
+	case "+":
+		v = l + r
+	case "-":
+		v = l - r
+	case "*":
+		v = l * r
+	case "/":
+		v = l / r
+	case "%":
+		v = math.Mod(l, r)
+	case "**":
+		v = math.Pow(l, r)
+	default:
+		return zero, errInteger
+	}
+	return formatValue{f: v, real: true}, nil
 }

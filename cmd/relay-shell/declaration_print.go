@@ -11,6 +11,7 @@ import (
 // Keep inspection distinct from declaration. In particular, typeset -p
 // inside a function must not introduce a local binding.
 type declQuery struct {
+	floatMode      byte
 	justify        justifyMode
 	caseFlag       string
 	readonly, tied bool
@@ -90,10 +91,13 @@ func (m *machine) printDeclarations(q declQuery) int {
 	names := q.names
 	if len(names) == 0 {
 		all := m.declarationNames()
-		if q.tied {
+		if q.tied || q.floatMode != 0 {
 			sort.Strings(all)
 		}
 		for _, k := range all {
+			if q.floatMode != 0 && !strings.HasPrefix(m.types[k], floatPrefix+string(q.floatMode)) {
+				continue
+			}
 			if q.tied && m.tiedPeer(k) == "" {
 				continue
 			}

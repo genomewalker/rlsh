@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -40,6 +41,9 @@ func (o *declOptions) floatFlags(variant, f string) (string, error) {
 		if err != nil || n > maxFloatDigits {
 			return "", declarationOptionError{variant, "invalid float precision"}
 		}
+		if n == 0 {
+			n = 10
+		}
 		o.precision = n
 	}
 	return f[:j] + f[end:], nil
@@ -62,6 +66,9 @@ func floatDisplay(kind, v string) string {
 	f, err := strconv.ParseFloat(v, 64)
 	if err != nil {
 		return v
+	}
+	if math.IsInf(f, 1) {
+		return "Inf"
 	}
 	if kind[len(floatPrefix)] == 'E' {
 		return strconv.FormatFloat(f, 'e', n-1, 64)
@@ -122,90 +129,216 @@ func (m *machine) declareFloat(k string, it declItem, opts declOptions, fresh bo
 	return nil
 }
 
-// The integer evaluator owns all other expressions, including integer
-// operators, subscripts and short-circuit evaluation. Only take over simple
-// numeric expressions with a real result or a declared float destination.
-func (m *machine) floatArithmetic(expr syntax.ArithmExpr, stage *wordEnv) (float64, bool, error) {
-	var target string
-	var post bool
-	var op string
-	rhs := expr
-	switch x := expr.(type) {
-	case *syntax.BinaryArithm:
-		switch x.Op.String() {
-		case "=", "+=", "-=", "*=", "/=", "%=":
-			if w, ok := x.X.(*syntax.Word); ok {
-				target = w.Lit()
-			}
-			op = x.Op.String()
-			rhs = x.Y
+func (m *machine) listFloats(mode byte, namesOnly bool) {
+	names := m.declarationNames()
+	sort.Strings(names)
+	for _, k := range names {
+		kind := m.types[k]
+		if !isFloatKind(kind) || mode != 0 && !strings.HasPrefix(kind, floatPrefix+string(mode)) {
+			continue
 		}
-	case *syntax.UnaryArithm:
-		if x.Op.String() == "++" || x.Op.String() == "--" {
-			if w, ok := x.X.(*syntax.Word); ok {
-				target = w.Lit()
-			}
-			op = x.Op.String()
-			post = x.Post
+		if namesOnly {
+			fmt.Println(k)
+			continue
 		}
+		v, _ := m.lookupVar(k)
+		fmt.Printf("%s=%s\n", k, floatDisplay(kind, v))
 	}
-	if op == "" {
-		// Do not change integer-only evaluation, including exponentiation.
-		if !m.usesFloat(expr, 0) {
-			return 0, false, nil
-		}
-		val, err := m.formatNode(expr, 0)
-		return val.number(), err == nil && val.real, err
-	}
-	if !isFloatKind(m.types[target]) {
-		return 0, false, nil
-	}
-	old, _ := m.lookupVar(target)
-	prev, err := strconv.ParseFloat(old, 64)
-	if err != nil {
-		return 0, true, err
-	}
-	f := 1.0
-	if op != "++" && op != "--" {
-		v, err := m.formatNode(rhs, 0)
-		if err != nil {
-			return 0, true, err
-		}
-		f = v.number()
-	}
-	switch op {
-	case "++", "+=":
-		f = prev + f
-	case "--", "-=":
-		f = prev - f
-	case "*=":
-		f = prev * f
-	case "/=":
-		f = prev / f
-	case "%=":
-		f = math.Mod(prev, f)
-	}
-	if stage != nil && stage.stageWrites != nil {
-		m.rememberVariable(stage.stageWrites, target)
-	}
-	err = m.assign(target, rawFloat(f), m.types[target])
-	if post {
-		f = prev
-	}
-	return f, true, err
 }
+
+func (n formatValue) arithmeticText() string {
+	if !n.real {
+		return strconv.Itoa(n.i)
+	}
+	if math.IsInf(n.f, 1) {
+		return "Inf"
+	}
+	s := strconv.FormatFloat(n.f, 'g', 17, 64)
+	if !strings.ContainsAny(s, ".eE") && !math.IsNaN(n.f) && !math.IsInf(n.f, 0) {
+		s += "."
+	}
+	return s
+}
+
+// Only explicit arithmetic can write. Declaration values and printf use
+// the same numeric operators but never acquire a writable evaluator.
+type numericEvaluator struct {
+	*machine
+	stage    *wordEnv
+	writable bool
+}
+
+func (m *machine) floatArithmetic(expr syntax.ArithmExpr, stage *wordEnv) (formatValue, bool, error) {
+	if !m.usesFloat(expr, 0) {
+		return formatValue{}, false, nil
+	}
+	value, err := (numericEvaluator{m, stage, true}).formatNode(expr, 0)
+	return value, true, err
+}
+
+func (e numericEvaluator) numericWrite(expr syntax.ArithmExpr, depth int) (formatValue, error) {
+	var zero formatValue
+	var lhs, rhs syntax.ArithmExpr
+	var op string
+	var post bool
+	switch x := expr.(type) {
+	case *syntax.UnaryArithm:
+		lhs, op, post = x.X, x.Op.String(), x.Post
+	case *syntax.BinaryArithm:
+		lhs, rhs, op = x.X, x.Y, x.Op.String()
+	}
+	w, ok := lhs.(*syntax.Word)
+	if !ok || !syntax.ValidName(w.Lit()) {
+		return zero, errInteger
+	}
+	name := w.Lit()
+	if st := e.varState(name); st.indexed || st.assoc != nil {
+		return zero, errInteger
+	}
+	var old formatValue
+	var err error
+	val := formatValue{i: 1}
+	if rhs != nil {
+		val, err = e.formatNode(rhs, depth+1)
+		if err != nil {
+			return zero, err
+		}
+	}
+	if op != "=" {
+		old, err = e.formatNode(lhs, depth+1)
+		if err != nil {
+			return zero, err
+		}
+	}
+	if op != "=" {
+		if op == "++" {
+			op = "+="
+		} else if op == "--" {
+			op = "-="
+		}
+		val, err = numericBinary(strings.TrimSuffix(op, "="), old, val)
+		if err != nil {
+			return zero, err
+		}
+	}
+	kind := e.types[name]
+	if _, exists := e.lookupVar(name); !exists && kind == "" {
+		kind = arithmeticKind
+		if val.real {
+			kind = floatPrefix + "F10"
+		}
+	}
+	if isIntegerKind(kind) && val.real {
+		val = formatValue{i: int(val.f)}
+	} else if isFloatKind(kind) {
+		val = formatValue{real: true, f: val.number()}
+	}
+	text := val.arithmeticText()
+	if isFloatKind(kind) {
+		text = rawFloat(val.f)
+	}
+	if e.stage != nil && e.stage.stageWrites != nil {
+		e.rememberVariable(e.stage.stageWrites, name)
+	}
+	if err = e.assign(name, text, kind); err != nil {
+		return zero, err
+	}
+	if post {
+		return old, nil
+	}
+	return val, nil
+}
+
 func arithmeticText(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
 	if env, ok := cfg.Env.(wordEnv); ok && env.machine != nil {
-		if f, handled, err := env.machine.floatArithmetic(expr, &env); handled {
-			s := fmt.Sprintf("%.17g", f)
-			if !strings.ContainsAny(s, ".eE") && !math.IsNaN(f) && !math.IsInf(f, 0) {
-				s += "."
-			}
-			return s, err
+		if n, handled, err := env.machine.floatArithmetic(expr, &env); handled {
+			return n.arithmeticText(), err
 		}
 	}
 	n, err := expandArithmetic(cfg, expr)
 	return strconv.Itoa(n), err
+}
+
+// mvdan splits a signed decimal exponent at its sign.
+// Join only contiguous numeric tokens. Preserve the surrounding operator
+// order by splicing a copy of the literal into the two adjacent products.
+func signedExponent(x *syntax.BinaryArithm) (syntax.ArithmExpr, bool) {
+	op := x.Op.String()
+	if op != "+" && op != "-" {
+		return nil, false
+	}
+	left, right := x.X, x.Y
+	var sum *syntax.BinaryArithm
+	if l, ok := left.(*syntax.BinaryArithm); ok && (l.Op.String() == "+" || l.Op.String() == "-") {
+		sum = l
+		left = l.Y
+	}
+	var before, after []syntax.ArithmExpr
+	for len(before) < 64 {
+		switch l := left.(type) {
+		case *syntax.BinaryArithm:
+			before = append(before, l)
+			left = l.Y
+		case *syntax.UnaryArithm:
+			if l.Post {
+				return nil, false
+			}
+			before = append(before, l)
+			left = l.X
+		default:
+			goto suffix
+		}
+	}
+	return nil, false
+suffix:
+	a, ok := left.(*syntax.Word)
+	if !ok {
+		return nil, false
+	}
+	s := a.Lit()
+	if !strings.HasSuffix(s, "e") && !strings.HasSuffix(s, "E") {
+		return nil, false
+	}
+	for len(after) < 64 {
+		r, ok := right.(*syntax.BinaryArithm)
+		if !ok {
+			break
+		}
+		after = append(after, r)
+		right = r.X
+	}
+	b, ok := right.(*syntax.Word)
+	if !ok || a.End().Offset() != x.OpPos.Offset() || x.OpPos.Offset()+1 != b.Pos().Offset() {
+		return nil, false
+	}
+	literal := s + op + b.Lit()
+	if _, err := strconv.ParseFloat(literal, 64); err != nil {
+		return nil, false
+	}
+	var result syntax.ArithmExpr = &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: literal}}}
+	for i := len(before) - 1; i >= 0; i-- {
+		switch n := before[i].(type) {
+		case *syntax.BinaryArithm:
+			cpy := *n
+			cpy.Y = result
+			result = &cpy
+		case *syntax.UnaryArithm:
+			cpy := *n
+			cpy.X = result
+			result = &cpy
+		}
+	}
+	for i := len(after) - 1; i >= 0; i-- {
+		cpy := *after[i].(*syntax.BinaryArithm)
+		cpy.X = result
+		result = &cpy
+	}
+	if sum != nil {
+		cpy := *sum
+		cpy.Y = result
+		result = &cpy
+	}
+	return result, true
 }
 
 func (m *machine) usesFloat(expr syntax.ArithmExpr, depth int) bool {
@@ -225,6 +358,9 @@ func (m *machine) usesFloat(expr syntax.ArithmExpr, depth int) bool {
 	case *syntax.UnaryArithm:
 		return m.usesFloat(x.X, depth+1)
 	case *syntax.BinaryArithm:
+		if _, ok := signedExponent(x); ok {
+			return true
+		}
 		return m.usesFloat(x.X, depth+1) || m.usesFloat(x.Y, depth+1)
 	case *syntax.ParenArithm:
 		return m.usesFloat(x.X, depth+1)

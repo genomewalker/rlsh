@@ -134,6 +134,12 @@ func integerNumber(raw string) (int, error) {
 // Assignment values can come from read, the environment or positional arguments.
 // Accept a bounded read-only arithmetic tree and resolve each name exactly once.
 func integerValue(env wordEnv, raw string) (int, int, error) {
+	return parseIntegerValue(env, raw, false)
+}
+
+// Only integer assignments coerce the final result of a real expression.
+// Comparisons and printf must retain the fraction for their own evaluator.
+func parseIntegerValue(env wordEnv, raw string, coerceReal bool) (int, int, error) {
 	s := strings.Trim(raw, " \t")
 	if s == "" {
 		return 0, 0, nil
@@ -144,11 +150,18 @@ func integerValue(env wordEnv, raw string) (int, int, error) {
 	if n, err := strconv.Atoi(s); err == nil {
 		return n, 0, nil
 	}
-	if strings.Trim(s, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_#+-*/%&|^~<>() \t!=?:") != "" {
+	if strings.Trim(s, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_#.+-*/%&|^~<>() \t!=?:") != "" {
 		return 0, 0, errInteger
 	}
 	expr, err := syntax.NewParser().Arithmetic(strings.NewReader(s))
-	if err != nil || expr == nil || int(expr.End().Offset()) != len(s) || !integerOperands(env, expr, 0) {
+	if err != nil || expr == nil || int(expr.End().Offset()) != len(s) {
+		return 0, 0, errInteger
+	}
+	if coerceReal && env.machine != nil && env.machine.usesFloat(expr, 0) {
+		val, err := (numericEvaluator{machine: env.machine}).formatNode(expr, 0)
+		return int(val.number()), 0, err
+	}
+	if !integerOperands(env, expr, 0) {
 		return 0, 0, errInteger
 	}
 	var base int
@@ -209,6 +222,14 @@ func integerOperands(env wordEnv, expr syntax.ArithmExpr, depth int) bool {
 func (m *machine) declareInteger(args []string) error { return m.declareNumeric("integer", args) }
 
 func (m *machine) declareNumeric(variant string, args []string) error {
+	if variant == "float" && len(args) == 1 && (args[0] == "+F" || args[0] == "+E" || args[0] == "+") {
+		mode := byte('E')
+		if args[0] == "+F" {
+			mode = 0
+		}
+		m.listFloats(mode, true)
+		return nil
+	}
 	var flags []string
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		if (strings.HasSuffix(args[0], "i") || floatFlag(args[0])) && len(args) > 1 && startsWithDigit(args[1]) {
@@ -224,6 +245,16 @@ func (m *machine) declareNumeric(variant string, args []string) error {
 		return nil
 	}
 	if variant == "float" {
+		if len(flags) == 1 && strings.Contains(flags[0], "p") && strings.Trim(flags[0], "-pFE") == "" {
+			mode := byte('E')
+			if strings.Contains(flags[0], "F") {
+				mode = 'F'
+			}
+			if m.printDeclarations(declQuery{variant: variant, names: args, floatMode: mode}) != 0 {
+				return errInteger
+			}
+			return nil
+		}
 		flags = append([]string{"-E"}, flags...)
 	} else {
 		flags = append(flags, "-i")
@@ -233,6 +264,10 @@ func (m *machine) declareNumeric(variant string, args []string) error {
 		return err
 	}
 	if len(args) == 0 {
+		if opts.floatMode != 0 || opts.clearFloat != 0 {
+			m.listFloats(opts.floatMode|opts.clearFloat, opts.clearFloat != 0)
+			return nil
+		}
 		return errors.New("use " + variant + " NAME[=value]")
 	}
 	var items []declItem
