@@ -6,6 +6,136 @@ if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 cases = [
+('history builtin 0', 'history'),
+('history builtin 1', 'fc -ln'),
+('history builtin 2', 'history -1'),
+('history builtin 3', 'history -2'),
+('history builtin 4', 'history 0'),
+('history builtin 5', 'history 1 4'),
+('history builtin 6', 'history -3 -1'),
+('history builtin 7', 'fc -l -1'),
+('history builtin 8', 'fc -l 4'),
+('history builtin 9', "history -m '*one*'"),
+('history builtin 10', 'fc -l -m non'),
+('history builtin 11', 'history -L'),
+('history builtin 12', 'history -Z'),
+('history builtin 13', 'fc -l -D'),
+('history builtin 14', 'fc -p; print $HISTSIZE $HISTCMD $SAVEHIST; fc -P'),
+('history builtin 15', 'fc -R /nonexistent; print $?'),
+('history builtin 16', 'fc -W; print $?'),
+('history builtin 17', 'r'),
+('history builtin 18', 'fc -s'),
+('history builtin 19', 'fc -p -a; print -s one; fc -P; history'),
+('history builtin 20', 'print -s one; print -s two; print -s three; print $HISTCMD; history'),
+('history builtin 21', 'print -s one; print -s two; print -s three; history -1'),
+('history builtin 22', 'print -s one; print -s two; print -s three; history -2 -1'),
+('history builtin 23', 'print -s one; print -s two; print -s three; history 2 1'),
+('history builtin 24', 'print -s one; print -s two; print -s three; history 2 6'),
+('history builtin 25', 'print -s one; print -s two; print -s three; history 0'),
+('history builtin 26', 'print -s one; print -s two; print -s three; history 4'),
+('history builtin 27', 'print -s one; print -s two; print -s three; history -99'),
+('history builtin 28', 'print -s one; print -s two; print -s three; history tw'),
+('history builtin 29', 'print -s one; print -s two; print -s three; history -r'),
+('history builtin 30', 'print -s one; print -s two; print -s three; fc -ln o=t'),
+('history builtin 31', 'print -s one; print -s two; print -s three; fc -ln z=t'),
+('history builtin 32', "print -s 'print one'; print -s 'print two'; r"),
+('history builtin 33', "print -s 'print one'; print -s 'print two'; r 1"),
+('history builtin 34', "print -s 'print one'; print -s 'print two'; fc -s 2"),
+('history builtin 35', "print -s 'print one'; print -s 'print two'; fc -s -1"),
+('history builtin 36', "print -s 'print one'; print -s 'print two'; fc -s one=ONE 1; history"),
+('history builtin 37', "print -s 'one\\ntwo'; print -sl three four; print -S one two; print -s; print $HISTCMD; history"),
+('history builtin 38', "print -s -f '%s|%s' hi yo; history"),
+('history builtin 39', 'print -s abc; history -m a'),
+('history builtin 40', "print -s abc; history -m 'a*'"),
+('history builtin 41', 'print -s abc; history -D'),
+('history builtin 42', 'print -s abc; print -s def; history -l -4; history -l -1 4'),
+('history builtin 43', 'HISTSIZE=2; print -s a; print -s b; print -s c; print -s d; history;print $HISTCMD'),
+('history builtin 44', 'print -s q; fc -p; print -s test; fc -P; history; print $HISTCMD'),
+('history builtin 45', "print -s 'print abc'; fc -ln -1; print $HISTCMD"),
+('history builtin 46', "print -s 'print abc'; fc -ln 1; print $HISTCMD"),
+('history builtin 47', "print -S 'echo hello'; history; print -s Hi; print -rl -- ${(kv)history}"),
+('history builtin 48', 'print $HISTCMD $HISTSIZE $SAVEHIST; print ${(t)HISTCMD} ${(t)HISTSIZE} ${(t)SAVEHIST}; typeset -p HISTCMD'),
+('history builtin 49', 'print -s one; print -s two; print -s three; print -s four; history -1'),
+('history builtin 50', 'print -s one; print -s two; print -s three; print -s four; history -2'),
+('history builtin 51', 'print -s one; print -s two; print -s three; print -s four; history -3'),
+('history builtin 52', 'print -s one; print -s two; print -s three; print -s four; fc -l -1 -1'),
+('history builtin 53', 'print -s one; print -s two; print -s three; print -s four; history -2 -1'),
+('history builtin 54', 'print -s one; print -s two; print -s three; print -s four; history 1 -1'),
+('history builtin 55', 'print -s a; print -s b; print -s c; print -s d; history -1; print $HISTCMD; history -1'),
+('history builtin 56', "print -s 'print a'; print -s 'print b'; print -s 'print c'; print -s 'print d'; r; r -1; r -2"),
+('history builtin 57', 'print -s a; print -s b; print -s c; print -s d; history 1 2 3'),
+('history builtin 58', 'print -s abc; history q'),
+('history builtin 59', 'print -s foo; print -s bar; history -m'),
+('history builtin 60', 'print -s foo; print -s bar; history -n'),
+('history builtin 61', 'print -s foo; print -s bar; history -s'),
+('history builtin 62', 'print -s foo; print -s bar; fc -l -s'),
+('history builtin 63', 'print -s foo; print -s bar; fc -p /dev/null 5; print $HISTSIZE $SAVEHIST $HISTFILE; fc -P'),
+('history builtin 64', 'fc -p; print -s hi; fc -W out; cat out; fc -P; fc -R out; history'),
+('history builtin 65', 'fc -p; SAVEHIST=10; print -s hi; fc -W out; cat out; fc -P; fc -R out; history'),
+('history builtin 66', "print -s 'hi\\nthere'; print -S 'hi\\nthere'; print -sl a b; print -s $'x\\ny'; history; print $history[1] $history[2] $history[3] $history[4]"),
+('history builtin 67', 'print -s -S abc;print -S;print -s -l one two; print -s -n abc; history'),
+('history builtin 68', 'print -s foo; print -s bar; print -rl -- ${(ok)history}; print -rl -- ${(t)history}; print $history[2]'),
+('history builtin 69', 'print -s a;print -s b;print -s c; history 5 1; history 6 8; history 0 2'),
+('history builtin 70', 'fc -p; print -s hi; fc -P; print $HISTSIZE $SAVEHIST $HISTCMD'),
+('history builtin 71', 'for x in {1..20}; do print -s $x; done; history'),
+('history builtin 72', 'print -s a; print -s b; history -w; history -p; history -R'),
+('history builtin 73', 'print -s a; print -s b; history -o; history -b; history -x; history -a'),
+('history builtin 74', 'print -s a; print -s b; fc -l -1; history -1; fc -l -2 -1'),
+('history builtin 75', 'fc -p a 3 2; print $HISTFILE $HISTSIZE $SAVEHIST;print -s x;print -s y;print -s z;fc -P;cat a'),
+('history builtin 76', 'fc -p; print -s one; fc -A t; cat t; print -s two; fc -AI t; cat t'),
+('history builtin 77', 'fc -p;print -s hi; fc -W /nonexistent/abc;print $?;fc -P'),
+('history builtin 78', 'print -s hi; print -s hi; print -s hi; history;print $HISTCMD'),
+('history builtin 79', "print -s 'echo alpha'; print -s 'echo beta'; fc -e - 1; print ok"),
+('history builtin 80', 'print -s one;print -s two; fc -l 0 0; history -2'),
+('history builtin 81', 'print -s a;print -s b;print -s c;print -s d;print -s e;print -s f;history -1;history -2 -1'),
+('history builtin 82', 'fc -l x; r xyz; history -m; fc -p a b c d;fc -P; fc -P'),
+('history builtin 83', 'print -rl -- one two > input; fc -R input; history;print $HISTCMD'),
+('history builtin 84', 'print -rl -- one two > input; fc -p input; history;print $HISTCMD $SAVEHIST $HISTSIZE;fc -P'),
+('history builtin 85', 'print -rl -- one two > input; fc -p input 10; history;print $HISTCMD $SAVEHIST $HISTSIZE;fc -P'),
+('history builtin 86', 'print -s one;print -s two;history 1 0;history 2 0;history 1 -2;history 0 -1;history 2 -1'),
+('history builtin 87', 'print -s one;print -s two;history -1 1;history 0 1; history 2 3;history 4 5'),
+('history builtin 88', "print -s one;print -s two;history -m 'x*' one; history -m a"),
+('history builtin 89', 'print -s one;print -s two;history -t; history -L; history -a;history -p;print $HISTCMD'),
+('history builtin 90', 'fc -p xyz;print $HISTFILE $HISTSIZE $SAVEHIST;fc -P;print $+HISTFILE'),
+('history builtin 91', 'fc -p xyz 4 2 rev;print $?;fc -p xyz 4 zz;print $?;fc -P'),
+('history builtin 92', "print -s a; print -s b; history -n -r; history -m 'a*';fc -l -t 'ts';print $HISTCMD"),
+('history builtin 93', 'HISTSIZE=0;print $HISTSIZE;print -s 1;print -s 2;history;print $HISTCMD'),
+('history builtin 94', "print -s 'print 1';print -s 'print 2';print -s 'print 3'; fc -s 1 2;print -- end"),
+('history builtin 95', "print -s 'print 1';print -s 'print 2';print -s 'print 3';r print; r 'print 2'"),
+('history builtin 96', "print -s 'print 1';print -s 'print 2';print -s 'print 3';r 8; r 0; r 2"),
+('history builtin 97', "print -s 'print 1'; print -s 'print 2'; print -s 'print 3'; fc -s; fc -ln; print $HISTCMD"),
+('history builtin 98', "print -s 'print 1';print -s 'print 2'; r xx=yy; print $?"),
+('history builtin 99', 'print -s a; print -s b;print -s c; print -s d;print -l -- ${(ok)history};print $history[4];print $history[2]'),
+('history builtin 100', 'print -s aa; print -s bb; print -s cc; fc -l -1 -2;fc -ln 0 1;fc -ln 1 0;fc -ln 2 0'),
+('history builtin 101', "print -s 'one\\ntwo'; print -s $'a\\tb\\nc'; history -n;print -r -- $history[1]"),
+('history builtin 102', "print -s one;print -s two; history -m '*'; history -- -1; fc -l 1 1; fc -l -1 1; fc -l 0 0"),
+('history builtin 103', "print -s abc;history -m 'a*' xy=zz;history -m 'a*' a=b"),
+('history builtin 104', 'print -s a;print -s b;history -p;print $HISTCMD;fc -P;history'),
+('history builtin 105', 'fc -p zz 2; print -s abc;history; fc -P;print $+HISTFILE;ls'),
+('history builtin 106', 'fc -p; print -s hi; fc -p; print -s new; fc -P;history;fc -P;history'),
+('history builtin 107', 'fc -p foo 5 4;print -s x; fc -W foo; print $?; ls;fc -P; ls'),
+('history builtin 108', 'print -s a;print -s b; fc -l -p; fc -P; history'),
+('history builtin 109', 'HISTFILE=hist; SAVEHIST=10;print -s echo x;fc -W;print $?;ls'),
+('history builtin 110', "print -s a;print -s b; history -e -;history -r -n;fc -l -m '*b*'"),
+('history builtin 111', 'fc -l -m; fc -l -t; fc -e; fc -p xyz a;fc -p xyz 3 b;fc -p xyz 3 2 1'),
+('history builtin 112', 'print -s a; print -s b; history -1 -1;history -1 2;history 0 0; history 1 0;history -1 0'),
+('history builtin 113', 'print -s abc;print -s def;print -s abc;history abc; history def; print -s hello;history abc'),
+('history builtin 114', "print -s 'print a';print -s 'print b';print -s 'print c';r -l; r -m foo; r -s"),
+('history builtin 115', "print -s 'print a'; print -s 'print b'; r -n;history -n"),
+('history builtin 116', "print -S one two; print -S 'one  two'; print -s 'a  b'; history -n"),
+('history builtin 117', "print -rl -- ': 1234567890:42;hello' ': 1234567900:2;two' > input;fc -R input;history -t '%Y' -D;history -n"),
+('history builtin 118', 'print -s abc; f(){ fc -ap; print -s inside; history; }; f; history'),
+('history builtin 119', 'print -s abc;f(){ fc -p; print -s def; }; f;history;fc -P;history'),
+('history builtin 120', 'print -s one;print -s two; HISTSIZE=1;print $history[1]; print $history[2]; history'),
+('history builtin 121', 'print -s one;print -s two;print -s three; print ${(kv)history}; typeset -p history'),
+('history builtin 122', 'print -s one; print -s two;print $history[2] ${#history} ${(k)history} ${history[@]}'),
+('history builtin 123', 'HISTSIZE=-1;print $HISTSIZE;HISTSIZE=0;print $HISTSIZE;SAVEHIST=-4;print $SAVEHIST'),
+('history builtin 124', "print -rl -- 'one' 'two' > input; fc -R input;history -D;print -rl -- $HISTCMD $history[2] ${(ok)history}"),
+('history builtin 125', "print -rl -- 'print BAD > flag' '' 'hello' > input; fc -R input; history; test ! -e flag"),
+('history builtin 126', "print -r -- 'first\\' > input; print -r -- 'second' >> input;fc -R input;history"),
+('history builtin 127', 'print -s a;print -s b;print -s c; print -s d;print ${(k)history}'),
+('history builtin 128', "print -s 'print ok'; print -s last;fc -s 1;print $HISTCMD"),
+('history builtin 129', 'typeset -p HISTSIZE SAVEHIST HISTCMD history'),
 ('terminal builtin 0', 'whence -w echotc echoti; print $builtins[echotc] $builtins[echoti]; zmodload'),
 ('terminal builtin 1', 'echoti colors; echoti cols; echoti lines; zmodload'),
 ('terminal builtin 2', 'echotc Co; echotc co; echotc li; zmodload'),
@@ -9446,6 +9576,15 @@ with tempfile.TemporaryDirectory() as d:
         for script in ('hash fake=./fake; fake injected', 'PATH=.:/bin; hash -f; fake injected'):
             p=sp.run([exe,'-fc',script],env=dict(env,PATH='/bin'),cwd=cwd,timeout=4,capture_output=True)
             assert p.returncode==127 and not p.stdout and b'fake' in p.stderr,p
+    # Never block on a FIFO, evaluate imported events implicitly or
+    # permit a replayed event to recurse through its own event number.
+    with tempfile.TemporaryDirectory(dir=d) as cwd:
+        os.mkfifo(Path(cwd,'pipe'))
+        Path(cwd,'events').write_text('print BAD > flag\n')
+        p=sp.run([exe,'-fc','fc -R pipe; fc -R events; history -n'],cwd=cwd,env=env,capture_output=True,timeout=5)
+        assert p.returncode==0 and p.stdout==b'print BAD > flag\n' and not Path(cwd,'flag').exists(),p
+        p=sp.run([exe,'-fc',"print -s 'fc -s 1'; print -s last; fc -s 1"],cwd=cwd,env=env,capture_output=True,timeout=5)
+        assert p.returncode==1 and b'recurse endlessly' in p.stderr,p
     for k,s in cases:
         out=[]
         for argv in ([exe,'-c'],[zsh,'-f','-c']):
@@ -9458,6 +9597,10 @@ with tempfile.TemporaryDirectory() as d:
                     invocation=[*argv[:-1],'./job']
                 # Unicode handling depends on the active locale.
                 run_env = dict(env, LC_ALL='en_US.UTF-8') if k.startswith(('glob capture UTF-8 ', 'regex UTF-8 ', 'dollar quote UTF-8 ', 'scalar write UTF-8 ', 'case locale UTF-8 ', 'word subscript UTF-8 ')) else env
+                if k.startswith('history builtin '):
+                    run_env=dict(env,HOME=cwd,PATH='/usr/bin:/bin',FCEDIT='/usr/bin/false')
+                    for key in ('HISTSIZE','SAVEHIST','HISTFILE'):
+                        run_env.pop(key,None)
                 if k.startswith('terminal builtin '):
                     run_env = dict(env, TERM='xterm-256color')
                     run_env.pop('LINES',None)
@@ -9513,7 +9656,7 @@ with tempfile.TemporaryDirectory() as d:
                     stdout=stdout.replace(os.fsencode(Path(cwd).resolve()), b'<work>')
                 out.append((p.returncode,stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("terminal builtin ", "zmodload builtin ", "limit builtin ", "ulimit builtin ", "kill builtin ", "zformat builtin ", "pattern availability ", "reserved parse ", "reserved availability ", "function availability ", "alias availability ", "builtin availability ", "ttyctl builtin ", "line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("history builtin ", "terminal builtin ", "zmodload builtin ", "limit builtin ", "ulimit builtin ", "kill builtin ", "zformat builtin ", "pattern availability ", "reserved parse ", "reserved availability ", "function availability ", "alias availability ", "builtin availability ", "ttyctl builtin ", "line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

@@ -796,6 +796,14 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 				}
 			}
 			value, set = v.Map[idx]
+			if name == "history" && !set {
+				if e, ok := env.(wordEnv); ok && e.machine != nil && !e.machine.localParameter(name) {
+					h := &e.machine.events
+					if n := len(h.events); n > 0 && idx == strconv.Itoa(h.last) {
+						value, set = h.events[n-1].text, true
+					}
+				}
+			}
 			// Zsh returns a set, empty scalar for an unknown source key,
 			// without adding the key to the enumerated function table.
 			if !set && (name == "functions_source" || name == "dis_functions_source") {

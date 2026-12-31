@@ -59,6 +59,7 @@ func decodePrintArgs(args []string) error {
 
 type printOptions struct {
 	buffer                               bool
+	history, lexHistory                  bool
 	dest                                 *string
 	cols                                 int
 	across, auto, match, coprocess, fold bool
@@ -89,6 +90,10 @@ func parsePrint(args []string) (printOptions, []string, error) {
 				opt.raw = true
 			case 'R':
 				opt.raw, bsdEcho = true, true
+			case 's':
+				opt.history = true
+			case 'S':
+				opt.lexHistory = true
 			case 'z':
 				opt.buffer = true
 			case 'P':
@@ -204,13 +209,17 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 	} else {
 		opt, args, err = parsePrint(args)
 	}
-	if err == nil && opt.buffer && opt.dest != nil {
+	toHistory := opt.history || opt.lexHistory
+	if err == nil && opt.lexHistory && len(args) > 1 {
+		err = fmt.Errorf("option -S takes a single argument")
+	}
+	if err == nil && (opt.history && opt.lexHistory || toHistory && opt.buffer || (toHistory || opt.buffer) && opt.dest != nil) {
 		err = fmt.Errorf("only one of -s, -S, -v, or -z allowed")
 	}
-	if err == nil && opt.buffer && (opt.auto || opt.cols > 0) {
+	if err == nil && (opt.buffer || toHistory) && (opt.auto || opt.cols > 0) {
 		err = fmt.Errorf("-c or -C not allowed with -s, -S, or -z")
 	}
-	if err == nil && (opt.dest != nil || opt.buffer) && (opt.explicitFD || opt.coprocess) {
+	if err == nil && (opt.dest != nil || opt.buffer || toHistory) && (opt.explicitFD || opt.coprocess) {
 		err = fmt.Errorf("-p or -u not allowed with -s, -S, -v, or -z")
 	}
 	if err == nil && opt.coprocess {
@@ -290,7 +299,7 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 			}
 		} else {
 			// A buffer entry always uses spaces and has no implicit newline.
-			if opt.buffer {
+			if opt.buffer || toHistory {
 				opt.lines, opt.nul, opt.noEnd = false, false, true
 			}
 			// -v drops the ordinary record terminator but retains line-mode endings.
@@ -298,6 +307,10 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 				opt.noEnd = true
 			}
 			text = printText(args, opt, name == "echo")
+		}
+		if toHistory {
+			m.addEvent(text)
+			return 0
 		}
 		if opt.buffer {
 			m.bufferStack = append(m.bufferStack, []byte(text))
@@ -334,7 +347,7 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 		_, err = io.WriteString(out, text)
 	}
 	if err != nil {
-		if opt.buffer || opt.match || opt.dest != nil || opt.coprocess || printDiagnostic(err.Error(), opt.explicitFD) {
+		if toHistory || opt.buffer || opt.match || opt.dest != nil || opt.coprocess || printDiagnostic(err.Error(), opt.explicitFD) {
 			m.reportCommandError(name, err)
 		} else {
 			fmt.Fprintf(os.Stderr, "%s: %s\n", name, err)

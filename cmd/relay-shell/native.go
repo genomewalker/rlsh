@@ -27,6 +27,9 @@ import (
 // The native evaluator owns process creation, terminal control and the journal.
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
+	events                           eventHistory
+	eventInteractive                 bool
+	replayingEvent                   bool
 	explicitNofile                   bool
 	pendingLimits                    map[int]syscall.Rlimit
 	fileMask                         int
@@ -189,6 +192,12 @@ func native(home string, args []string) error {
 	}
 	m.types["SHLVL"] = integerKind(10)
 	m.types["OPTIND"] = integerKind(10)
+	for k, v := range map[string]string{"HISTSIZE": "30", "SAVEHIST": "0"} {
+		m.types[k] = integerKind(10)
+		if _, ok := m.lookupVar(k); !ok && !child {
+			m.setShell(k, v)
+		}
+	}
 	// Native children inherit the parent's shell variables, including
 	// deliberately unset redirection defaults.
 	if !child {
@@ -638,6 +647,7 @@ func (m *machine) program(src string, profile bool) error {
 	return nil
 }
 func (m *machine) interactive(root string) error {
+	m.eventInteractive = true
 	if err := m.profile(); err != nil {
 		m.fail(err)
 		m.done = false
@@ -725,6 +735,7 @@ func (m *machine) interactive(root string) error {
 		}
 		if !multi && line != "" && !strings.HasPrefix(line, " ") {
 			ed.SaveHistory(line)
+			m.addEvent(line)
 		}
 	}
 	return nil
@@ -794,7 +805,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 		}
 	} else {
 		switch cmd {
-		case "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zmodload", "echoti", "echotc", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "ulimit", "limit", "unlimit", "setopt", "unsetopt":
+		case "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zmodload", "fc", "history", "r", "echoti", "echotc", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "ulimit", "limit", "unlimit", "setopt", "unsetopt":
 			prefix += cmd + ":"
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -971,6 +982,9 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 	var value string
 	if e.machine != nil && e.machine.loadedModules.removed("zsh/parameter", "p:"+name) && !e.machine.localParameter(name) {
 		return expand.Variable{}
+	}
+	if name == "HISTCMD" && e.machine != nil {
+		return expand.Variable{Set: true, Kind: expand.String, Str: strconv.Itoa(e.machine.events.last)}
 	}
 	if name == "LINENO" && e.machine != nil {
 		return expand.Variable{Set: true, Kind: expand.String, Str: strconv.Itoa(e.machine.sourceLine)}
@@ -2246,7 +2260,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "echoti", "echotc", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
+		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "fc", "history", "r", "echoti", "echotc", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
 			if !canInline || i != len(cmds)-1 {
 				var program bytes.Buffer
 				if err := m.childOptions(&program); err != nil {
@@ -2449,6 +2463,8 @@ func (m *machine) builtin(a, previousPipe []string) error {
 		} else {
 			m.finishExitTrap()
 		}
+	case "fc", "history", "r":
+		return m.historyCommand(a)
 	case "zmodload":
 		m.status = m.zmodload(a[1:])
 	case "echoti", "echotc":

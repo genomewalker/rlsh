@@ -92,7 +92,7 @@ type readonlyError string
 
 func (k readonlyError) Error() string { return "read-only variable: " + string(k) }
 func (m *machine) checkWritable(k string) error {
-	if m.readonly[k] || (k == "modules" || k == "parameters" || k == "termcap" || k == "terminfo") && !m.localParameter(k) || m.functionSourceParameter(k) || m.dynamicArrayParameter(k) {
+	if m.readonly[k] || (k == "modules" || k == "parameters" || k == "history" || k == "HISTCMD" || k == "termcap" || k == "terminfo") && !m.localParameter(k) || m.functionSourceParameter(k) || m.dynamicArrayParameter(k) {
 		return readonlyError(k)
 	}
 	return nil
@@ -137,6 +137,16 @@ func (m *machine) setVar(k, v string) error {
 
 // A write through the array side uses its own -U attribute, not the scalar's.
 func (m *machine) storeScalar(k, v string) error {
+	if k == "HISTSIZE" || k == "SAVEHIST" {
+		if n, err := strconv.Atoi(v); err == nil {
+			if k == "HISTSIZE" {
+				v = strconv.Itoa(max(1, n))
+				defer m.trimEvents()
+			} else {
+				v = strconv.Itoa(max(0, n))
+			}
+		}
+	}
 	if j := m.justifications[k]; j.Mode != 0 && j.Width == 0 && v != "" {
 		j.Width = inferredWidth(v)
 		m.markJustify(k, j)
@@ -249,7 +259,7 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 	}
 	for _, it := range items {
 		k := it.name
-		if !scoped && ((k == "modules" || k == "parameters" || k == "termcap" || k == "terminfo") && !m.localParameter(k) || m.functionSourceParameter(k) || m.dynamicArrayParameter(k)) {
+		if !scoped && ((k == "modules" || k == "parameters" || k == "history" || k == "HISTCMD" || k == "termcap" || k == "terminfo") && !m.localParameter(k) || m.functionSourceParameter(k) || m.dynamicArrayParameter(k)) {
 			if m.functionSourceParameter(k) && m.lazyParams[k] == paramUnloaded && it.naked && it.assoc != nil {
 				return declarationError{variant, k + ": can't change type of autoloaded parameter"}
 			}

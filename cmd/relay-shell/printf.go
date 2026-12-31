@@ -425,7 +425,7 @@ func (m *machine) runFormat(cmd string, args []string, out *os.File, opt printOp
 		if remaining < 0 {
 			return fail(fmt.Errorf("formatted output too large"))
 		}
-		if opt.buffer {
+		if opt.buffer || opt.history || opt.lexHistory {
 			result.WriteString(p.out.String())
 		} else if save {
 			if array {
@@ -449,7 +449,9 @@ func (m *machine) runFormat(cmd string, args []string, out *os.File, opt printOp
 		}
 		args = args[p.used:]
 	}
-	if opt.buffer {
+	if opt.history || opt.lexHistory {
+		m.addEvent(result.String())
+	} else if opt.buffer {
 		m.bufferStack = append(m.bufferStack, []byte(result.String()))
 	} else if save {
 		if array {

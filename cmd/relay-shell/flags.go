@@ -6,6 +6,7 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -479,8 +480,10 @@ func (f paramFlags) entries(env expand.Environ, name string, a map[string]string
 	for len(keys) >= int(buckets)*2 {
 		buckets *= 4
 	}
+	historyOrder := false
 	var order assocOrder
 	if e, ok := env.(wordEnv); ok && e.machine != nil {
+		historyOrder = name == "history" && !e.machine.localParameter(name)
 		m := e.machine
 		if m.aliasParameter(name) {
 			order = m.aliasOrder
@@ -493,7 +496,15 @@ func (f paramFlags) entries(env expand.Environ, name string, a map[string]string
 			order = o
 		}
 	}
-	order.sortKeys(keys, buckets)
+	if historyOrder {
+		sort.Slice(keys, func(i, j int) bool {
+			a, _ := strconv.Atoi(keys[i])
+			b, _ := strconv.Atoi(keys[j])
+			return a > b
+		})
+	} else {
+		order.sortKeys(keys, buckets)
+	}
 	if f.has("k") && !f.has("v") {
 		return keys
 	}

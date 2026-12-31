@@ -729,6 +729,15 @@ with `zmodload -Fl zsh/rlimits` or test for an enabled builtin with
 to restore it or unload the module with `zmodload -u zsh/rlimits` to
 restore automatic loading.
 
+Use `print -s 'print hello'` to add an event and `history -n` to list
+events without numbers. `fc -l` accepts event ranges and `-m` patterns.
+`fc -R file` reads a regular file up to 16 MiB. Listing or importing an
+event does not run it. `r`, `fc -s` and `fc -e -` execute selected commands.
+Use `fc -p` and `fc -P` to push and restore a separate history, or
+`fc -ap` inside a function to restore on return. Use explicit Zsh for
+external history editors, cross-shell history, file export and full
+interactive history expansion.
+
 Use `echoti colors` to query color support or `echoti cup 2 3` to position
 the cursor. The termcap equivalents are `echotc Co` and `echotc cm 2 3`.
 Inspect raw templates in the read-only `$terminfo` and `$termcap` tables.

@@ -294,6 +294,9 @@ func (m *machine) invokeFunction(body *syntax.Stmt, argv []string, src string, s
 	restoreContext()
 	m.sourceName, m.sourceBase = source, base
 	m.suppressAliases = savedAliases
+	for m.events.auto == m.frame && m.events.parent != nil {
+		m.popHistory()
+	}
 	m.restoreLocals(m.frame.locals)
 	m.restoreContexts()
 	popTrace()

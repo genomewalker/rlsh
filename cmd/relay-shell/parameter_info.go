@@ -58,9 +58,9 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		kind = "association"
 	}
 	switch name {
-	case "galiases", "saliases", "aliases", "dis_aliases", "dis_galiases", "dis_saliases", "commands", "functions", "dis_functions", "functions_source", "dis_functions_source", "options", "builtins", "dis_builtins", "termcap", "terminfo", "modules", "parameters":
+	case "galiases", "saliases", "aliases", "dis_aliases", "dis_galiases", "dis_saliases", "commands", "functions", "dis_functions", "functions_source", "dis_functions_source", "options", "builtins", "dis_builtins", "history", "termcap", "terminfo", "modules", "parameters":
 		if v.Kind == expand.Associative && e.assoc[name] == nil {
-			special, hidden, readonly = true, true, name == "builtins" || name == "dis_builtins" || name == "termcap" || name == "terminfo" || name == "modules" || name == "parameters" || name == "functions_source" || name == "dis_functions_source"
+			special, hidden, readonly = true, true, name == "builtins" || name == "dis_builtins" || name == "history" || name == "termcap" || name == "terminfo" || name == "modules" || name == "parameters" || name == "functions_source" || name == "dis_functions_source"
 		}
 	case "dirstack", "nameddirs":
 		special, hidden = true, true
@@ -72,11 +72,11 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		special, readonly = true, true
 	case "HOME", "TERM", "IFS", "0", "pipestatus":
 		special = true
-	case "LINENO", "COLUMNS", "LINES":
+	case "HISTCMD", "LINENO", "COLUMNS", "LINES":
 		kind, special, readonly = "integer", true, true
 	case "OPTARG":
 		special = true
-	case "SHLVL", "OPTIND":
+	case "HISTSIZE", "SAVEHIST", "SHLVL", "OPTIND":
 		kind, special = "integer", true
 	case "status", "?", "#", "$", "!", subshellLevel:
 		kind, special, readonly = "integer", true, true
@@ -198,7 +198,7 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 			if !v.IsSet() {
 				return
 			}
-		case "termcap", "terminfo":
+		case "history", "termcap", "terminfo":
 			if single {
 				v = e.rawVariable(k)
 			} else {
@@ -229,7 +229,7 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 		k, _, _ := strings.Cut(pair, "=")
 		add(k)
 	}
-	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv status pipestatus reswords dis_reswords funcstack funcfiletrace funcsourcetrace functrace aliases galiases saliases dis_aliases dis_galiases dis_saliases builtins dis_builtins commands functions functions_source options termcap terminfo modules parameters COLUMNS LINES LINENO OPTIND OPTARG") {
+	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv status pipestatus reswords dis_reswords funcstack funcfiletrace funcsourcetrace functrace aliases galiases saliases dis_aliases dis_galiases dis_saliases builtins dis_builtins commands functions functions_source options termcap terminfo history HISTCMD HISTSIZE SAVEHIST modules parameters COLUMNS LINES LINENO OPTIND OPTARG") {
 		add(k)
 	}
 	return table

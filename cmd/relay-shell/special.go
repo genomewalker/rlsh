@@ -71,6 +71,11 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 		return nil, false
 	}
 	switch name {
+	case "history":
+		if m.localParameter(name) {
+			return nil, false
+		}
+		return m.historyMap(), true
 	case "termcap", "terminfo":
 		mod := "zsh/" + name
 		if m.localParameter(name) || m.loadedModules.removed(mod, "p:"+name) {
