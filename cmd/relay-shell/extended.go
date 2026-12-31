@@ -128,6 +128,12 @@ func zPattern(cfg *expand.Config, w *syntax.Word, extended, forced bool) (string
 	if !active && !(extended && meta && tilde) {
 		return "", false, nil
 	}
+	expr, err := patternText(cfg, w, forced)
+	return expr, true, err
+}
+
+// Preserve operators written in the pattern and quote expanded data.
+func patternText(cfg *expand.Config, w *syntax.Word, forced bool) (string, error) {
 	var b strings.Builder
 	for i, p := range w.Parts {
 		switch v := p.(type) {
@@ -135,7 +141,7 @@ func zPattern(cfg *expand.Config, w *syntax.Word, extended, forced bool) (string
 			if i == 0 && strings.HasPrefix(v.Value, "~/") {
 				home, err := expand.Literal(cfg, &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: "~"}}})
 				if err != nil {
-					return "", true, err
+					return "", err
 				}
 				b.WriteString(escapeZPattern(home))
 				b.WriteString(v.Value[1:])
@@ -145,18 +151,18 @@ func zPattern(cfg *expand.Config, w *syntax.Word, extended, forced bool) (string
 		case *syntax.ExtGlob:
 			s := "(" + v.Pattern.Value + ")"
 			if globGroup(s, forced) != s || v.Op != syntax.GlobZeroOrMore && v.Op != syntax.GlobZeroOrOne {
-				return "", true, fmt.Errorf("unsupported glob group %s", s)
+				return "", fmt.Errorf("unsupported glob group %s", s)
 			}
 			b.WriteString(v.Op.String()[:1] + s)
 		default:
 			value, err := expand.Literal(cfg, &syntax.Word{Parts: []syntax.WordPart{p}})
 			if err != nil {
-				return "", true, err
+				return "", err
 			}
 			b.WriteString(escapeZPattern(value))
 		}
 	}
-	return b.String(), true, nil
+	return b.String(), nil
 }
 
 func escapeZPattern(s string) string {
@@ -274,8 +280,6 @@ func compilePatternExpr(s string, extended, fold bool, before, after string) (zM
 			}
 			s = s[end+1:]
 			continue
-		case strings.HasPrefix(s, "(#i)") || strings.HasPrefix(s, "(#I)"):
-			return m, fmt.Errorf("case flag requires extendedglob")
 		case s[0] == '(':
 			stack = append(stack, groupState{capture, m.whole})
 			depth++

@@ -103,51 +103,19 @@ func transformElements(cfg *expand.Config, p *syntax.ParamExp, list []string) ([
 	} else {
 		return nil, errors.New("unsupported parameter operator")
 	}
-	var pattern string
+	env, _ := cfg.Env.(wordEnv)
+	var expr string
 	if w != nil {
 		operand, err := patternOperand(cfg, w)
 		if err != nil {
 			return nil, err
 		}
-		env, _ := cfg.Env.(wordEnv)
-		if env.opts.extendedGlob {
-			expr, active, err := zPattern(cfg, operand, true, true)
-			if err != nil {
-				return nil, err
-			}
-			if active {
-				return transformGlob(cfg, env, p, expr, list)
-			}
-		}
-		pattern, err = expand.Pattern(cfg, operand)
+		expr, err = patternText(cfg, operand, true)
 		if err != nil {
 			return nil, err
 		}
 	}
-	literal := func(s string) *syntax.Word {
-		return &syntax.Word{Parts: []syntax.WordPart{&syntax.SglQuoted{Value: s}}}
-	}
-	op := &syntax.ParamExp{Param: &syntax.Lit{Value: "element"}}
-	if p.Repl != nil {
-		replacement, err := arrayLiteral(cfg, p.Repl.With)
-		if err != nil {
-			return nil, err
-		}
-		op.Repl = &syntax.Replace{All: p.Repl.All, Orig: &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: pattern}}}, With: literal(replacement)}
-	} else {
-		op.Exp = &syntax.Expansion{Op: p.Exp.Op, Word: literal(pattern)}
-	}
-	word := &syntax.Word{Parts: []syntax.WordPart{op}}
-	out := make([]string, len(list))
-	for i, value := range list {
-		local := expand.Config{Env: expand.ListEnviron("element=" + value)}
-		next, err := expand.Literal(&local, word)
-		if err != nil {
-			return nil, err
-		}
-		out[i] = next
-	}
-	return out, nil
+	return transformGlob(cfg, env, p, expr, list)
 }
 
 // Keep the operator in the name so the syntax printer can reproduce it

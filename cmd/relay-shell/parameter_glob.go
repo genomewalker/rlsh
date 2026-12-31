@@ -19,11 +19,22 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, expr str
 	}
 	prefix, suffix, short, all := false, false, false, false
 	if p.Repl != nil {
-		all = p.Repl.All
-		if strings.HasPrefix(expr, "#") || strings.HasPrefix(expr, "%") {
-			prefix, suffix, all = expr[0] == '#', expr[0] == '%', false
-			expr = expr[1:]
+		// Anchors are source operators. A quoted or expanded marker
+		// is data. In this order, #% requires a whole-subject match.
+		if w := p.Repl.Orig; w != nil && len(w.Parts) > 0 {
+			if lit, ok := w.Parts[0].(*syntax.Lit); ok {
+				rest := lit.Value
+				rest, prefix = strings.CutPrefix(rest, "#")
+				_, suffix = strings.CutPrefix(rest, "%")
+				if prefix {
+					expr = strings.TrimPrefix(expr, "#")
+				}
+				if suffix {
+					expr = strings.TrimPrefix(expr, "%")
+				}
+			}
 		}
+		all = p.Repl.All && !prefix && !suffix
 	} else {
 		prefix = p.Exp.Op == syntax.RemSmallPrefix || p.Exp.Op == syntax.RemLargePrefix
 		suffix = !prefix
@@ -43,7 +54,7 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, expr str
 		before = "^.*(" + before
 		after += ")"
 	}
-	m, err := compilePatternExpr(expr, true, false, before, after)
+	m, err := compilePatternExpr(expr, env.opts.extendedGlob, false, before, after)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +62,17 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, expr str
 	// Alternation can defeat ungreedy repetition in shortest prefixes.
 	exact := m.negate || len(m.exclude) > 0 || short && prefix && strings.Contains(expr, "|")
 	if exact {
-		m, err = compileZPattern(expr, true)
+		m, err = compileZPattern(expr, env.opts.extendedGlob)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// Only capture-dependent patterns delay expansion until a match.
+	// Ordinary replacements run once even for a miss or an array.
+	capturing := !m.negate && (m.whole || m.captures > 0)
+	var replacement string
+	if p.Repl != nil && !capturing {
+		replacement, err = arrayLiteral(cfg, p.Repl.With)
 		if err != nil {
 			return nil, err
 		}
@@ -87,7 +108,7 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, expr str
 				runeOffsets(subject, bounds)
 			}
 			start, end := bounds[0], bounds[1]
-			if !m.negate && (m.whole || m.captures > 0) {
+			if capturing {
 				for len(bounds) < 2*(1+m.captures) {
 					bounds = append(bounds, -1, -1)
 				}
@@ -95,8 +116,7 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, expr str
 					return nil, err
 				}
 			}
-			var replacement string
-			if p.Repl != nil {
+			if p.Repl != nil && capturing {
 				replacement, err = arrayLiteral(cfg, p.Repl.With)
 				if err != nil {
 					return nil, err
