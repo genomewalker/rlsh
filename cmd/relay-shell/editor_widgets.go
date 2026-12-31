@@ -21,6 +21,8 @@ type lineEdit struct {
 type widgetBridge struct {
 	input     *editorInput
 	scratch   *readline.Config
+	history   editorHistory
+	nav       historyCursor
 	current   string
 	draft     string
 	cursor    syncatomic.Int64
@@ -49,6 +51,7 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 		readline.DefaultOnWidthChanged(func() { resized.Store(true) })
 	}
 	var key *widgetKey
+	var step int
 	cfg.FuncFilterInputRune = func(c rune) (rune, bool) {
 		if resized.Swap(false) {
 			resize()
@@ -64,6 +67,20 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 			b.settled.Store(&ch)
 		case 0:
 			b.settled.Store(nil)
+		}
+		// Let Readline own the search cursor until the next prompt.
+		step = 0
+		switch c {
+		case readline.CharBckSearch, readline.CharFwdSearch:
+			b.nav.search = true
+		case readline.CharPrev, readline.CharNext:
+			if !b.nav.search && !b.editor.Operation.IsInCompleteSelectMode() && !b.editor.Operation.IsEnableVimMode() {
+				step = -1
+				if c == readline.CharNext {
+					step = 1
+				}
+				return readline.CharBell, true
+			}
 		}
 		if c == readline.CharDelete {
 			if w := r.widget.Swap(nil); w != nil {
@@ -97,6 +114,15 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 			b.cursor.Store(int64(pos))
 		}
 		if c == readline.CharBell {
+			if step != 0 {
+				updated, ok := b.nav.move(line, step)
+				if !ok {
+					return nil, 0, false
+				}
+				b.empty.Store(len(updated) == 0)
+				b.cursor.Store(int64(len(updated)))
+				return updated, len(updated), true
+			}
 			if e := b.initial.Swap(nil); e != nil {
 				b.cursor.Store(int64(e.pos))
 				return e.line, e.pos, true
@@ -137,6 +163,8 @@ func (m *machine) lineHook(e *lineEdit, context, name string) {
 // Run the same line hooks for commands, continuations and parameter edits.
 // A canceled edit never reaches the finish widget or the parser.
 func (m *machine) editLine(b *widgetBridge, draft, context, initName, finishName string) (string, error) {
+	b.nav = historyCursor{lines: b.history, at: len(b.history)}
+	defer func() { b.nav = historyCursor{} }()
 	start := &lineEdit{line: []rune(draft), pos: utf8.RuneCountInString(draft)}
 	m.lineHook(start, context, initName)
 	if m.done || m.interrupted {

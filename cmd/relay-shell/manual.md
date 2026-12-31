@@ -533,6 +533,13 @@ cursor movement, deletion, history, completion, search and macros.
 It waits up to 400 ms for a longer binding. Ctrl-C remains available
 to cancel input.
 
+In Emacs mode, Up and Down (Ctrl-P and Ctrl-N) visit consecutive
+identical commands separately during the session. Each position
+retains its edits until you submit or cancel the line. Moving
+forward past the newest command restores your draft. Incremental
+search, vi mode and the saved history file use Readline's duplicate
+handling.
+
 Use `zle -A .backward-char left` and `bindkey '^Xb' left` to bind
 an alias of a supported editor action. The dotted name refers to the
 original built-in. Inspect definitions with `zle -lL` or
@@ -580,7 +587,7 @@ Press Enter to store the edit or Ctrl-C to keep the original value.
 Ctrl-D on an empty line offers completion. With `-e` it returns
 status 1 and leaves the parameter unchanged. History navigation
 starts empty. Use `-h` to recall printable, single-line commands,
-including the current command. Consecutive duplicates count once.
+including the current command.
 The editor does not save parameter edits to command history.
 
 Use `-c` to create a scalar, `-ca` for an indexed array and `-cA`

@@ -10,6 +10,10 @@ cases = [
     ("a=keep", "a", "\x1b[A!"),
     ("a=old", "-h a", "\x10"),
     ("a=next", "-h a", "\x10\x10"),
+    ("a=repeated", "a", "1"),
+    ("a=repeated", "a", "2"),
+    ("a=probe", "-h a", "\x10\x10\x10"),
+    ("a=probe", "-h a", "\x1b[A\x1b[A\x1b[A\x1b[B"),
     ("a=abc", "a", "\x02\x04"),
     ("a=abc", "-e a", "\x02\x04"),
     ("a=(first second)", "'a[-1]'", " two"),
@@ -124,6 +128,13 @@ def run(shell):
             assert Path(home, "out").read_bytes() == b"1 keep\n"
             assert not Path(home, "bad").exists()
 
+            for command in [b"print old >>seen", b"print new >>seen", b"print new >>seen",
+                            b"\x10\x10", b"\x1b[A\x1b[A\x1b[A", b"print draft >>seen\x10\x0e",
+                            b"\x10\x10 first\x10 second\x0e"]:
+                os.write(fd, command + b"\r")
+                until(prompt)
+            seen = Path(home, "seen").read_bytes()
+            assert seen == b"old\nnew\nnew\nnew\nnew\ndraft\nnew first\n", (shell,seen)
             # Finish edits affect the submitted command, including PS2 lines.
             other = b"MORE>" if len(shell) > 1 else b"133;B\a"
             setup = (b"PS2='MORE>'; f(){ print -r -- $? $WIDGET $WIDGETFUNC $CONTEXT ${#KEYS} $CURSOR $BUFFER >>trace; "

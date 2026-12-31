@@ -33,6 +33,9 @@ with tempfile.TemporaryDirectory() as tmp:
         try:
             if term == 'dumb':
                 check(b'', [], b' > ')
+                # Walk back past exit into the preceding shell's saved history.
+                data = check(b'\x10\x10\r', [], b'previous-session\r\n')
+                assert b'\r\nprevious-session\r\n' in data, data[-350:]
             else:
                 check(b'', [cwd,A,B])
                 check(b'false\r', [C,b'133;D;1',cwd,A,B])
@@ -134,6 +137,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 data = check(b"PS1='%1/ > '; cd bad*\r", [C,b'133;D;0',A,B])
                 assert b'bad  > '+end in data, data[-250:]
                 assert not Path(tmp,'badcmd').exists() and not Path('badcmd').exists()
+                check(b"print previous-''session\r", [C,b'133;D;0',A,B])
             os.write(fd, b'exit 7\r')
             tail = b''
             while select.select([fd], [], [], 5)[0]:

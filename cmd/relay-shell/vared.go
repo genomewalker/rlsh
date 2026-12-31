@@ -143,6 +143,9 @@ func (m *machine) vared(args []string) error {
 	defer b.editor.Operation.SetConfig(commands)
 	b.editor.ResetHistory()
 	defer b.editor.ResetHistory()
+	outer := b.history
+	b.history = nil
+	defer func() { b.history = outer }()
 	if flags['h'] {
 		for _, event := range m.events.events {
 			b.recall(event.text)
@@ -199,7 +202,7 @@ func (m *machine) vared(args []string) error {
 
 // Imported events can contain terminal controls or multiple lines.
 func (b *widgetBridge) recall(line string) {
-	if line != "" && utf8.ValidString(line) && strings.IndexFunc(line, unicode.IsControl) < 0 {
+	if b.history.add(line) {
 		b.editor.SaveHistory(line)
 	}
 }

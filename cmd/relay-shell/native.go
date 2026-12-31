@@ -669,7 +669,7 @@ func (m *machine) interactive(root string) error {
 	signal.Notify(sig, syscall.SIGTSTP, syscall.SIGINT, syscall.SIGQUIT)
 	defer signal.Stop(sig)
 	m.signals = sig
-	cfg := &readline.Config{HistoryLimit: 5000, DisableAutoSaveHistory: true, AutoComplete: m, InterruptPrompt: "^C"}
+	cfg := &readline.Config{HistoryLimit: editorHistoryLimit, DisableAutoSaveHistory: true, AutoComplete: m, InterruptPrompt: "^C"}
 	keys := newEditorInput()
 	cfg.Stdin = keys
 	bridge := keys.attach(cfg)
@@ -698,6 +698,7 @@ func (m *machine) interactive(root string) error {
 	if _, err := ed.Operation.SetConfig(commands); err != nil {
 		return err
 	}
+	bridge.history.load(commands.HistoryFile)
 	m.editor = bridge
 	defer func() { m.editor = nil }()
 	for !m.done {
@@ -784,7 +785,7 @@ func (m *machine) interactive(root string) error {
 			continue
 		}
 		if !multi && line != "" && !strings.HasPrefix(line, " ") {
-			ed.SaveHistory(line)
+			bridge.recall(line)
 			m.addEvent(line)
 		}
 	}
