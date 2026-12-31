@@ -234,6 +234,9 @@ func (m *machine) declarationParts(k string, st varState) (string, string) {
 		}
 		b.WriteByte(')')
 		value = b.String()
+	case isFloatKind(m.types[k]):
+		flags = string(m.types[k][len(floatPrefix)])
+		value = floatDisplay(m.types[k], st.value)
 	case isIntegerKind(m.types[k]):
 		flags = "i"
 		if base := integerBase(m.types[k]); base != 0 {

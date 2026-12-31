@@ -912,12 +912,12 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 					changed = true
 				}
 				if ar, ok := part.(*syntax.ArithmExp); ok {
-					n, err := expandArithmetic(cfg, ar.X)
+					formatted, err := arithmeticText(cfg, ar.X)
 					if err != nil {
 						return err
 					}
 					changed = true
-					parts = append(parts, &syntax.SglQuoted{Value: strconv.Itoa(n)})
+					parts = append(parts, &syntax.SglQuoted{Value: formatted})
 					continue
 				}
 				if q, ok := part.(*syntax.DblQuoted); ok && len(q.Parts) > 0 {

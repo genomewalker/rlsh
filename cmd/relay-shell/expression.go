@@ -66,10 +66,14 @@ func (m *machine) expression(s *syntax.Stmt, cfg *expand.Config) {
 			return
 		}
 	case *syntax.ArithmCmd:
-		cfg.Env = arithmeticEnv{cfg.Env.(wordEnv), m, new(int)}
-		var n int
-		n, err = arithmetic(cfg, x.X)
-		ok = n != 0
+		if f, handled, e := m.floatArithmetic(x.X, nil); handled {
+			ok, err = f != 0, e
+		} else {
+			cfg.Env = arithmeticEnv{cfg.Env.(wordEnv), m, new(int)}
+			var n int
+			n, err = arithmetic(cfg, x.X)
+			ok = n != 0
+		}
 		if _, blocked := err.(readonlyError); blocked {
 			m.reportCommandError("", err)
 			m.status = 2

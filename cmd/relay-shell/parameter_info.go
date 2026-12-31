@@ -89,6 +89,8 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	}
 	if m != nil && (m.types[name] == "int" || isIntegerKind(m.types[name])) {
 		kind = "integer"
+	} else if m != nil && isFloatKind(m.types[name]) {
+		kind = "float"
 	}
 	if !v.IsSet() && !(m != nil && m.pending[name] && name != "HOME" && name != "SHLVL" && name != "OPTIND" && name != "OPTARG") {
 		switch name {
@@ -125,7 +127,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	} else if m != nil && m.tiedPeer(name) != "" {
 		out.WriteString("-tied")
 	}
-	if m != nil && (kind == "scalar" || kind == "integer" || m.pending[name]) {
+	if m != nil && (kind == "scalar" || kind == "float" || kind == "integer" || m.pending[name]) {
 		if st := m.varState(name); st.exported || st.pending || (name == contextScalar || name == subshellLevel) && (contextExported(name) || m.contextLocals[name]) {
 			out.WriteString("-export")
 		}

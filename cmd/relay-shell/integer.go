@@ -206,10 +206,12 @@ func integerOperands(env wordEnv, expr syntax.ArithmExpr, depth int) bool {
 	return false
 }
 
-func (m *machine) declareInteger(args []string) error {
+func (m *machine) declareInteger(args []string) error { return m.declareNumeric("integer", args) }
+
+func (m *machine) declareNumeric(variant string, args []string) error {
 	var flags []string
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
-		if strings.HasSuffix(args[0], "i") && len(args) > 1 && startsWithDigit(args[1]) {
+		if (strings.HasSuffix(args[0], "i") || floatFlag(args[0])) && len(args) > 1 && startsWithDigit(args[1]) {
 			flags = append(flags, args[0]+args[1])
 			args = args[2:]
 			continue
@@ -217,26 +219,31 @@ func (m *machine) declareInteger(args []string) error {
 		flags = append(flags, args[0])
 		args = args[1:]
 	}
-	if len(args) == 0 && (len(flags) == 0 || len(flags) == 1 && integerListFlag(flags[0])) {
+	if variant == "integer" && len(args) == 0 && (len(flags) == 0 || len(flags) == 1 && integerListFlag(flags[0])) {
 		m.listIntegers()
 		return nil
 	}
-	opts, err := declFlags("integer", append(flags, "-i"))
+	if variant == "float" {
+		flags = append([]string{"-E"}, flags...)
+	} else {
+		flags = append(flags, "-i")
+	}
+	opts, err := declFlags(variant, flags)
 	if err != nil {
 		return err
 	}
 	if len(args) == 0 {
-		return errors.New("use integer NAME[=value]")
+		return errors.New("use " + variant + " NAME[=value]")
 	}
 	var items []declItem
 	for _, arg := range args {
 		k, v, set := strings.Cut(arg, "=")
 		if !namePattern.MatchString(k) {
-			return invalidDeclaration("integer", k)
+			return invalidDeclaration(variant, k)
 		}
 		items = append(items, declItem{name: k, value: v, naked: !set})
 	}
-	return m.declare("integer", opts, items)
+	return m.declare(variant, opts, items)
 }
 
 // Ordinary leading zeroes stay decimal unless an explicit base is present.

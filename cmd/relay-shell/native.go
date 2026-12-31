@@ -1220,7 +1220,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					if printing {
 						query.names = append(query.names, f)
 						endFlags = true
-					} else if !endFlags && len(flags) > 0 && (integerBaseFlag(flags[len(flags)-1]) || widthFlag(flags[len(flags)-1])) && startsWithDigit(f) {
+					} else if !endFlags && len(flags) > 0 && (integerBaseFlag(flags[len(flags)-1]) || floatFlag(flags[len(flags)-1]) || widthFlag(flags[len(flags)-1])) && startsWithDigit(f) {
 						flags = append(flags, f)
 					} else {
 						// Split an expanded scalar once. Neither the name nor the
@@ -1461,7 +1461,20 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 				v = val
 			}
-			if c.variant == "" && isIntegerKind(m.types[a.Name.Value]) {
+			if c.variant == "" && isFloatKind(m.types[a.Name.Value]) {
+				f, err := m.floatValue(v)
+				if err != nil {
+					return err
+				}
+				if a.Append {
+					prev, err := m.floatValue(local.rawVariable(a.Name.Value).Str)
+					if err != nil {
+						return err
+					}
+					f += prev
+				}
+				v = rawFloat(f)
+			} else if c.variant == "" && isIntegerKind(m.types[a.Name.Value]) {
 				n, base, err := integerValue(local, v)
 				if err != nil {
 					return err
@@ -1507,7 +1520,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		}
 		var e error
 		preceding = env
-		if len(args) > 0 && args[0].Lit() == "integer" {
+		if len(args) > 0 && (args[0].Lit() == "integer" || args[0].Lit() == "float") {
 			// Declaration values do not undergo pathname expansion.
 			for _, arg := range args {
 				value, err := arrayLiteral(cfg, arg)
@@ -1823,14 +1836,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			continue
 		}
 		switch a[0] {
-		case "integer", "unset", "functions", "unfunction", "whence", "which", "type", "command", "alias", "unalias", "read", "setopt", "unsetopt":
+		case "float", "integer", "unset", "functions", "unfunction", "whence", "which", "type", "command", "alias", "unalias", "read", "setopt", "unsetopt":
 			if canInline && i == len(cmds)-1 {
 				c.inline = func() {
 					if a[0] == "unset" {
 						m.status = m.unsetCommand(cfg, a[1:])
 					} else if a[0] == "functions" || a[0] == "unfunction" {
 						m.status = m.functionCommand(a[0], a[1:])
-					} else if a[0] == "integer" || a[0] == "setopt" || a[0] == "unsetopt" {
+					} else if a[0] == "float" || a[0] == "integer" || a[0] == "setopt" || a[0] == "unsetopt" {
 						if err := m.builtin(a, env.pipeline); err != nil {
 							m.failCommand(a[0], err)
 						}
@@ -2265,12 +2278,14 @@ func (m *machine) builtin(a, previousPipe []string) error {
 		return m.let(a[1:])
 	case "integer":
 		return m.declareInteger(a[1:])
+	case "float":
+		return m.declareNumeric(a[0], a[1:])
 	case "bind":
 		if len(a) != 3 {
 			return errors.New("bind NAME:TYPE VALUE")
 		}
 		k, t, _ := strings.Cut(a[1], ":")
-		if !namePattern.MatchString(k) || t == "" || isIntegerKind(t) {
+		if !namePattern.MatchString(k) || t == "" || isIntegerKind(t) || isFloatKind(t) {
 			return errors.New("bind NAME:TYPE VALUE")
 		}
 		return m.assign(k, a[2], t)

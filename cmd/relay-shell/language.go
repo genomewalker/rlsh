@@ -27,7 +27,7 @@ func (m *machine) assignBase(k, v, kind string, base int) error {
 
 func (m *machine) assignValue(k, v, kind string, base int, autoExport bool) error {
 	old := m.types[k]
-	if old != "" && old != kind && !(isIntegerKind(old) && isIntegerKind(kind)) {
+	if old != "" && old != kind && !((isIntegerKind(old) || isFloatKind(old)) && (isIntegerKind(kind) || isFloatKind(kind))) {
 		return errors.New("unset before changing type")
 	}
 	if isIntegerKind(kind) {
@@ -35,6 +35,13 @@ func (m *machine) assignValue(k, v, kind string, base int, autoExport bool) erro
 			base = integerBase(old)
 		}
 		kind = arithmeticKind
+	}
+	if isFloatKind(kind) {
+		f, err := m.floatValue(v)
+		if err != nil {
+			return err
+		}
+		v = rawFloat(f)
 	}
 	switch kind {
 	case "", "str":
@@ -64,9 +71,20 @@ func (m *machine) assignValue(k, v, kind string, base int, autoExport bool) erro
 			return errors.New("expected JSON")
 		}
 	default:
-		return errors.New("types: int bool str json")
+		if !isFloatKind(kind) {
+			return errors.New("types: int bool str json")
+		}
+	}
+	if isFloatKind(kind) || isFloatKind(old) {
+		if m.types == nil {
+			m.types = make(map[string]string)
+		}
+		m.types[k] = kind
 	}
 	if e := m.setVar(k, v); e != nil {
+		if isFloatKind(kind) || isFloatKind(old) {
+			m.types[k] = old
+		}
 		return e
 	}
 	if m.types == nil {

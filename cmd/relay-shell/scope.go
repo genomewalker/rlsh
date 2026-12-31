@@ -154,7 +154,7 @@ func (m *machine) storeScalar(k, v string) error {
 	if _, ok := os.LookupEnv(k); ok || m.pending[k] {
 		delete(m.vars, k)
 		delete(m.pending, k)
-		return m.storeEnv(k, v, m.caseScalar(k, v))
+		return m.storeEnv(k, v, m.caseScalar(k, floatDisplay(m.types[k], v)))
 	}
 	m.setShell(k, v)
 	return nil
@@ -167,7 +167,7 @@ func (m *machine) exportVar(k string) error {
 	if v, ok := m.vars[k]; ok {
 		delete(m.vars, k)
 		delete(m.pending, k)
-		return m.storeEnv(k, v, m.caseScalar(k, v))
+		return m.storeEnv(k, v, m.caseScalar(k, floatDisplay(m.types[k], v)))
 	}
 	if _, ok := os.LookupEnv(k); !ok {
 		// zsh: an exported name without a value is set but empty and
@@ -340,7 +340,7 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 		m.markCase(k, flag)
 	}
 	if widthChange || caseChange || opts.readonly != 0 {
-		if it.naked && !export && variant != "export" && (!scoped || isLocal) && !opts.integer && !opts.clearInteger && !opts.unique && !opts.clearUnique && !it.indexed && it.assoc == nil {
+		if it.naked && !export && variant != "export" && (!scoped || isLocal) && !opts.integer && !opts.clearInteger && opts.floatMode == 0 && opts.clearFloat == 0 && !opts.unique && !opts.clearUnique && !it.indexed && it.assoc == nil {
 			st := m.declarationState(k)
 			if st.set || st.indexed || st.assoc != nil {
 				return nil
@@ -425,6 +425,32 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 		if err := m.setArray(k, it.list); err != nil {
 			return err
 		}
+		return nil
+	}
+	if opts.floatMode != 0 && k != "SHLVL" && k != "OPTIND" {
+		return m.declareFloat(k, it, opts, scoped && !isLocal)
+	}
+	if (!scoped || isLocal) && isFloatKind(m.types[k]) && (opts.clearFloat == m.types[k][len(floatPrefix)] || opts.integer) {
+		v, _ := m.lookupVar(k)
+		if opts.integer && it.naked {
+			f, err := m.floatValue(v)
+			if err != nil {
+				return err
+			}
+			it.value = strconv.Itoa(int(f))
+			it.naked = false
+		} else if !opts.integer {
+			v = floatDisplay(m.types[k], v)
+			delete(m.types, k)
+			if err := m.setVar(k, v); err != nil {
+				return err
+			}
+			if it.naked && !export {
+				return nil
+			}
+		}
+	}
+	if opts.clearFloat != 0 && it.naked && !export && !scoped {
 		return nil
 	}
 	if opts.clearInteger && !opts.integer && (!scoped || isLocal) && isIntegerKind(m.types[k]) {
@@ -561,6 +587,7 @@ func (m *machine) storeEnv(k, raw, v string) error {
 	return nil
 }
 func (m *machine) displayScalar(k, v string) string {
+	v = floatDisplay(m.types[k], v)
 	if j := m.justifications[k]; j.Mode != 0 {
 		v = j.format(v, byteLocale(wordEnv{machine: m, shell: m.vars}))
 	}
@@ -587,6 +614,8 @@ func (m *machine) markCase(k, flag string) {
 }
 
 type declOptions struct {
+	floatMode, clearFloat                                                            byte
+	precision                                                                        int
 	justify                                                                          justification
 	clearJustify                                                                     justifyMode
 	tied                                                                             bool
@@ -602,9 +631,19 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 	}
 	for i := 0; i < len(flags); i++ {
 		f := flags[i]
-		if widthFlag(f) && i+1 < len(flags) && startsWithDigit(flags[i+1]) {
+		if (widthFlag(f) || floatFlag(f)) && i+1 < len(flags) && startsWithDigit(flags[i+1]) {
 			i++
 			f += flags[i]
+		}
+		if len(f) > 1 && (f[0] == '-' || f[0] == '+') && strings.ContainsAny(f, "FE") {
+			var err error
+			f, err = opts.floatFlags(variant, f)
+			if err != nil {
+				return opts, err
+			}
+			if len(f) == 1 {
+				continue
+			}
 		}
 		if len(f) > 1 && (f[0] == '-' || f[0] == '+') && strings.ContainsAny(f, "LRZ") {
 			var err error
@@ -692,6 +731,9 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 		}
 		opts.indexed = false
 	}
+	if opts.floatMode != 0 && (opts.integer || opts.indexed || opts.associative || opts.tied) {
+		return opts, errors.New("incompatible float attributes")
+	}
 	return opts, nil
 }
 
@@ -717,9 +759,13 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 			}
 		}
 	}
+	floats := make(map[string]string)
 	var integers []string
 	bases := map[string]int{}
 	for k, t := range m.types {
+		if isFloatKind(t) {
+			floats[k] = t
+		}
 		if isIntegerKind(t) {
 			if base := integerBase(t); base != 0 {
 				bases[k] = base
@@ -728,7 +774,7 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		}
 	}
 	sort.Strings(integers)
-	if len(locals) == 0 && len(m.readonly) == 0 && len(m.justifications) == 0 && len(m.caseFlags) == 0 && len(m.rawExports) == 0 && len(integers) == 0 && len(m.unique) == 0 && len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 {
+	if len(locals) == 0 && len(m.readonly) == 0 && len(m.justifications) == 0 && len(m.caseFlags) == 0 && len(m.rawExports) == 0 && len(floats) == 0 && len(integers) == 0 && len(m.unique) == 0 && len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 {
 		return nil
 	}
 	var ties []parameterTie
@@ -748,6 +794,7 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		Cases         map[string]string            `json:"cases,omitempty"`
 		Raw           map[string]string            `json:"raw,omitempty"`
 		Bases         map[string]int               `json:"bases,omitempty"`
+		Floats        map[string]string            `json:"floats,omitempty"`
 		Integers      []string                     `json:"integers,omitempty"`
 		Assoc         map[string]map[string]string `json:"assoc,omitempty"`
 		Orders        map[string]assocOrder        `json:"orders,omitempty"`
@@ -757,7 +804,7 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		Vars          map[string]string   `json:"vars,omitempty"`
 		Pending       []string            `json:"pending,omitempty"`
 		Unique        []string            `json:"unique,omitempty"`
-	}{m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, integers, m.assoc, m.assocOrders, m.cmdHash.snapshot(), m.detachedDirs, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
+	}{m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, m.assoc, m.assocOrders, m.cmdHash.snapshot(), m.detachedDirs, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
@@ -779,6 +826,7 @@ func (m *machine) loadShellVars(child bool) {
 		Widths                 map[string]justification
 		Cases, Raw             map[string]string
 		Bases                  map[string]int `json:"bases,omitempty"`
+		Floats                 map[string]string
 		Integers               []string
 		Unique                 []string
 		Assoc                  map[string]map[string]string `json:"assoc,omitempty"`
@@ -883,6 +931,16 @@ func (m *machine) loadShellVars(child bool) {
 				m.rawExports = make(map[string]string)
 			}
 			m.rawExports[k] = raw
+		}
+	}
+	for k, kind := range in.Floats {
+		if v, ok := m.lookupVar(k); ok && namePattern.MatchString(k) && pathPeer(k) == "" && floatDigits(kind) > 0 && strings.ContainsAny(kind[len(floatPrefix):len(floatPrefix)+1], "EF") {
+			if _, err := strconv.ParseFloat(v, 64); err == nil {
+				if m.types == nil {
+					m.types = make(map[string]string)
+				}
+				m.types[k] = kind
+			}
 		}
 	}
 	for _, k := range in.Integers {
