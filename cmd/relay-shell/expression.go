@@ -180,18 +180,7 @@ func testExpression(cfg *expand.Config, expr syntax.TestExpr) (bool, error) {
 		case "=~":
 			return regexp.MatchString(b, a)
 		case "-nt", "-ot", "-ef":
-			f, e := os.Stat(a)
-			g, h := os.Stat(b)
-			if e != nil || h != nil {
-				return false, nil
-			}
-			if op == "-ef" {
-				return os.SameFile(f, g), nil
-			}
-			if op == "-nt" {
-				return f.ModTime().After(g.ModTime()), nil
-			}
-			return f.ModTime().Before(g.ModTime()), nil
+			return testFiles(a, op, b), nil
 		case "-eq", "-ne", "-ge", "-gt", "-le", "-lt":
 			i, err := integerNumber(a)
 			if err != nil {
@@ -400,4 +389,19 @@ func nestedArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (syntax.Arithm
 		}
 	}
 	return expr, nil
+}
+
+func testFiles(a, op, b string) bool {
+	f, e := os.Stat(a)
+	g, h := os.Stat(b)
+	if e != nil || h != nil {
+		return false
+	}
+	if op == "-ef" {
+		return os.SameFile(f, g)
+	}
+	if op == "-nt" {
+		return f.ModTime().After(g.ModTime())
+	}
+	return f.ModTime().Before(g.ModTime())
 }

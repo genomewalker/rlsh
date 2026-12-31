@@ -586,7 +586,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 		}
 	} else {
 		switch cmd {
-		case "whence", "type", "which", "shift", "trap", "unset", "functions", "unfunction", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
+		case "[", "test", "whence", "type", "which", "shift", "trap", "unset", "functions", "unfunction", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
 			prefix += cmd + ":"
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -1835,14 +1835,6 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			case "print", "echo", "printf":
 				m.status = m.runPrint(a, m.printContext(a))
 				return
-			case "test":
-				if len(a) == 3 && (a[1] == "-n" || a[1] == "-z") {
-					m.status = 0
-					if (a[1] == "-n") != (a[2] != "") {
-						m.status = 1
-					}
-					return
-				}
 			case "true":
 				m.status = 0
 				return
@@ -1931,7 +1923,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "exit":
+		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "exit":
 			if !canInline || i != len(cmds)-1 {
 				var program bytes.Buffer
 				if err := m.childOptions(&program); err != nil {
@@ -2071,6 +2063,8 @@ func (m *machine) builtin(a, previousPipe []string) error {
 	prev := m.status
 	m.status = 0
 	switch a[0] {
+	case "test", "[":
+		m.runTest(a, previousPipe, prev)
 	case "trap":
 		m.status = m.trap(a[1:])
 	case "source", ".", "eval":
