@@ -264,6 +264,7 @@ func native(home string, args []string) error {
 	m.markReadonly(subshellLevel, true)
 	var stageBuiltin []string
 	stageLine := -1
+	var stageLines []int
 	m.shellPID = os.Getpid()
 	if len(args) >= 6 && args[0] == "--child" && args[4] == "-c" {
 		pid, err := strconv.Atoi(args[1])
@@ -290,8 +291,9 @@ func native(home string, args []string) error {
 		}
 		if header, ok := strings.CutPrefix(args[3], "@line:"); ok {
 			raw, prelude, found := strings.Cut(header, "\n")
-			line, err := strconv.Atoi(raw)
-			if !found || err != nil || line < 0 {
+			number, positions, mapped := strings.Cut(raw, ":")
+			line, err := strconv.Atoi(number)
+			if !found || err != nil || line < 0 || mapped && json.Unmarshal([]byte(positions), &stageLines) != nil {
 				return errors.New("invalid pipeline line")
 			}
 			stageLine = line
@@ -435,9 +437,10 @@ func native(home string, args []string) error {
 			m.commandEnd += job.LineOffset
 		}
 		if stageLine >= 0 {
-			// The generated function stage is one statement on the original pipeline line.
+			// A stage is one parsed statement, possibly a compound command.
+			m.pendingLines = stageLines
 			m.sourceBase = stageLine - 1
-			m.commandEnd = stageLine
+			m.commandEnd += stageLine - 1
 		}
 		if err := m.program(args[1], false); err != nil {
 			if errors.Is(err, errBareBackground) {
@@ -1194,7 +1197,16 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			if err := printChild(&body, &bare); err != nil {
 				return err
 			}
-			c.argv = m.childCommand(&body, start, m.zero, m.args)
+			// Redirections are handled by the launcher and absent from the child AST.
+			first := m.stmtLine(st)
+			lines := m.statementLines(&bare)
+			lines[0] = 1
+			for i := 1; i < len(lines); i++ {
+				lines[i] += 1 - first
+			}
+			raw, _ := json.Marshal(lines)
+			header := "@line:" + strconv.Itoa(max(0, m.sourceBase+first)) + ":" + string(raw) + "\n"
+			c.argv = m.childWithHeader(&body, start, m.zero, m.args, header)
 			// Parentheses already start a subshell when the child evaluates them.
 			_, parens := st.Cmd.(*syntax.Subshell)
 			c.env = m.stageVarsEnv(!parens)
