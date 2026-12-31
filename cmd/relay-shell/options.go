@@ -178,6 +178,10 @@ func (m *machine) childCommand(body *bytes.Buffer, start int, zero string, args 
 func (m *machine) childWithHeader(body *bytes.Buffer, start int, zero string, args []string, header string) []string {
 	text := body.String()
 	prelude := text[:start]
+	if len(m.disabledBuiltins) > 0 {
+		raw, _ := json.Marshal(sortedKeys(m.disabledBuiltins))
+		prelude = "@disabled:" + string(raw) + "\n" + prelude
+	}
 	if m.lastSub[0] != "" {
 		raw, _ := json.Marshal(m.lastSub)
 		prelude = "@sub:" + string(raw) + "\n" + prelude

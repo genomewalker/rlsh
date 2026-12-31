@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const nativeBuiltins = ": . alias unalias autoload functions unfunction emulate source eval exec trap return break continue shift getopts zparseopts zstyle setopt unsetopt set cd chdir dirs hash unhash rehash pushd popd exit bye logout times ttyctl pushln getln unset fg bg jobs wait disown echo print printf read test [ true false pwd export readonly local typeset declare integer float let command builtin noglob - whence type which where umask"
+const nativeBuiltins = ": . alias unalias autoload functions unfunction emulate source eval exec trap return break continue shift getopts zparseopts zstyle setopt unsetopt set cd chdir dirs hash unhash rehash pushd popd exit bye logout times disable enable ttyctl pushln getln unset fg bg jobs wait disown echo print printf read test [ true false pwd export readonly local typeset declare integer float let command builtin noglob - whence type which where umask"
 const reservedWords = "local typeset export declare readonly float repeat select coproc nocorrect foreach end integer if then elif else fi for in while until case esac do done function time { } [[ !"
 
 func listed(words, name string) bool {
@@ -29,7 +29,7 @@ func (m *machine) resolveName(name string, pathOnly, all, system bool) []resolut
 	if system {
 		// Reporting under command -p checks only builtins and the
 		// standard search path, even for operands containing slashes.
-		if listed(nativeBuiltins, name) {
+		if m.hasBuiltin(name) {
 			add("builtin", name)
 		} else {
 			for _, dir := range filepath.SplitList(standardCommandPath) {
@@ -55,7 +55,7 @@ func (m *machine) resolveName(name string, pathOnly, all, system bool) []resolut
 		if lazy || native || m.procedures[name] != nil {
 			add("function", name)
 		}
-		if listed(nativeBuiltins, name) {
+		if m.hasBuiltin(name) {
 			add("builtin", name)
 		}
 		if len(found) > 0 && !all {
@@ -255,7 +255,7 @@ func (m *machine) whencePatterns(whenceName string, args []string, pathOnly, all
 			group("alias", nil, aliases)
 			group("reserved", strings.Fields(reservedWords), nil)
 			group("function", functions, nil)
-			group("builtin", strings.Fields(nativeBuiltins), nil)
+			group("builtin", m.builtinNames(false), nil)
 		}
 		if all {
 			delayed = append(delayed, matcher)

@@ -7657,6 +7657,34 @@ for op in ('pushln', 'pushln --', 'pushln -', 'pushln -n x', 'pushln -- -n x',
                   '; getln; print -r -- "$?:<$REPLY>"; read -rz; print -r -- "$?:<$REPLY>"'))
 
 for op in (
+    'disable builtin; whence -w builtin | cat', 'disable builtin print; whence -w print | cat',
+    'whence -w enable disable', 'disable', 'enable | grep -Ex "disable|enable|print|echo"',
+    'disable print', 'disable print; disable print', 'enable echo', 'disable -- -',
+    'disable echo print; enable print', 'disable print; print hello',
+    'disable print; builtin print hello', 'disable print; enable print; print ok',
+    'disable print; whence -w print; type print; command -v print',
+    'disable print; whence -wm "print"', 'disable print; whence -w print | cat',
+    'disable echo; echo fallback; whence -w echo', 'disable printf; printf "%s" fallback',
+    'disable print; (disable; enable print; print child); disable',
+    'disable print; echo "$(disable)"', 'disable print; disable | cat',
+    'disable print | cat', 'true | disable print', 'disable print >out; disable >>out; cat out',
+    'builtin disable print; builtin enable print', 'disable print; print() { echo fn; }; print',
+    'disable print; echo $builtins[print] $dis_builtins[print] ${+dis_builtins[echo]}',
+    'disable print; enable print; echo ${+dis_builtins[print]} $builtins[print]',
+    'disable bogus_shell_builtin', 'enable bogus_shell_builtin', 'disable bogus1 print bogus2',
+    'disable -b', 'enable -x', 'disable -m "p[r]int*"', 'disable -m "no_such_builtin_*"',
+    'disable -m "[" print', 'disable -m "zzzzzz" print', 'disable -m print; enable -m print',
+    'disable print; enable -m "no_such_builtin_*"', 'disable print; disable -m',
+    'disable builtin; builtin echo foo', 'disable command; command echo foo',
+    'disable noglob; noglob echo foo', 'disable exec; exec echo foo',
+    'disable print; x=print; $x hello', 'disable print; x=print; builtin $x hello',
+    'disable setopt; (disable); enable setopt', 'disable disable; enable disable',
+    'disable print; disable echo; enable -m "echo"; echo ok',
+    'disable print; (enable print; (print child); disable); whence -w print',
+):
+    cases.append((f'builtin availability {len(cases)}', op+'; echo rc=$? pipe=$pipestatus; disable'))
+
+for op in (
     'ttyctl', 'ttyctl -f', 'ttyctl -u', 'ttyctl -f; ttyctl -u', 'ttyctl -ff',
     'ttyctl -fu', 'ttyctl -uf', 'ttyctl -u -f', 'ttyctl -f -u', 'ttyctl -',
     'ttyctl --', 'ttyctl --f', 'ttyctl -f --', 'ttyctl -f bad', 'ttyctl -fx',
@@ -8819,7 +8847,7 @@ with tempfile.TemporaryDirectory() as d:
                     stdout=stdout.replace(os.fsencode(Path(cwd).resolve()), b'<work>')
                 out.append((p.returncode,stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("ttyctl builtin ", "line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("builtin availability ", "ttyctl builtin ", "line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:

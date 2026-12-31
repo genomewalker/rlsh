@@ -71,7 +71,7 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 		return nil, false
 	}
 	switch name {
-	case "galiases", "saliases", "aliases", "builtins", "commands", "functions", "functions_source", "parameters":
+	case "galiases", "saliases", "aliases", "builtins", "dis_builtins", "commands", "functions", "functions_source", "parameters":
 	default:
 		return nil, false
 	}
@@ -94,8 +94,8 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 				table[k] = v
 			}
 		}
-	case "builtins":
-		for _, k := range strings.Fields(nativeBuiltins) {
+	case "builtins", "dis_builtins":
+		for _, k := range m.builtinNames(name == "dis_builtins") {
 			table[k] = "defined"
 		}
 	case "functions_source":

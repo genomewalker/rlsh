@@ -58,9 +58,9 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		kind = "association"
 	}
 	switch name {
-	case "galiases", "saliases", "aliases", "commands", "functions", "functions_source", "options", "builtins", "parameters":
+	case "galiases", "saliases", "aliases", "commands", "functions", "functions_source", "options", "builtins", "dis_builtins", "parameters":
 		if v.Kind == expand.Associative && e.assoc[name] == nil {
-			special, hidden, readonly = true, true, name == "builtins" || name == "parameters" || name == "functions_source"
+			special, hidden, readonly = true, true, name == "builtins" || name == "dis_builtins" || name == "parameters" || name == "functions_source"
 		}
 	case "dirstack", "nameddirs":
 		special, hidden = true, true
@@ -193,7 +193,7 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 			} else {
 				v = e.rawVariable(k)
 			}
-		case "builtins", "commands", "functions", "options", "parameters":
+		case "builtins", "dis_builtins", "commands", "functions", "options", "parameters":
 			v = expand.Variable{Set: true, Kind: expand.Associative}
 		case "0", "-", "?", "!", "#", "$", "*", "@":
 			v = e.rawVariable(k)
@@ -218,7 +218,7 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 		k, _, _ := strings.Cut(pair, "=")
 		add(k)
 	}
-	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv status pipestatus funcstack funcfiletrace funcsourcetrace functrace aliases galiases saliases builtins commands functions functions_source options parameters LINENO OPTIND OPTARG") {
+	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv status pipestatus funcstack funcfiletrace funcsourcetrace functrace aliases galiases saliases builtins dis_builtins commands functions functions_source options parameters LINENO OPTIND OPTARG") {
 		add(k)
 	}
 	return table

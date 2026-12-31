@@ -1201,6 +1201,12 @@ replacement commands are unsupported. Use `command -v`, `type`, `which`
 or `whence` for lookup. Use `command NAME` to run an executable or
 `builtin NAME` to bypass a function with the same name.
 
+Use `disable print` to remove a builtin from command lookup and `enable print`
+to restore it. Functions and external programs with the same name remain
+available. Run `disable` or `enable` alone to list the corresponding builtins.
+Use `-m` with quoted patterns to change several names at once. Subshells
+inherit the selection and can change it independently.
+
 Use `print -r -- =cat` to print the executable path or `tools==cat:=ls`
 to store two paths separated by a colon. Arrays also accept executable
 paths, as in `tools=(=cat =ls)`. Quote the leading equals sign

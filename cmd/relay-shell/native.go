@@ -96,6 +96,7 @@ type machine struct {
 	args                             []string
 	done, tty, pipefail              bool
 	freezeTTY                        bool
+	disabledBuiltins                 map[string]bool
 	jobs                             map[int]*job
 	next                             int
 	pipe                             []string
@@ -347,12 +348,30 @@ func native(home string, args []string) error {
 			}
 			args[3] = prelude
 		}
+		var disabled []string
+		if header, ok := strings.CutPrefix(args[3], "@disabled:"); ok {
+			raw, prelude, found := strings.Cut(header, "\n")
+			if !found || json.Unmarshal([]byte(raw), &disabled) != nil {
+				return errors.New("invalid disabled builtins")
+			}
+			args[3] = prelude
+		}
 		// Replaying declarations recreates bodies, not their source locations.
 		files, order := m.functionFiles, m.functionOrder
 		m.functionOrder = assocOrder{}
 		m.functionFiles = nil
 		if err := m.program(args[3], false); err != nil {
 			return err
+		}
+		// Child setup uses builtins such as setopt even when disabled by the caller.
+		if len(disabled) > 0 {
+			m.disabledBuiltins = map[string]bool{}
+			for _, name := range disabled {
+				if !listed(nativeBuiltins, name) {
+					return errors.New("invalid disabled builtin")
+				}
+				m.disabledBuiltins[name] = true
+			}
 		}
 		m.functionFiles = files
 		for name, origin := range files {
@@ -714,7 +733,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 		}
 	} else {
 		switch cmd {
-		case "exit", "bye", "logout", "times", "ttyctl", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
+		case "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
 			prefix += cmd + ":"
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -1643,7 +1662,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		// External programs expand redirections after the fork in Zsh.
 		if len(st.Redirs) > 0 && len(c.argv) > 0 && env.stageWrites == nil {
 			name := c.argv[0]
-			if _, lazy := m.lazy[name]; c.anonymous == nil && !listed(nativeBuiltins, name) && name != "exec" && m.procedures[name] == nil && !lazy {
+			if _, lazy := m.lazy[name]; c.anonymous == nil && !m.hasBuiltin(name) && name != "exec" && m.procedures[name] == nil && !lazy {
 				isolate()
 			}
 		}
@@ -1724,7 +1743,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					m.status = subStatus
 					return
 				}
-			case canInline && i == len(cmds)-1 && (listed(nativeBuiltins, a[0]) || m.procedures[a[0]] != nil):
+			case canInline && i == len(cmds)-1 && (m.hasBuiltin(a[0]) || m.procedures[a[0]] != nil):
 				// $0 is temporary here, changes to argv survive a builtin.
 				if p.zero != nil {
 					saved := m.zero
@@ -1816,7 +1835,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		for _, pair := range c.env {
 			k, _, _ := strings.Cut(pair, "=")
 			if err := m.checkWritable(k); err != nil {
-				if listed(nativeBuiltins, a[0]) || m.procedures[a[0]] != nil {
+				if m.hasBuiltin(a[0]) || m.procedures[a[0]] != nil {
 					m.fail(err)
 				} else {
 					m.reportCommandError("", err)
@@ -1825,7 +1844,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return
 			}
 		}
-		for a[0] == "exec" || len(a) > 1 && a[0] == "builtin" && a[1] == "exec" {
+		for !m.disabledBuiltins["exec"] && (a[0] == "exec" || len(a) > 1 && !m.disabledBuiltins["builtin"] && a[0] == "builtin" && a[1] == "exec") {
 			if a[0] == "builtin" {
 				a = a[1:]
 			}
@@ -1863,7 +1882,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		if single && c.replace {
 			defer m.finishExec()
 		}
-		if len(a) == 1 && a[0] == "exec" && len(c.redirects) > 0 && len(cmds) == 1 && !s.Background && len(c.env) == 0 {
+		if len(a) == 1 && a[0] == "exec" && !m.disabledBuiltins["exec"] && len(c.redirects) > 0 && len(cmds) == 1 && !s.Background && len(c.env) == 0 {
 			// Use the same ordered redirect plan as ordinary commands.
 			// Install it only once every redirect has succeeded.
 			if m.tty {
@@ -1881,16 +1900,24 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			c.argv = a
 		}
 		forceBuiltin := false
-		if a[0] == "builtin" {
+		if a[0] == "builtin" && !m.disabledBuiltins["builtin"] {
 			a = a[1:]
 			if len(a) == 0 {
 				a = []string{":"}
-			} else if !listed(nativeBuiltins, a[0]) {
+			} else if !m.hasBuiltin(a[0]) {
 				m.fail(fmt.Errorf("no such builtin: %s", a[0]))
 				return
 			}
 			c.argv = a
 			forceBuiltin = true
+		}
+		// A disabled builtin can still resolve to a function or an executable.
+		if m.disabledBuiltins[a[0]] {
+			_, lazy := m.lazy[a[0]]
+			if !lazy && m.procedures[a[0]] == nil && c.anonymous == nil {
+				continue
+			}
+			goto functionLookup
 		}
 		if a[0] == "command" {
 			args, mode, system := commandOptions(a[1:])
@@ -1955,12 +1982,18 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					return
 				}
 				start := program.Len()
-				program.WriteString(`builtin "$0" "$@"`)
+				// With builtin disabled the caller cannot have forced a builtin.
+				if m.disabledBuiltins["builtin"] {
+					program.WriteString(`"$0" "$@"`)
+				} else {
+					program.WriteString(`builtin "$0" "$@"`)
+				}
 				c.env = append(c.env, m.shellVarsEnv()...)
 				c.argv = m.childCommand(&program, start, a[0], a[1:])
 			}
 			continue
 		}
+	functionLookup:
 		if _, lazy := m.lazy[a[0]]; !forceBuiltin && lazy && m.procedures[a[0]] == nil && (single || canInline && i == len(cmds)-1) {
 			if err := m.loadFunction(a[0]); err != nil {
 				m.fail(err)
@@ -2039,7 +2072,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		if single && len(c.env) == 0 {
 			// Zsh reports a buffered stdout failure after a builtin, without
 			// changing its exit status. It clears when stdout is reopened.
-			if listed(nativeBuiltins, a[0]) || a[0] == "echo" || a[0] == "print" {
+			if m.hasBuiltin(a[0]) || a[0] == "echo" || a[0] == "print" {
 				defer func() {
 					if m.stdoutFailed && os.Stdout == nil {
 						m.reportCommandError("", errors.New("write error: bad file descriptor"))
@@ -2138,7 +2171,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "exit", "bye", "logout", "times", "ttyctl", "pushln":
+		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "pushln":
 			if !canInline || i != len(cmds)-1 {
 				var program bytes.Buffer
 				if err := m.childOptions(&program); err != nil {
@@ -2294,6 +2327,8 @@ func (m *machine) builtin(a, previousPipe []string) error {
 		return m.returnFrom(a, prev)
 	case "break", "continue":
 		return m.jumpLoop(a)
+	case "enable", "disable":
+		m.status = m.changeBuiltins(a)
 	case "ttyctl":
 		return m.ttyControl(a[1:])
 	case "pushln":

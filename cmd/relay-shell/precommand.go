@@ -30,7 +30,7 @@ func (m *machine) commandFields(cfg *expand.Config, words []*syntax.Word, c *com
 		}
 		name := pending[0]
 		_, lazy := m.lazy[name]
-		if forced || (m.procedures[name] == nil && !lazy) {
+		if !m.disabledBuiltins[name] && (forced || (m.procedures[name] == nil && !lazy)) {
 			switch name {
 			case "builtin":
 				forced = true
@@ -79,7 +79,7 @@ func (m *machine) commandFields(cfg *expand.Config, words []*syntax.Word, c *com
 		}
 		if forced {
 			prefix = append(prefix, "builtin")
-			if !listed(nativeBuiltins, name) {
+			if !m.hasBuiltin(name) {
 				return append(prefix, name), nil
 			}
 		}
