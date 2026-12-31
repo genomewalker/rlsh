@@ -26,7 +26,7 @@ func TestFlagSeparatorSyntax(t *testing.T) {
 func TestWordCountWithoutMaterializingFields(t *testing.T) {
 	s := strings.Repeat("a,", maxArraySize+1)
 	sep := ","
-	if got := wordCount([]string{s}, " ", &sep, false); got != maxArraySize+2 {
+	if got := wordCount([]string{s}, " ", &sep, false, false); got != maxArraySize+2 {
 		t.Fatal(got)
 	}
 	if got := capitalizeWords("élÈVE_ŁÓDŹ-2FA"); got != "Élève_Łódź-2fa" {

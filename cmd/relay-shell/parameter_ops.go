@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -43,11 +44,18 @@ func readIndex(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
 	return left + "," + right, err
 }
 
-func subsequence(values []string, scalar bool, count, start, end int) ([]string, int) {
+// Cut the original string so malformed bytes survive character selection.
+func scalarSlice(s string, start, end int, bytes bool) string {
+	_, rest := padCut(s, start, bytes)
+	value, _ := padCut(rest, end-start, bytes)
+	return value
+}
+
+func subsequence(values []string, scalar, bytes bool, count, start, end int) ([]string, int) {
 	start = min(max(0, start), count)
 	end = min(max(start, end), count)
 	if scalar {
-		return []string{string([]rune(values[0])[start:end])}, end - start
+		return []string{scalarSlice(values[0], start, end, bytes)}, end - start
 	}
 	return values[start:end], end - start
 }
@@ -77,6 +85,9 @@ func sliceBounds(cfg *expand.Config, s *syntax.Slice, count int) (int, int, erro
 		return 0, 0, err
 	}
 	if length < 0 {
+		if count+length < start {
+			return 0, 0, fmt.Errorf("substring expression: %d < %d", count+length, start)
+		}
 		return start, count + length, nil
 	}
 	return start, start + length, nil

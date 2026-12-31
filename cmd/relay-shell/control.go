@@ -311,6 +311,19 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 		} else if at >= 3 && src[at-3:at] == "$"+"{#" && strings.HasPrefix(src[at:], "$"+"{") {
 			mask = nestedMask(src, at)
+		} else if e.Text == "cannot combine multiple parameter expansion operators" {
+			// Zsh measures the result of the operator. Hide only the
+			// length marker, keeping all operands in the normal parser.
+			start := strings.LastIndex(src[:at], "$"+"{#")
+			if start >= 0 && start+3 < at && masks[start+2] == "" {
+				name := src[start+3 : at]
+				if i := strings.IndexByte(name, '['); i >= 0 && strings.HasSuffix(name, "]") {
+					name = name[:i]
+				}
+				if namePattern.MatchString(name) {
+					at, mask = start+2, "#"
+				}
+			}
 		} else if at > 0 && strings.HasPrefix(src[at-1:], ":#") {
 			// The Bash parser rejects a length plus a prefix operator.
 			// Preserve the length marker as part of this filter's name.
@@ -523,6 +536,11 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				}
 				if flag := masks[int(b.Param.Pos().Offset())]; flag != "" && len(b.Param.Value) >= len(flag) {
 					b.Param.Value = flag + b.Param.Value[len(flag):]
+					if flag == "#" {
+						b.Length = true
+						b.Param.Value = b.Param.Value[1:]
+						b.Param.ValuePos = syntax.NewPos(b.Param.Pos().Offset()+1, b.Param.Pos().Line(), b.Param.Pos().Col()+1)
+					}
 					if flag == ":" && b.Exp != nil {
 						b.Param.Value = ""
 						switch b.Exp.Op {

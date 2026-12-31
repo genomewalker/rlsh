@@ -454,7 +454,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	assoc := v.Kind == expand.Associative
 	scalar := !assoc && v.Kind != expand.Indexed
 	transform := p.Repl != nil || removesPattern(p.Exp)
-	if scalar && name != "LINENO" && !transform && filter == "" && !inner && nested == nil && !(ordered && !p.Excl && p.Names == 0 && p.Slice == nil) && !flagged && !hasDefault && len(mods) == 0 && p.Index == nil && !strings.HasPrefix(suffix, "[") && !(length && used > 0) {
+	if scalar && name != "LINENO" && !transform && filter == "" && !inner && nested == nil && !(ordered && !p.Excl && p.Names == 0 && p.Slice == nil) && !flagged && !hasDefault && len(mods) == 0 && p.Index == nil && !strings.HasPrefix(suffix, "[") && !length && p.Slice == nil {
 		return nil, 0, false, nil
 	}
 	if !v.IsSet() && !flags.has("+") && cfg.NoUnset && p.Exp == nil {
@@ -548,9 +548,12 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	}
 	set := v.IsSet()
 
+	// Keep subscripts and slice bounds in the same units as scalar
+	// length. In C and POSIX, even a valid UTF-8 sequence spans bytes.
+	bytes := byteLocale(env)
 	if scalar {
 		list = []string{v.Str}
-		count = utf8.RuneCountInString(v.Str)
+		count = padLength(v.Str, bytes)
 	}
 	if search != "" && assoc {
 		var err error
@@ -576,7 +579,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		if start < 0 && !scalar && strings.HasPrefix(left, "-") {
 			end = -1
 		}
-		list, count = subsequence(list, scalar, count, start, end+1)
+		list, count = subsequence(list, scalar, bytes, count, start, end+1)
 		set = set && count > 0
 		single = false
 	}
@@ -598,7 +601,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			set = set && i >= 0 && i < count
 			if set {
 				if scalar {
-					value = string([]rune(v.Str)[i])
+					value = scalarSlice(v.Str, i, i+1, bytes)
 				} else {
 					value = list[i]
 				}
@@ -610,7 +613,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		if !hasDefault && !set && cfg.NoUnset && !flags.has("+") && (!scalar || idx == "0") {
 			return nil, 0, false, expand.UnsetParameterError{Node: p, Message: "subscript [" + idx + "] not set"}
 		}
-		count = utf8.RuneCountInString(value)
+		count = padLength(value, bytes)
 		list = []string{value}
 	}
 	if p.Slice != nil && len(mods) == 0 {
@@ -618,7 +621,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		if err != nil {
 			return nil, 0, false, err
 		}
-		list, count = subsequence(list, scalar || single, count, start, end)
+		list, count = subsequence(list, scalar || single, bytes, count, start, end)
 	}
 	preserveFields := false
 	if zip {
@@ -669,7 +672,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		}
 		count = len(list)
 		if scalar && count == 1 {
-			count = utf8.RuneCountInString(list[0])
+			count = padLength(list[0], bytes)
 		}
 	} else if p.Repl != nil || p.Exp != nil && !hasDefault {
 		var err error
@@ -683,7 +686,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			return nil, 0, false, err
 		}
 		if (single || scalar) && len(list) > 0 {
-			count = utf8.RuneCountInString(list[0])
+			count = padLength(list[0], bytes)
 		}
 	}
 	keepEmpty := false
@@ -706,7 +709,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			}
 			count = len(list)
 			if count == 1 {
-				count = utf8.RuneCountInString(list[0])
+				count = padLength(list[0], bytes)
 			}
 		}
 	}
@@ -719,7 +722,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	// Word counts operate on each selected value before joining,
 	// splitting, case conversion, or duplicate removal.
 	if mode := strings.LastIndexAny(flags.opts, "wW"); length && mode >= 0 {
-		n := wordCount(list, ifs, flags.split, flags.opts[mode] == 'W')
+		n := wordCount(list, ifs, flags.split, flags.opts[mode] == 'W', bytes)
 		return []string{strconv.Itoa(n)}, used, true, nil
 	}
 	if flagged {
@@ -736,7 +739,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			}
 		}
 		if flags.quoteStyle == '+' || strings.ContainsAny(flags.opts, "ULCqVg") {
-			flags.byteMode = byteLocale(cfg.Env)
+			flags.byteMode = bytes
 		}
 		if flags.forceSplit && flags.split == nil && !length && (ifs != "" || len(list) == 1) {
 			join := sep
@@ -744,7 +747,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 				join, flags.join = *flags.join, nil
 			}
 			value := strings.Join(list, join)
-			list, err = c.split(value, ifs, byteLocale(env))
+			list, err = c.split(value, ifs, bytes)
 			if err != nil {
 				return nil, 0, false, err
 			}
@@ -767,7 +770,6 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			// Do not modify the array shared with the caller.
 			list = append([]string(nil), list...)
 		}
-		bytes := byteLocale(cfg.Env)
 		for i, s := range list {
 			for _, mod := range mods {
 				var err error
@@ -779,7 +781,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			list[i] = s
 		}
 		if (single || scalar) && len(list) > 0 {
-			count = utf8.RuneCountInString(list[0])
+			count = padLength(list[0], bytes)
 		}
 	}
 	if flags.left != nil || flags.right != nil {

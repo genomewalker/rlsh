@@ -81,14 +81,14 @@ func capitalizeWords(s string) string {
 	}, s)
 }
 
-func wordCount(values []string, ifs string, sep *string, keepEmpty bool) int {
+func wordCount(values []string, ifs string, sep *string, keepEmpty, bytes bool) int {
 	n := 0
 	if sep != nil {
 		// With an explicit separator Zsh counts the final field even
 		// when empty, but (w) skips empty fields before separators.
 		for _, s := range values {
 			if *sep == "" {
-				n += max(1, utf8.RuneCountInString(s))
+				n += max(1, padLength(s, bytes))
 				continue
 			}
 			n++
