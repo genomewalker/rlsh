@@ -55,7 +55,7 @@ type machine struct {
 	preparsed                        bool
 	commandAliases                   aliasSnapshot
 	lazyParams                       map[string]lazyParamState
-	loadedBuiltins                   map[string]bool
+	loadedModules                    moduleState
 	globalAliases, suffixAliases     map[string]string
 	disabledAliases                  map[string]bool
 	disabledSuffixes                 map[string]bool
@@ -793,7 +793,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 		}
 	} else {
 		switch cmd {
-		case "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "ulimit", "limit", "unlimit", "setopt", "unsetopt":
+		case "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zmodload", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "ulimit", "limit", "unlimit", "setopt", "unsetopt":
 			prefix += cmd + ":"
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -968,6 +968,9 @@ func (e wordEnv) Get(name string) expand.Variable {
 
 func (e wordEnv) rawVariable(name string) expand.Variable {
 	var value string
+	if e.machine != nil && e.machine.loadedModules.removed("zsh/parameter", "p:"+name) && !e.machine.localParameter(name) {
+		return expand.Variable{}
+	}
 	if name == "LINENO" && e.machine != nil {
 		return expand.Variable{Set: true, Kind: expand.String, Str: strconv.Itoa(e.machine.sourceLine)}
 	}
@@ -978,7 +981,11 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 			}
 		}
 	}
+	if e.machine != nil && (name == "options" || name == "dirstack" || name == "nameddirs") {
+		e.machine.loadParameter(name)
+	}
 	if e.machine != nil && e.machine.dynamicArrayParameter(name) {
+		e.machine.loadParameter(name)
 		return expand.Variable{Set: true, Kind: expand.Indexed, List: e.machine.dynamicArrayValues(name)}
 	}
 	switch name {
@@ -1977,7 +1984,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			forceBuiltin = true
 		}
 		// A disabled builtin can still resolve to a function or an executable.
-		if m.disabledBuiltins[a[0]] {
+		if m.disabledBuiltins[a[0]] || m.removedBuiltin(a[0]) {
 			if !m.hasFunction(a[0]) && c.anonymous == nil {
 				continue
 			}
@@ -2235,7 +2242,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
+		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
 			if !canInline || i != len(cmds)-1 {
 				var program bytes.Buffer
 				if err := m.childOptions(&program); err != nil {
@@ -2379,11 +2386,8 @@ func cpuTime(t syscall.Timeval) string {
 func (m *machine) builtin(a, previousPipe []string) error {
 	prev := m.status
 	m.status = 0
-	if lazyBuiltin(a[0]) {
-		if m.loadedBuiltins == nil {
-			m.loadedBuiltins = make(map[string]bool)
-		}
-		m.loadedBuiltins[a[0]] = true
+	if mod := builtinModule[a[0]]; mod != "" {
+		m.modules().load(mod)["b:"+a[0]] = true
 	}
 	switch a[0] {
 	case "test", "[":
@@ -2441,6 +2445,8 @@ func (m *machine) builtin(a, previousPipe []string) error {
 		} else {
 			m.finishExitTrap()
 		}
+	case "zmodload":
+		m.status = m.zmodload(a[1:])
 	case "zformat":
 		return m.zformat(a[1:])
 	case "zstyle":

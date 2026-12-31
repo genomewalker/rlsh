@@ -71,12 +71,18 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 		return nil, false
 	}
 	switch name {
-	case "galiases", "saliases", "aliases", "dis_aliases", "dis_galiases", "dis_saliases", "builtins", "dis_builtins", "commands", "functions", "dis_functions", "functions_source", "dis_functions_source", "parameters":
+	case "galiases", "saliases", "aliases", "dis_aliases", "dis_galiases", "dis_saliases", "builtins", "dis_builtins", "commands", "functions", "dis_functions", "functions_source", "dis_functions_source", "parameters", "modules":
 	default:
 		return nil, false
 	}
+	m.loadParameter(name)
 	table := map[string]string{}
 	switch name {
+	case "modules":
+		if m.localParameter(name) {
+			return nil, false
+		}
+		return m.moduleTable(), true
 	case "galiases", "saliases", "aliases", "dis_aliases", "dis_galiases", "dis_saliases":
 		if !m.aliasParameter(name) || m.lazyParams[name] == paramDetached {
 			return nil, false
@@ -86,7 +92,7 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 	case "builtins", "dis_builtins":
 		for _, k := range m.builtinNames(name == "dis_builtins") {
 			table[k] = "defined"
-			if lazyBuiltin(k) && !m.loadedBuiltins[k] {
+			if mod := builtinModule[k]; mod != "" && !m.loadedModules[mod]["b:"+k] {
 				table[k] = "undefined"
 			}
 		}
@@ -148,9 +154,10 @@ func (e wordEnv) externalCommands(key string, single bool) map[string]string {
 }
 
 func (e wordEnv) lookupTable(name, idx string, single bool) (map[string]string, bool) {
-	if _, overridden := e.assoc[name]; overridden || e.machine == nil {
+	if _, overridden := e.assoc[name]; overridden || e.machine == nil || e.machine.loadedModules.removed("zsh/parameter", "p:"+name) {
 		return nil, false
 	}
+	e.machine.loadParameter(name)
 	if name == "parameters" {
 		return e.parameterTable(idx, single), true
 	}
@@ -166,9 +173,4 @@ func presenceNumber(cfg *expand.Config, p *syntax.ParamExp) (int, error) {
 		return 1, nil
 	}
 	return 0, nil
-}
-
-// These autoloaded entries change from undefined to defined on first use.
-func lazyBuiltin(k string) bool {
-	return k == "limit" || k == "unlimit" || k == "ulimit" || k == "zformat" || k == "zstyle" || k == "zparseopts"
 }

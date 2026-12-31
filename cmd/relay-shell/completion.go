@@ -49,7 +49,7 @@ func (m *machine) complete(line []rune, pos int) ([][]rune, int) {
 		for _, name := range strings.Fields(promptCommands) {
 			add(name)
 		}
-		for _, name := range strings.Fields(nativeBuiltins) {
+		for _, name := range m.builtinNames(false) {
 			add(name)
 		}
 		for name := range m.aliasText {

@@ -720,6 +720,20 @@ starting another job. It identifies the last process in that pipeline.
     wait "$first" || print -u2 'source check failed'
     wait "$second" || print -u2 'tests failed'
 
+Use `zmodload` to list loaded native modules. A builtin such as
+`ulimit` loads just its own feature on first use. To enable the whole
+native resource module, run `zmodload zsh/rlimits`. Inspect its features
+with `zmodload -Fl zsh/rlimits` or test for an enabled builtin with
+`zmodload -Fe zsh/rlimits +b:ulimit`. Removing an active feature with
+`zmodload -F zsh/rlimits -b:ulimit` hides the command. Use `+b:ulimit`
+to restore it or unload the module with `zmodload -u zsh/rlimits` to
+restore automatic loading.
+
+The native registry covers `zsh/main`, `zsh/rlimits` and the implemented
+features of `zsh/parameter` and `zsh/zutil`. The entries for `zsh/zle`
+and `zsh/complete` track dependencies only. No shared objects are loaded.
+Use explicit Zsh mode for external modules and Zsh editor widgets.
+
 Use `ulimit -a` to see soft resource limits and `ulimit -Ha` for ceilings.
 For example, `ulimit -n 128` sets the open file limit for the shell and
 its children. A hard-only change such as `ulimit -Hc 40` takes effect in

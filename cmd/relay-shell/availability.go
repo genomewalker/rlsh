@@ -8,13 +8,13 @@ import (
 )
 
 func (m *machine) hasBuiltin(name string) bool {
-	return !m.disabledBuiltins[name] && listed(nativeBuiltins, name)
+	return !m.disabledBuiltins[name] && !m.removedBuiltin(name) && listed(nativeBuiltins, name)
 }
 
 func (m *machine) builtinNames(disabled bool) []string {
 	names := map[string]bool{}
 	for _, name := range strings.Fields(nativeBuiltins) {
-		if m.disabledBuiltins[name] == disabled {
+		if m.disabledBuiltins[name] == disabled && !m.removedBuiltin(name) {
 			names[name] = true
 		}
 	}
@@ -66,7 +66,7 @@ func (m *machine) changeAvailability(a []string) int {
 		return m.changePatterns(a[0], args)
 	}
 	disabled := &m.disabledBuiltins
-	names := strings.Fields(nativeBuiltins)
+	names := slices.DeleteFunc(strings.Fields(nativeBuiltins), m.removedBuiltin)
 	var table map[string]string
 	if functions {
 		disabled = &m.disabledFunctions

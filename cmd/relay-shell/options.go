@@ -214,7 +214,7 @@ func (m *machine) childWithHeader(body *bytes.Buffer, start int, zero string, ar
 	if len(m.styles) > 0 {
 		prelude = m.childStyles() + prelude
 	}
-	if len(m.aliasText)+len(m.globalAliases)+len(m.suffixAliases)+len(m.lazyParams) > 0 || m.aliasOrder.Buckets > aliasBuckets || m.suffixOrder.Buckets > suffixBuckets {
+	if m.loadedModules != nil || len(m.aliasText)+len(m.globalAliases)+len(m.suffixAliases)+len(m.lazyParams) > 0 || m.aliasOrder.Buckets > aliasBuckets || m.suffixOrder.Buckets > suffixBuckets {
 		prelude = "@aliases:" + m.childAliases() + "\n" + prelude
 	}
 	argv := append(m.nativeCommand(), "--child", strconv.Itoa(m.shellPID), strconv.Itoa(m.status), header+prelude, "-c", text[start:], zero)
