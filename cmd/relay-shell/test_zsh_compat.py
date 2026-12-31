@@ -7621,6 +7621,19 @@ for mode in ('-Uz', '-r', '-R', '+X', '-k'):
 cases.append(('autoload path source nested', """mkdir lib; print 'foo(){ bar(){ :; }; }; foo' >lib/foo; fpath=(lib); autoload foo; foo; type foo bar; foo; type bar"""))
 cases.append(('autoload path source file', """print 'foo(){ :; }; (type foo)' >defs; . ./defs; type foo; functions -c foo bar; unfunction foo; (type bar); foo(){ :; }; type foo"""))
 cases.append(('autoload path source quoted', """d='a $(touch marker)'; mkdir "$d"; print 'print safe' >"$d/foo"; fpath=("$d"); autoload -r foo; type foo; foo; functions -c foo bar; (type foo bar); [[ ! -e marker ]]"""))
+trace_cases=[]
+show='print -r -- "$LINENO|$funcstack|$funcfiletrace|$funcsourcetrace|$functrace"'
+for first in ('a(){ '+show+'; }','a(){\n'+show+'\n}', 'a()\n{\n'+show+'\n}'):
+ for second in ('a','b(){ a; }; b','b(){ a | cat; (a); print "$(a)"; }; b','b(){\n :\n print "$(a)"\n print "$(\n a\n )"\n}; b','b(){\n :\n a\n}\nb', 'b(){\n a | cat\n}\nb','b(){\n (a)\n}\nb','b(){\n print "$(a)"\n}\nb','functions -c a c; c','(a)','a | cat',"eval 'a'",'eval "true\na"', "print 'a' >defs; . ./defs", "c(){\n print 'a' >defs; . ./defs\n}; c"):
+  trace_cases.extend([first+'\n'+second, 'print -r -- \''+first+'\' >file; . ./file\n'+second])
+for body in (show+'\na','\n'+show+'\na','foo(){ '+show+'; a; }', 'foo(){\n'+show+'\na\n}'):
+ for mode in ('-Uz','+X','-k'):
+  for tail in ('foo','(foo)','foo; foo'):
+   trace_cases.append("a(){ "+show+"; }; fpath=(.); print -r -- '"+body+"' >foo; autoload "+mode+" foo; "+tail)
+for name in 'funcstack funcfiletrace funcsourcetrace functrace'.split():
+ for op in ('unset @; print after', 'print ${(t)@} $parameters[@]; unset @; print after','@=a; print after', 'a(){ local @=a; print $@; }; a','print ${+@} ${#@} ${(t)@}', 'shift @; print after'):
+  trace_cases.append(op.replace('@',name))
+cases.extend((f'function trace {i}', prog) for i,prog in enumerate(trace_cases))
 source_info='print -r -- "<${functions_source[$f]-M}>" "<${functions_source[bar]-M}>" "${+functions_source[$f]}" "${(ok)functions_source}"'
 for mode in ('-Uz', '-r', '-R', '+X', '-k'):
     for operand in ('foo', '"$PWD/lib/foo"', 'sub/foo'):
@@ -8659,7 +8672,7 @@ with tempfile.TemporaryDirectory() as d:
                     check_access_dates(cwd)
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 stdout=p.stdout
-                if k.startswith('autoload path source '):
+                if k.startswith(('autoload path source ', 'function trace ')):
                     # Each shell runs in a fresh directory. Compare every path component below it.
                     stdout=stdout.replace(os.fsencode(Path(cwd).resolve()), b'<work>')
                 out.append((p.returncode,stdout,files))

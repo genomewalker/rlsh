@@ -34,12 +34,14 @@ type callFrame struct {
 // Zsh quotes an autoload directory separately from its lookup key.
 // A copy or nested declaration instead records the full filename.
 type functionOrigin struct {
-	File     string
-	Autoload bool
+	File      string
+	Autoload  bool
+	Line, Gap int
+	Lines     []int `json:"lines,omitempty"`
 }
 
 func (m *machine) setFunctionFile(name string, origin functionOrigin) {
-	if origin.File == "" {
+	if origin.File == "" && origin.Line == 0 && origin.Gap == 0 && len(origin.Lines) == 0 {
 		delete(m.functionFiles, name)
 		return
 	}
@@ -63,8 +65,39 @@ func (m *machine) declareFunction(f *syntax.FuncDecl, s *syntax.Stmt) {
 		delete(m.lazy, f.Name.Value)
 	}
 	m.procedures[f.Name.Value] = f.Body
-	m.setFunctionFile(f.Name.Value, functionOrigin{File: m.definitionFile})
+	_, line, _ := m.traceCaller()
+	origin := functionOrigin{File: m.definitionFile, Line: line}
+	origin.recordLines(f.Body, int(s.Pos().Line()))
+	m.setFunctionFile(f.Name.Value, origin)
 	m.status = 0
+}
+
+// A child prelude may reformat the body, and bare autoload files parse
+// each command separately. Preserve statement lines relative to the definition.
+func (o *functionOrigin) recordLines(body *syntax.Stmt, start int) {
+	o.Gap = int(body.Pos().Line()) - start
+	o.Lines = nil
+	if block, ok := body.Cmd.(*syntax.Block); ok {
+		for _, st := range block.Stmts {
+			o.Lines = append(o.Lines, int(st.Pos().Line())-start)
+		}
+	}
+}
+
+func (m *machine) evalFunctionBody(body *syntax.Stmt, origin functionOrigin, src string) {
+	m.sourceBase = origin.Gap - int(body.Pos().Line())
+	block, ok := body.Cmd.(*syntax.Block)
+	if !ok || len(body.Redirs) != 0 || body.Negated || body.Background || len(block.Stmts) != len(origin.Lines) {
+		m.eval(body, src)
+		return
+	}
+	for i, st := range block.Stmts {
+		if m.stopList() {
+			return
+		}
+		m.sourceBase = origin.Lines[i] - int(st.Pos().Line())
+		m.eval(st, src)
+	}
 }
 
 // Ordinary shell functions share the current directory and globals. Only
@@ -108,7 +141,16 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scr
 		m.optPosition, m.optOffset = pos, off
 	}()
 	savedOpts := m.options()
-	m.stack = append([]string{argv[0]}, m.stack...)
+	origin := m.functionFiles[argv[0]]
+	fileName := origin.File
+	if fileName == "" {
+		fileName = "zsh"
+	}
+	spec := m.lazy[argv[0]]
+	if spec.init {
+		fileName = ""
+	}
+	popTrace := m.pushTrace(argv[0], fileName, origin.Line, false)
 	prev, args, zero := m.frame, m.args, m.zero
 	m.frame = &callFrame{scratch: scratch, parent: prev, locals: make(map[string]savedLocal), depth: depth}
 	m.args = argv[1:]
@@ -117,10 +159,9 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scr
 	}
 	savedAliases := m.suppressAliases
 	name := argv[0]
-	spec := m.lazy[name]
 	m.suppressAliases = spec.unalias
 	source, base := m.sourceName, m.sourceBase
-	m.sourceName, m.sourceBase = argv[0], -int(body.Pos().Line())
+	m.sourceName = argv[0]
 	outerTrap := m.exitTrap
 	m.exitTrap = nil
 	restoreContext := m.pushContext("shfunc")
@@ -149,11 +190,11 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scr
 		if !spec.init {
 			m.definitionFile = m.functionFiles[name].File
 		}
-		m.eval(body, src)
+		m.evalFunctionBody(body, origin, src)
 		m.definitionFile = file
 		pop()
 	} else {
-		m.eval(body, src)
+		m.evalFunctionBody(body, origin, src)
 	}
 	var repeat []string
 	if eager && !m.stopList() {
@@ -163,7 +204,15 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scr
 			m.fail(fmt.Errorf("%s: function not defined by file", name))
 		} else if !m.stopList() {
 			pop := m.pushContext("loadautofunc")
-			m.eval(def, src)
+			// Ksh setup replaces the current frame with the new definition.
+			// The declaration line applies to subsequent invocations.
+			declared := m.functionFiles[name]
+			file := declared.File
+			if file == "" {
+				file = "zsh"
+			}
+			m.trace.Frames[len(m.trace.Frames)-1].File = file
+			m.evalFunctionBody(def, declared, src)
 			pop()
 		}
 	}
@@ -172,7 +221,7 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scr
 	m.suppressAliases = savedAliases
 	m.restoreLocals(m.frame.locals)
 	m.restoreContexts()
-	m.stack = m.stack[1:]
+	popTrace()
 	if m.extra.localOptions {
 		m.applyOptions(savedOpts)
 	} else {

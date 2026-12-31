@@ -53,7 +53,7 @@ func (m *machine) promptContext() *promptContext {
 		source = "rlsh"
 	}
 	return &promptContext{Columns: columns, ByteMode: locale == "C" || locale == "POSIX", Percent: !m.extra.noPromptPercent, Bang: m.extra.promptBang, Status: m.status,
-		Line: m.sourceLine, FileLine: m.sourceLine - m.sourceBase, Depth: len(m.stack), Jobs: len(m.jobs), Level: l + 1,
+		Line: m.sourceLine, FileLine: m.sourceLine - m.sourceBase, Depth: len(m.trace.Frames), Jobs: len(m.jobs), Level: l + 1,
 		Source: source, Dir: dir, Home: home, Term: term}
 }
 

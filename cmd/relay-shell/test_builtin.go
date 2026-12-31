@@ -24,7 +24,7 @@ type testParser struct {
 }
 
 func (m *machine) runTest(argv, pipe []string, status int) {
-	p := testParser{cmd: argv[0], args: argv[1:], env: wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc, stack: m.stack, args: m.args, zero: m.zero, opts: m.options(), status: status, pipeline: pipe}}
+	p := testParser{cmd: argv[0], args: argv[1:], env: wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc, args: m.args, zero: m.zero, opts: m.options(), status: status, pipeline: pipe}}
 	if p.cmd == "[" {
 		if n := len(p.args); n == 0 || p.args[n-1] != "]" {
 			p.err = errors.New("']' expected")

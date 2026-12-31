@@ -27,7 +27,7 @@ func (m *machine) shift(args, pipeline []string, status int) error {
 			back = true
 		}
 	}
-	env := wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc, stack: m.stack, args: m.args, opts: m.options(), status: status, pipeline: pipeline}
+	env := wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc, args: m.args, opts: m.options(), status: status, pipeline: pipeline}
 	count := 1
 	if len(args) > 0 && env.Get(args[0]).Kind != expand.Indexed {
 		var err error
@@ -63,7 +63,7 @@ func (m *machine) shift(args, pipeline []string, status int) error {
 			m.status++
 			continue
 		}
-		if name == "pipestatus" || name == "funcstack" || name == "zsh_eval_context" {
+		if name == "pipestatus" || m.traceParameter(name) || name == "zsh_eval_context" {
 			continue
 		}
 		items := v.List[count:]

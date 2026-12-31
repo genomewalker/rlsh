@@ -641,7 +641,7 @@ func (m *machine) runLines(read func() (string, error), profile bool) error {
 	saved := m.sourceBase
 	defer func() { m.sourceBase = saved }()
 	lines := 0
-	if m.background.subshell != nil && m.textDepth == 0 {
+	if m.preparsed && m.textDepth == 0 {
 		lines = m.sourceBase
 	}
 	next := func() (string, error) {

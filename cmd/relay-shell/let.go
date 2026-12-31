@@ -47,7 +47,7 @@ func (m *machine) let(args []string) error {
 	if len(args) == 0 {
 		return errors.New("not enough arguments")
 	}
-	env := wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc, opts: m.options(), stack: m.stack}
+	env := wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc, opts: m.options()}
 	for _, arg := range args {
 		n, err := letNumber(m, env, strings.TrimSpace(arg))
 		if _, blocked := err.(readonlyError); blocked {

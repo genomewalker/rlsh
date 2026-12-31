@@ -138,15 +138,15 @@ func (m *machine) subshell(sub *syntax.Subshell, src string) {
 		return
 	}
 	body.WriteString("\n}")
-	argv := m.subshellCommand(&body, start, sub == m.finalSub, m.subshellOffset(sub), wordEnv{zero: m.zero, args: m.args})
+	argv := m.subshellCommand(&body, start, sub == m.finalSub, m.childOffset(sub.Stmts), wordEnv{zero: m.zero, args: m.args})
 	m.status = m.spawn([]command{{argv: argv, env: m.shellVarsEnv()}}, false, false, src, nil)
 }
 
-func (m *machine) subshellOffset(sub *syntax.Subshell) int {
-	if len(sub.Stmts) == 0 {
+func (m *machine) childOffset(stmts []*syntax.Stmt) int {
+	if len(stmts) == 0 {
 		return 0
 	}
-	return max(0, m.sourceBase+int(sub.Stmts[0].Pos().Line())-1)
+	return max(-1, m.sourceBase+int(stmts[0].Pos().Line())-1)
 }
 
 func (m *machine) subshellCommand(body *bytes.Buffer, start int, final bool, offset int, env wordEnv) []string {

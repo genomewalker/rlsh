@@ -64,8 +64,10 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		}
 	case "dirstack", "nameddirs":
 		special, hidden = true, true
-	case "funcstack":
-		special, hidden, readonly = true, true, true
+	case "funcstack", "funcfiletrace", "funcsourcetrace", "functrace":
+		if e.machine != nil && e.machine.traceParameter(name) {
+			special, hidden, readonly = true, true, true
+		}
 	case "-":
 		special, readonly = true, true
 	case "HOME", "TERM", "IFS", "0", "pipestatus":
@@ -179,6 +181,12 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 			if !v.IsSet() {
 				return
 			}
+		case "funcstack", "funcfiletrace", "funcsourcetrace", "functrace":
+			if !single && e.machine.traceParameter(k) {
+				v = expand.Variable{Set: true, Kind: expand.Indexed}
+			} else {
+				v = e.rawVariable(k)
+			}
 		case "functions_source":
 			if !single && e.machine.functionSourceParameter(k) {
 				v = expand.Variable{Set: true, Kind: expand.Associative}
@@ -210,7 +218,7 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 		k, _, _ := strings.Cut(pair, "=")
 		add(k)
 	}
-	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv status pipestatus funcstack aliases galiases saliases builtins commands functions functions_source options parameters LINENO OPTIND OPTARG") {
+	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv status pipestatus funcstack funcfiletrace funcsourcetrace functrace aliases galiases saliases builtins commands functions functions_source options parameters LINENO OPTIND OPTARG") {
 		add(k)
 	}
 	return table

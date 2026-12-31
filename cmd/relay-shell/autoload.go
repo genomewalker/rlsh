@@ -131,7 +131,7 @@ func (m *machine) restorePathBodies(raw string) error {
 		if !validAutoloadKey(name) || functionName.MatchString(name) {
 			return errors.New("invalid child function path")
 		}
-		body, err := functionFile("__body", "__body() "+string(data), false)
+		body, err := functionFile("__body", "__body() "+string(data), false, &functionOrigin{})
 		if err != nil {
 			return err
 		}
@@ -198,7 +198,7 @@ func (m *machine) autoload(argv []string) error {
 		if eager {
 			return nil
 		}
-		if m.frame == nil || len(m.stack) == 0 || !validAutoloadKey(m.stack[0]) {
+		if m.frame == nil || len(m.trace.Frames) == 0 || !validAutoloadKey(m.trace.Frames[len(m.trace.Frames)-1].Name) {
 			m.interrupted = true
 			return fmt.Errorf("autoload: bad autoload")
 		}
@@ -210,7 +210,7 @@ func (m *machine) autoload(argv []string) error {
 			}
 			spec.dir = dir
 		}
-		return m.reloadFunction(m.stack[0], spec)
+		return m.reloadFunction(m.trace.Frames[len(m.trace.Frames)-1].Name, spec)
 	}
 	if len(argv) == 0 {
 		m.listAutoloads(true, unalias, mode != "", false)
@@ -280,26 +280,27 @@ func (m *machine) reloadFunction(name string, spec autoloadSpec) error {
 		return err
 	}
 	defer m.pushContext("eval")()
-	stack := m.stack
-	m.stack = append([]string{"(eval)"}, stack...)
+	defer m.pushEvalTrace()()
 	m.callFunction(m.procedures[name], append([]string{name}, m.args...), name, nil)
-	m.stack = stack
 	return nil
 }
 
 // Parse the entire file before installing any definition. A file may
 // contain a function body, or a single definition of the named function.
-func functionFile(name, text string, ksh bool) (*syntax.Stmt, error) {
+func functionFile(name, text string, ksh bool, origin *functionOrigin) (*syntax.Stmt, error) {
 	var stmts []*syntax.Stmt
+	lines := 0
 	next := func() (string, error) {
 		if text == "" {
 			return "", io.EOF
 		}
+		lines++
 		var line string
 		line, text, _ = strings.Cut(text, "\n")
 		return strings.TrimSuffix(line, "\r"), nil
 	}
 	for text != "" {
+		base := lines
 		first, _ := next()
 		if line := strings.TrimSpace(first); line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -308,11 +309,15 @@ func functionFile(name, text string, ksh bool) (*syntax.Stmt, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
+		for _, st := range list {
+			origin.Lines = append(origin.Lines, base+int(st.Pos().Line()))
+		}
 		stmts = append(stmts, list...)
 	}
 	if !ksh && len(stmts) == 1 {
 		s := stmts[0]
 		if f, ok := s.Cmd.(*syntax.FuncDecl); ok && f.Name.Value == name && !s.Background && len(s.Redirs) == 0 {
+			origin.recordLines(f.Body, int(s.Pos().Line()))
 			return f.Body, nil
 		}
 	}
@@ -387,7 +392,8 @@ func (m *machine) prepareFunction(name string, eager, copying bool) error {
 	if ksh && eager {
 		spec.eager = &eager
 	}
-	body, err := functionFile(name, string(data), ksh)
+	origin := functionOrigin{Autoload: true}
+	body, err := functionFile(name, string(data), ksh, &origin)
 	if err != nil {
 		return err
 	}
@@ -406,7 +412,8 @@ func (m *machine) prepareFunction(name string, eager, copying bool) error {
 			return err
 		}
 	}
-	m.setFunctionFile(name, functionOrigin{File: dir + "/" + name, Autoload: true})
+	origin.File = dir + "/" + name
+	m.setFunctionFile(name, origin)
 	m.lazy[name] = spec
 	m.procedures[name] = body
 	return nil

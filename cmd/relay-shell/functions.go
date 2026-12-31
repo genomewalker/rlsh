@@ -159,7 +159,9 @@ func (m *machine) copyFunction(from, to string) int {
 	}
 	m.recordFunction(to)
 	m.procedures[to] = body
-	m.setFunctionFile(to, functionOrigin{File: m.functionFiles[from].File})
+	origin := m.functionFiles[from]
+	origin.Autoload = false
+	m.setFunctionFile(to, origin)
 	if spec, ok := m.lazy[from]; ok {
 		m.lazy[to] = spec
 	} else {

@@ -88,6 +88,7 @@ func (m *machine) runContextText(argv []string, frame string) error {
 	if cmd == "eval" {
 		text = strings.Join(args, " ")
 		if frame == "eval" {
+			defer m.pushEvalTrace()()
 			source := m.sourceName
 			m.sourceName = "(eval)"
 			defer func() { m.sourceName = source }()
@@ -104,6 +105,7 @@ func (m *machine) runContextText(argv []string, frame string) error {
 			return nil
 		}
 		text = string(data)
+		defer m.pushTrace(name, name, 0, true)()
 		source := m.sourceName
 		file := m.definitionFile
 		m.definitionFile = name

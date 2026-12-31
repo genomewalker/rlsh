@@ -28,7 +28,7 @@ func (m *machine) processSubstitution(sub *syntax.ProcSubst, env wordEnv) (*proc
 	if err := printChild(&body, &syntax.File{Stmts: sub.Stmts}); err != nil {
 		return nil, err
 	}
-	argv := m.subshellCommand(&body, start, false, 0, env)
+	argv := m.subshellCommand(&body, start, false, m.childOffset(sub.Stmts), env)
 	child := exec.Command(m.exe, argv[1:]...)
 	frame := "insubst"
 	if sub.Op == syntax.CmdIn {

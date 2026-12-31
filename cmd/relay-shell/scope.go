@@ -92,7 +92,7 @@ type readonlyError string
 
 func (k readonlyError) Error() string { return "read-only variable: " + string(k) }
 func (m *machine) checkWritable(k string) error {
-	if m.readonly[k] || k == "parameters" && !m.localParameter(k) || m.functionSourceParameter(k) {
+	if m.readonly[k] || k == "parameters" && !m.localParameter(k) || m.functionSourceParameter(k) || m.traceParameter(k) {
 		return readonlyError(k)
 	}
 	return nil
@@ -249,7 +249,7 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 	}
 	for _, it := range items {
 		k := it.name
-		if !scoped && (k == "parameters" && !m.localParameter(k) || m.functionSourceParameter(k)) {
+		if !scoped && (k == "parameters" && !m.localParameter(k) || m.functionSourceParameter(k) || m.traceParameter(k)) {
 			if k == "functions_source" && m.lazyParams[k] == paramUnloaded && it.naked && it.assoc != nil {
 				return declarationError{variant, k + ": can't change type of autoloaded parameter"}
 			}
@@ -787,6 +787,7 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		}
 	}
 	b, err := json.Marshal(struct {
+		Trace          shellTrace
 		DefinitionFile string                       `json:"definitionFile,omitempty"`
 		FunctionOrder  assocOrder                   `json:"functionOrder"`
 		FunctionFiles  map[string]functionOrigin    `json:"functionFiles,omitempty"`
@@ -811,7 +812,7 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		Vars           map[string]string   `json:"vars,omitempty"`
 		Pending        []string            `json:"pending,omitempty"`
 		Unique         []string            `json:"unique,omitempty"`
-	}{m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, m.assoc, m.assocOrders, m.cmdHash.snapshot(), m.detachedDirs, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
+	}{m.trace, m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, m.assoc, m.assocOrders, m.cmdHash.snapshot(), m.detachedDirs, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
@@ -825,6 +826,7 @@ func (m *machine) loadShellVars(child bool) {
 	}
 	_ = os.Unsetenv(shellVarsKey)
 	var in struct {
+		Trace                  shellTrace
 		DefinitionFile         string
 		FunctionOrder          assocOrder
 		FunctionFiles          map[string]functionOrigin
@@ -854,6 +856,7 @@ func (m *machine) loadShellVars(child bool) {
 	if child {
 		m.restoreAutoloads(in.Autoloads)
 		m.functionOrder = in.FunctionOrder
+		m.trace = in.Trace
 		m.definitionFile, m.functionFiles = in.DefinitionFile, in.FunctionFiles
 	}
 	// Grouped options can straddle the native child boundary.

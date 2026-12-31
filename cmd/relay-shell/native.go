@@ -54,7 +54,7 @@ type machine struct {
 	lazy                             map[string]autoloadSpec
 	suppressAliases                  bool
 	extra                            optionState
-	stack                            []string
+	trace                            shellTrace
 	bufferStack                      [][]byte
 	cmdHash                          commandHashes
 	detachedDirs                     map[string]string
@@ -261,6 +261,7 @@ func native(home string, args []string) error {
 	}
 	m.markReadonly(subshellLevel, true)
 	var stageBuiltin []string
+	stageLine := -1
 	m.shellPID = os.Getpid()
 	if len(args) >= 6 && args[0] == "--child" && args[4] == "-c" {
 		pid, err := strconv.Atoi(args[1])
@@ -283,6 +284,15 @@ func native(home string, args []string) error {
 			}
 			stageBuiltin = args[7 : 7+n : 7+n]
 			args = append(args[:7:7], args[7+n:]...)
+			args[3] = prelude
+		}
+		if header, ok := strings.CutPrefix(args[3], "@line:"); ok {
+			raw, prelude, found := strings.Cut(header, "\n")
+			line, err := strconv.Atoi(raw)
+			if !found || err != nil || line < 0 {
+				return errors.New("invalid pipeline line")
+			}
+			stageLine = line
 			args[3] = prelude
 		}
 		if header, ok := strings.CutPrefix(args[3], "@job:"); ok {
@@ -377,6 +387,7 @@ func native(home string, args []string) error {
 		} else if len(invocation) > 1 && invocation[0] == "run" {
 			initial = invocation[1]
 		}
+		m.trace.Root = initial
 		if err := m.setVar("ZSH_ARGZERO", initial); err != nil {
 			return err
 		}
@@ -416,6 +427,11 @@ func native(home string, args []string) error {
 		if job := m.background.subshell; job != nil {
 			m.sourceBase = job.LineOffset
 			m.commandEnd += job.LineOffset
+		}
+		if stageLine >= 0 {
+			// The generated function stage is one statement on the original pipeline line.
+			m.sourceBase = stageLine - 1
+			m.commandEnd = stageLine
 		}
 		if err := m.program(args[1], false); err != nil {
 			if errors.Is(err, errBareBackground) {
@@ -807,7 +823,6 @@ type wordEnv struct {
 	stageWrites    map[string]savedLocal
 	machine        *machine
 	opts           optionState
-	stack          []string
 	assignDefault  func(string, string) error
 	assoc          map[string]map[string]string
 	pid            int
@@ -841,9 +856,10 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 			}
 		}
 	}
+	if e.machine != nil && e.machine.traceParameter(name) {
+		return expand.Variable{Set: true, Kind: expand.Indexed, List: e.machine.traceValues(name)}
+	}
 	switch name {
-	case "funcstack":
-		return expand.Variable{Set: true, Kind: expand.Indexed, List: e.stack}
 	case "options":
 		return expand.Variable{Set: true, Kind: expand.Associative, Map: e.optionParameters()}
 	case "-":
@@ -984,7 +1000,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	if m.vars == nil {
 		m.vars = map[string]string{}
 	}
-	env := wordEnv{machine: m, opts: m.options(), stack: m.stack, assignDefault: func(name, value string) error {
+	env := wordEnv{machine: m, opts: m.options(), assignDefault: func(name, value string) error {
 		return m.assign(name, value, m.types[name])
 	}, pid: m.shellPID, allowUnmatched: m.allowUnmatched, arrays: m.arrays, assoc: m.assoc, status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args, shell: m.vars}
 	m.pipe = nil
@@ -1022,7 +1038,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			buf.WriteByte('\n')
 		}
-		argv := m.subshellCommand(&buf, start, false, 0, preceding)
+		argv := m.subshellCommand(&buf, start, false, m.childOffset(sub.Stmts), preceding)
 		c := exec.Command(m.exe, argv[1:]...)
 		c.ExtraFiles = withProcessPipes(m.descriptors[:], m.functionPipes)[3:]
 		c.Env = append(os.Environ(), m.substitutionEnv("cmdsubst")...)
@@ -1946,7 +1962,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			if !m.snapshotPrefix(c, true) {
 				return
 			}
-			c.argv = m.childCommand(&program, start, m.zero, a)
+			c.argv = m.childWithHeader(&program, start, m.zero, a, "@line:"+strconv.Itoa(m.sourceLine)+"\n")
 			continue
 		}
 		if f, ok := m.functions[a[0]]; ok && !forceBuiltin {
