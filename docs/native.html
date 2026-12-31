@@ -554,6 +554,10 @@ surrounding index expression supports parentheses, arithmetic and bitwise
 operators with signed 32-bit intermediate results.
 A variable used as an index must hold a number. Native arrays hold up to
 65,536 elements. Use a standalone assignment to update an element.</p>
+<p>For an associative array, use an element of another array as the key.
+For example, after <code>typeset -A colors</code> and <code>names=(sky grass)</code>, set
+<code>colors[$names[1]]=blue</code> and read it with <code>print -r -- "$colors[$names[1]]"</code>.
+The inner index can be a positive or negative decimal integer.</p>
 <p>Use <code>${files[(r)*.go]}</code> for the first matching element and
 <code>${files[(R)*.go]}</code> for the last. The corresponding <code>(i)</code> and <code>(I)</code>
 forms return a one-based index. A failed forward search returns one

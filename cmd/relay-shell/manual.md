@@ -713,6 +713,11 @@ operators with signed 32-bit intermediate results.
 A variable used as an index must hold a number. Native arrays hold up to
 65,536 elements. Use a standalone assignment to update an element.
 
+For an associative array, use an element of another array as the key.
+For example, after `typeset -A colors` and `names=(sky grass)`, set
+`colors[$names[1]]=blue` and read it with `print -r -- "$colors[$names[1]]"`.
+The inner index can be a positive or negative decimal integer.
+
 Use `${files[(r)*.go]}` for the first matching element and
 `${files[(R)*.go]}` for the last. The corresponding `(i)` and `(I)`
 forms return a one-based index. A failed forward search returns one

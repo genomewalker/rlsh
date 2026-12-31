@@ -108,6 +108,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	groups := map[int]string{}
 	searches := map[int]bool{}
 	writeSearches := map[int]bool{}
+	keyIndexes := map[int]string{}
 	arrayPrefixes := map[int]string{}
 	arrayAppends := map[int]bool{}
 	arraySlices := map[int]int{}
@@ -315,6 +316,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		} else if pos, sub := modifierMask(src, at); sub != "" && masks[pos] == "" {
 			at, mask = pos, sub
 			modifierMasks[pos] = true
+		} else if key := nestedKeyIndex(src, at); e.Text == "[ must follow a name" && key != "" && masks[at] == "" {
+			mask = key
+			keyIndexes[at] = mask
 		} else if pos, sub := assignmentSearchAt(src, at); sub != "" && masks[pos] == "" {
 			at, mask = pos, sub
 			writeSearches[at] = true
@@ -452,6 +456,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 					}
 				}
 				if b.Name != nil && b.Index != nil {
+					restoreKeyIndex(b.Index, keyIndexes)
 					start, end := b.Index.Pos(), b.Index.End()
 					i, j := int(start.Offset()), int(end.Offset())
 					src := in.source.String()
@@ -556,6 +561,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				if err == nil {
 					err = restoreModifiers(b, in.source.String(), modifierMasks)
 				}
+				restoreKeyIndex(b.Index, keyIndexes)
 				// Even a valid arithmetic tree like (R)*b means a search
 				// in a parameter. Use only its span in the original input.
 				if b.Index != nil {
@@ -625,6 +631,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	}
 	if (len(arrayPrefixes) > 0 || len(arrayAppends) > 0 || len(arraySlices) > 0) && err == nil {
 		err = errors.New("invalid array element")
+	}
+	if len(keyIndexes) > 0 && err == nil {
+		err = errors.New("invalid nested subscript")
 	}
 	if (len(searches) > 0 || len(writeSearches) > 0) && err == nil {
 		err = errors.New("invalid search subscript")

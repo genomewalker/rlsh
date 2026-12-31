@@ -216,3 +216,52 @@ func shortIndexText(cfg *expand.Config, s string) (string, error) {
 	}
 	return readIndex(cfg, expr)
 }
+
+// Bash rejects the inner bracket of table[$keys[1]]. Mask only a
+// signed decimal subscript that ends the outer key.
+func nestedKeyIndex(src string, at int) string {
+	if at < 3 || at >= len(src) || src[at] != '[' {
+		return ""
+	}
+	prefix := src[max(0, at-4096):at]
+	start := strings.LastIndex(prefix, "[$")
+	if start < 0 || !namePattern.MatchString(prefix[start+2:]) {
+		return ""
+	}
+	end := strings.Index(src[at:min(len(src), at+4096)], "]]")
+	if end < 2 {
+		return ""
+	}
+	digits := strings.TrimPrefix(src[at+1:at+end], "-")
+	if digits == "" || strings.Trim(digits, "0123456789") != "" {
+		return ""
+	}
+	return src[at : at+end+1]
+}
+
+// Require a single short expansion in the parsed outer index. Restore
+// the suffix as a word part so normal array expansion supplies a text key.
+func restoreKeyIndex(expr syntax.ArithmExpr, indexes map[int]string) {
+	if len(indexes) == 0 {
+		return
+	}
+	w, ok := expr.(*syntax.Word)
+	if !ok || len(w.Parts) != 1 {
+		return
+	}
+	p, ok := w.Parts[0].(*syntax.ParamExp)
+	if !ok || !p.Short || p.Index != nil {
+		return
+	}
+	end := p.Param.End()
+	for at, s := range indexes {
+		n := at - int(p.Param.Pos().Offset())
+		if n > 0 && at+len(s) == int(end.Offset()) && n+len(s) == len(p.Param.Value) && p.Param.Value[n:] == strings.Repeat("_", len(s)) {
+			pos := syntax.NewPos(uint(at), end.Line(), end.Col()-uint(len(s)))
+			p.Param.Value, p.Param.ValueEnd = p.Param.Value[:n], pos
+			w.Parts = append(w.Parts, &syntax.Lit{ValuePos: pos, ValueEnd: end, Value: s})
+			delete(indexes, at)
+			return
+		}
+	}
+}

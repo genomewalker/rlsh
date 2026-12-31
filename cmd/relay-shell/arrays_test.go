@@ -97,3 +97,16 @@ func TestArraySliceGuards(t *testing.T) {
 		}
 	}
 }
+
+func TestNestedKeyIndex(t *testing.T) {
+	for _, sub := range []string{"1", "-2", "0", "12"} {
+		if got := nestedKeyIndex("a[$match["+sub+"]]=ok", 8); got != "["+sub+"]" {
+			t.Errorf("nested index %q: got %q", sub, got)
+		}
+	}
+	for _, bad := range []string{"a[$match[1]", "a[$match[]]", "a[$match[-]]", "a[$match[$(echo x)]]", "a[$match[i++]]", "a[$match[1]x]", "a[$match[1;exit]]", "a[+match[1]]", "a[$match[" + strings.Repeat("1", 4096) + "]]"} {
+		if got := nestedKeyIndex(bad, 8); got != "" {
+			t.Errorf("accepted %.40q", bad)
+		}
+	}
+}

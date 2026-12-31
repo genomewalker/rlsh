@@ -694,14 +694,28 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		used += len(idx) + 2
 		if assoc {
 			if key, ok := strings.CutPrefix(idx, "$"); ok {
-				if !namePattern.MatchString(key) {
-					return nil, 0, false, errIndex
+				if name, _, indexed := strings.Cut(key, "["); indexed {
+					sub := nestedKeyIndex(suffix, len(name)+2)
+					if sub == "" {
+						return nil, 0, false, errIndex
+					}
+					inner := &syntax.ParamExp{Short: true, Param: &syntax.Lit{Value: name}}
+					var err error
+					idx, err = arrayLiteral(cfg, &syntax.Word{Parts: []syntax.WordPart{inner, &syntax.Lit{Value: sub}}})
+					if err != nil {
+						return nil, 0, false, err
+					}
+					used++ // outer closing bracket
+				} else {
+					if !namePattern.MatchString(key) {
+						return nil, 0, false, errIndex
+					}
+					ref := env.Get(key)
+					if !ref.IsSet() && cfg.NoUnset {
+						return nil, 0, false, expand.UnsetParameterError{Node: p, Message: "unbound key"}
+					}
+					idx = ref.Str
 				}
-				ref := env.Get(key)
-				if !ref.IsSet() && cfg.NoUnset {
-					return nil, 0, false, expand.UnsetParameterError{Node: p, Message: "unbound key"}
-				}
-				idx = ref.Str
 			}
 		} else if missingTest && namePattern.MatchString(idx) {
 			idx = "0"
