@@ -449,7 +449,7 @@ func (m *machine) reportCommandError(cmd string, e error) {
 	prefix := clean(name) + ":"
 	message := e.Error()
 	switch cmd {
-	case "functions", "unfunction", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
+	case "unset", "functions", "unfunction", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "setopt", "unsetopt":
 		prefix += cmd + ":"
 		message = strings.TrimPrefix(message, cmd+": ")
 	}
@@ -1340,10 +1340,12 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			continue
 		}
 		switch a[0] {
-		case "functions", "unfunction", "whence", "which", "type", "command", "alias", "unalias", "read", "setopt", "unsetopt":
+		case "unset", "functions", "unfunction", "whence", "which", "type", "command", "alias", "unalias", "read", "setopt", "unsetopt":
 			if canInline && i == len(cmds)-1 {
 				c.inline = func() {
-					if a[0] == "functions" || a[0] == "unfunction" {
+					if a[0] == "unset" {
+						m.status = m.unsetCommand(cfg, a[1:])
+					} else if a[0] == "functions" || a[0] == "unfunction" {
 						m.status = m.functionCommand(a[0], a[1:])
 					} else if a[0] == "setopt" || a[0] == "unsetopt" {
 						if err := m.builtin(a, env.pipeline); err != nil {
@@ -1552,7 +1554,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "path-unique", "integer", "let", "bind", "exit", "unset", "goal", "resume", "again", "fg", "bg":
+		case "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "set", "path-unique", "integer", "let", "bind", "exit", "goal", "resume", "again", "fg", "bg":
 			if !single || len(c.env) > 0 {
 				m.fail(errors.New("stateful command must run alone in foreground"))
 				return
@@ -1728,24 +1730,6 @@ func (m *machine) builtin(a, previousPipe []string) error {
 			return errors.New("bind NAME:TYPE VALUE")
 		}
 		return m.assign(k, a[2], t)
-	case "unset":
-		for _, v := range a[1:] {
-			if name, key, ok := strings.Cut(v, "["); ok && strings.HasSuffix(key, "]") && m.assoc[name] != nil {
-				delete(m.assoc[name], key[:len(key)-1])
-				continue
-			}
-			delete(m.types, v)
-			if peer := pathPeer(v); peer != "" {
-				delete(m.unique, peer)
-				if err := m.unsetVar(peer); err != nil {
-					return err
-				}
-			}
-			delete(m.unique, v)
-			if e := m.unsetVar(v); e != nil {
-				return e
-			}
-		}
 	case "goal":
 		if len(a) == 2 && a[1] == "-" {
 			m.goal = ""

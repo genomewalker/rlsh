@@ -165,10 +165,7 @@ func (m *machine) functionCommand(cmd string, args []string) int {
 			continue
 		}
 		if remove {
-			delete(m.lazy, name)
-			delete(m.lazyZ, name)
-			delete(m.procedures, name)
-			delete(m.functions, name)
+			m.removeFunction(name)
 		} else if brief {
 			fmt.Println(name)
 		} else if !m.showFunction(name) {
@@ -176,4 +173,11 @@ func (m *machine) functionCommand(cmd string, args []string) int {
 		}
 	}
 	return rc
+}
+
+func (m *machine) removeFunction(name string) {
+	delete(m.lazy, name)
+	delete(m.lazyZ, name)
+	delete(m.procedures, name)
+	delete(m.functions, name)
 }

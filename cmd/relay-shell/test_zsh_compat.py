@@ -4347,6 +4347,19 @@ for body in ('print "$0:$1"', 'print hello; print "$@"', 'echo hi | cat', ':'):
 for query in ('unfunction f; g hi','functions +; functions g','g one | cat','(g arg)'):
     cases.append((f'function table {len(cases)}', 'fpath=(.); print \'echo "$0:$1"\' >f; autoload -Uz f; functions -c f g; '+query))
 
+unset_cases=[]
+for setup in ('uf(){ :; }; uf=one; uf2(){ :; }; uf2=two; ', 'autoload -Uz uf; export uf=one; uf2=(a b); ', 'typeset -A uf=(k value); uf2=two; ', ''):
+    for arg in ('', '-f', '-v', '-m', '-x', 'uf', '- uf', '-- uf', '-v uf', '-f uf', '-f -- uf', '-fv uf', '-vf uf', '-m "uf*"', '-m "uf?"', '-m "uf[2]"', '-m "uf*" "uf*"', '-m "uf*" miss', '-m "miss*"', '-fm "uf*"', '-mf "uf?"', '-f miss uf', 'miss uf', '-vm "uf*"', '-m "[" uf', '-fm "[" uf', 'invalid-name uf', '1', 'uf uf2', '-f uf uf2'):
+        unset_cases.append(setup+'unset '+arg+'; print "$?:$+uf:$+uf2:$+functions[uf]:$+functions[uf2]"')
+for setup in ('ua=(A B C); ', 'ua=text; ', 'export ua=text; ', 'ua=(); ', 'typeset -A ua=(key value 1 one); '):
+    for sub in ('1','2','3','4','-1','-2','-8','0','1+1','j','key','1,2','2,-1','1,9','2,1','2,0','0,2','3,1','@','*',''):
+        unset_cases.append(setup+'j=2; unset "ua['+sub+']"; print "$?:$+ua:$#ua"; print -rl -- "${(@o)ua}"')
+for arg in ('unset uf | cat','true | unset uf','true | unset -f uf','unset -f uf | cat','(unset uf)','unset -m "uf*" >/dev/null','unset -fm "uf*" >/dev/null','builtin unset -v uf','unset functions','unset -m "f*"'):
+    unset_cases.append('uf=one; uf(){ :; }; '+arg+'; print "$?:$+uf:$+functions[uf]"')
+unset_cases+=['setopt extendedglob; ua=a; ub=b; unset -m "u(a|b)"; print "$?:$+ua:$+ub"', 'ua=outside; f(){ local ua=inside; unset -m "ua*"; print "$?:$+ua"; }; f; print "$ua"', 'typeset -A ua=(a A b B); unset "ua[a]"; print "$?:$+ua[a]:$ua[b]"']
+for i, script in enumerate(unset_cases):
+    cases.append((f'unset command {i}', script))
+
 for index, (params, specs) in enumerate([
     ("-abc -a -- -a", "a b c"),
     ("-abx -c", "a b c"),
@@ -4470,7 +4483,7 @@ with tempfile.TemporaryDirectory() as d:
                 files={str(f.relative_to(cwd)):f.read_bytes() for f in Path(cwd).rglob('*') if f.is_file() and '.git' not in f.parts}
                 out.append((p.returncode,p.stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
-                if k.startswith(("function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
+                if k.startswith(("unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
                     else:
