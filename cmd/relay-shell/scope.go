@@ -196,6 +196,22 @@ func (m *machine) exportVar(k string) error {
 	return nil
 }
 
+// A whole-array assignment replaces ordinary Zsh numeric parameters,
+// including local capture variables declared with integer. Native bind
+// contracts and the shell's own numeric parameters keep their types.
+func (m *machine) canAssignArray(k string) bool {
+	switch k {
+	case "pipestatus", "PIPESTATUS", "SHLVL", "OPTIND", "HISTSIZE", "SAVEHIST":
+		return false
+	case "CURSOR", "CURRENT":
+		if m.editing != nil && !m.localParameter(k) {
+			return false
+		}
+	}
+	kind := m.types[k]
+	return kind == "" || isIntegerKind(kind) || isFloatKind(kind)
+}
+
 // Arrays retain their export attribute across updates, but never enter
 // the process environment. Replacing a scalar starts a new array.
 func (m *machine) prepareArray(k string) error {
@@ -207,6 +223,7 @@ func (m *machine) prepareArray(k string) error {
 	if err := m.unsetVar(k); err != nil {
 		return err
 	}
+	delete(m.types, k)
 	if exported {
 		m.markPending(k)
 	}

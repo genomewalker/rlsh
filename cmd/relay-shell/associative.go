@@ -61,7 +61,7 @@ func (m *machine) setOrderedAssoc(name string, pairs map[string]string, order as
 	if err := m.checkWritable(name); err != nil {
 		return err
 	}
-	if m.ties[name].Scalar != "" || m.types[name] != "" || name == "pipestatus" || name == "PIPESTATUS" {
+	if m.ties[name].Scalar != "" || !m.canAssignArray(name) {
 		return fmt.Errorf("cannot assign array to %s", name)
 	}
 	if err := m.prepareArray(name); err != nil {

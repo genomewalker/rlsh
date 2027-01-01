@@ -7,6 +7,16 @@ exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 glob_fixture = "mkdir abc def; touch xN xy x. abcd abc- abc+; ln -s abc link; "
 cases = [
+    ('numeric array replacement 0', 'setopt extendedglob; f() { integer match mbegin mend; [[ plum-t == (#b)(\\~|)[^/]# ]]; print $? ${(t)match} $match[1] $mbegin $mend; }; f'),
+    ('numeric array replacement 1', 'match=(outer); f() { integer match mbegin mend; [[ abc =~ \'(a)(b)\' ]]; print $? ${(t)match} "$match" "$mbegin" "$mend"; }; f; print $match'),
+    ('numeric array replacement 2', 'integer a=3; a=(x \'y z\'); print ${(t)a} "$a"; a=xyz; print ${(t)a} $a'),
+    ('numeric array replacement 3', 'integer a=3; set -A a x y; print ${(t)a} $a'),
+    ('numeric array replacement 4', 'typeset -F a=3; a=(x y); print ${(t)a} $a'),
+    ('numeric array replacement 5', "integer -x testnum=3; testnum=(abc); print ${(t)testnum}; env | grep '^testnum=' || print clean"),
+    ('numeric array replacement 6', 'integer a=7; f() { integer a=3; a=(abc); print ${(t)a} $a; }; f; print ${(t)a} $a'),
+    ('numeric array replacement 7', 'integer a=2; typeset -A a=(k v); print ${(t)a} $a[k]'),
+    ('numeric array replacement 8', 'integer a=3; a=(); print ${(t)a} $#a'),
+    ('numeric array replacement 9', 'integer a=2; a=(\'$(touch marker)\' \'1+1\'); print -r -- "$a"; [[ ! -e marker ]]'),
     ('slice search 0', 'a=(ab bb bbb xx); current=3; print -r -- "${a[1,current-1][(r)b*]}" "${a[2,3][(i)b*]}" "${a[2,3][(I)b*]}" "${a[2,3][(i)z*]}" "${a[2,3][(R)b*]}" "${a[1,0][(r)*]:-nil}"'),
     ('slice search 1', 'a=(print -aR -P abc); CURRENT=3; lo=2; pattern="-*"; print -r -- "<${a[1,CURRENT-1][(r)-*R*]:+-e[enable escapes]}>"'),
     ('slice search 2', 'a=(print -aR -P abc); CURRENT=3; lo=2; pattern="-*"; print -r -- "<${a[1,CURRENT][(r)-*P*]:-none}>"'),

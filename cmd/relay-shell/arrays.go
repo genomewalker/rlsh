@@ -29,7 +29,7 @@ func (m *machine) setArray(name string, list []string) error {
 	if err := m.checkWritable(name); err != nil {
 		return err
 	}
-	if m.types[name] != "" || name == "pipestatus" || name == "PIPESTATUS" {
+	if !m.canAssignArray(name) {
 		return fmt.Errorf("cannot assign array to %s", name)
 	}
 	if t, ok := m.ties[name]; ok {
