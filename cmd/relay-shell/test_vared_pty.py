@@ -177,6 +177,10 @@ for cmd, initial, edit in [
     ("local -a dirs fake; dirs=(''); compfiles -p dirs x '' 'm:{a-z}={A-Z}' '' fake '*' '*.p'; "
      "print -r -- $? $dirs >>trace; dirs=(a a); compfiles -r dirs a/; print $? >>trace; "
      "dirs=(. ./ .. ../); compfiles -i dirs fake parent ''; print -r -- $? $fake >>trace; compadd apple", "print app", "X"),
+    ("local -a out; compadd -M 'm:{a-z}={A-Z}' -O out - Apple apple aPple banana; "
+     "print -r -- $? $out >>trace; compadd -M 'm:{a-z}={A-Z}' - Apple", "print app", "X"),
+    ("local -a out; compadd -M 'r:|/=* r:|=*' -O out - foo/bar foo/bar/c foo/a/b foo/baz fooa/bc; "
+     "print -r -- $? $out >>trace; compadd -M 'r:|/=* r:|=*' - foo/bar", "print f/b", "X"),
     ("local -a files; local base='a b/'; files=( 'c d' 'a*b' ); compquote base files; "
      "print -r -- $? $base $files >>trace; compadd apple", "print app", "X"),
     ("local -a a data other out more; a=( apple apricot applet app apple ); "

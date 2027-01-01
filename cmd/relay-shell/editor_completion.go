@@ -306,7 +306,7 @@ func parseCompadd(args []string) (compaddOptions, []string, error) {
 					args = args[1:]
 				}
 			case 'n': // Only affects list display.
-			case 'P', 'S', 'p', 's', 'i', 'I', 'J', 'V', 'X', 'd', 'W', 'D', 'A', 'O':
+			case 'P', 'S', 'p', 's', 'i', 'I', 'J', 'V', 'X', 'd', 'W', 'D', 'A', 'O', 'M':
 				v := flags
 				flags = ""
 				if v == "" {
@@ -314,6 +314,9 @@ func parseCompadd(args []string) (compaddOptions, []string, error) {
 						return o, nil, fmt.Errorf("compadd: missing argument: -%c", opt)
 					}
 					v, args = args[0], args[1:]
+				}
+				if opt == 'M' {
+					o.args[opt] += " " + v
 				}
 				if opt == 'D' {
 					o.filters = append(o.filters, v)
@@ -348,6 +351,7 @@ func (m *machine) compadd(args []string) error {
 	if prefix == c.prefix {
 		prefix = c.word.text
 	}
+	matcher := parseCompletionMatcher(o.args['M'])
 	visible := o.args['P']
 	tail, explicit := o.args['S']
 	m.status = 1
@@ -365,8 +369,8 @@ func (m *machine) compadd(args []string) error {
 		index++
 		part := o.args['p'] + s + o.args['s']
 		if !o.unmatched {
-			matched := strings.HasPrefix(part, prefix) || strings.HasPrefix(visible+part, prefix)
-			if !matched || !strings.HasSuffix(part, suffix) || len(prefix)+len(suffix) > len(visible)+len(part) {
+			matched := matcher.prefix(part, prefix) || matcher.prefix(visible+part, prefix)
+			if !matched || !matcher.suffix(part, suffix) || len(prefix)+len(suffix) > len(visible)+len(part) {
 				return
 			}
 		}

@@ -135,21 +135,71 @@ func (m *machine) compfiles(args []string) error {
 	return nil
 }
 
+type completionMatcher struct {
+	lower, upper, path, punctuation bool
+}
+
+func parseCompletionMatcher(spec string) completionMatcher {
+	var m completionMatcher
+	for _, matcher := range strings.Fields(spec) {
+		switch matcher {
+		case "r:|/=*":
+			m.path = true
+		case "r:|[._-]=*":
+			m.punctuation = true
+		case "m:{a-z}={A-Z}":
+			m.lower = true
+		case "m:{A-Z}={a-z}":
+			m.upper = true
+		case "m:{a-zA-Z}={A-Za-z}", "m:{A-Za-z}={a-zA-Z}":
+			m.lower, m.upper = true, true
+		}
+	}
+	return m
+}
+
+func (m completionMatcher) equal(c, typed byte) bool {
+	return c == typed || (c^typed == 32 && (m.lower && typed >= 'a' && typed <= 'z' || m.upper && typed >= 'A' && typed <= 'Z'))
+}
+
+// A right anchor can skip only to the next separator, never across it.
+func (m completionMatcher) prefix(candidate, typed string) bool {
+	anchor := func(c byte) bool {
+		return m.path && c == '/' || m.punctuation && (c == '.' || c == '_' || c == '-')
+	}
+	for i := 0; i < len(typed); i++ {
+		if anchor(typed[i]) {
+			for len(candidate) > 0 && !anchor(candidate[0]) {
+				candidate = candidate[1:]
+			}
+		}
+		if len(candidate) == 0 || !m.equal(candidate[0], typed[i]) {
+			return false
+		}
+		candidate = candidate[1:]
+	}
+	return true
+}
+
+func (m completionMatcher) suffix(candidate, typed string) bool {
+	if len(candidate) < len(typed) {
+		return false
+	}
+	candidate = candidate[len(candidate)-len(typed):]
+	for i := 0; i < len(typed); i++ {
+		if !m.equal(candidate[i], typed[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 // Apply the common one-to-one ASCII case matchers after escaping
 // metacharacters, so only generated brackets are active patterns.
 func completionPatternPrefix(stem, spec string) string {
 	quoted := strings.ReplaceAll(quotePattern(stem), "=", "\\=")
-	lower, upper := false, false
-	for _, matcher := range strings.Fields(spec) {
-		switch matcher {
-		case "m:{a-z}={A-Z}":
-			lower = true
-		case "m:{A-Z}={a-z}":
-			upper = true
-		case "m:{a-zA-Z}={A-Za-z}", "m:{A-Za-z}={a-zA-Z}":
-			lower, upper = true, true
-		}
-	}
+	m := parseCompletionMatcher(spec)
+	lower, upper := m.lower, m.upper
 	if !lower && !upper {
 		return quoted
 	}
