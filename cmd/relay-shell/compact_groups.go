@@ -39,7 +39,7 @@ func compactGroups(prefix, line string) string {
 	// A closing brace parsed as an argument can leave its block open
 	// until the parser rejects the enclosing loop or conditional terminator.
 	// Recover just the prefix to identify real unquoted argument spans.
-	if e, ok := err.(syntax.ParseError); ok && strings.Contains(e.Text, "can only be used to end") {
+	if e, ok := err.(syntax.ParseError); ok && (strings.Contains(e.Text, "can only be used to end") || e.Text == `"then" can only be used in an if`) {
 		if pos := int(e.Pos.Offset()); pos > len(prefix) && pos < len(src) {
 			if partial, problem := probeGroups(src[:pos]); problem == nil {
 				list = partial
