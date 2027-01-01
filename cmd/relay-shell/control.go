@@ -387,7 +387,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		}
 		// Zsh recognizes ]] only inside a test. Replay a rejected command
 		// word as a literal, preserving its exact spelling in the AST.
-		if e.Text == `"]]" can only be used to close a test` && strings.HasPrefix(src[at:], "]]") {
+		if e.Text == rejectedTestCloser && strings.HasPrefix(src[at:], "]]") {
 			closerCommands = true
 			masks[at], groups[at] = "]]", "]]"
 			err = replay(syntax.LangBash)
@@ -441,10 +441,16 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				return nil, src, e
 			}
 		}
-		if !in.disabled["[["] && (isTestOperatorError(e) || e.Text == "test operator words must consist of a single literal") && unknown.mask(in, e) {
-			in.comparisonScan = 0
-			err = replay(syntax.LangBash)
-			continue
+		if !in.disabled["[["] && (isTestOperatorError(e) || e.Text == "test operator words must consist of a single literal") {
+			masked, invalid := unknown.mask(in, e)
+			if invalid != nil {
+				return nil, in.source.String(), invalid
+			}
+			if masked {
+				in.comparisonScan = 0
+				err = replay(syntax.LangBash)
+				continue
+			}
 		}
 		if conditional.mask(src, err) {
 			err = replay(syntax.LangBash)

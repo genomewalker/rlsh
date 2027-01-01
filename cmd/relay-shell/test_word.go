@@ -286,34 +286,93 @@ func conditionGroup(in *commandInput, start int) int {
 	}
 }
 
-func (m unknownTests) mask(in *commandInput, e syntax.ParseError) bool {
+func scanConditionWords(in *commandInput, from int, visit func(int, *syntax.Word, map[int]string) (bool, error)) error {
+	// Words rejects a bare ]] in command position even in a nested
+	// substitution. Replay only those tokens as same-width literals
+	// and inspect the resulting word before deferring the condition.
+	var closers map[int]string
+	end := from
+	for {
+		src := in.source.String()
+		input := src[from:]
+		if len(closers) > 0 {
+			buf := []byte(input)
+			for i := range closers {
+				if i >= from {
+					copy(buf[i-from:], "__")
+				}
+			}
+			input = string(buf)
+		}
+		r := &testWordReader{in, input + "\n"}
+		var invalid error
+		err := syntax.NewParser().Words(r, func(w *syntax.Word) bool {
+			var more bool
+			more, invalid = visit(from, w, closers)
+			if more {
+				end = from + int(w.End().Offset())
+			}
+			return more
+		})
+
+		if invalid != nil {
+			return invalid
+		}
+		pe, ok := err.(syntax.ParseError)
+		if !ok || pe.Text != rejectedTestCloser {
+			return nil
+		}
+		at := from + int(pe.Pos.Offset())
+		src = in.source.String()
+		if at+2 > len(src) || src[at:at+2] != "]]" || closers[at] != "" {
+			return nil
+		}
+		if closers == nil {
+			closers = make(map[int]string)
+		}
+		closers[at] = "]]"
+		if end > from {
+			from = end
+		}
+	}
+}
+
+func (m unknownTests) mask(in *commandInput, e syntax.ParseError) (bool, error) {
 	src := in.source.String()
 	prefix := in.testPrefix(len(src))
 	at := int(e.Pos.Offset())
 	if !strings.Contains(prefix[:at], "[[") || !strings.Contains(src, "-") {
-		return false
+		return false, nil
 	}
 	term := previousTestTerm(prefix, at)
 	switch term.(type) {
 	case *syntax.Word, *syntax.UnaryTest:
 	default:
-		return false
+		return false, nil
 	}
 	start := int(term.Pos().Offset())
 	if start >= at || (src[start] != '-' && src[at] != '-') || m[start].end != 0 || src[start:at] != prefix[start:at] {
-		return false
+		return false, nil
 	}
 	// Use the word parser to keep quotes and substitutions intact.
 	// Accept only whole words ending at a real test delimiter.
 	var first, second string
 	var mid, count, end int
-	scan := func(base int) {
-		r := &testWordReader{in, src[base:] + "\n"}
-		syntax.NewParser().Words(r, func(w *syntax.Word) bool {
+	scan := func(from int) error {
+		return scanConditionWords(in, from, func(base int, w *syntax.Word, closers map[int]string) (bool, error) {
 			src = in.source.String()
 			pos, stop := base+int(w.Pos().Offset()), base+int(w.End().Offset())
 			if pos >= stop || stop > len(src) || (count == 0 && pos != start) || testEnd(src[pos:]) {
-				return false
+				return false, nil
+			}
+			if len(closers) > 0 {
+				lhs := ""
+				if count == 2 && !conditionName.MatchString(first) {
+					lhs = first
+				}
+				if invalid := substitutionCloserError(src, w, base, closers, true, lhs); invalid != nil {
+					return false, invalid
+				}
 			}
 			switch count {
 			case 0:
@@ -326,46 +385,58 @@ func (m unknownTests) mask(in *commandInput, e syntax.ParseError) bool {
 				count++
 			}
 			end = stop
-			return !conditionBoundary(conditionTail(src, stop))
+			return !conditionBoundary(conditionTail(src, stop)), nil
 		})
 	}
-	scan(start)
+	if invalid := scan(start); invalid != nil {
+		return false, invalid
+	}
 	// A delimiter on the next line may have arrived after the
 	// last word callback, including when Words stops on an operator.
 	src = in.source.String()
 	if tail := conditionTail(src, end); count >= 2 && strings.HasPrefix(tail, "(") {
 		open := len(src) - len(tail)
 		if open == end || (src[open-1] != ' ' && src[open-1] != '\t' && src[open-1] != '\n') {
-			return false
+			return false, nil
 		}
 		end = conditionGroup(in, open)
 		if end == 0 {
-			return false
+			return false, nil
 		}
 		src = in.source.String()
 		count++
 		// A suffix belongs to the same pattern. A separate word is
 		// another argument, which rules out an infix condition.
 		if !conditionBoundary(conditionTail(src, end)) {
-			scan(end)
+			if invalid := scan(end); invalid != nil {
+				return false, invalid
+			}
 			src = in.source.String()
 		}
 
 	}
 	if !conditionBoundary(conditionTail(src, end)) {
-		return false
+		return false, nil
 	}
 	if count < 2 || end <= at || in.testPrefix(end)[start:] != src[start:end] {
-		return false
+		return false, nil
+	}
+	// A user-defined infix operator takes exactly two operands.
+	// Report extra arguments at the delimiter after reading complete
+	// words, including any substitutions that span physical lines.
+	if count > 3 && !conditionName.MatchString(first) && len(second) > 2 && conditionName.MatchString(second) && testEnd(conditionTail(src, end)) {
+		closeAt := len(src) - len(conditionTail(src, end))
+		pos := syntax.NewPos(uint(closeAt), uint(1+strings.Count(src[:closeAt], "\n")), uint(closeAt-strings.LastIndexByte(src[:closeAt], '\n')))
+		return false, syntax.ParseError{Pos: pos, Text: missingComparisonPrefix + "condition expected: " + first}
 	}
 	op, name := start, first
 	if count == 3 && len(second) > 2 && conditionName.MatchString(second) {
 		op, name = mid, second
 	} else if !conditionName.MatchString(first) || (count >= 3 && len(second) <= 2 && strings.HasPrefix(second, "-")) {
-		return false
+		return false, nil
 	}
 	m[start] = unknownTest{e, op, len(name), end}
-	return true
+	return true, nil
 }
 
 func (m unknownTests) apply(buf []byte) {
@@ -423,15 +494,19 @@ func deferredTestOperator(w *syntax.Word) string {
 	return ""
 }
 
+const rejectedTestCloser = `"]]" can only be used to close a test`
 const substitutionCloser = "test closer in substitution: "
 
-// At the start of a substitution in a test, Zsh still recognizes the
-// test terminator. Only the first token inherits this context. Inspect
-// the replayed tree before allowing any part of the command to run.
 func testSubstitutionCloser(src string, list []*syntax.Stmt, groups map[int]string) error {
+	return substitutionCloserError(src, &syntax.File{Stmts: list}, 0, groups, false, "")
+}
+
+// Only the first token of a substitution directly inside a test
+// inherits the test terminator. Check before executing any statements.
+func substitutionCloserError(src string, root syntax.Node, base int, groups map[int]string, inTest bool, lhs string) error {
 	var stack []syntax.Node
 	var issue error
-	syntax.Walk(&syntax.File{Stmts: list}, func(n syntax.Node) bool {
+	syntax.Walk(root, func(n syntax.Node) bool {
 		if n == nil {
 			stack = stack[:len(stack)-1]
 			return true
@@ -444,7 +519,7 @@ func testSubstitutionCloser(src string, list []*syntax.Stmt, groups map[int]stri
 		if !ok || sub.Backquotes {
 			return true
 		}
-		left := int(sub.Left.Offset())
+		left := base + int(sub.Left.Offset())
 		if left >= len(src) || !strings.HasPrefix(src[left:], "$(") {
 			return true
 		}
@@ -453,26 +528,39 @@ func testSubstitutionCloser(src string, list []*syntax.Stmt, groups map[int]stri
 			return true
 		}
 		context := ""
+		start := left
+		inside := inTest
+		operand := lhs
+	parents:
 		for i := len(stack) - 2; i >= 0; i-- {
 			switch x := stack[i].(type) {
 			case *syntax.CmdSubst:
 				return true
 			case *syntax.TestClause:
-				pos := syntax.NewPos(uint(at), sub.Left.Line(), sub.Left.Col()+uint(at-left))
-				if context == "" {
-					context = nearToken(src[left:])
-				}
-				issue = syntax.ParseError{Pos: pos, Text: substitutionCloser + context}
-				return true
+				inside = true
+				break parents
+			case *syntax.Word:
+				start = base + int(x.Pos().Offset())
 			case *syntax.DblQuoted:
 				context = `unmatched "`
 			case *syntax.ParamExp:
 				context = "closing brace expected"
 			case *syntax.BinaryTest:
-				if x.Op != syntax.AndTest && x.Op != syntax.OrTest && x.Y.Pos().Offset() <= sub.Left.Offset() && context == "" {
-					context = "parse error: condition expected: " + src[x.X.Pos().Offset():x.X.End().Offset()]
+				if x.Op != syntax.AndTest && x.Op != syntax.OrTest && x.Y.Pos().Offset() <= sub.Left.Offset() {
+					operand = src[base+int(x.X.Pos().Offset()) : base+int(x.X.End().Offset())]
 				}
 			}
+		}
+		if inside {
+			if context == "" {
+				if operand != "" {
+					context = "parse error: condition expected: " + operand
+				} else {
+					context = nearToken(src[start:])
+				}
+			}
+			pos := syntax.NewPos(uint(at), uint(1+strings.Count(src[:at], "\n")), uint(at-strings.LastIndexByte(src[:at], '\n')))
+			issue = syntax.ParseError{Pos: pos, Text: substitutionCloser + context}
 		}
 		return true
 	})
