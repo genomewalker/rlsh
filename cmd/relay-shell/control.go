@@ -199,6 +199,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	keyIndexes := map[int]string{}
 	mathNames := map[int]string{}
 	conditional := conditionalMasks{}
+	xors := xorMasks{}
 	unknown := unknownTests{}
 	braces := map[int]bool{}
 	offsets := map[int]int{}
@@ -290,6 +291,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		for pos := range braces {
 			buf[pos] = '.'
 		}
+		xors.apply(buf)
 		conditional.apply(buf)
 		unknown.apply(buf)
 		for _, br := range breaks {
@@ -475,6 +477,13 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				if open <= 0 || masks[open] != "" || forcedIndex(src[open:start]) == nil {
 					break
 				}
+				// The whole index now travels as source text and is
+				// parsed by forcedIndex instead of the outer parser.
+				for pos := range xors {
+					if open < pos && pos < start {
+						delete(xors, pos)
+					}
+				}
 				start = open
 			}
 			masks[start] = src[start : at-1]
@@ -482,7 +491,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			err = replay(syntax.LangBash)
 			continue
 		}
-		if conditional.mask(src, err) {
+		if xors.mask(src, err) || conditional.mask(src, err) {
 			err = replay(syntax.LangBash)
 			continue
 		}
@@ -949,6 +958,14 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	if err == nil && len(unknown) > 0 {
 		if invalid := unknown.restore(result, in.source.String()); invalid != nil {
 			return nil, in.source.String(), invalid
+		}
+	}
+	if err == nil && len(xors) > 0 {
+		for _, st := range result {
+			xors.restore(st)
+		}
+		for _, original := range xors {
+			return nil, in.source.String(), original
 		}
 	}
 	if err == nil && len(conditional) > 0 {

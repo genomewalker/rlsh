@@ -158,3 +158,74 @@ func conditionalValue[T any](test bool, arms *syntax.BinaryArithm, eval func(syn
 	}
 	return eval(arms.Y)
 }
+
+// Zsh gives logical XOR the same precedence as ||. Let the parser
+// determine the operands, then require an arithmetic node at each
+// replacement. Literal carets and parameter operators stay untouched.
+type xorMasks map[int]syntax.ParseError
+
+func (m xorMasks) mask(src string, err error) bool {
+	e, ok := err.(syntax.ParseError)
+	if !ok || e.Text != "^ must be followed by an expression" {
+		return false
+	}
+	at := int(e.Pos.Offset())
+	if _, found := m[at]; found || at >= len(src) || !strings.HasPrefix(src[at:], "^^") || strings.HasPrefix(src[at:], "^^=") {
+		return false
+	}
+	m[at] = e
+	return true
+}
+
+func (m xorMasks) apply(buf []byte) {
+	for at := range m {
+		copy(buf[at:], "||")
+	}
+}
+
+// Lower a ^^ b to ((a) && 1) != ((b) && 1). Both sides run once,
+// including counter updates. && uses Zsh's integer truth conversion
+// for fractions. Explicit parentheses preserve grouping in child shells.
+func xorOperand(expr syntax.ArithmExpr) syntax.ArithmExpr {
+	start, end := expr.Pos(), expr.End()
+	last := syntax.NewPos(end.Offset()-1, end.Line(), end.Col()-1)
+	inner := &syntax.ParenArithm{Lparen: start, Rparen: last, X: expr}
+	one := &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{ValuePos: last, ValueEnd: end, Value: "1"}}}
+	truth := &syntax.BinaryArithm{Op: syntax.AndArit, OpPos: last, X: inner, Y: one}
+	return &syntax.ParenArithm{Lparen: start, Rparen: last, X: truth}
+}
+
+func (m xorMasks) restore(node syntax.Node) {
+	syntax.Walk(node, func(n syntax.Node) bool {
+		x, ok := n.(*syntax.BinaryArithm)
+		if !ok || x.Op != syntax.OrArit {
+			return true
+		}
+		at := int(x.OpPos.Offset())
+		if _, ok := m[at]; ok {
+			x.Op, x.X, x.Y = syntax.Neq, xorOperand(x.X), xorOperand(x.Y)
+			delete(m, at)
+		}
+		return true
+	})
+}
+
+func parseLogicalArithmetic(src string) (syntax.ArithmExpr, error) {
+	expr, err := syntax.NewParser().Arithmetic(strings.NewReader(src))
+	if err == nil || !strings.Contains(src, "^^") {
+		return expr, err
+	}
+	masks := xorMasks{}
+	for len(masks) < 128 && masks.mask(src, err) {
+		buf := []byte(src)
+		masks.apply(buf)
+		expr, err = syntax.NewParser().Arithmetic(strings.NewReader(string(buf)))
+	}
+	if err == nil && expr != nil {
+		masks.restore(expr)
+		for _, original := range masks {
+			return nil, original
+		}
+	}
+	return expr, err
+}

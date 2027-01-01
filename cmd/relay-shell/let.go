@@ -252,13 +252,13 @@ func parseLet(s string) (syntax.ArithmExpr, error) {
 			s = name + "=" + name + "**(" + rhs + ")"
 		}
 	}
-	expr, err := syntax.NewParser().Arithmetic(strings.NewReader(s))
+	expr, err := parseLogicalArithmetic(s)
 	if err != nil {
 		masks := conditionalMasks{}
 		for len(masks) < 128 && masks.mask(s, err) {
 			buf := []byte(s)
 			masks.apply(buf)
-			expr, err = syntax.NewParser().Arithmetic(strings.NewReader(string(buf)))
+			expr, err = parseLogicalArithmetic(string(buf))
 		}
 		if err == nil && expr != nil {
 			masks.restore(expr)

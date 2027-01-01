@@ -29,7 +29,7 @@ func (m *machine) formatExpression(s string) (float64, error) {
 	if len(s) > 4096 || strings.Trim(s, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_#+-*/%.() \t") != "" {
 		return 0, errInteger
 	}
-	expr, err := syntax.NewParser().Arithmetic(strings.NewReader(s))
+	expr, err := parseLogicalArithmetic(s)
 	if err != nil || expr == nil || int(expr.End().Offset()) != len(s) {
 		return 0, errInteger
 	}
