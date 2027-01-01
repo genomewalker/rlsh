@@ -265,8 +265,85 @@ func (e numericEvaluator) storeNumber(name, op string, post bool, old, val forma
 	return val, nil
 }
 
+// Explicit parameter expansions contribute their displayed numeric value
+// before arithmetic writes run. Bare names stay live until the operator
+// reads them. Copy changed paths so a loop expands afresh each iteration.
+// Inspect stored data only, never executing a substitution or parsing a
+// variable as shell source while looking through skipped branches.
+func (m *machine) prepareArithmetic(expr syntax.ArithmExpr) syntax.ArithmExpr {
+	if expr == nil {
+		return nil
+	}
+	writes := false
+	syntax.Walk(expr, func(node syntax.Node) bool {
+		writes = writes || arithmeticWrite(node)
+		return !writes
+	})
+	if !writes {
+		return expr
+	}
+	return m.arithmeticParams(expr)
+}
+
+func (m *machine) arithmeticParams(expr syntax.ArithmExpr) syntax.ArithmExpr {
+	switch x := expr.(type) {
+	case *syntax.BinaryArithm:
+		a, b := m.arithmeticParams(x.X), m.arithmeticParams(x.Y)
+		if a != x.X || b != x.Y {
+			v := *x
+			v.X, v.Y = a, b
+			return &v
+		}
+	case *syntax.UnaryArithm:
+		if a := m.arithmeticParams(x.X); a != x.X {
+			v := *x
+			v.X = a
+			return &v
+		}
+	case *syntax.ParenArithm:
+		if a := m.arithmeticParams(x.X); a != x.X {
+			v := *x
+			v.X = a
+			return &v
+		}
+	case *syntax.Word:
+		var value string
+		if name, explicit := numericName(x); explicit {
+			raw, ok := m.vars[name]
+			if !ok {
+				return expr
+			}
+			value = m.displayScalar(name, raw)
+		} else if p := arithmeticElement(x); p != nil {
+			if p.Short && p.Dollar == p.Param.ValuePos {
+				if m.assoc[p.Param.Value] == nil {
+					if i := m.arithmeticParams(p.Index); i != p.Index {
+						v := *p
+						v.Index = i
+						return &syntax.Word{Parts: []syntax.WordPart{&v}}
+					}
+				}
+				return expr
+			}
+			value = m.storedElement(p)
+		} else {
+			return expr
+		}
+		if n, err := integerNumber(value); err == nil {
+			return mathLiteral(strconv.Itoa(n))
+		}
+		if strings.ContainsAny(value, ".eE") {
+			if _, err := strconv.ParseFloat(value, 64); err == nil {
+				return mathLiteral(value)
+			}
+		}
+	}
+	return expr
+}
+
 func arithmeticText(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
 	if env, ok := cfg.Env.(wordEnv); ok && env.machine != nil {
+		expr = env.machine.prepareArithmetic(expr)
 		if n, handled, err := env.machine.floatArithmetic(expr, &env); handled {
 			return n.arithmeticText(), err
 		}
@@ -451,6 +528,7 @@ func (m *machine) usesFloat(expr syntax.ArithmExpr, depth int) bool {
 // Arithmetic commands and loop conditions test the full result for zero.
 // The integer evaluator retains its own radix and short-circuit handling.
 func (m *machine) arithmeticNumber(cfg *expand.Config, expr syntax.ArithmExpr) (formatValue, error) {
+	expr = m.prepareArithmetic(expr)
 	if n, handled, err := m.floatArithmetic(expr, nil); handled {
 		return n, err
 	}
