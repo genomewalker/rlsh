@@ -576,7 +576,7 @@ func defaultWord(w *syntax.Word, quoted bool) *syntax.Word {
 // Evaluate only the chosen branch. A substitution in the other branch
 // must never run. Keep an existing array as separate fields until quoting
 // and flags have been applied. Assign the original value before conversion.
-func parameterDefault(cfg *expand.Config, p *syntax.ParamExp, name string, values []string, set, arraySubject, assignable, quoted bool) ([]string, bool, error) {
+func (result *wordResult) parameterDefault(cfg *expand.Config, p *syntax.ParamExp, name, sep string, values []string, set, arraySubject, assignable, quoted bool) ([]string, bool, error) {
 	e := p.Exp
 	missing := !set
 	switch e.Op {
@@ -598,10 +598,10 @@ func parameterDefault(cfg *expand.Config, p *syntax.ParamExp, name string, value
 	var value string
 	env, _ := cfg.Env.(wordEnv)
 	expandBraces := !quoted && !env.opts.ignoreBraces && word != nil && hasBrace(word)
-	if (!assigning || expandBraces) && e.Op != syntax.ErrorUnset && e.Op != syntax.ErrorUnsetOrNull && e.Word != nil {
+	if e.Op != syntax.ErrorUnset && e.Op != syntax.ErrorUnsetOrNull && e.Word != nil {
 		// Evaluate substitutions once before distributing the resulting
 		// fields over literal brace alternatives in the selected operand.
-		words, err := arrayWords(cfg, false, word)
+		words, err := result.expandWords(cfg, !quoted, word)
 		if err != nil {
 			return nil, false, err
 		}
@@ -615,6 +615,12 @@ func parameterDefault(cfg *expand.Config, p *syntax.ParamExp, name string, value
 				}
 			}
 			for _, v := range variants {
+				if assigning && !expandBraces {
+					v, err = directoryWord(cfg, v, false)
+					if err != nil {
+						return nil, false, err
+					}
+				}
 				field, err := expand.Literal(cfg, v)
 				if err != nil {
 					return nil, false, err
@@ -625,7 +631,10 @@ func parameterDefault(cfg *expand.Config, p *syntax.ParamExp, name string, value
 		if !assigning {
 			return values, true, nil
 		}
-		value = strings.Join(values, " ")
+		// Assignment stores and returns a scalar, even when its word
+		// split into several fields. It loses quoted empty markers.
+		*result = wordResult{}
+		value = strings.Join(values, sep)
 	} else {
 		var err error
 		value, err = arrayLiteral(cfg, word)

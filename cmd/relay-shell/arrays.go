@@ -444,6 +444,7 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 }
 
 type paramContext struct {
+	result wordResult
 	array  bool
 	rc     bool
 	fields bool
@@ -999,22 +1000,17 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		}
 		arraySubject := !single && !scalar && !quotedArray
 		assignable := scalar && !single && p.Index == nil && namePattern.MatchString(name)
-		list, replaced, err = parameterDefault(cfg, p, name, list, set && !forceAssign, arraySubject, assignable, quoted)
+		var result wordResult
+		list, replaced, err = result.parameterDefault(cfg, p, name, sep, list, set && !forceAssign, arraySubject, assignable, quoted)
 		if err != nil {
 			return nil, 0, false, err
 		}
 		if replaced {
 			preserveFields = explicitFields(p.Exp.Word)
-			if name == "" && p.Exp.Op == syntax.DefaultUnsetOrNull && p.Exp.Word != nil {
-				for _, part := range p.Exp.Word.Parts {
-					switch part.(type) {
-					case *syntax.SglQuoted, *syntax.DblQuoted:
-						keepEmpty = true
-					}
-				}
-			}
+			scalar, single = !result.array && len(list) <= 1, false
+			keepEmpty = result.keepEmpty
 			count = len(list)
-			if count == 1 {
+			if count == 1 && scalar && !(keepEmpty && list[0] == "") {
 				count = padLength(list[0], bytes)
 			}
 		}
@@ -1164,26 +1160,27 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	if length {
 		return []string{strconv.Itoa(count)}, used, true, nil
 	}
+	c.result.keepEmpty = keepEmpty
+	c.result.array = !scalar && !single && flags.join == nil
+	// A single split field behaves like a scalar. Tokenizing an
+	// unjoined array preserves its original array context.
+	if flags.splits() {
+		c.result.array = len(list) > 1 || flags.has("z") && c.result.array && !quotedArray
+	} else if quoted && !preserveFields && !flags.has("@") && idx != "@" && name != "@" {
+		c.result.array = false
+	}
 	if nested != nil {
-		nested.array = !scalar && !single && flags.join == nil
-		if flags.splits() {
-			// A single split field behaves like a scalar. Tokenizing
-			// an unjoined array preserves its original array context.
-			nested.array = len(list) > 1 || flags.has("z") && nested.array && !quotedArray
-			// Outer operators see only nonempty fields unless the
-			// quoted (@) expansion explicitly preserves empty elements.
-			if flags.split != nil && !(quoted && flags.has("@")) {
-				fields := list[:0]
-				for _, field := range list {
-					if field != "" {
-						fields = append(fields, field)
-					}
+		nested.array = c.result.array
+		// Outer operators see only nonempty split fields unless the
+		// quoted (@) expansion explicitly preserves empty elements.
+		if flags.split != nil && !(quoted && flags.has("@")) {
+			fields := list[:0]
+			for _, field := range list {
+				if field != "" {
+					fields = append(fields, field)
 				}
-				return fields, used, true, nil
 			}
-		}
-		if quoted && !flags.has("@") && idx != "@" && name != "@" && !flags.splits() {
-			nested.array = false
+			return fields, used, true, nil
 		}
 	}
 	if quoted && (flags.has("z") && len(list) == 0 || flags.split != nil && len(list) == 1 && list[0] == "") {
@@ -1196,7 +1193,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	c.rc = c.fields && (flags.rc || e.opts.rcExpandParam && !flags.noRC) &&
 		(flags.splits() || !scalar && !single && flags.join == nil)
 	// Keep split boundaries until adjacent word parts have been attached.
-	c.array = c.fields && nested == nil && !quoted &&
+	c.array = c.fields && nested == nil && !quoted && !keepEmpty &&
 		(flags.split != nil || !scalar && !single && flags.join == nil && !flags.splits())
 	if c.rc || c.array {
 		return list, used, true, nil
@@ -1247,6 +1244,17 @@ var errExpansionDivision = errors.New("division by zero")
 var errCharacterRange = errors.New("character not in range")
 
 func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*syntax.Word, error) {
+	var result wordResult
+	return result.expandWords(cfg, fields, words...)
+}
+
+// A selected default can produce a single array element. Track its
+// origin during expansion so skipped branches cannot affect the type.
+type wordResult struct {
+	array, keepEmpty bool
+}
+
+func (result *wordResult) expandWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*syntax.Word, error) {
 	// arrayWords runs before the ordinary scalar pass. Snapshot plain
 	// references in lexical order when a later default or arithmetic expansion can write a scalar.
 	ordered := false
@@ -1300,6 +1308,10 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 		visit = func(in []syntax.WordPart, quoted bool) error {
 			for i := 0; i < len(in); i++ {
 				part := in[i]
+				switch part.(type) {
+				case *syntax.SglQuoted, *syntax.DblQuoted:
+					result.keepEmpty = true
+				}
 				if q, ok := part.(*syntax.SglQuoted); ok && q.Dollar && strings.Contains(q.Value, "\\U") {
 					if byteLocale(cfg.Env) {
 						return errCharacterRange
@@ -1338,6 +1350,7 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 					}
 					changed = true
 					if fields && !quoted {
+						result.array = true
 						values, leading, trailing := splitCommand(cfg, value)
 						if leading {
 							flush()
@@ -1375,6 +1388,8 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 						return err
 					}
 					if handled {
+						result.array = result.array || context.result.array
+						result.keepEmpty = result.keepEmpty || context.result.keepEmpty
 						changed = true
 						flags, _ := parseFlags(p.Param.Value)
 						if context.rc && prefixes == nil {
