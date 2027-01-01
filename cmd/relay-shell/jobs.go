@@ -276,6 +276,16 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 		if !direct {
 			env = scratch.Env(env)
 		}
+		// Whole arrays shadow inherited exports without contributing
+		// a string value of their own.
+		for _, name := range c.unexport {
+			for n, pair := range env {
+				if strings.HasPrefix(pair, name+"=") {
+					env = append(env[:n], env[n+1:]...)
+					break
+				}
+			}
+		}
 		for _, v := range c.env {
 			k, _, _ := strings.Cut(v, "=")
 			for n := 0; n < len(env); n++ {

@@ -120,6 +120,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	suffix := map[int]bool{}
 	clobber := map[int]bool{}
 	positions := map[int]string{}
+	inlineArrays := map[int]*syntax.Assign{}
 	separators := map[int]int{}
 	masks := map[int]string{}
 	qualifiers := map[int]string{}
@@ -183,6 +184,17 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		// default operator. Its command remains in the normal AST.
 		for at, flag := range commandFlags {
 			buf[at+len(flag)-1] = '-'
+		}
+		// Hide only independently parsed array values. A quoted word
+		// preserves line breaks and byte offsets for the outer parser.
+		for _, a := range inlineArrays {
+			start, end := a.Array.Lparen.Offset(), a.Array.Rparen.Offset()
+			buf[start], buf[end] = '\'', '\''
+			for i := start + 1; i < end; i++ {
+				if buf[i] != '\n' {
+					buf[i] = ' '
+				}
+			}
 		}
 		in.rest = string(buf) + "\n"
 		result = nil
@@ -302,6 +314,13 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		if e.Text == "inline variables cannot be arrays" && positions[at] != "" {
 			if pos, key := afterPositionalArray(src, at); key != "" && positions[pos] == "" {
 				positions[pos] = key
+				err = replay(syntax.LangBash)
+				continue
+			}
+		}
+		if e.Text == "inline variables cannot be arrays" && inlineArrays[at] == nil && positions[at] == "" {
+			if a := inlineArray(src, at); a != nil {
+				inlineArrays[at] = a
 				err = replay(syntax.LangBash)
 				continue
 			}
@@ -639,6 +658,13 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 					}
 				}
 			case *syntax.Assign:
+				if pos := int(b.Pos().Offset()); inlineArrays[pos] != nil {
+					a := inlineArrays[pos]
+					if b.Name != nil && b.Name.Value == a.Name.Value && b.Append == a.Append && b.Index == nil && b.Value != nil && b.Value.Pos() == a.Array.Pos() && b.End() == a.End() {
+						*b = *a
+						delete(inlineArrays, pos)
+					}
+				}
 				if b.Array != nil && b.Name != nil && b.Index == nil {
 					at := int(b.Array.Lparen.Offset())
 					if open := arraySlices[at]; open > 0 && restoreArraySlice(b, open, masks[open]) {
@@ -869,6 +895,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 			return err == nil
 		})
+	}
+	if len(inlineArrays) != 0 && err == nil {
+		err = errors.New("invalid array prefix")
 	}
 	if len(positions) > 0 && err == nil {
 		err = errors.New("invalid positional assignment")
@@ -1130,4 +1159,38 @@ func (m *machine) arithmeticLoop(c *syntax.CStyleLoop, body []*syntax.Stmt, cfg 
 			return
 		}
 	}
+}
+
+// Bash rejects array assignments before a command. At the reported
+// assignment, accept only a complete array parsed in isolation. Keep
+// original positions so nested substitutions still refer to the source.
+func inlineArray(src string, at int) *syntax.Assign {
+	name, rest, ok := strings.Cut(src[at:], "=")
+	if !ok || !namePattern.MatchString(strings.TrimSuffix(name, "+")) || !strings.HasPrefix(rest, "(") {
+		return nil
+	}
+	input := []byte(src)
+	for i := 0; i < at; i++ {
+		if input[i] != '\n' {
+			input[i] = ' '
+		}
+	}
+	for i, tries := at+len(name)+2, 0; i < len(src) && tries < 16; i++ {
+		if input[i] != ')' {
+			continue
+		}
+		tries++
+		f, err := syntax.NewParser().Parse(strings.NewReader(string(input[:i+1])), "")
+		if err != nil || len(f.Stmts) != 1 {
+			continue
+		}
+		call, ok := f.Stmts[0].Cmd.(*syntax.CallExpr)
+		if ok && len(call.Assigns) == 1 {
+			a := call.Assigns[0]
+			if a.Name != nil && a.Index == nil && a.Array != nil && int(a.Pos().Offset()) == at && int(a.End().Offset()) == i+1 {
+				return a
+			}
+		}
+	}
+	return nil
 }

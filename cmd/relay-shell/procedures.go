@@ -488,15 +488,27 @@ func (m *machine) saveBinding(saved map[string]savedLocal, name string) {
 
 // Prefixes preserve scalar attributes. Functions export their temporary
 // values through the EXIT trap. Builtins retain the previous export state.
-func (m *machine) withCommandPrefix(prefix []string, bases map[string]int, export bool, call func()) {
-	if len(prefix) == 0 {
+func (m *machine) withCommandPrefix(prefix []string, bases map[string]int, writes []arrayWrite, export bool, call func()) {
+	if len(prefix) == 0 && len(writes) == 0 {
 		call()
 		return
 	}
 	saved := make(map[string]savedLocal)
 	defer m.restoreLocals(saved)
-	for _, pair := range prefix {
-		k, v, _ := strings.Cut(pair, "=")
+	for i := 0; ; i++ {
+		for len(writes) > 0 && writes[0].before == i {
+			w := writes[0]
+			writes = writes[1:]
+			m.saveBinding(saved, w.name)
+			if err := m.commitArray(w); err != nil {
+				m.fail(err)
+				return
+			}
+		}
+		if i == len(prefix) {
+			break
+		}
+		k, v, _ := strings.Cut(prefix[i], "=")
 		m.saveBinding(saved, k)
 		if pathScalar(k) == "" {
 			if _, indexed := m.arrays[k]; indexed || m.assoc[k] != nil {

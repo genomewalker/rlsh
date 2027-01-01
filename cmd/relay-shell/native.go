@@ -1135,6 +1135,7 @@ func (m *machine) commitAssignments(c *command) error {
 
 type command struct {
 	arrayWrites  []arrayWrite
+	unexport     []string
 	anonymous    *syntax.Stmt
 	replace      bool
 	execOpts     *execOptions
@@ -1797,7 +1798,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		values := *cfg
 		local := env
 		stage := func(w declItem) {
-			if len(assignments) > 1 && len(args) == 0 && c.variant == "" {
+			if len(assignments) > 1 && c.variant == "" {
 				if local.staged == nil {
 					local.staged = make(map[string]declItem)
 				}
@@ -1879,7 +1880,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return declarationError{"", a.Name.Value + ": attempt to set slice of associative array"}
 			}
 			if a.Name != nil && (a.Index != nil || a.Array != nil || a.Append && (values.Env.Get(a.Name.Value).Kind == expand.Indexed || values.Env.Get(a.Name.Value).Kind == expand.Associative)) {
-				if _, ok := st.Cmd.(*syntax.CallExpr); !ok || len(args) != 0 {
+				if _, ok := st.Cmd.(*syntax.CallExpr); !ok || len(args) != 0 && (a.Index != nil || m.aliasParameter(a.Name.Value) || a.Name.Value == "commands" || a.Name.Value == "argv") {
 					return errors.New("use a standalone array assignment")
 				}
 				if a.Index != nil && a.Array == nil && !isIntegerKind(m.types[a.Name.Value]) {
@@ -2170,6 +2171,12 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			continue
 		}
+		for _, w := range c.arrayWrites {
+			if err := m.checkWritable(w.name); err != nil {
+				m.fail(err)
+				return
+			}
+		}
 		for _, pair := range c.env {
 			k, _, _ := strings.Cut(pair, "=")
 			if err := m.checkWritable(k); err != nil {
@@ -2311,7 +2318,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 							m.failCommand(a[0], err)
 						}
 					} else {
-						m.withCommandPrefix(c.env, c.integerBases, false, func() { m.status = m.whence(a) })
+						m.withCommandPrefix(c.env, c.integerBases, c.arrayWrites, false, func() { m.status = m.whence(a) })
 					}
 				}
 			} else {
@@ -2347,7 +2354,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			prefix := c.env
 			if single {
-				m.withCommandPrefix(prefix, c.integerBases, true, func() {
+				m.withCommandPrefix(prefix, c.integerBases, c.arrayWrites, true, func() {
 					m.callWithPipes(c.processPipes, body, a, src, scratch)
 				})
 				return
@@ -2355,7 +2362,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			if canInline && i == len(cmds)-1 {
 				c.env = nil
 				c.inline = func() {
-					m.withCommandPrefix(prefix, c.integerBases, true, func() {
+					m.withCommandPrefix(prefix, c.integerBases, c.arrayWrites, true, func() {
 						m.callWithPipes(c.processPipes, body, a, src, nil)
 					})
 				}
@@ -2402,10 +2409,16 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			return
 		}
-		if canInline && i == len(cmds)-1 && (a[0] == "printf" || a[0] == "let" || assignsPrint(a)) && (!single || len(c.env) > 0) {
+		if canInline && i == len(cmds)-1 && (a[0] == "printf" || a[0] == "let" || assignsPrint(a)) && (!single || len(c.env) > 0 || len(c.arrayWrites) > 0) {
 			prefix := c.env
 			c.env = nil
-			c.inline = func() { m.status = m.runInlineBuiltin(a, prefix) }
+			c.inline = func() {
+				if len(c.arrayWrites) == 0 {
+					m.status = m.runInlineBuiltin(a, prefix)
+					return
+				}
+				m.withCommandPrefix(prefix, c.integerBases, c.arrayWrites, false, func() { m.status = m.runInlineBuiltin(a, nil) })
+			}
 			continue
 		}
 		if single && len(c.env) == 0 {
@@ -2442,7 +2455,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return
 			}
 			c.argv = []string{m.exe, "native", printStage, "print", "-r", "--", dir}
-			c.env = nil
+			c.env, c.arrayWrites = nil, nil
 			continue
 		}
 		// These builtins use child execution for redirected commands,
@@ -2500,7 +2513,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					return
 				}
 				c.argv = []string{m.exe, "native", printStage, "print", "-r", "--", result}
-				c.env = nil
+				c.env, c.arrayWrites = nil, nil
 				continue
 			}
 			fallthrough
@@ -2511,7 +2524,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					line = 0
 				}
 				c.argv = append([]string{m.exe, "native", "--job-stage", m.sourceName, strconv.Itoa(line)}, a...)
-				c.env = nil
+				c.env, c.arrayWrites = nil, nil
 				continue
 			}
 			fallthrough
@@ -2535,7 +2548,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			prefix := c.env
 			c.env = nil
 			c.inline = func() {
-				m.withCommandPrefix(prefix, c.integerBases, false, func() {
+				m.withCommandPrefix(prefix, c.integerBases, c.arrayWrites, false, func() {
 					if err := m.builtin(a, env.pipeline); err != nil {
 						m.failCommand(a[0], err)
 					}
@@ -2594,7 +2607,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					context.Operands = append(context.Operands, key+"="+v)
 				}
 			}
-			c.env = nil
+			c.env, c.arrayWrites = nil, nil
 			if context != nil {
 				data, err := json.Marshal(context)
 				if err != nil {
@@ -2620,6 +2633,9 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	// stages need their own argv and the shell environment.
 	for i := range cmds {
 		c := &cmds[i]
+		if c.inline == nil && len(c.arrayWrites) > 0 {
+			m.arrayPrefixEnv(c)
+		}
 		if c.execOpts != nil && c.argv[0] != c.execName {
 			c.execOpts = nil
 		}
@@ -2629,15 +2645,54 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	scratch = nil
 }
 
+// Merge temporary arrays into an external command's environment in
+// assignment order. A later scalar may export the same name again.
+// A tied array also updates its exported peer before command lookup.
+func (m *machine) arrayPrefixEnv(c *command) {
+	prefix := c.env
+	c.env = nil
+	start := 0
+	for _, w := range c.arrayWrites {
+		c.env = append(c.env, prefix[start:w.before]...)
+		start = w.before
+		c.unexport = append(c.unexport, w.name)
+		kept := c.env[:0]
+		scalar := m.tiedScalar(w.name)
+		_, exported := os.LookupEnv(scalar)
+		for _, pair := range c.env {
+			key, _, _ := strings.Cut(pair, "=")
+			if key == w.name {
+				continue
+			}
+			if key == scalar {
+				exported = true
+			}
+			kept = append(kept, pair)
+		}
+		c.env = kept
+		if scalar != "" && exported && m.visiblePeer(w.name) == scalar {
+			sep := ":"
+			if t, ok := m.ties[w.name]; ok {
+				sep = t.Sep
+			}
+			list := w.list
+			if m.unique[w.name] {
+				list = uniqueValues(list)
+			}
+			c.env = append(c.env, scalar+"="+strings.Join(list, sep))
+		}
+	}
+	c.env = append(c.env, prefix[start:]...)
+}
+
 func (m *machine) snapshotPrefix(c *command, export bool) bool {
 	prefix := c.env
 	// Snapshot the converted exports and corresponding raw values
 	// together, before unwinding the parent for the next stage.
 	ready := false
-	m.withCommandPrefix(prefix, c.integerBases, export, func() {
+	m.withCommandPrefix(prefix, c.integerBases, c.arrayWrites, export, func() {
 		c.env = nil
-		for _, pair := range prefix {
-			k, _, _ := strings.Cut(pair, "=")
+		capture := func(k string) {
 			if scalar := m.tiedScalar(k); scalar != "" {
 				k = scalar
 			}
@@ -2645,6 +2700,15 @@ func (m *machine) snapshotPrefix(c *command, export bool) bool {
 				c.env = append(c.env, k+"="+v)
 			}
 		}
+		for _, pair := range prefix {
+			k, _, _ := strings.Cut(pair, "=")
+			capture(k)
+		}
+		for _, w := range c.arrayWrites {
+			c.unexport = append(c.unexport, w.name)
+			capture(w.name)
+		}
+		c.arrayWrites = nil
 		c.env = append(c.env, m.shellVarsEnv()...)
 		ready = true
 	})
