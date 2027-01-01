@@ -444,7 +444,16 @@ func arrayParam(cfg *expand.Config, p *syntax.ParamExp, next *syntax.Lit, quoted
 	return ctx.expand(cfg, p, next, quoted, ordered, nested)
 }
 
+type operandMode uint8
+
+const (
+	ordinaryWord operandMode = iota
+	defaultOperand
+	unsplitAssignment
+)
+
 type paramContext struct {
+	mode   operandMode
 	result wordResult
 	array  bool
 	rc     bool
@@ -568,7 +577,10 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	}
 	hasDefault := defaultOperator(p.Exp)
 
-	if !namePattern.MatchString(name) && !flagged && !inner && !command && !(name == "" && hasDefault) && !((p.Index != nil || hasDefault || nested != nil || filter != "") && positionalName(name)) {
+	// A selected default consumes its fields here, before the ordinary
+	// argument pass can preserve positional boundaries.
+	positional := c.mode != ordinaryWord && plainPositional(p, true)
+	if !positional && !namePattern.MatchString(name) && !flagged && !inner && !command && !(name == "" && hasDefault) && !((p.Index != nil || hasDefault || nested != nil || filter != "") && positionalName(name)) {
 		return nil, 0, false, nil
 	}
 	var patterns []defaultPattern
@@ -1059,13 +1071,22 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			element = &elementWrite{kind: v.Kind, index: idx, single: true, expr: writeIndex}
 		}
 		var result wordResult
-		list, replaced, err = result.parameterDefault(cfg, p, name, sep, list, set && !forceAssign, arraySubject, assignable, quoted, arrayMode, element)
+		list, replaced, err = result.parameterDefault(cfg, p, name, sep, list, set && !forceAssign, arraySubject, assignable, quoted, flags.forceSplit, arrayMode, element)
 		if err != nil {
 			return nil, 0, false, err
 		}
 		if replaced {
 			patterns = result.patterns
-			preserveFields = explicitFields(p.Exp.Word)
+			// The operand has already joined bare arrays inside quotes.
+			// Preserve the boundaries of embedded "$@" and its affixes.
+			preserveFields = quoted && len(list) > 1 || explicitFields(p.Exp.Word)
+			if quoted && len(list) == 0 && arrayMode == 0 {
+				list = []string{""}
+			}
+			if result.keepEmpty {
+				// Resplitting the selected fields would discard inner quotes.
+				flags.forceSplit = false
+			}
 			if arrayMode > 0 && (p.Exp.Op == syntax.AssignUnsetOrNull || p.Exp.Op == syntax.AssignUnset) {
 				list, err = flags.assignArrayDefault(cfg, name, sep, list, arrayMode > 1, bytes)
 				if err != nil {
@@ -1268,6 +1289,10 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	if quoted && (flags.has("z") && len(list) == 0 || flags.split != nil && len(list) == 1 && list[0] == "") {
 		return []string{""}, used, true, nil
 	}
+	// Scalar assignment operands retain empty elements between separators.
+	if c.mode == unsplitAssignment && !scalar && !single {
+		return []string{strings.Join(list, sep)}, used, true, nil
+	}
 	if quoted && !preserveFields && name != "@" && idx != "@" && !flags.has("@") && !flags.splits() {
 		return []string{strings.Join(list, sep)}, used, true, nil
 	}
@@ -1327,7 +1352,7 @@ var errCharacterRange = errors.New("character not in range")
 
 func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*syntax.Word, error) {
 	var result wordResult
-	return result.expandWords(cfg, fields, words...)
+	return result.expandWords(cfg, fields, ordinaryWord, words...)
 }
 
 // A selected default can produce a single array element. Track its
@@ -1337,7 +1362,7 @@ type wordResult struct {
 	array, keepEmpty bool
 }
 
-func (result *wordResult) expandWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*syntax.Word, error) {
+func (result *wordResult) expandWords(cfg *expand.Config, fields bool, mode operandMode, words ...*syntax.Word) ([]*syntax.Word, error) {
 	// arrayWords runs before the ordinary scalar pass. Snapshot plain
 	// references in lexical order when a later default or arithmetic expansion can write a scalar.
 	ordered := false
@@ -1465,7 +1490,7 @@ func (result *wordResult) expandWords(cfg *expand.Config, fields bool, words ...
 							return err
 						}
 					}
-					context := paramContext{fields: fields}
+					context := paramContext{fields: fields, mode: mode}
 					values, n, handled, err := context.expand(cfg, p, next, quoted, ordered, nil)
 					if err != nil {
 						return err

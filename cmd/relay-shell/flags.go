@@ -746,7 +746,7 @@ func (f paramFlags) assignArrayDefault(cfg *expand.Config, name, sep string, fie
 // Evaluate only the chosen branch. A substitution in the other branch
 // must never run. Keep an existing array as separate fields until quoting
 // and flags have been applied. Assign the original value before conversion.
-func (result *wordResult) parameterDefault(cfg *expand.Config, p *syntax.ParamExp, name, sep string, values []string, set, arraySubject, assignable, quoted bool, arrayMode int, element *elementWrite) ([]string, bool, error) {
+func (result *wordResult) parameterDefault(cfg *expand.Config, p *syntax.ParamExp, name, sep string, values []string, set, arraySubject, assignable, quoted, forceSplit bool, arrayMode int, element *elementWrite) ([]string, bool, error) {
 	e := p.Exp
 	missing := !set
 	switch e.Op {
@@ -807,7 +807,22 @@ func (result *wordResult) parameterDefault(cfg *expand.Config, p *syntax.ParamEx
 	if e.Word != nil {
 		// Evaluate substitutions once before distributing the resulting
 		// fields over literal brace alternatives in the selected operand.
-		words, err := result.expandWords(cfg, !quoted, word)
+		// A split scalar assignment stores the unsplit value. Split only
+		// the result, after command lookup and assignment.
+		mode := defaultOperand
+		if assigning && arrayMode == 0 && forceSplit {
+			mode = unsplitAssignment
+		}
+		// Apply an explicit split to unquoted substitutions in the operand
+		// so adjacent quoted text remains intact.
+		operand := cfg
+		if forceSplit && !assigning && !env.opts.shWordSplit {
+			local := *cfg
+			env.opts.shWordSplit = true
+			local.Env = env
+			operand = &local
+		}
+		words, err := result.expandWords(operand, !quoted && mode != unsplitAssignment, mode, word)
 		if err != nil {
 			return nil, false, err
 		}
