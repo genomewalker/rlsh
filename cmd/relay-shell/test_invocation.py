@@ -160,6 +160,19 @@ with tempfile.TemporaryDirectory() as d:
         finally:
             if shell.poll() is None:
                 shell.kill()
+    # A complete multiline condition must run before another input line or EOF.
+    with sp.Popen([exe, "-f"], stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE,
+                  cwd=d, env=env) as shell:
+        try:
+            shell.stdin.write("false && [[ -foo a # ]]\n$(touch marker)\n ]]; print ready:$?\n".encode())
+            shell.stdin.flush()
+            assert select.select([shell.stdout], [], [], 5)[0]
+            assert os.read(shell.stdout.fileno(), 128) == b"ready:1\n"
+            assert shell.communicate(b"print done\n", timeout=5) == (b"done\n", b"")
+            assert shell.returncode == 0 and not Path(d, "marker").exists()
+        finally:
+            if shell.poll() is None:
+                shell.kill()
     for chars in ("\x80" + "".join(map(chr, range(130, 160))),
                   "\r" + "".join(map(chr, range(1, 32)))):
         got = run([exe, "-fc", "touch marker; print '" + chars + "'"])

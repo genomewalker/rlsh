@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 
@@ -202,7 +203,47 @@ type unknownTests map[int]unknownTest
 
 var conditionName = regexp.MustCompile(`^-[a-zA-Z0-9_]+$`)
 
-func (m unknownTests) mask(prefix, src string, e syntax.ParseError) bool {
+// Let the word parser request physical lines only while it is scanning
+// an unfinished condition. Keep its input verbatim, including comments.
+type testWordReader struct {
+	in   *commandInput
+	rest string
+}
+
+func (r *testWordReader) Read(p []byte) (int, error) {
+	if r.rest == "" {
+		if r.in.next == nil {
+			return 0, io.EOF
+		}
+		n := r.in.source.Len()
+		if err := r.in.readLine(); err != nil {
+			return 0, err
+		}
+		r.rest = r.in.source.String()[n+1:] + "\n"
+	}
+	n := copy(p, r.rest)
+	r.rest = r.rest[n:]
+	return n, nil
+}
+
+// A continued line can lead directly to a delimiter or a comment.
+func conditionTail(src string, end int) string {
+	for {
+		end = skipListSpace(src, end)
+		if !strings.HasPrefix(src[end:], "\\\n") {
+			return src[end:]
+		}
+		end += 2
+	}
+}
+
+func conditionBoundary(tail string) bool {
+	return testEnd(tail) || strings.HasPrefix(tail, ")") || strings.HasPrefix(tail, "&&") || strings.HasPrefix(tail, "||")
+}
+
+func (m unknownTests) mask(in *commandInput, e syntax.ParseError) bool {
+	src := in.source.String()
+	prefix := in.testPrefix(len(src))
 	at := int(e.Pos.Offset())
 	if !strings.Contains(prefix[:at], "[[") || !strings.Contains(src, "-") {
 		return false
@@ -214,14 +255,16 @@ func (m unknownTests) mask(prefix, src string, e syntax.ParseError) bool {
 		return false
 	}
 	start := int(term.Pos().Offset())
-	if start >= at || m[start].end != 0 || src[start:at] != prefix[start:at] {
+	if start >= at || (src[start] != '-' && src[at] != '-') || m[start].end != 0 || src[start:at] != prefix[start:at] {
 		return false
 	}
 	// Use the word parser to keep quotes and substitutions intact.
 	// Accept only whole words ending at a real test delimiter.
 	var first, second string
 	var mid, count, end int
-	syntax.NewParser().Words(strings.NewReader(src[start:]), func(w *syntax.Word) bool {
+	r := &testWordReader{in, src[start:] + "\n"}
+	syntax.NewParser().Words(r, func(w *syntax.Word) bool {
+		src = in.source.String()
 		pos, stop := start+int(w.Pos().Offset()), start+int(w.End().Offset())
 		if pos >= stop || stop > len(src) || (count == 0 && pos != start) || testEnd(src[pos:]) {
 			return false
@@ -234,14 +277,16 @@ func (m unknownTests) mask(prefix, src string, e syntax.ParseError) bool {
 			mid = pos
 		}
 		count++
-		tail := src[skipListSpace(src, stop):]
-		if testEnd(tail) || strings.HasPrefix(tail, ")") || strings.HasPrefix(tail, "&&") || strings.HasPrefix(tail, "||") {
-			end = stop
-			return false
-		}
-		return true
+		end = stop
+		return !conditionBoundary(conditionTail(src, stop))
 	})
-	if count < 2 || end <= at || strings.Contains(src[start:end], "\n") || prefix[start:end] != src[start:end] {
+	// A delimiter on the next line may have arrived after the
+	// last word callback, including when Words stops on an operator.
+	src = in.source.String()
+	if !conditionBoundary(conditionTail(src, end)) {
+		return false
+	}
+	if count < 2 || end <= at || in.testPrefix(end)[start:] != src[start:end] {
 		return false
 	}
 	op, name := start, first
@@ -256,7 +301,13 @@ func (m unknownTests) mask(prefix, src string, e syntax.ParseError) bool {
 
 func (m unknownTests) apply(buf []byte) {
 	for start, t := range m {
-		copy(buf[start:t.end], strings.Repeat("_", t.end-start))
+		// A single quoted word preserves line numbers and byte offsets.
+		buf[start], buf[t.end-1] = '\'', '\''
+		for i := start + 1; i < t.end-1; i++ {
+			if buf[i] != '\n' {
+				buf[i] = '_'
+			}
+		}
 	}
 }
 
@@ -267,10 +318,20 @@ func (m unknownTests) restore(list []*syntax.Stmt, src string) error {
 	visitTestWords(list, false, func(w *syntax.Word) {
 		start := int(w.Pos().Offset())
 		t, ok := m[start]
-		if !ok || int(w.End().Offset()) != t.end || w.Lit() != strings.Repeat("_", t.end-start) {
+		if !ok || int(w.End().Offset()) != t.end || len(w.Parts) != 1 {
 			return
 		}
-		pos := func(i int) syntax.Pos { return syntax.NewPos(uint(i), w.Pos().Line(), w.Pos().Col()+uint(i-start)) }
+		if _, ok := w.Parts[0].(*syntax.SglQuoted); !ok {
+			return
+		}
+		pos := func(i int) syntax.Pos {
+			span := src[start:i]
+			col := int(w.Pos().Col()) + len(span)
+			if j := strings.LastIndexByte(span, '\n'); j >= 0 {
+				col = len(span) - j
+			}
+			return syntax.NewPos(uint(i), w.Pos().Line()+uint(strings.Count(span, "\n")), uint(col))
+		}
 		lit := func(i, j int) *syntax.Lit { return &syntax.Lit{ValuePos: pos(i), ValueEnd: pos(j), Value: src[i:j]} }
 		w.Parts = []syntax.WordPart{lit(start, t.op), lit(t.op, t.op+t.width), lit(t.op+t.width, t.end)}
 		delete(m, start)
@@ -286,7 +347,7 @@ func deferredTestOperator(w *syntax.Word) string {
 		prefix, p := w.Parts[0].(*syntax.Lit)
 		op, o := w.Parts[1].(*syntax.Lit)
 		_, s := w.Parts[2].(*syntax.Lit)
-		if p && o && s && (prefix.Value == "" || strings.HasSuffix(prefix.Value, " ") || strings.HasSuffix(prefix.Value, "\t")) && conditionName.MatchString(op.Value) {
+		if p && o && s && (prefix.Value == "" || strings.HasSuffix(prefix.Value, " ") || strings.HasSuffix(prefix.Value, "\t") || strings.HasSuffix(prefix.Value, "\n")) && conditionName.MatchString(op.Value) {
 			return op.Value
 		}
 	}

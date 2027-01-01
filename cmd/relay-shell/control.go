@@ -432,7 +432,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				return nil, src, e
 			}
 		}
-		if !in.disabled["[["] && (isTestOperatorError(e) || e.Text == "test operator words must consist of a single literal") && unknown.mask(in.testPrefix(len(src)), src, e) {
+		if !in.disabled["[["] && (isTestOperatorError(e) || e.Text == "test operator words must consist of a single literal") && unknown.mask(in, e) {
 			in.comparisonScan = 0
 			err = replay(syntax.LangBash)
 			continue

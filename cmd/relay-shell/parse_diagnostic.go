@@ -777,7 +777,13 @@ func testWordDiagnostic(src string, start, end, at int, token string) (string, i
 		return "parse error: condition expected: " + src[start:end], line
 	}
 	if third := diagnosticWord(rest); third != "" {
-		after := src[skipListSpace(src, next+len(third)):]
+		after := conditionTail(src, next+len(third))
+		if len(token) > 2 && conditionName.MatchString(token) && after != "" && !conditionBoundary(after) {
+			line += strings.Count(rest[:len(rest)-len(after)], "\n")
+			if strings.HasPrefix(after, "(") {
+				return nearToken("("), line
+			}
+		}
 		if (prefix || len(token) > 2 && conditionName.MatchString(token)) && after != "" && strings.ContainsAny(after[:1], ";&|<>") && !strings.HasPrefix(after, "&&") && !strings.HasPrefix(after, "||") {
 			return nearToken(diagnosticWord(after)), line
 		}
