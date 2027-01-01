@@ -10,19 +10,18 @@ import (
 // A brace branch is an alternative to then. Confirm that the parser
 // places the inserted keyword on a real conditional before reading a
 // continuation or interpreting any of the following words as branches.
-func prepareBraceIf(src string, at int, next func() (string, error), newline *bool) (string, bool, error) {
+func prepareBraceIf(src string, at int, next func() (string, error), newline *bool, grammar parseGrammar) (string, bool, error) {
 	if !strings.Contains(src[:at], "if") {
 		return "", false, nil
 	}
-	budget := 64
-	return rewriteBraceIf(src, at, next, newline, &budget)
-}
-
-func rewriteBraceIf(src string, at int, next func() (string, error), newline *bool, budget *int) (string, bool, error) {
-	if *budget == 0 {
+	if grammar.braceBudget == nil {
+		budget := 64
+		grammar.braceBudget = &budget
+	}
+	if *grammar.braceBudget == 0 {
 		return "", false, nil
 	}
-	*budget--
+	*grammar.braceBudget--
 	head := src[:at] + " then "
 	list, err := probeGroups(head + ":")
 	if err != nil {
@@ -40,7 +39,7 @@ func rewriteBraceIf(src string, at int, next func() (string, error), newline *bo
 	if !valid {
 		return "", false, nil
 	}
-	block, tail, ok, problem := ifBlock(src[at:], next, budget)
+	block, tail, ok, problem := ifBlock(src[at:], next, grammar)
 	if !ok {
 		return "", false, problem
 	}
@@ -69,7 +68,7 @@ func rewriteBraceIf(src string, at int, next func() (string, error), newline *bo
 		if !strings.HasPrefix(body, "{") {
 			return head + rest, true, nil
 		}
-		alt, suffix, ok, problem := ifBlock(body, next, budget)
+		alt, suffix, ok, problem := ifBlock(body, next, grammar)
 		if !ok {
 			return "", false, problem
 		}
@@ -115,7 +114,7 @@ func braceWord(s string) string {
 
 // Locate only the first group. A recovered closing brace is a request
 // for more input, never a delimiter that authorizes execution.
-func ifBlock(src string, next func() (string, error), budget *int) (string, string, bool, error) {
+func ifBlock(src string, next func() (string, error), grammar parseGrammar) (string, string, bool, error) {
 	for {
 		s := compactGroups("", src)
 		list, err := probeGroups(s)
@@ -132,6 +131,28 @@ func ifBlock(src string, next func() (string, error), budget *int) (string, stri
 			if !ok || block.Lbrace.Offset() != 0 {
 				return "", "", false, nil
 			}
+			// A recovered for can absorb the branch's closing brace
+			// into its body. Finish just that loop before looking again.
+			var loop *syntax.ForClause
+			if !grammar.disabled["for"] && *grammar.braceBudget > 0 {
+				syntax.Walk(block, func(n syntax.Node) bool {
+					if f, ok := n.(*syntax.ForClause); ok && f.DoPos.IsRecovered() {
+						loop = f
+					}
+					return loop == nil
+				})
+			}
+			if loop != nil {
+				if grammar.noShortLoops {
+					return "", "", false, disabledForBody(s, syntax.ParseError{Pos: loop.ForPos, Text: forBodyError})
+				}
+				*grammar.braceBudget--
+				if revised, changed := wrapForBody(s, int(loop.ForPos.Offset()), next, false, nil, nil, grammar); changed {
+					src = revised
+					continue
+				}
+				return "", "", false, nil
+			}
 			if block.Rbrace.IsValid() && !block.Rbrace.IsRecovered() {
 				end := int(block.Rbrace.Offset()) + 1
 				if end <= len(s) && s[end-1] == '}' {
@@ -139,20 +160,36 @@ func ifBlock(src string, next func() (string, error), budget *int) (string, stri
 				}
 			}
 		}
-		// A nested shorthand can keep the parser from seeing the real
-		// closing brace. Resolve only the rejected conditional, then
-		// probe again. Share the rewrite limit across sibling branches.
-		if e, ok := err.(syntax.ParseError); ok && e.Text == statementSeparatorError {
+		// A nested short form can hide the closing brace. Resolve the
+		// rejected header with the same options as the enclosing input,
+		// then look for the delimiter again in the complete source.
+		if e, ok := err.(syntax.ParseError); ok && *grammar.braceBudget > 0 {
 			at := int(e.Pos.Offset())
-			if at < len(s) && s[at] == '{' {
-				revised, changed, problem := rewriteBraceIf(s, at, next, nil, budget)
-				if problem != nil {
-					return "", "", false, problem
+			var revised string
+			var changed bool
+			switch e.Text {
+			case statementSeparatorError:
+				if at < len(s) && s[at] == '{' && !shortWhileHeader(s[:at], grammar.disabled) {
+					var problem error
+					revised, changed, problem = prepareBraceIf(s, at, next, nil, grammar)
+					if problem != nil {
+						return "", "", false, problem
+					}
+				} else if grammar.noShortLoops && at < len(s) && s[at] != '{' {
+					return "", "", false, loopToken(s, at, diagnosticWord(s[at:]))
+				} else {
+					*grammar.braceBudget--
+					revised, changed = prepareShortCondition(s, &e, next, nil, grammar)
 				}
-				if changed {
-					src = revised
-					continue
+			case forHeaderError, forBodyError:
+				if !grammar.disabled["for"] {
+					*grammar.braceBudget--
+					revised, changed = prepareShortFor(s, &e, next, nil, grammar)
 				}
+			}
+			if changed {
+				src = revised
+				continue
 			}
 		}
 		if next == nil || err != nil && !syntax.IsIncomplete(err) {

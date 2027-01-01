@@ -92,7 +92,7 @@ func prepareShortCondition(src string, pe *syntax.ParseError, next func() (strin
 			return "", false
 		}
 		if open == shortThen && src[at] == '{' {
-			revised, ok, problem := prepareBraceIf(src, at, next, newline)
+			revised, ok, problem := prepareBraceIf(src, at, next, newline, grammar)
 			if e, ok := problem.(syntax.ParseError); ok {
 				return fail(e, false)
 			}
@@ -101,9 +101,9 @@ func prepareShortCondition(src string, pe *syntax.ParseError, next func() (strin
 			}
 			return restore(revised)
 		}
-		if src[at] == '{' {
-			// Only after inserting do can the parser recognize compact
-			// braces at the beginning and end of the body.
+		if src[at] == '{' || grammar.braceBudget != nil {
+			// A temporary keyword puts the body in command position.
+			// A final argument may also abut the enclosing branch's }.
 			src = src[:at] + compactGroups(src[:at]+open, src[at:])
 		}
 		candidate := src[:at] + open + src[at:]

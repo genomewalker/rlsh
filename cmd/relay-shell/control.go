@@ -131,7 +131,7 @@ func parseInput(first string, next func() (string, error), short bool, grammar p
 		case pe.Text == statementSeparatorError:
 			if at := int(pe.Pos.Offset()); !disabled["if"] && at < len(src) && src[at] == '{' && !shortWhileHeader(src[:at], disabled) {
 				var problem error
-				revised, ok, problem = prepareBraceIf(src, at, read, newline)
+				revised, ok, problem = prepareBraceIf(src, at, read, newline, grammar)
 				if problem != nil {
 					return nil, src + rest.String(), problem
 				}

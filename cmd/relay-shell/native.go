@@ -952,6 +952,7 @@ func commandLines(src string, n *int, newline *bool) func() (string, error) {
 // Command strings and eval freeze grammar before executing any part of
 // the list. In files the next complete command sees the current options.
 type parseGrammar struct {
+	braceBudget                 *int // shared across nested short forms within a brace conditional
 	disabled                    map[string]bool
 	noShortLoops, noShortRepeat bool
 }
