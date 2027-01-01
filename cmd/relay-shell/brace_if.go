@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -13,6 +14,15 @@ func prepareBraceIf(src string, at int, next func() (string, error), newline *bo
 	if !strings.Contains(src[:at], "if") {
 		return "", false, nil
 	}
+	budget := 64
+	return rewriteBraceIf(src, at, next, newline, &budget)
+}
+
+func rewriteBraceIf(src string, at int, next func() (string, error), newline *bool, budget *int) (string, bool, error) {
+	if *budget == 0 {
+		return "", false, nil
+	}
+	*budget--
 	head := src[:at] + " then "
 	list, err := probeGroups(head + ":")
 	if err != nil {
@@ -30,9 +40,9 @@ func prepareBraceIf(src string, at int, next func() (string, error), newline *bo
 	if !valid {
 		return "", false, nil
 	}
-	block, tail, ok := ifBlock(src[at:], next)
+	block, tail, ok, problem := ifBlock(src[at:], next, budget)
 	if !ok {
-		return "", false, nil
+		return "", false, problem
 	}
 	head += block + "; "
 	rest := strings.TrimLeft(tail, " \t")
@@ -40,21 +50,36 @@ func prepareBraceIf(src string, at int, next func() (string, error), newline *bo
 	case listKeyword(rest, "fi"), listKeyword(rest, "elif"):
 		return head + rest, true, nil
 	case listKeyword(rest, "else"):
-		body := strings.TrimLeft(rest[4:], " \t")
+		// Newlines and comments after else still belong to this
+		// branch. Read through them before deciding whether a real
+		// fi is required. Preserve the lines for source positions.
+		start := skipListSpace(rest, 4)
+		for start == len(rest) && next != nil {
+			line, err := next()
+			if err != nil {
+				if err != io.EOF {
+					return "", false, err
+				}
+				return "", false, unfinishedBranch(rest)
+			}
+			rest += "\n" + line
+			start = skipListSpace(rest, start)
+		}
+		body := rest[start:]
 		if !strings.HasPrefix(body, "{") {
 			return head + rest, true, nil
 		}
-		alt, suffix, ok := ifBlock(body, next)
+		alt, suffix, ok, problem := ifBlock(body, next, budget)
 		if !ok {
-			return "", false, nil
+			return "", false, problem
 		}
 		// The else block ends the whole conditional. A following
 		// keyword cannot double as the enclosing list's terminator.
 		after := strings.TrimLeft(suffix, " \t")
 		if after != "" && !strings.ContainsAny(after[:1], ";\n&|<>#)}") {
-			return "", false, conditionNear(head+alt, len(head+alt), braceWord(after))
+			return "", false, conditionNear(head+rest[:start]+alt, len(head)+start+len(alt), braceWord(after))
 		}
-		return head + "else " + alt + "; fi" + suffix, true, nil
+		return head + rest[:start] + alt + "; fi" + suffix, true, nil
 	case rest == "":
 		// The execution parser synthesizes a final newline. Only a physical
 		// line break can terminate a branch without else or fi.
@@ -90,7 +115,7 @@ func braceWord(s string) string {
 
 // Locate only the first group. A recovered closing brace is a request
 // for more input, never a delimiter that authorizes execution.
-func ifBlock(src string, next func() (string, error)) (string, string, bool) {
+func ifBlock(src string, next func() (string, error), budget *int) (string, string, bool, error) {
 	for {
 		s := compactGroups("", src)
 		list, err := probeGroups(s)
@@ -105,22 +130,54 @@ func ifBlock(src string, next func() (string, error)) (string, string, bool) {
 			}
 			block, ok := st.Cmd.(*syntax.Block)
 			if !ok || block.Lbrace.Offset() != 0 {
-				return "", "", false
+				return "", "", false, nil
 			}
 			if block.Rbrace.IsValid() && !block.Rbrace.IsRecovered() {
 				end := int(block.Rbrace.Offset()) + 1
 				if end <= len(s) && s[end-1] == '}' {
-					return s[:end], s[end:], true
+					return s[:end], s[end:], true, nil
+				}
+			}
+		}
+		// A nested shorthand can keep the parser from seeing the real
+		// closing brace. Resolve only the rejected conditional, then
+		// probe again. Share the rewrite limit across sibling branches.
+		if e, ok := err.(syntax.ParseError); ok && e.Text == statementSeparatorError {
+			at := int(e.Pos.Offset())
+			if at < len(s) && s[at] == '{' {
+				revised, changed, problem := rewriteBraceIf(s, at, next, nil, budget)
+				if problem != nil {
+					return "", "", false, problem
+				}
+				if changed {
+					src = revised
+					continue
 				}
 			}
 		}
 		if next == nil || err != nil && !syntax.IsIncomplete(err) {
-			return "", "", false
+			return "", "", false, nil
 		}
 		line, problem := next()
+		if problem == io.EOF {
+			return "", "", false, unfinishedBranch(src)
+		}
 		if problem != nil {
-			return "", "", false
+			return "", "", false, problem
 		}
 		src += "\n" + line
 	}
+}
+
+// Reuse the end-of-input diagnostic so a physical trailing newline
+// is distinguished from the delimiter supplied by the parser.
+func unfinishedBranch(src string) error {
+	token, missing := groupErrorToken(src)
+	if missing {
+		return syntax.ParseError{Pos: conditionPos(src, len(src)), Text: missingOperandEOFPref + "closing brace expected"}
+	}
+	if strings.TrimSpace(src) == "else" && !strings.Contains(src, "\n") {
+		token = "else"
+	}
+	return syntax.ParseError{Pos: conditionPos(src, len(src)), Text: unfinishedInput + token}
 }

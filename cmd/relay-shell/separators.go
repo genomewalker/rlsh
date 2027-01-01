@@ -219,9 +219,9 @@ func branchSeparator(src string, stmts []*syntax.Stmt, err error, disabled map[s
 // it is a reserved word, even if the command would be short-circuited.
 func misplacedElse(src string, stmts []*syntax.Stmt, err error) syntax.Pos {
 	var found syntax.Pos
-	// A later stray fi can hide an earlier else parsed as a command.
-	// Only inspect independently complete statements before that fi.
-	if e, ok := err.(syntax.ParseError); ok && e.Text == `"fi" can only be used to end an if` {
+	// A later stray fi or } can hide an earlier else parsed as a command.
+	// Only inspect independently complete statements before that token.
+	if e, ok := err.(syntax.ParseError); ok && (e.Text == `"fi" can only be used to end an if` || e.Text == `"}" can only be used to close a block`) {
 		if at := int(e.Pos.Offset()); at < len(src) {
 			if f, prefixErr := syntax.NewParser().Parse(strings.NewReader(src[:at]), ""); prefixErr == nil {
 				stmts, err = f.Stmts, nil

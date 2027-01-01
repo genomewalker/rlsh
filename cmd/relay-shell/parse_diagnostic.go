@@ -29,7 +29,7 @@ func (m *machine) scriptParseError(err error, file string, newline bool) error {
 	if !ok || !(strings.HasPrefix(pe.Text, loopTokenError) || strings.HasPrefix(pe.Text, emptyGroupPrefix) || isTestExpressionError(pe) || isTestOperatorError(pe) ||
 		strings.HasPrefix(pe.Text, missingComparisonPrefix) ||
 		strings.HasPrefix(pe.Text, missingOperandEOFPref) ||
-		strings.HasPrefix(pe.Text, unfinishedTest) ||
+		strings.HasPrefix(pe.Text, unfinishedInput) ||
 		strings.HasPrefix(pe.Text, substitutionCloser)) {
 		return err
 	}
@@ -86,7 +86,7 @@ func (m *machine) commandParseError(command string, err error) error {
 			m.reportCommandError("", errors.New(context))
 			return exitStatus(1)
 		}
-		if token, ok := strings.CutPrefix(pe.Text, unfinishedTest); ok {
+		if token, ok := strings.CutPrefix(pe.Text, unfinishedInput); ok {
 			m.sourceLine = lastLine
 			if strings.HasSuffix(command, "\n") && !strings.HasSuffix(command, "\\\n") {
 				token = "\\n"
@@ -216,7 +216,7 @@ func (m *machine) reportParseContext(src string, pe syntax.ParseError, msg strin
 }
 
 const missingTestExpr = "missing test expression after "
-const unfinishedTest = "unfinished test after "
+const unfinishedInput = "unfinished input after "
 
 // Complete just the clause for a diagnostic parse. The parser sees
 // the replayed spelling, while the error names the original last word.
@@ -295,7 +295,7 @@ func (in *commandInput) testExpressionError(e syntax.ParseError) syntax.ParseErr
 		return e
 	case "reached EOF without matching [[ with ]]", "reached EOF without matching ( with )":
 		if token := in.lastTestToken(int(e.Pos.Offset())); token != "" {
-			e.Text = unfinishedTest + token
+			e.Text = unfinishedInput + token
 		}
 		return e
 	}
@@ -419,7 +419,7 @@ func testExpressionDiagnostic(src string, e syntax.ParseError) (string, int) {
 // Complete the failed condition for a recovery parse only. This
 // keeps its surrounding function and substitution nodes reachable.
 func testDiagnosticPrefix(prefix string, e syntax.ParseError) string {
-	if e.Text == unmatchedTestClose || strings.HasPrefix(e.Text, unfinishedTest) || e.Text == missingTestExpr+"[[" {
+	if e.Text == unmatchedTestClose || strings.HasPrefix(e.Text, unfinishedInput) || e.Text == missingTestExpr+"[[" {
 		return prefix
 	}
 	if isTestOperatorError(e) || e.Text == missingTestExpr+"&&" || e.Text == missingTestExpr+"||" {
