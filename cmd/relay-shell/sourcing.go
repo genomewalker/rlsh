@@ -105,9 +105,13 @@ func (m *machine) runContextText(argv []string, frame string) error {
 		text = strings.Join(args, " ")
 		if frame == "eval" {
 			defer m.pushEvalTrace()()
-			source := m.sourceName
-			m.sourceName = "(eval)"
-			defer func() { m.sourceName = source }()
+			// Top-level stdin keeps its unnumbered shell diagnostics
+			// through nested evals. Functions and files have a named
+			// source, even when called from stdin.
+			if source := m.sourceName; !m.stdinScript || source != "" {
+				m.sourceName = "(eval)"
+				defer func() { m.sourceName = source }()
+			}
 			// A parse failure belongs to eval. Return its status to the
 			// caller without executing a prefix or aborting the caller.
 			if err := checkCommandString(text, m.grammar, evalString); err != nil {

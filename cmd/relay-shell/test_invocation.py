@@ -175,6 +175,19 @@ with tempfile.TemporaryDirectory() as d:
         finally:
             if shell.poll() is None:
                 shell.kill()
+    # Eval remains in the call trace, even where an unnamed stdin
+    # script suppresses the eval location in error messages.
+    Path(d, "inner").write_text("eval 'then'\n")
+    for command in ("eval 'touch marker; then'", "eval \"eval 'then'\"",
+                    "eval '((1/0))'", "eval 'print $funcstack'",
+                    "f() { eval 'then' }; f", ". ./inner; eval 'then'"):
+        data = command + "\nprint status=$?\n"
+        for args in (["-f"], ["-fs"]):
+            ref = run(["/bin/zsh", *args], data)
+            got = run([exe, *args], data)
+            assert (got.returncode, got.stdout) == (ref.returncode, ref.stdout), (ref, got)
+            assert got.stderr.replace("rlsh:", "zsh:") == ref.stderr, (ref, got)
+            assert not Path(d, "marker").exists(), got
     # Only an outer stdin script resumes after a complete failed unit.
     for broken in ("fi", "else", ")", "}", "fi\ndone", "touch marker; then; touch marker",
                    "touch marker | | touch marker", "touch marker && || touch marker",
