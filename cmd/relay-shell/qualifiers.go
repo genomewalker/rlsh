@@ -1026,15 +1026,19 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 // The library globstar walker enters hidden directories and follows
 // directory symlinks. Zsh **/ does neither. Keep the written prefix
 // (including ./) and only traverse links named by an ordinary component.
-// A slash separates components except within a bracket expression.
-// Literal alternatives cannot span directories. Reject the whole pattern
-// before reading directories, even if an earlier component has no matches.
-func splitGlobPath(expr string) ([]string, bool) {
-	if !strings.Contains(expr, "/") || !strings.ContainsAny(expr, "([") {
-		return strings.Split(expr, "/"), true
-	}
-	var parts []string
-	start, depth := 0, 0
+type globComponent struct {
+	expr       string
+	repeat     bool
+	requireOne bool
+}
+
+// A group cannot span directories. With EXTENDED_GLOB, (pattern/)#
+// repeats one component, and a second # requires at least one match.
+// Validate separators even if an earlier directory will have no matches.
+func splitGlobPath(expr string, extended bool) ([]globComponent, bool) {
+	var parts []globComponent
+	start, depth, opening := 0, 0, 0
+	exclusion := false
 	for i := 0; i < len(expr); i++ {
 		switch expr[i] {
 		case '\\':
@@ -1046,49 +1050,185 @@ func splitGlobPath(expr string) ([]string, bool) {
 				return nil, false
 			}
 		case '(':
+			if depth == 0 {
+				opening = i
+			}
 			depth++
 		case ')':
 			if depth > 0 {
 				depth--
 			}
-		case '/':
-			if depth > 0 {
-				return nil, false
+		case '~':
+			if depth == 1 && i > start+1 {
+				exclusion = true
 			}
-			parts = append(parts, expr[start:i])
+		case '/':
+			if depth == 0 {
+				parts = append(parts, globComponent{expr: expr[start:i]})
+			} else {
+				if !extended || depth != 1 || opening != start || exclusion || !strings.HasPrefix(expr[i:], "/)#") {
+					return nil, false
+				}
+				part := expr[start+1 : i]
+				// A third # ends the path at the group body in Zsh.
+				if strings.HasPrefix(expr[i:], "/)###") {
+					return append(parts, globComponent{expr: part}), true
+				}
+				one := strings.HasPrefix(expr[i:], "/)##")
+				parts = append(parts, globComponent{expr: part, repeat: true, requireOne: one})
+				i += 2
+				if one {
+					i++
+				}
+				depth = 0
+			}
 			start = i + 1
+			exclusion = false
 		}
 	}
-	return append(parts, expr[start:]), true
+	return append(parts, globComponent{expr: expr[start:]}), true
 }
 
-func walkGlob(cfg *expand.Config, parts []string, dots, zsh, extended, raw bool) ([]string, error) {
+// For a leading dot, only alternatives starting with a literal dot
+// can match. Prefix the other branches with NUL (absent from filenames)
+// so their wildcards cannot claim a hidden entry via a sibling branch.
+func explicitDotPattern(expr string) string {
+	var b strings.Builder
+	leading := true
+	depth := 0
+	for i := 0; i < len(expr); i++ {
+		c := expr[i]
+		if leading && c != '(' {
+			if c != '.' {
+				b.WriteByte(0)
+			}
+			leading = false
+		}
+		b.WriteByte(c)
+		switch c {
+		case '\\':
+			if i+1 < len(expr) {
+				i++
+				b.WriteByte(expr[i])
+			}
+		case '[':
+			if n := globClassEnd(expr[i:]); n > 0 {
+				b.WriteString(expr[i+1 : i+n+1])
+				i += n
+			}
+		case '(':
+			if !leading {
+				depth++
+			}
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+			leading = false
+		case '|':
+			leading = depth == 0
+		}
+	}
+	return b.String()
+}
+
+// Visit each subtree before its next sibling. Preserve both the directory
+// stream order for oN and duplicate results from consecutive repetitions.
+func recursiveGlobDirs(cfg *expand.Config, roots []string, part globComponent, dots, fold bool) ([]string, error) {
+	var match, hidden func(string) bool
+	env, _ := cfg.Env.(wordEnv)
+	literal := (!fold || env.opts.casePaths) && !patternHasOperators(part.expr, true) && !strings.Contains(part.expr, "\\")
+	if !literal && part.expr != "*" {
+		m, err := compilePathPattern(part.expr, true, fold)
+		if err != nil {
+			return nil, err
+		}
+		match = m.matches
+		if !dots && strings.Contains(part.expr, ".") {
+			dot, err := compilePathPattern(explicitDotPattern(part.expr), true, fold)
+			if err != nil {
+				return nil, err
+			}
+			hidden = dot.matches
+		}
+	}
+	var dirs []string
+	// Zsh consumes the extra # on first use of this component.
+	// Subsequent roots encounter the ordinary zero-or-more form.
+	for index, root := range roots {
+		var links []os.FileInfo
+		pending := []string{root}
+		for len(pending) > 0 {
+			last := len(pending) - 1
+			dir := pending[last]
+			pending = pending[:last]
+			if !part.requireOne || index != 0 || dir != root {
+				if len(dirs) >= maxArraySize {
+					return nil, fmt.Errorf("too many recursive glob paths")
+				}
+				dirs = append(dirs, dir)
+			}
+			// A literal uses pathname lookup (including symlinks). A
+			// wildcard only descends into actual directory entries.
+			if literal {
+				if part.expr == "" || part.expr == "." || part.expr == ".." {
+					continue
+				}
+				child := dir + part.expr
+				info, err := os.Lstat(child)
+				if err != nil {
+					continue
+				}
+				if info.Mode()&os.ModeSymlink != 0 {
+					if slices.ContainsFunc(links, func(prev os.FileInfo) bool { return os.SameFile(prev, info) }) {
+						continue
+					}
+					links = append(links, info)
+					info, err = os.Stat(child)
+				}
+				if err == nil && info.IsDir() {
+					pending = append(pending, child+"/")
+				}
+				continue
+			}
+			entries, _ := cfg.ReadDir2(dirName(dir))
+			for j := len(entries) - 1; j >= 0; j-- {
+				e := entries[j]
+				if !e.IsDir() {
+					continue
+				}
+				if !dots && e.Name()[0] == '.' {
+					if hidden == nil || !hidden(e.Name()) {
+						continue
+					}
+				} else if match != nil && !match(e.Name()) {
+					continue
+				}
+				if len(dirs)+len(pending) >= maxArraySize {
+					return nil, fmt.Errorf("too many recursive glob paths")
+				}
+				pending = append(pending, dir+e.Name()+"/")
+			}
+		}
+	}
+	return dirs, nil
+}
+
+func walkGlob(cfg *expand.Config, parts []globComponent, dots, zsh, extended, raw bool) ([]string, error) {
 	env, _ := cfg.Env.(wordEnv)
 	fold := env.opts.noCaseGlob
 	dirs := []string{""}
-	for i, part := range parts {
+	for i, component := range parts {
+		part := component.expr
 		more := i+1 < len(parts)
-		if part == "**" && more {
-			// Zsh visits each subtree before its next sibling. Use a stack
-			// so oN and equal sort keys keep that order even in deep trees.
-			pending := dirs
-			slices.Reverse(pending)
-			dirs = nil
-			for len(pending) > 0 {
-				last := len(pending) - 1
-				dir := pending[last]
-				pending = pending[:last]
-				dirs = append(dirs, dir)
-				entries, _ := cfg.ReadDir2(dirName(dir))
-				for j := len(entries) - 1; j >= 0; j-- {
-					e := entries[j]
-					if e.IsDir() && (dots || e.Name()[0] != '.') {
-						if len(dirs)+len(pending) >= maxArraySize {
-							return nil, fmt.Errorf("too many recursive glob paths")
-						}
-						pending = append(pending, dir+e.Name()+"/")
-					}
-				}
+		if component.repeat || part == "**" && more {
+			if !component.repeat {
+				component.expr = "*"
+			}
+			var err error
+			dirs, err = recursiveGlobDirs(cfg, dirs, component, dots, fold)
+			if err != nil {
+				return nil, err
 			}
 			continue
 		}
@@ -1169,7 +1309,7 @@ func expandGlob(cfg *expand.Config, w *syntax.Word, dots bool, qualifier string,
 			if err != nil {
 				return nil, err
 			}
-			parts, ok := splitGlobPath(expr)
+			parts, ok := splitGlobPath(expr, env.opts.extendedGlob)
 			if !ok {
 				return nil, fmt.Errorf("bad pattern: %s%s", expr, qualifier)
 			}
@@ -1182,7 +1322,11 @@ func expandGlob(cfg *expand.Config, w *syntax.Word, dots bool, qualifier string,
 					return nil, err
 				}
 				if (dots && pattern.HasMeta(expr, 0)) || strings.Contains("/"+expr, "/**/") {
-					return walkGlob(cfg, strings.Split(expr, "/"), dots, false, false, raw)
+					var parts []globComponent
+					for _, part := range strings.Split(expr, "/") {
+						parts = append(parts, globComponent{expr: part})
+					}
+					return walkGlob(cfg, parts, dots, false, false, raw)
 				}
 				break
 			}

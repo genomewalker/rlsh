@@ -41,7 +41,7 @@ func scanGlobGroup(s string, context groupContext, parts *[][2]int) string {
 		return ""
 	}
 	depth := 0
-	alternative, nested := false, false
+	alternative, nested, path, exclusion := false, false, false, false
 	for i := 0; i < len(s); i++ {
 		c := rune(s[i])
 		switch {
@@ -68,6 +68,12 @@ func scanGlobGroup(s string, context groupContext, parts *[][2]int) string {
 					return ""
 				}
 				continued := i+1 < len(s) && strings.ContainsRune("#(.?*", rune(s[i+1]))
+				if exclusion && !(path && strings.HasSuffix(g, "/)") && strings.HasPrefix(s[i+1:], "#")) {
+					return ""
+				}
+				if path && i+1 < len(s) && groupChar(rune(s[i+1])) {
+					continued = true
+				}
 				if alternative || nested || context != argumentGroup || continued || g == "(#i)" || g == "(#I)" {
 					return g
 				}
@@ -86,6 +92,9 @@ func scanGlobGroup(s string, context groupContext, parts *[][2]int) string {
 			i += len(g) - 1
 		// Retain the complete path for filename diagnostics.
 		case context == argumentGroup && c == '/':
+			path = true
+		case context == argumentGroup && (c == '^' || c == '~'):
+			exclusion = true
 		// In [[ ... ]] these characters are pattern data. Keep argument
 		// boundaries and case syntax unchanged in other contexts.
 		case context == testGroup && strings.ContainsRune(" \t=/,+", c):
