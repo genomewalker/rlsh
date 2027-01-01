@@ -20,7 +20,7 @@ import (
 const (
 	qualifierParam = `\$\{[a-zA-Z_][a-zA-Z0-9_]*\}`
 	qualifierID    = `[ug](?:[0-9]+|:[a-zA-Z0-9_.-]+:)`
-	qualifierTest  = `[NDMn./@*,^-]|[oO][nmLacN]|\[-?[0-9]{1,9}(?:,-?[0-9]{1,9})?\]|f:(?:[ug]\+[rwxs]+|o\+[rwxt]+):|` + qualifierID
+	qualifierTest  = `[NDMn./@*,^prwxAIERWXsSt=UGF-]|%[bc]?|[oO][nmLacN]|\[-?[0-9]{1,9}(?:,-?[0-9]{1,9})?\]|f:(?:[ug]\+[rwxs]+|o\+[rwxt]+):|` + qualifierID
 	qualifierItem  = `(?:` + qualifierTest + `|` + qualifierParam + `|[ug](?:` + qualifierParam + `|:` + qualifierParam + `:))`
 	// Leave quotes, expansions and shell control operators to the parser.
 	// After P, exact word boundaries depend on the chosen delimiter.
@@ -290,6 +290,14 @@ func parseGlobModifiers(q string, mods globModifiers) (globModifiers, error) {
 		default:
 			t := fileTest{kind: token[0], negate: negate, follow: follow}
 			switch t.kind {
+			case '%':
+				if len(token) == 2 {
+					t.kind = token[1]
+				}
+			case 'U':
+				t.kind, t.id = 'u', uint32(os.Geteuid())
+			case 'G':
+				t.kind, t.id = 'g', uint32(os.Getegid())
 			case 'u', 'g':
 				id, err := accountID(token)
 				if err != nil {
@@ -398,7 +406,26 @@ func orderGlob(values []string, order, span string, numeric bool, names map[stri
 	return values[start-1 : stop]
 }
 
-func (t fileTest) matches(info os.FileInfo) bool {
+// These qualifiers test the stored mode, independent of access by
+// the current process. The middle triplet is Zsh's group spelling.
+var globModeBits = map[byte]os.FileMode{
+	'r': 0400, 'w': 0200, 'x': 0100,
+	'A': 0040, 'I': 0020, 'E': 0010,
+	'R': 0004, 'W': 0002, 'X': 0001,
+	's': os.ModeSetuid, 'S': os.ModeSetgid, 't': os.ModeSticky,
+}
+
+func nonemptyDirectory(path string) bool {
+	dir, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY, 0)
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	names, _ := dir.Readdirnames(1)
+	return len(names) > 0
+}
+
+func (t fileTest) matches(path string, info os.FileInfo) bool {
 	mode := info.Mode()
 	switch t.kind {
 	case '.':
@@ -409,6 +436,18 @@ func (t fileTest) matches(info os.FileInfo) bool {
 		return mode&os.ModeSymlink != 0
 	case '*':
 		return mode.IsRegular() && mode.Perm()&0111 != 0
+	case 'F':
+		return mode.IsDir() && nonemptyDirectory(path)
+	case 'p':
+		return mode&os.ModeNamedPipe != 0
+	case '=':
+		return mode&os.ModeSocket != 0
+	case '%':
+		return mode&os.ModeDevice != 0
+	case 'c':
+		return mode&os.ModeCharDevice != 0
+	case 'b':
+		return mode&(os.ModeDevice|os.ModeCharDevice) == os.ModeDevice
 	case 'f':
 		return mode&t.mask == t.mask
 	case 'u':
@@ -416,7 +455,7 @@ func (t fileTest) matches(info os.FileInfo) bool {
 	case 'g':
 		return info.Sys().(*syscall.Stat_t).Gid == t.id
 	}
-	return false
+	return mode&globModeBits[t.kind] != 0
 }
 
 func (m globModifiers) qualifies(path string) bool {
@@ -438,7 +477,7 @@ clauses:
 				}
 				entry = target
 			}
-			if t.matches(entry) == t.negate {
+			if t.matches(path, entry) == t.negate {
 				continue clauses
 			}
 		}
@@ -467,18 +506,15 @@ func unknownGlobAttribute(w *syntax.Word) error {
 	if strings.ContainsAny(body, "|)\\") {
 		return nil
 	}
+	// A leading # can introduce an extended pattern flag. A # after
+	// a qualifier has already been consumed is always out of place.
+	initial := len(body)
 	for body != "" {
-		if strings.ContainsRune(unknownAttributes, rune(body[0])) {
+		if strings.ContainsRune(unknownAttributes, rune(body[0])) || body[0] == '#' && len(body) < initial {
 			return qualifierError{fmt.Errorf("unknown file attribute: %c", body[0])}
 		}
 		if token := qualifierToken.FindString(body); token != "" {
 			body = body[len(token):]
-			continue
-		}
-		// These attributes have no arguments. A later attribute can
-		// still be invalid even if the group starts with a valid one.
-		if strings.ContainsRune("prwxAIERWXsSt=UGF", rune(body[0])) {
-			body = body[1:]
 			continue
 		}
 		if body[0] == 'P' {
