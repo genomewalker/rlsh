@@ -596,13 +596,31 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	indirectIndex := inner && flags.has("P") && p.Index != nil
 	if flags.has("P") && name != "" {
 		var err error
-		name, p, err = indirectName(cfg, p, name, v, inner)
+		name, p, err = indirectName(cfg, p, name, v, inner, flags)
 		if err != nil {
 			return nil, 0, false, err
 		}
 		v = expand.Variable{}
 		if name != "" {
 			v = env.Get(name)
+			rest := p.Param.Value[len(name):]
+			if v.IsSet() && !flags.has("t") && strings.HasPrefix(rest, "[") {
+				index, err := indirectSubscript(rest, v.Kind == expand.Associative)
+				if err != nil {
+					return nil, 0, false, err
+				}
+				if p.Index == nil {
+					p.Index = index
+				} else {
+					// A second index written in the source applies to the
+					// selected value, not to the original array.
+					source := &syntax.ParamExp{Param: &syntax.Lit{Value: name}, Index: index}
+					v, err = expandNestedParam(cfg, source, false, &nestedResult{})
+					if err != nil {
+						return nil, 0, false, err
+					}
+				}
+			}
 		}
 		inner = false
 	}
@@ -877,6 +895,9 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			value, set = idx, true
 		}
 		if !hasDefault && !set && cfg.NoUnset && !flags.has("+") && (!scalar || idx == "0") {
+			if flags.has("P") && !indirectIndex {
+				return nil, 0, false, expand.UnsetParameterError{Node: p, Message: "unbound variable"}
+			}
 			return nil, 0, false, expand.UnsetParameterError{Node: p, Message: "subscript [" + idx + "] not set"}
 		}
 		count = padLength(value, bytes)
@@ -1006,6 +1027,11 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		arraySubject := !single && !scalar && !quotedArray
 		arrayMode := strings.Count(flags.opts, "A")
 		assignable := (scalar || arrayMode > 0) && !single && p.Index == nil && namePattern.MatchString(name)
+		// An indirect read can consume a prefix. A write must address
+		// the complete target, including an index on an unset name.
+		if flags.has("P") && p.Param.Value != name {
+			assignable = false
+		}
 		var result wordResult
 		list, replaced, err = result.parameterDefault(cfg, p, name, sep, list, set && !forceAssign, arraySubject, assignable, quoted, arrayMode)
 		if err != nil {

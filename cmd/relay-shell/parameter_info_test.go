@@ -1,17 +1,50 @@
 package main
 
 import (
+	"slices"
+	"testing"
+
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
-	"testing"
 )
 
 func TestIndirectNameRejectsExpressions(t *testing.T) {
-	for _, name := range []string{"a[1+2]", "a[$(touch injected)]", "${(P)x}", "(P)x", "x;echo hi", "x y", "x=foo", "a\x00b", "a\n"} {
-		cfg := &expand.Config{Env: wordEnv{shell: map[string]string{"ref": name}}}
-		p := &syntax.ParamExp{Param: &syntax.Lit{Value: "(P)ref"}}
-		if _, _, _, err := arrayParam(cfg, p, nil, false, false, nil); err == nil {
+	env := wordEnv{shell: map[string]string{"x": "value", "i": "1"}, arrays: map[string][]string{"a": {"one", "two", "three"}}}
+	cfg := &expand.Config{Env: env}
+	p := &syntax.ParamExp{Param: &syntax.Lit{Value: "(P)ref"}}
+	resolve := func(name string) ([]string, error) {
+		env.shell["ref"] = name
+		v, _, _, err := arrayParam(cfg, p, nil, false, false, nil)
+		return v, err
+	}
+	for _, name := range []string{"a[$(touch injected)]", "a[\x60touch injected\x60]", "a[i++]", "a[(e)i++]", "a[i=2]", "a\x00b"} {
+		if _, err := resolve(name); err == nil {
 			t.Errorf("accepted indirect expression %q", name)
+		}
+	}
+	// Zsh reads a leading name and ignores trailing text. Ensure the
+	// suffix cannot become another expansion or change the next lookup.
+	for ref, plain := range map[string]string{"a[1+2]": "a[3]", "${(P)x}": "$", "(P)x": "", "x;echo hi": "x", "x y": "x", "x=foo": "x", "a\n": "a"} {
+		want, err := resolve(plain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := resolve(ref)
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("%q: got %q, %v; want %q", ref, got, err, want)
+		}
+	}
+	if env.shell["i"] != "1" || p.Param.Value != "(P)ref" || p.Index != nil {
+		t.Fatal("lookup changed the counter or the source expression")
+	}
+}
+
+func TestIndirectDefaultDoesNotWritePrefix(t *testing.T) {
+	for _, ref := range []string{"missing[1]", "missing[key]", "missing suffix", "missing=other", "missing;print bad"} {
+		cfg := &expand.Config{Env: wordEnv{shell: map[string]string{"ref": ref}, assignDefault: func(name, value string) error { t.Fatalf("%q wrote %q", ref, name); return nil }}}
+		p := &syntax.ParamExp{Param: &syntax.Lit{Value: "(P)ref"}, Exp: &syntax.Expansion{Op: syntax.AssignUnsetOrNull, Word: &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: "foo"}}}}}
+		if _, _, _, err := arrayParam(cfg, p, nil, false, false, nil); err == nil {
+			t.Errorf("accepted assignment to %q", ref)
 		}
 	}
 }

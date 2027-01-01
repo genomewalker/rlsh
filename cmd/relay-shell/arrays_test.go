@@ -152,3 +152,11 @@ func TestCommandParameterContinuation(t *testing.T) {
 		}
 	}
 }
+
+func TestIndirectSubscriptRejectsExecutableText(t *testing.T) {
+	for _, sub := range []string{"$(print 1)", "`print 1`", "$((i++))", "++i", "i--", "(e)i++", "(w)++i", "i=2", "${i:=1}", "1;print bad", "a[2]", strings.Repeat("1", 4097)} {
+		if _, err := indirectSubscript("["+sub+"]", false); err == nil {
+			t.Errorf("accepted indirect subscript %.50q", sub)
+		}
+	}
+}

@@ -787,9 +787,11 @@ An unset name returns an empty string unless `nounset` is active.
 Use `${(P)ref}` for indirect lookup. With `ref=files` and `files=(one two)`,
 `${(Pt)ref}` reports `array` and `${(P)${ref}[2]}` returns `two`.
 For an array of names, `${(P)refs[2]}` looks up the second name.
-Native lookup accepts simple names and positional parameters. It rejects
-subscript expressions embedded in the name. Put the subscript in the
-expansion itself. Use Zsh for complete special parameter attributes.
+Native lookup reads the leading name, positional or special parameter and
+one adjacent subscript. For example, a reference containing files[2] selects
+the second element. Numeric indices support read-only arithmetic. Lookup
+does not run commands or update counters embedded in a reference.
+Use Zsh for complete special parameter attributes.
 
 Use `${(z)line}` to split command text into words and operators, keeping
 the original quotes. Use `${(Q)${(z)line}}` to remove one layer of quoting

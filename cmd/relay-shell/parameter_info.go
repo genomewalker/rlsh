@@ -1,50 +1,83 @@
 package main
 
 import (
-	"errors"
+	"regexp"
 	"strings"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// Resolve only a parameter name. In particular, never parse a value as
-// shell source, a subscript expression or a second set of expansion flags.
-func indirectName(cfg *expand.Config, p *syntax.ParamExp, name string, v expand.Variable, inner bool) (string, *syntax.ParamExp, error) {
+// Zsh consumes the first parameter name and at most one adjacent index.
+// Remaining text is not part of the name, even for a quoted reference.
+var indirectPrefix = regexp.MustCompile(`^(?:[A-Za-z_][A-Za-z_0-9]*|[0-9]+|[@*#$?!-])`)
+
+func indirectName(cfg *expand.Config, p *syntax.ParamExp, name string, v expand.Variable, inner bool, flags paramFlags) (string, *syntax.ParamExp, error) {
+	if !v.IsSet() && !inner && cfg.NoUnset && p.Exp == nil && !flags.has("+") {
+		return "", nil, declarationError{"", name + ": parameter not set"}
+	}
+	ref := *p
 	if p.Index != nil && !inner {
-		// For ${(P)names[2]}, select the reference first. A subscript
-		// outside a nested reference instead belongs to its target.
+		// In ${(P)names[2]}, select the reference before its target.
 		source := &syntax.ParamExp{Param: &syntax.Lit{Value: name}, Index: p.Index}
 		var result nestedResult
-		values, _, ok, err := arrayParam(cfg, source, nil, false, false, &result)
+		var err error
+		v, err = expandNestedParam(cfg, source, false, &result)
 		if err != nil {
 			return "", nil, err
 		}
-		if !ok || len(values) > 1 {
-			return "", nil, errors.New("expected a single indirect name")
-		}
-		v = expand.Variable{}
-		if len(values) == 1 {
-			v = shellString(values[0])
-		}
-		copy := *p
-		copy.Index = nil
-		p = &copy
+		ref.Index = nil
 	}
 	target := v.Str
+	var names []string
 	switch v.Kind {
 	case expand.Indexed:
-		target = ""
-		if len(v.List) > 0 {
-			target = v.List[0]
-		}
+		names = v.List
 	case expand.Associative:
-		return "", nil, errors.New("select an entry for indirect lookup")
+		names = paramFlags{}.entries(cfg.Env, name, v.Map)
 	}
-	if target != "" && !namePattern.MatchString(target) && !positionalName(target) {
-		return "", nil, errors.New("expected a simple indirect parameter name")
+	if len(names) > 0 {
+		target = names[0]
 	}
-	return target, p, nil
+	if strings.IndexByte(target, 0) >= 0 {
+		return "", nil, declarationError{"", "invalid indirect name"}
+	}
+	ref.Param = &syntax.Lit{Value: target}
+	return indirectPrefix.FindString(target), &ref, nil
+}
+
+// An indirect index comes from data. Never evaluate commands, assignments
+// or counter updates in it. Build literal keys and search words directly.
+// Numeric selectors use the bounded read-only arithmetic evaluator.
+func indirectSubscript(raw string, assoc bool) (syntax.ArithmExpr, error) {
+	bad := declarationError{"", "invalid subscript"}
+	sub, _, ok := strings.Cut(raw[1:], "]")
+	if !ok || sub == "" || len(sub) > 4096 || strings.ContainsAny(sub, "`[") || strings.Contains(sub, "$(") {
+		return nil, bad
+	}
+	word := func(s string) *syntax.Word { return &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: s}}} }
+	if sub == "@" || sub == "*" {
+		return word(sub), nil
+	}
+	if strings.Contains(sub, "++") || strings.Contains(sub, "--") {
+		return nil, bad
+	}
+	if span, _ := searchSpan("[" + sub + "]"); span == sub {
+		return word(sub), nil
+	}
+	if assoc {
+		// Resolve variables once in the literal-key path. Their values
+		// must never become search flags or another substitution.
+		return word("(e)" + sub), nil
+	}
+	if strings.Trim(sub, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_${}.+-*/%&|^~<>,() \t") != "" {
+		return nil, bad
+	}
+	expr, err := syntax.NewParser().Arithmetic(strings.NewReader(sub))
+	if err != nil || expr == nil || int(expr.End().Offset()) != len(strings.TrimRight(sub, " \t")) {
+		return nil, bad
+	}
+	return expr, nil
 }
 
 func (e wordEnv) parameterType(name string, v expand.Variable) string {

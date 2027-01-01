@@ -346,6 +346,10 @@ func nestedValue(cfg *expand.Config, src string, quoted bool, result *nestedResu
 	if err != nil {
 		return expand.Variable{}, err
 	}
+	return expandNestedParam(cfg, p, quoted, result)
+}
+
+func expandNestedParam(cfg *expand.Config, p *syntax.ParamExp, quoted bool, result *nestedResult) (expand.Variable, error) {
 	values, _, handled, err := arrayParam(cfg, p, nil, quoted, true, result)
 	if err != nil {
 		return expand.Variable{}, err
