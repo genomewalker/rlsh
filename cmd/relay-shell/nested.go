@@ -47,12 +47,37 @@ func (in *commandInput) nestedMask(at int) string {
 
 func (in *commandInput) operandEnd(start int, budget *int) int {
 	src := in.source.String()
-	if strings.HasPrefix(src[start:], "$(") {
-		return in.commandEnd(start, budget)
+	// Inner quotes enclose exactly one substitution. The surrounding
+	// expansion still controls its own field splitting and operators.
+	quoted := strings.HasPrefix(src[start:], "\"$")
+	if quoted {
+		start++
 	}
-	if !strings.HasPrefix(src[start:], "$"+"{") {
+	var end int
+	switch {
+	case strings.HasPrefix(src[start:], "$("):
+		end = in.commandEnd(start, budget)
+	case strings.HasPrefix(src[start:], "$"+"{"):
+		end = in.parameterEnd(start, budget)
+	}
+	if end == 0 {
 		return 0
 	}
+	src = in.source.String()
+	if quoted {
+		if end >= len(src) || src[end] != '"' {
+			return 0
+		}
+		end++
+	}
+	if end >= len(src) || !strings.ContainsRune("}[:#%/+-?", rune(src[end])) {
+		return 0
+	}
+	return end
+}
+
+func (in *commandInput) parameterEnd(start int, budget *int) int {
+	src := in.source.String()
 	depth, flagEnd, operand := 0, 0, -1
 	for i := start; i < len(src) && i-start < 4096; i++ {
 		switch src[i] {
@@ -90,16 +115,19 @@ func (in *commandInput) operandEnd(start int, budget *int) int {
 				}
 				return 0
 			}
-		case '\n', '\r', '\'', '"', 96, ';', '|', '&', '<', '>':
+		case '\n', '\r', '\'', 96, ';', '|', '&', '<', '>':
 			return 0
-		case '$':
-			if strings.HasPrefix(src[i:], "$(") {
+		case '$', '"':
+			if src[i] == '"' && !strings.HasPrefix(src[i:], "\"$(") {
+				return 0
+			}
+			if src[i] == '"' || strings.HasPrefix(src[i:], "$(") {
 				// Only skip an exact command node at the start of a
 				// name. Do not admit substitutions in flags or defaults.
 				if i != operand {
 					return 0
 				}
-				end := in.commandEnd(i, budget)
+				end := in.operandEnd(i, budget)
 				if end == 0 {
 					return 0
 				}
@@ -130,9 +158,6 @@ func (in *commandInput) commandEnd(start int, budget *int) int {
 			}
 			// Once the command is complete, never consume a later
 			// line in search of a more convenient closing delimiter.
-			if i+1 == len(src) || !strings.ContainsRune("}[:#%/+-?", rune(src[i+1])) {
-				return 0
-			}
 			return i + 1
 		}
 		// Only a genuinely unfinished command can request more input.

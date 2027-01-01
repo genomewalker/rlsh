@@ -527,6 +527,10 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			}
 		}
 	}
+	quotedOperand := len(name) >= 4 && strings.HasPrefix(name, "\"$") && strings.HasSuffix(name, "\"")
+	if quotedOperand {
+		name = name[1 : len(name)-1]
+	}
 	inner := strings.HasPrefix(name, "$"+"{")
 	if strings.HasPrefix(name, "#$"+"{") || strings.HasPrefix(name, "#$(") || (filter != "" || flagged) && len(name) > 1 && strings.HasPrefix(name, "#") {
 		inner = strings.HasPrefix(name, "#$"+"{")
@@ -571,14 +575,14 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		}
 		value := strings.TrimRight(output.String(), "\n")
 		v = shellString(value)
-		if !quoted {
+		if !quoted && !quotedOperand {
 			values, _, _ := splitCommand(cfg, value)
 			v = expand.Variable{Set: true, Kind: expand.Indexed, List: values}
 		}
 		inner = true
 	} else if inner {
 		var err error
-		v, err = nestedValue(cfg, name, quoted)
+		v, err = nestedValue(cfg, name, quoted || quotedOperand)
 		if err != nil {
 			return nil, 0, false, err
 		}

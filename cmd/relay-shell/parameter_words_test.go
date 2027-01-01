@@ -97,3 +97,14 @@ func TestNestedCommandBoundary(t *testing.T) {
 		t.Errorf("command mask ends at wrong delimiter: %q", got)
 	}
 }
+
+func TestQuotedOperandBoundary(t *testing.T) {
+	for _, raw := range []string{
+		`"$(touch BAD)tail"}`, `"$(touch BAD)$(touch BAD)"}`,
+		`"$(touch BAD)"x}`, `"$(touch BAD)}`, `"${x}suffix"}`,
+	} {
+		if got := testNestedMask(raw, 0); got != "" {
+			t.Errorf("masked invalid quoted operand %q as %q", raw, got)
+		}
+	}
+}

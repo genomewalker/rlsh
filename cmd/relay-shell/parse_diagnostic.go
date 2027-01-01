@@ -613,6 +613,17 @@ func parseDiagnostic(src string, err error) string {
 	if pos >= len(src) {
 		return ""
 	}
+	// A quoted operand must wrap a substitution, and cannot
+	// immediately follow the length marker.
+	if e.Text == "parameter expansion requires a literal" && src[pos] == '"' &&
+		(strings.HasSuffix(src[:pos], "$"+"{#") || strings.HasSuffix(src[:pos], "$"+"{")) {
+		return "bad substitution"
+	}
+	if e.Text == `not a valid parameter expansion operator: "` && src[pos] == '"' {
+		if start := strings.LastIndex(src[:pos], "$"+"{("); start >= 0 && nameOperand(src, start+2) == pos {
+			return "bad substitution"
+		}
+	}
 	// Flags go before the length marker, never after it.
 	if e.Text == "parameter expansion requires a literal" && strings.HasSuffix(src[:pos], "${#") && src[pos] == '(' {
 		return "bad substitution"
