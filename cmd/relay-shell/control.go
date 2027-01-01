@@ -885,6 +885,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 		}
 	}
+	if e, ok := err.(syntax.ParseError); ok && !probe && !in.disabled["[["] {
+		err = in.testExpressionError(e)
+	}
 	if err == nil && len(unknown) > 0 {
 		if invalid := unknown.restore(result, in.source.String()); invalid != nil {
 			return nil, in.source.String(), invalid

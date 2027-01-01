@@ -92,6 +92,13 @@ func (in *commandInput) maskTestWords() {
 		line[at] = '_'
 	}
 	visitTestTerms(f.Stmts, true, mask)
+	// A trailing logical operator can discard the entire test tree.
+	// Close the prefix in the disposable probe so a preceding -n or
+	// similar word still reaches the real parser as a complete term.
+	if e, ok := parseErr.(syntax.ParseError); ok && (e.Text == "&& must be followed by an expression" || e.Text == "|| must be followed by an expression") && int(e.Pos.Offset()) < len(probe) {
+		prefix, _ := syntax.NewParser(syntax.RecoverErrors(64)).Parse(strings.NewReader(string(probe[:e.Pos.Offset()])+" ]]"), "")
+		visitTestTerms(prefix.Stmts, true, mask)
+	}
 	if parseErr != nil && incomplete >= 0 {
 		// Complete only the prefix on a failed parse, retaining any
 		// later terms already identified by the full probe.

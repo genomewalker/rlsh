@@ -102,9 +102,9 @@ func (m *machine) commandParseError(command string, err error) error {
 				m.sourceLine = m.sourceBase + e.base + line
 				return m.reportParseContext(src, pe, msg, lastLine)
 			}
-			if token, line := testExpressionToken(src, pe); token != "" {
+			if msg, line := testExpressionDiagnostic(src, pe); msg != "" {
 				m.sourceLine = m.sourceBase + e.base + line
-				return m.reportParseContext(src, pe, nearToken(token), lastLine)
+				return m.reportParseContext(src, pe, msg, lastLine)
 			}
 		}
 		if op := unexpectedOperator(src, pe); op != "" {
@@ -150,24 +150,39 @@ func (m *machine) reportParseContext(src string, pe syntax.ParseError, msg strin
 	return exitStatus(1)
 }
 
+const missingTestExpr = "missing test expression after "
+
 func isTestExpressionError(e syntax.ParseError) bool {
-	return e.Text == "! must be followed by an expression" || e.Text == "( must be followed by an expression"
+	return strings.HasPrefix(e.Text, missingTestExpr)
 }
 
 // Arithmetic expressions can fail with the very same parser message.
-// Confirm an actual test node at the failing byte before translating it.
-func testExpressionToken(src string, e syntax.ParseError) (string, int) {
-	at := int(e.Pos.Offset())
-	op := e.Text[:1]
-	if !isTestExpressionError(e) || at >= len(src) || src[at:at+1] != op || !strings.Contains(src[:at], "[[") {
-		return "", 0
+// Confirm an actual test node using the spelling accepted on replay.
+func (in *commandInput) testExpressionError(e syntax.ParseError) syntax.ParseError {
+	op, ok := strings.CutSuffix(e.Text, " must be followed by an expression")
+	if !ok || (op != "!" && op != "(" && op != "&&" && op != "||") {
+		return e
 	}
-	if _, found := probeTestOperator(src[:at+1], at, op); !found {
+	at := int(e.Pos.Offset())
+	end := at + len(op)
+	src := in.source.String()
+	if end <= len(src) && src[at:end] == op && strings.Contains(src[:at], "[[") {
+		if _, found := probeTestOperator(in.testPrefix(end), at, op); found {
+			e.Text = missingTestExpr + op
+		}
+	}
+	return e
+}
+
+func testExpressionDiagnostic(src string, e syntax.ParseError) (string, int) {
+	op, ok := strings.CutPrefix(e.Text, missingTestExpr)
+	at := int(e.Pos.Offset())
+	if !ok || at+len(op) > len(src) {
 		return "", 0
 	}
 	// Zsh looks past a bare ]] for the next token, falling back
 	// to the last token at EOF. Comments count as line breaks.
-	tail := src[at+1:]
+	tail := src[at+len(op):]
 	last := op
 	closed, logical := false, false
 	for {
@@ -186,23 +201,49 @@ func testExpressionToken(src string, e syntax.ParseError) (string, int) {
 			continue
 		}
 		token := diagnosticWord(tail)
-		if closed && !logical && (token == "&&" || token == "||") {
+		if token == "" {
+			break
+		}
+		last = token
+		if closed && (token == "&&" || token == "||") {
 			logical = true
-			last, tail = token, tail[2:]
+			tail = tail[2:]
 			continue
 		}
-		if token != "" {
-			last = token
+		// Zsh treats a logical continuation after ]] as more
+		// condition terms. Scan words only, never expand them.
+		if logical && !strings.ContainsAny(token[:1], ";&|()<>") {
+			start := len(src) - len(tail)
+			end := start + len(token)
+			next := skipListSpace(src, end)
+			rest := src[next:]
+			if rest == "" {
+				break
+			}
+			if strings.ContainsAny(rest[:1], ";&|()") {
+				tail = rest
+				continue
+			}
+			if loc := startsComparison.FindStringIndex(rest); loc != nil {
+				rest = rest[loc[1]:]
+				if arg := diagnosticWord(rest); arg != "" {
+					last, tail = arg, rest[len(arg):]
+					continue
+				}
+			}
+			if word := diagnosticWord(rest); word != "" && !testEnd(rest) {
+				return testWordDiagnostic(src, start, end, next, word)
+			}
 		}
 		break
 	}
-	return last, 1 + strings.Count(src[:len(src)-len(tail)], "\n")
+	return nearToken(last), 1 + strings.Count(src[:len(src)-len(tail)], "\n")
 }
 
 // Complete the failed condition for a recovery parse only. This
 // keeps its surrounding function and substitution nodes reachable.
 func testDiagnosticPrefix(prefix string, e syntax.ParseError) string {
-	if isTestOperatorError(e) {
+	if isTestOperatorError(e) || e.Text == missingTestExpr+"&&" || e.Text == missingTestExpr+"||" {
 		return prefix + " ]]"
 	}
 	if isTestExpressionError(e) {
@@ -716,31 +757,35 @@ func invalidTestOperator(src string, e syntax.ParseError) (string, int) {
 		if start >= end || end > at {
 			return "", 0
 		}
-		next := skipListSpace(src, at+len(token))
-		line := 1 + strings.Count(src[:next], "\n")
-		rest := src[next:]
-		prefix := conditionName.MatchString(src[start:end])
-		if prefix && rest != "" && strings.ContainsAny(rest[:1], ";&|<>") && !strings.HasPrefix(rest, "&&") && !strings.HasPrefix(rest, "||") {
-			return nearToken(diagnosticWord(rest)), line
-		}
-		if prefix && len(token) == 2 && strings.HasPrefix(token, "-") && rest != "" && !testEnd(rest) {
-			return nearToken(diagnosticWord(rest)), line
-		}
-		if rest == "" || testEnd(rest) || strings.ContainsAny(rest[:1], ";&|()") || (strings.HasPrefix(token, "-") && len(token) <= 2) {
-			return "parse error: condition expected: " + src[start:end], line
-		}
-		if third := diagnosticWord(rest); third != "" {
-			after := src[skipListSpace(src, next+len(third)):]
-			if (prefix || len(token) > 2 && conditionName.MatchString(token)) && after != "" && strings.ContainsAny(after[:1], ";&|<>") && !strings.HasPrefix(after, "&&") && !strings.HasPrefix(after, "||") {
-				return nearToken(diagnosticWord(after)), line
-			}
-			if after != "" && !testEnd(after) && !strings.ContainsAny(after[:1], ";&|()") {
-				return "condition expected: " + src[start:end], line
-			}
-		}
-		return "condition expected: " + token, line
+		return testWordDiagnostic(src, start, end, at, token)
 	}
 	return "", 0
+}
+
+func testWordDiagnostic(src string, start, end, at int, token string) (string, int) {
+	next := skipListSpace(src, at+len(token))
+	line := 1 + strings.Count(src[:next], "\n")
+	rest := src[next:]
+	prefix := conditionName.MatchString(src[start:end])
+	if prefix && rest != "" && strings.ContainsAny(rest[:1], ";&|<>") && !strings.HasPrefix(rest, "&&") && !strings.HasPrefix(rest, "||") {
+		return nearToken(diagnosticWord(rest)), line
+	}
+	if prefix && len(token) == 2 && strings.HasPrefix(token, "-") && rest != "" && !testEnd(rest) {
+		return nearToken(diagnosticWord(rest)), line
+	}
+	if rest == "" || testEnd(rest) || strings.ContainsAny(rest[:1], ";&|()") || (strings.HasPrefix(token, "-") && len(token) <= 2) {
+		return "parse error: condition expected: " + src[start:end], line
+	}
+	if third := diagnosticWord(rest); third != "" {
+		after := src[skipListSpace(src, next+len(third)):]
+		if (prefix || len(token) > 2 && conditionName.MatchString(token)) && after != "" && strings.ContainsAny(after[:1], ";&|<>") && !strings.HasPrefix(after, "&&") && !strings.HasPrefix(after, "||") {
+			return nearToken(diagnosticWord(after)), line
+		}
+		if after != "" && !testEnd(after) && !strings.ContainsAny(after[:1], ";&|()") {
+			return "condition expected: " + src[start:end], line
+		}
+	}
+	return "condition expected: " + token, line
 }
 
 // Recover the last term before a rejected operator, peeling off
