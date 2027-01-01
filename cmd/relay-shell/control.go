@@ -352,6 +352,20 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		} else if pos, sub := modifierMask(src, at); sub != "" && masks[pos] == "" {
 			at, mask = pos, sub
 			modifierMasks[pos] = true
+		} else if e.Text == "- must be followed by an expression" && strings.HasPrefix(src[at:], "-]") {
+			// A trailing dash in a literal associative key is data.
+			// Confirm the entire subscript on the final parse.
+			open := strings.LastIndexByte(src[max(0, at-4096):at], '[')
+			if open < 0 {
+				break
+			}
+			start := max(0, at-4096) + open + 1
+			key := src[start : at+1]
+			if masks[start] != "" || !dashedKey.MatchString(key) {
+				break
+			}
+			at, mask = start, key
+			keyIndexes[at] = mask
 		} else if key := nestedKeyIndex(src, at); e.Text == "[ must follow a name" && key != "" && masks[at] == "" {
 			mask = key
 			keyIndexes[at] = mask
@@ -453,7 +467,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		} else if e.Text == "case patterns must consist of words" && at > 0 && strings.HasPrefix(src[at-1:], "(#") {
 			// Bash consumes a leading case parenthesis and takes # as a comment.
 			at--
-			mask = globGroup(src[at:], true)
+			mask = globGroup(src[at:], patternGroup)
 			if mask != "" {
 				groups[at] = mask
 			}
@@ -461,7 +475,11 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			// A second or later literal group in the RHS of [[ ... ]].
 			// Never mask substitutions, quoted data or command separators.
 			if at > 0 && src[at-1] != '$' {
-				mask = globGroup(src[at:], true)
+				context := patternGroup
+				if e.Text == "not a valid test operator: (" {
+					context = testGroup
+				}
+				mask = globGroup(src[at:], context)
 				if mask != "" {
 					groups[at] = mask
 				}
@@ -474,7 +492,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 		}
 		if mask == "" {
-			at, mask = numericPatternAt(src, at, e.Text)
+			at, mask = patternOperandAt(src, at, e.Text)
 			if mask == "" {
 				at, mask = globGroupAt(src, at)
 				if mask == "" && maskParameterGroup(src, at, masks, groups) {

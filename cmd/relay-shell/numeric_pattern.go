@@ -49,7 +49,7 @@ func numericRangeStart(src string, end int) int {
 	return start
 }
 
-func numericPatternAt(src string, at int, problem string) (int, string) {
+func patternOperandAt(src string, at int, problem string) (int, string) {
 	switch problem {
 	case "= must be followed by a word", "== must be followed by a word", "!= must be followed by a word":
 		op, _, _ := strings.Cut(problem, " ")
@@ -58,6 +58,9 @@ func numericPatternAt(src string, at int, problem string) (int, string) {
 		}
 		at += len(op)
 		at += len(src[at:]) - len(strings.TrimLeft(src[at:], " \t\n"))
+		if strings.HasPrefix(src[at:], "(") {
+			return at, globGroup(src[at:], testGroup)
+		}
 	case "> must be followed by a word", ">> must be followed by a word":
 		start := numericRangeStart(src, at)
 		if start < 0 {

@@ -6,6 +6,18 @@ if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 cases = [
+('completion pattern 0', "for x in 'list' 'list foo' 'lister'; do [[ $x = *list(| *) ]]; print $?; done"),
+('completion pattern 1', "for x in 'a b' 'cd' a; do [[ $x == (a b|cd) ]]; print $?; [[ $x != (a b|cd) ]]; print $?; done"),
+('completion pattern 2', "for x in 'a b' c 'a  b'; do [[ $x = (a( b|/b)|c) ]]; print $?; done"),
+('completion pattern 3', 'setopt extendedglob; i="=alpha=beta"; [[ $i = (#b)"="([^=]#)"="(*) ]] && print -rl -- "$match[@]"'),
+('completion pattern 4', 'setopt extendedglob; g=\'a(b)\'; [[ "$g" = (#b)(*\\()([^\\|\\~]##\\)) ]] && print -rl -- "$match[@]"'),
+('completion pattern 5', '[[ "a=b" = (a=b|c) && \'x/y\' = (x/y|z) ]]; print $?'),
+('completion pattern 6', '[[ "a b" = (a b|x) ]]; print $?; print -r -- \'(a b|x)\''),
+('completion pattern 7', 'typeset -A x; print -r -- "${x[-first-]:--first-}"; x[-first-]=test; print -r -- "${x[-first-]:--first-}"'),
+('completion pattern 8', 'typeset -A x; x=( -first- test -default- next ); print -r -- "${x[-first-]}" "${x[-default-]}" "$x[-first-]"'),
+('completion pattern 9', 'typeset -A x; x[long-name-]=ok; x[-second-]=yes; print -r -- "${x[long-name-]}" "${x[-second-]}"'),
+('completion pattern 10', 'typeset -A x; x[-first-]=\'$(touch injected)\'; print -r -- "${x[-first-]}"'),
+('completion pattern 11', 'typeset -A x; keys=( -first- ); x[-first-]=a; print -r -- "${x[$keys[1]]}"'),
 ('short array expansion 0', 'a=(x/aa x/bb); empty=(); print -rl -- pre$^a.end'),
 ('short array expansion 1', 'a=(x/aa x/bb); empty=(); print -rl -- pre$^^a.end'),
 ('short array expansion 2', 'a=(x/aa x/bb); empty=(); print -rl -- pre$^a[1].end'),

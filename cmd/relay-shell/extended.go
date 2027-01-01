@@ -12,14 +12,22 @@ import (
 )
 
 // Recover only literal pattern syntax after a parser error. The parser
-// may report the preceding command or comparison operator instead of '('.
-var groupArg = regexp.MustCompile("^([a-zA-Z0-9_.-]+|==?|!=)[ \\t]+\\(")
+// may report the preceding command instead of '('.
+var groupArg = regexp.MustCompile("^[a-zA-Z0-9_.-]+[ \\t]+\\(")
 
-// Scan balanced groups iteratively. Exclude shell quotes, escapes, command
+type groupContext uint8
+
+const (
+	argumentGroup groupContext = iota
+	patternGroup
+	testGroup
+)
+
+// Scan balanced groups iteratively. Exclude shell quotes, expansions, command
 // substitutions and separators even inside a character class. The shell
 // parser alone is responsible for those. Leave bare trailing qualifiers
 // and empty function parameter lists to their own grammars.
-func globGroup(s string, comparison bool) string {
+func globGroup(s string, context groupContext) string {
 	if !strings.HasPrefix(s, "(") {
 		return ""
 	}
@@ -38,7 +46,7 @@ func globGroup(s string, comparison bool) string {
 					return ""
 				}
 				continued := i+1 < len(s) && strings.ContainsRune("#(.?*", rune(s[i+1]))
-				if alternative || comparison || continued || g == "(#i)" || g == "(#I)" {
+				if alternative || context != argumentGroup || continued || g == "(#i)" || g == "(#I)" {
 					return g
 				}
 				return ""
@@ -54,6 +62,11 @@ func globGroup(s string, comparison bool) string {
 				return ""
 			}
 			i += len(g) - 1
+		// In [[ ... ]] these characters are pattern data. Keep argument
+		// boundaries and case syntax unchanged in other contexts.
+		case context == testGroup && strings.ContainsRune(" \t=/", c):
+		case context == testGroup && c == '\\' && i+1 < len(s) && strings.ContainsRune("()|~*?#", rune(s[i+1])):
+			i++
 		case groupChar(c):
 		default:
 			return ""
@@ -72,7 +85,7 @@ func caseGroupAt(src string, end int) (int, string) {
 	if !strings.HasSuffix(before, " in") && !strings.HasSuffix(before, ";;") {
 		return end, ""
 	}
-	group := globGroup(src[start:end], false)
+	group := globGroup(src[start:end], argumentGroup)
 	if group == "" {
 		return end, ""
 	}
@@ -96,20 +109,18 @@ func globGroupAt(src string, at int) (int, string) {
 	if src[at] == ')' {
 		return caseGroupAt(src, at)
 	}
-	comparison := false
 	if src[at] != '(' {
 		// Bash reports "foo( must be followed by )" at the command name.
 		prefix := groupArg.FindString(src[at:])
 		if prefix == "" {
 			return at, ""
 		}
-		comparison = strings.Contains(prefix, "=")
 		at += len(prefix) - 1
 	}
 	if at == 0 || strings.ContainsRune("$;|&<>(\n", rune(src[at-1])) {
 		return at, ""
 	}
-	return at, globGroup(src[at:], comparison)
+	return at, globGroup(src[at:], argumentGroup)
 }
 
 // Only hide the two parentheses around a braced expansion. Use the
@@ -195,7 +206,11 @@ func patternText(cfg *expand.Config, w *syntax.Word, forced bool) (string, error
 			}
 		case *syntax.ExtGlob:
 			s := "(" + v.Pattern.Value + ")"
-			if globGroup(s, forced) != s || v.Op != syntax.GlobZeroOrMore && v.Op != syntax.GlobZeroOrOne {
+			context := argumentGroup
+			if forced {
+				context = testGroup
+			}
+			if globGroup(s, context) != s || v.Op != syntax.GlobZeroOrMore && v.Op != syntax.GlobZeroOrOne {
 				return "", fmt.Errorf("unsupported glob group %s", s)
 			}
 			b.WriteString(v.Op.String()[:1] + s)

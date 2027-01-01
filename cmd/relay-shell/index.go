@@ -4,6 +4,7 @@ import (
 	"errors"
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -239,14 +240,24 @@ func nestedKeyIndex(src string, at int) string {
 	return src[at : at+end+1]
 }
 
-// Require a single short expansion in the parsed outer index. Restore
-// the suffix as a word part so normal array expansion supplies a text key.
+var dashedKey = regexp.MustCompile(`^-?[a-zA-Z_][a-zA-Z0-9_-]*-$`)
+
+// Restore a complete literal key or the suffix of a single short
+// expansion. Normal array expansion supplies the text key.
 func restoreKeyIndex(expr syntax.ArithmExpr, indexes map[int]string) {
 	if len(indexes) == 0 {
 		return
 	}
 	w, ok := expr.(*syntax.Word)
 	if !ok || len(w.Parts) != 1 {
+		return
+	}
+	if lit, ok := w.Parts[0].(*syntax.Lit); ok {
+		at := int(lit.Pos().Offset())
+		if key := indexes[at]; key != "" && dashedKey.MatchString(key) && lit.Value == strings.Repeat("_", len(key)) {
+			lit.Value = key
+			delete(indexes, at)
+		}
 		return
 	}
 	p, ok := w.Parts[0].(*syntax.ParamExp)
