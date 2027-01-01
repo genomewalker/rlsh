@@ -181,6 +181,11 @@ func prepareShortCondition(src string, pe *syntax.ParseError, next func() (strin
 			}
 			return restore(revised[:at] + revised[start:])
 		}
+		if pos := shortPipeSeparator(body, candidate); pos >= start {
+			pos -= len(open)
+			src = src[:pos] + " " + src[pos+1:]
+			continue
+		}
 		end, closeBody, ok := shortBodyEnd(body, closeWord)
 		// Braces delimit the loop itself. A redirect, pipe or logical
 		// operator after the closing brace belongs to the whole loop.
@@ -216,7 +221,7 @@ func prepareShortCondition(src string, pe *syntax.ParseError, next func() (strin
 						return fail(e, true)
 					}
 				}
-				if e, ok := shortQuoteError(candidate, start); ok {
+				if e, ok := shortBodyError(candidate, start); ok {
 					return fail(e, true)
 				}
 			}
@@ -256,16 +261,23 @@ func shortConditionBody(list []*syntax.Stmt, at, start int, open string) *syntax
 	return nil
 }
 
-// A recovery parse can synthesize a quote at EOF. Reparse only the
+// Recovery may insert a quote or a pipeline command at EOF. Reparse the
 // incomplete body, without recovery or any further reads, to check it.
-func shortQuoteError(src string, start int) (syntax.ParseError, bool) {
+func shortBodyError(src string, start int) (syntax.ParseError, bool) {
 	if start >= len(src) {
 		return syntax.ParseError{}, false
 	}
 	_, _, err := parsePrepared(src[start:], func() (string, error) { return "", io.EOF }, true, parseGrammar{})
 	e, ok := err.(syntax.ParseError)
-	if !ok || !strings.HasPrefix(e.Text, "reached EOF without closing quote ") {
+	if !ok {
 		return syntax.ParseError{}, false
+	}
+	switch e.Text {
+	case "| must be followed by a statement", "|& must be followed by a statement":
+	default:
+		if !strings.HasPrefix(e.Text, "reached EOF without closing quote ") {
+			return syntax.ParseError{}, false
+		}
 	}
 	offset := start + int(e.Pos.Offset())
 	if offset >= len(src) {

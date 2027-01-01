@@ -23,7 +23,7 @@ func (e inputParseError) Unwrap() error { return e.error }
 // offending token, independent of the following physical line.
 func misplacedToken(pe syntax.ParseError) bool {
 	if op, ok := strings.CutSuffix(pe.Text, " must be followed by a statement"); ok {
-		return op == "|" || op == "&&" || op == "||"
+		return op == "|" || op == "|&" || op == "&&" || op == "||"
 	}
 	return strings.Contains(pe.Text, " can only be used to ") ||
 		strings.Contains(pe.Text, " can only be used in ") ||
@@ -235,7 +235,7 @@ func (m *machine) commandParseError(command string, err error) error {
 		m.sourceLine = lastLine
 		// A misplaced closing keyword or bracket fails immediately,
 		// even if more physical lines remain in the command string.
-		if pe, ok := e.error.(syntax.ParseError); ok && misplacedToken(pe) {
+		if pe, ok := e.error.(syntax.ParseError); ok && misplacedToken(pe) && !(pe.Incomplete && msg == nearToken(`\n`)) {
 			m.sourceLine = m.sourceBase + e.base + int(pe.Pos.Line())
 		}
 	}
@@ -943,7 +943,7 @@ func missingStatementToken(src string, i int, op string) string {
 			return op
 		}
 		tail := src[next:]
-		for _, bad := range []string{";;", ";&", ";|", "&&", "||", "|", "&", ")"} {
+		for _, bad := range []string{";;", ";&", ";|", "&&", "||", "|&", "|", "&", ")"} {
 			if strings.HasPrefix(tail, bad) {
 				return bad
 			}

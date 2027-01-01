@@ -259,6 +259,10 @@ func wrapForBody(src string, at int, next func() (string, error), anonymous bool
 				body = inner.Do[0]
 			}
 		}
+		if pos := shortPipeSeparator(body, src); pos >= 0 {
+			src = src[:pos] + " " + src[pos+1:]
+			continue
+		}
 		if end, closeBody, ok := shortBodyEnd(body, "done"); ok {
 			start := int(body.Pos().Offset())
 			if start <= at || end <= start || end > len(src) {
@@ -287,7 +291,7 @@ func wrapForBody(src string, at int, next func() (string, error), anonymous bool
 				return "", false
 			}
 			if problem != nil && !body.Pos().IsRecovered() {
-				if e, ok := shortQuoteError(src, int(body.Pos().Offset())); ok {
+				if e, ok := shortBodyError(src, int(body.Pos().Offset())); ok {
 					*problem = e
 					return "", false
 				}
@@ -309,6 +313,31 @@ func wrapForBody(src string, at int, next func() (string, error), anonymous bool
 	}
 }
 
+// Recovery can synthesize a pipeline operand before a semicolon.
+// The semicolon cannot terminate the short body in that position.
+func unfinishedPipe(st *syntax.Stmt) bool {
+	for {
+		b, ok := st.Cmd.(*syntax.BinaryCmd)
+		if !ok {
+			return false
+		}
+		if b.Y.Pos().IsRecovered() {
+			return b.Op == syntax.Pipe || b.Op == syntax.PipeAll
+		}
+		st = b.Y
+	}
+}
+
+// Ignore a lone separator between pipeline commands. Keep a final
+// separator so the normal parser can diagnose it at EOF.
+func shortPipeSeparator(body *syntax.Stmt, src string) int {
+	pos := int(body.Semicolon.Offset())
+	if !body.Semicolon.IsValid() || pos+1 >= len(src) || src[pos] != ';' || strings.ContainsRune(";&|", rune(src[pos+1])) || !unfinishedPipe(body) || skipListSpace(src, pos+1) == len(src) {
+		return -1
+	}
+	return pos
+}
+
 // Keep the list terminator outside the short form. A here-document
 // delimiter, unlike an ordinary final word, must occupy its own line.
 func shortBodyEnd(body *syntax.Stmt, keyword string) (int, string, bool) {
@@ -317,6 +346,9 @@ func shortBodyEnd(body *syntax.Stmt, keyword string) (int, string, bool) {
 	}
 	end := int(body.End().Offset())
 	if body.Semicolon.IsValid() {
+		if unfinishedPipe(body) {
+			return 0, "", false
+		}
 		end = int(body.Semicolon.Offset())
 	} else {
 		// ForClause.End counts four bytes for "done" even when the
