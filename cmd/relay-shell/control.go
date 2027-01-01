@@ -111,20 +111,29 @@ func parseInput(first string, next func() (string, error), short bool, disabled 
 			err = strayEnd(list, src)
 		}
 		pe, ok := err.(syntax.ParseError)
-		if !ok || disabled["for"] || tries >= 64 {
+		if !ok || tries >= 64 {
 			return list, src, err
 		}
 		// Retain consumed continuations even when a short form fails,
 		// so diagnostics point to the last word actually read.
 		var rest strings.Builder
-		revised, ok := prepareShortFor(src, pe, func() (string, error) {
+		read := func() (string, error) {
 			line, err := next()
 			if err == nil {
 				rest.WriteByte('\n')
 				rest.WriteString(line)
 			}
 			return line, err
-		})
+		}
+		var revised string
+		switch {
+		case !disabled["if"] && pe.Text == statementSeparatorError:
+			revised, ok = prepareShortIf(src, pe, read)
+		case !disabled["for"]:
+			revised, ok = prepareShortFor(src, pe, read)
+		default:
+			return list, src, err
+		}
 		if !ok {
 			src += rest.String()
 			if pe.Text == forBodyError {

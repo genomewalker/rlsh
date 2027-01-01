@@ -153,8 +153,13 @@ func parenthesizedForMode(src string, at int, next func() (string, error), each 
 func wrapForBody(src string, at int, next func() (string, error), anonymous bool) (string, bool) {
 	for {
 		list, err := probeGroups(src)
-		if pe, ok := err.(syntax.ParseError); ok && pe.Text == forHeaderError && int(pe.Pos.Offset()) > at {
-			return parenthesizedFor(src, int(pe.Pos.Offset()), next)
+		if pe, ok := err.(syntax.ParseError); ok && int(pe.Pos.Offset()) > at {
+			switch pe.Text {
+			case forHeaderError:
+				return parenthesizedFor(src, int(pe.Pos.Offset()), next)
+			case statementSeparatorError:
+				return prepareShortIf(src, pe, next)
+			}
 		}
 		// Finish reading here-documents before locating the end of the
 		// command. Never inspect a here-document as loop syntax.
@@ -226,11 +231,8 @@ func wrapForBody(src string, at int, next func() (string, error), anonymous bool
 				body = inner.Do[0]
 			}
 		}
-		if body.Pos().IsValid() && !body.Pos().IsRecovered() && body.End().IsValid() && !body.End().IsRecovered() {
-			start, end := int(body.Pos().Offset()), int(body.End().Offset())
-			if body.Semicolon.IsValid() {
-				end = int(body.Semicolon.Offset())
-			}
+		if end, closeBody, ok := shortBodyEnd(body, "done"); ok {
+			start := int(body.Pos().Offset())
 			if start <= at || end <= start || end > len(src) {
 				return "", false
 			}
@@ -243,14 +245,6 @@ func wrapForBody(src string, at int, next func() (string, error), anonymous bool
 				}
 			}
 			command := src[start:end]
-			closeBody := "; done"
-			// A here-document delimiter must occupy its own line.
-			syntax.Walk(body, func(n syntax.Node) bool {
-				if r, ok := n.(*syntax.Redirect); ok && r.Hdoc != nil && int(r.End().Offset()) == end {
-					closeBody = "\ndone"
-				}
-				return true
-			})
 			if anonymous {
 				command = anonymousOpen + command + "; } )"
 			}
@@ -279,4 +273,24 @@ func wrapForBody(src string, at int, next func() (string, error), anonymous bool
 		}
 		src += "\n" + line
 	}
+}
+
+// Keep the list terminator outside the short form. A here-document
+// delimiter, unlike an ordinary final word, must occupy its own line.
+func shortBodyEnd(body *syntax.Stmt, keyword string) (int, string, bool) {
+	if !body.Pos().IsValid() || body.Pos().IsRecovered() || !body.End().IsValid() || body.End().IsRecovered() {
+		return 0, "", false
+	}
+	end := int(body.End().Offset())
+	if body.Semicolon.IsValid() {
+		end = int(body.Semicolon.Offset())
+	}
+	closeBody := "; " + keyword
+	syntax.Walk(body, func(n syntax.Node) bool {
+		if r, ok := n.(*syntax.Redirect); ok && r.Hdoc != nil && int(r.End().Offset()) == end {
+			closeBody = "\n" + keyword
+		}
+		return true
+	})
+	return end, closeBody, true
 }
