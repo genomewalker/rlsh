@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/pattern"
@@ -22,7 +23,7 @@ const (
 	qualifierID    = `[ug](?:[0-9]+|:[a-zA-Z0-9_.-]+:)`
 	// Include incomplete numbers so the parser can diagnose a missing
 	// operand before a later unknown attribute.
-	qualifierCount = `(?:L[pPkKmMgGtT]?|l)[+-]?[0-9]*`
+	qualifierCount = `(?:L[pPkKmMgGtT]?|l|[amc][smhdwM]?)[+-]?[0-9]*|d[0-9]*`
 	qualifierTest  = qualifierCount + "|" + `[NDMn./@*,^prwxAIERWXsSt=UGF-]|%[bc]?|[oO][nmLacN]|\[-?[0-9]{1,9}(?:,-?[0-9]{1,9})?\]|f:(?:[ug]\+[rwxs]+|o\+[rwxt]+):|` + qualifierID
 	qualifierItem  = `(?:` + qualifierTest + `|` + qualifierParam + `|[ug](?:` + qualifierParam + `|:` + qualifierParam + `:))`
 	// Leave quotes, expansions and shell control operators to the parser.
@@ -136,13 +137,18 @@ type fileTest struct {
 	id             uint32
 	mask           os.FileMode
 	count          globCount
+	device         byte
 }
 
 type globCount struct {
-	unit  int64
-	op    byte
-	value int64
+	unit      int64
+	op        byte
+	value     int64
+	reference int64
 }
+
+// Zsh ages use fixed intervals, including a 30-day month.
+var globAgeUnits = map[byte]int64{'s': 1, 'm': 60, 'h': 3600, 'd': 86400, 'w': 7 * 86400, 'M': 30 * 86400}
 
 func parseGlobCount(token string) (globCount, error) {
 	c := globCount{unit: 1}
@@ -162,6 +168,15 @@ func parseGlobCount(token string) (globCount, error) {
 		}
 		if c.unit > 1 {
 			digits = digits[1:]
+		}
+	}
+	if strings.IndexByte("amc", token[0]) >= 0 {
+		c.unit = 86400
+		if len(digits) > 0 {
+			if scale, ok := globAgeUnits[digits[0]]; ok {
+				c.unit = scale
+				digits = digits[1:]
+			}
 		}
 	}
 	if len(digits) > 0 && (digits[0] == '+' || digits[0] == '-') {
@@ -184,6 +199,10 @@ func (c globCount) matches(n int64) bool {
 	if n%c.unit > 0 {
 		rounded++
 	}
+	return c.compare(rounded)
+}
+
+func (c globCount) compare(rounded int64) bool {
 	switch c.op {
 	case '+':
 		return rounded > c.value
@@ -280,6 +299,7 @@ func parseGlobModifiers(q string, mods globModifiers) (globModifiers, error) {
 	var keys strings.Builder
 	var clause []fileTest
 	var negate, follow bool
+	var reference int64
 	for rest := strings.TrimPrefix(q[1:len(q)-1], "#q"); rest != ""; {
 		if rest[0] == ':' {
 			// Zsh applies the recognized prefix, stopping at the first
@@ -352,15 +372,22 @@ func parseGlobModifiers(q string, mods globModifiers) (globModifiers, error) {
 		default:
 			t := fileTest{kind: token[0], negate: negate, follow: follow}
 			switch t.kind {
-			case 'l', 'L':
+			case 'l', 'L', 'a', 'm', 'c', 'd':
 				count, err := parseGlobCount(token)
 				if err != nil {
 					return mods, err
 				}
+				if strings.IndexByte("amc", t.kind) >= 0 {
+					// Use the same timestamp for every test and entry in this glob.
+					if reference == 0 {
+						reference = time.Now().Unix()
+					}
+					count.reference = reference
+				}
 				t.count = count
 			case '%':
 				if len(token) == 2 {
-					t.kind = token[1]
+					t.device = token[1]
 				}
 			case 'U':
 				t.kind, t.id = 'u', uint32(os.Geteuid())
@@ -507,6 +534,8 @@ func (t fileTest) matches(path string, info os.FileInfo) bool {
 		return mode&os.ModeSymlink != 0
 	case '*':
 		return mode.IsRegular() && mode.Perm()&0111 != 0
+	case 'd':
+		return int64(info.Sys().(*syscall.Stat_t).Dev) == t.count.value
 	case 'L':
 		return t.count.matches(info.Size())
 	case 'l':
@@ -518,11 +547,25 @@ func (t fileTest) matches(path string, info os.FileInfo) bool {
 	case '=':
 		return mode&os.ModeSocket != 0
 	case '%':
+		switch t.device {
+		case 'c':
+			return mode&os.ModeCharDevice != 0
+		case 'b':
+			return mode&(os.ModeDevice|os.ModeCharDevice) == os.ModeDevice
+		}
 		return mode&os.ModeDevice != 0
-	case 'c':
-		return mode&os.ModeCharDevice != 0
-	case 'b':
-		return mode&(os.ModeDevice|os.ModeCharDevice) == os.ModeDevice
+	case 'a', 'c', 'm':
+		stamp := info.ModTime().Unix()
+		if t.kind != 'm' {
+			access, change := globTimes(info.Sys().(*syscall.Stat_t))
+			if t.kind == 'a' {
+				stamp = int64(access.Sec)
+			} else {
+				stamp = int64(change.Sec)
+			}
+		}
+		// Truncate even future ages toward zero, unlike size units.
+		return t.count.compare((t.count.reference - stamp) / t.count.unit)
 	case 'f':
 		return mode&t.mask == t.mask
 	case 'u':
@@ -589,7 +632,7 @@ func unknownGlobAttribute(w *syntax.Word) error {
 			return qualifierError{fmt.Errorf("unknown file attribute: %c", body[0])}
 		}
 		if token := qualifierToken.FindString(body); token != "" {
-			if token[0] == 'L' || token[0] == 'l' {
+			if strings.IndexByte("Llamcd", token[0]) >= 0 {
 				if _, err := parseGlobCount(token); err != nil {
 					return qualifierError{err}
 				}
