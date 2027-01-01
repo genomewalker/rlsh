@@ -1141,7 +1141,11 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 				return nil, 0, false, err
 			}
 		}
-		list, err = flags.apply(list)
+		var warn func(error)
+		if e, ok := env.(wordEnv); ok && e.machine != nil {
+			warn = func(err error) { e.machine.reportCommandError("", err) }
+		}
+		list, err = flags.applyWithWarnings(list, warn)
 		if err != nil {
 			return nil, 0, false, err
 		}

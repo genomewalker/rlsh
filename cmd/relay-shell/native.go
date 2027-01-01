@@ -1171,7 +1171,8 @@ func (m *machine) failCommand(cmd string, e error) {
 	var ro readonlyError
 	var direct badDirectIndex
 	var sub invalidScalarIndex
-	if e == errBadFloatConstant || conditionalError(e) || errors.Is(e, errExpansionDivision) || (m.tryDepth > 0 && e.Error() == "division by zero") || errors.As(e, &ro) || errors.As(e, &decl) || errors.As(e, &direct) || errors.As(e, &sub) || errors.As(e, &unset) || errors.As(e, &invalidQualifier) || errors.As(e, &unmatched) || errors.As(e, &unknown) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) || errors.Is(e, errSplitLimit) {
+	var quote unquoteError
+	if errors.As(e, &quote) || e == errBadFloatConstant || conditionalError(e) || errors.Is(e, errExpansionDivision) || (m.tryDepth > 0 && e.Error() == "division by zero") || errors.As(e, &ro) || errors.As(e, &decl) || errors.As(e, &direct) || errors.As(e, &sub) || errors.As(e, &unset) || errors.As(e, &invalidQualifier) || errors.As(e, &unmatched) || errors.As(e, &unknown) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) || errors.Is(e, errSplitLimit) {
 		m.interrupted = true
 	}
 	// An explicit error expansion requests shell exit. An implicit
@@ -1227,8 +1228,13 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 	} else {
 		message = clean(message)
 	}
+	var quote unquoteError
+	if errors.As(e, &quote) {
+		for _, detail := range quote[:len(quote)-1] {
+			fmt.Fprintln(out, prefix, detail)
+		}
+	}
 	fmt.Fprintln(out, prefix, message)
-
 }
 func (m *machine) inputLine(events *terminalEvents, mode inputMode, src string, next func() (string, error)) error {
 	m.exitAfterError = false

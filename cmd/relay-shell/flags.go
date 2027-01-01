@@ -97,7 +97,7 @@ func flagPrefix(s string) string {
 				}
 				continue
 			default:
-				if !strings.ContainsRune("AbkvVULCoOu@fFMRBENSzQtP%inacwmWp-#D~", rune(c)) {
+				if !strings.ContainsRune("AXbkvVULCoOu@fFMRBENSzQtP%inacwmWp-#D~", rune(c)) {
 					return ""
 				}
 				continue
@@ -333,6 +333,10 @@ func (f paramFlags) quoteLevel() (int, error) {
 var errSplitLimit = errors.New("too many split fields")
 
 func (f paramFlags) apply(values []string) ([]string, error) {
+	return f.applyWithWarnings(values, nil)
+}
+
+func (f paramFlags) applyWithWarnings(values []string, warn func(error)) ([]string, error) {
 	out := append([]string(nil), values...)
 	if f.join != nil {
 		joined, err := f.joinFields(out, "")
@@ -395,11 +399,38 @@ func (f paramFlags) apply(values []string) ([]string, error) {
 		}
 	}
 	if net < 0 {
+		// Zsh scans every field before aborting. Preserve specific
+		// diagnostics in order and issue the generic failure only once.
+		var diagnostics unquoteError
+		failed := false
 		for i, s := range out {
 			for n := -net; n > 0; n-- {
-				v, err := commandText(s, false, 1)
+				v, err := scanCommandText(s, false, 1, f.opts)
+				if messages, ok := err.(unquoteError); ok {
+					// A following field resets a bare missing-brace error.
+					// Keep its diagnostic even though expansion can proceed.
+					if len(v) > 0 && i+1 < len(out) && !failed && warn != nil {
+						warn(messages)
+						s = v[0]
+						break
+					}
+					failed = true
+					for _, msg := range messages {
+						if msg != invalidValue {
+							diagnostics = append(diagnostics, msg)
+						}
+					}
+					if i == len(out)-1 && messages.Error() == invalidValue {
+						diagnostics = append(diagnostics, invalidValue)
+					}
+					break
+				}
 				if err != nil {
 					return nil, err
+				}
+				if failed && i == len(out)-1 {
+					diagnostics = append(diagnostics, invalidValue)
+					break
 				}
 				if v[0] == s {
 					break
@@ -407,6 +438,9 @@ func (f paramFlags) apply(values []string) ([]string, error) {
 				s = v[0]
 			}
 			out[i] = s
+		}
+		if failed {
+			return nil, diagnostics
 		}
 	}
 	if net > 0 {
