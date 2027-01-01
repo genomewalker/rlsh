@@ -87,11 +87,11 @@ func (in *commandInput) readLine() error {
 }
 
 func parseCommand(first string, next func() (string, error)) ([]*syntax.Stmt, string, error) {
-	list, full, _, err := parseSource(first, next, nil, requireDelimiter, false)
+	list, full, _, err := parseSource(first, next, nil, requireDelimiter, false, nil)
 	return list, full, err
 }
 
-func parseInput(first string, next func() (string, error), short bool, disabled map[string]bool) ([]*syntax.Stmt, string, error) {
+func parseInput(first string, next func() (string, error), short bool, disabled map[string]bool, newline *bool) ([]*syntax.Stmt, string, error) {
 	if !disabled["repeat"] {
 		first = prepareRepeat("", first, next)
 	}
@@ -128,7 +128,15 @@ func parseInput(first string, next func() (string, error), short bool, disabled 
 		var revised string
 		switch {
 		case !disabled["if"] && pe.Text == statementSeparatorError:
-			revised, ok = prepareShortIf(src, pe, read)
+			if at := int(pe.Pos.Offset()); at < len(src) && src[at] == '{' {
+				var problem error
+				revised, ok, problem = prepareBraceIf(src, at, read, newline)
+				if problem != nil {
+					return nil, src + rest.String(), problem
+				}
+			} else {
+				revised, ok = prepareShortIf(src, pe, read)
+			}
 		case !disabled["for"]:
 			revised, ok = prepareShortFor(src, pe, read)
 		default:
@@ -1340,7 +1348,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	}
 	if short && err == nil {
 		if revised := braceShortParameters(in.source.String(), result); revised != in.source.String() {
-			return parseInput(revised, func() (string, error) { return "", io.EOF }, false, in.disabled)
+			return parseInput(revised, func() (string, error) { return "", io.EOF }, false, in.disabled, nil)
 		}
 	}
 	if !probe && err == nil && strings.Contains(in.source.String(), "repeat") {
@@ -1393,7 +1401,7 @@ func preserveErrorWords(stmts []*syntax.Stmt, src string) {
 
 // Syntax errors and foreground interrupts abort script input. An invalid or unfinished block must
 // never fall through to execution of individual body lines.
-func (m *machine) runLines(read func() (string, error), profile bool) error {
+func (m *machine) runLines(read func() (string, error), profile bool, newline *bool) error {
 	saved := m.sourceBase
 	defer func() { m.sourceBase = saved }()
 	mode := requireDelimiter
@@ -1422,7 +1430,7 @@ func (m *machine) runLines(read func() (string, error), profile bool) error {
 		if err != nil {
 			return err
 		}
-		if err = m.inputLine(nil, mode, line, next); err != nil {
+		if err = m.inputLine(nil, mode, line, newline, next); err != nil {
 			if e, ok := err.(inputParseError); ok {
 				e.base = m.sourceBase
 				return e

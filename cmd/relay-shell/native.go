@@ -616,7 +616,7 @@ func native(home string, args []string) error {
 				return "", s.Err()
 			}
 			return "", io.EOF
-		}, false); err != nil {
+		}, false, &newline); err != nil {
 			return m.scriptParseError(err, "", newline)
 		}
 	default:
@@ -727,7 +727,7 @@ const (
 	commandString
 )
 
-func parseSource(first string, next func() (string, error), disabled map[string]bool, mode inputMode, queries bool) ([]*syntax.Stmt, string, string, error) {
+func parseSource(first string, next func() (string, error), disabled map[string]bool, mode inputMode, queries bool, newline *bool) ([]*syntax.Stmt, string, string, error) {
 	var used lexerControls
 	used.observe(first)
 	var lines []string
@@ -784,7 +784,7 @@ func parseSource(first string, next func() (string, error), disabled map[string]
 				return s, nil
 			}
 		}
-		list, full, query, err := parseMaskedLine(line, read, disabled, queries)
+		list, full, query, err := parseMaskedLine(line, read, disabled, queries, newline)
 		if readErr != nil && readErr != io.EOF {
 			return nil, "", "", readErr
 		}
@@ -833,8 +833,8 @@ func restoreLiterals(list []*syntax.Stmt, restore func(string) string) {
 	})
 }
 
-func parseInputLine(line string, next func() (string, error), disabled map[string]bool, mode inputMode) ([]*syntax.Stmt, string, string, error) {
-	return parseSource(line, next, disabled, mode, true)
+func parseInputLine(line string, next func() (string, error), disabled map[string]bool, mode inputMode, newline *bool) ([]*syntax.Stmt, string, string, error) {
+	return parseSource(line, next, disabled, mode, true, newline)
 }
 
 // A standalone comma after a top-level semicolon consumes the remainder
@@ -842,7 +842,7 @@ func parseInputLine(line string, next func() (string, error), disabled map[strin
 // reading continuations: even unmatched quotes in a query are literal.
 // Require the parser to confirm the exact separator, so comments, escaped
 // semicolons and nested lists do not introduce a query.
-func parseMaskedLine(line string, next func() (string, error), disabled map[string]bool, queries bool) ([]*syntax.Stmt, string, string, error) {
+func parseMaskedLine(line string, next func() (string, error), disabled map[string]bool, queries bool, newline *bool) ([]*syntax.Stmt, string, string, error) {
 	if queries && strings.Contains(line, ",") {
 		budget := 64 * len(line)
 		for start := 0; start < len(line); {
@@ -880,7 +880,7 @@ func parseMaskedLine(line string, next func() (string, error), disabled map[stri
 				}
 				rest = trailingQuery(line[start:])
 			}
-			list, full, err := parseInput(line[:start], func() (string, error) { return "", io.EOF }, true, disabled)
+			list, full, err := parseInput(line[:start], func() (string, error) { return "", io.EOF }, true, disabled, nil)
 			if err == nil && len(list) > 0 && strings.HasSuffix(full, ";") {
 				semi := list[len(list)-1].Semicolon
 				if semi.IsValid() && int(semi.Offset()) == len(full)-1 {
@@ -892,7 +892,7 @@ func parseMaskedLine(line string, next func() (string, error), disabled map[stri
 			}
 		}
 	}
-	list, full, err := parseInput(line, next, true, disabled)
+	list, full, err := parseInput(line, next, true, disabled, newline)
 	switch err.(type) {
 	case syntax.ParseError, syntax.LangError:
 		err = inputParseError{error: err, src: full}
@@ -937,7 +937,7 @@ func (m *machine) restoreCommandText(s string) string {
 // A final newline terminates a word list even when the last line
 // is empty. Preserve that distinction for continuation reads in both
 // the preflight parser and execution.
-func commandLines(src string, n *int) func() (string, error) {
+func commandLines(src string, n *int, newline *bool) func() (string, error) {
 	more := src != ""
 	return func() (string, error) {
 		if !more {
@@ -945,6 +945,7 @@ func commandLines(src string, n *int) func() (string, error) {
 		}
 		var line string
 		line, src, more = strings.Cut(src, "\n")
+		*newline = more
 		(*n)++
 		return line, nil
 	}
@@ -973,7 +974,8 @@ func prepareCommandString(src string, disabled map[string]bool) (string, error) 
 // still execute incrementally. Never expand or execute during this pass.
 func checkCommandString(src string, disabled map[string]bool, mode inputMode) error {
 	n := 0
-	next := commandLines(src, &n)
+	var newline bool
+	next := commandLines(src, &n, &newline)
 	for {
 		line, err := next()
 		if err != nil {
@@ -994,7 +996,7 @@ func checkCommandString(src string, disabled map[string]bool, mode inputMode) er
 			continue
 		}
 		base := n - 1
-		if _, _, _, err := parseInputLine(line, next, disabled, mode); err != nil {
+		if _, _, _, err := parseInputLine(line, next, disabled, mode, &newline); err != nil {
 			if e, ok := err.(inputParseError); ok {
 				e.base = base
 				err = e
@@ -1007,7 +1009,8 @@ func checkCommandString(src string, disabled map[string]bool, mode inputMode) er
 
 func (m *machine) program(src string, profile bool) error {
 	n := 0
-	err := m.runLines(commandLines(src, &n), profile)
+	var newline bool
+	err := m.runLines(commandLines(src, &n, &newline), profile, &newline)
 	if err != nil {
 		return fmt.Errorf("line %d: %w", n, err)
 	}
@@ -1106,7 +1109,7 @@ func (m *machine) interactive(root string) error {
 		before, attrErr := unix.IoctlGetTermios(0, getTTYAttrs)
 		multi := false
 		bridge.current = line
-		err = m.inputLine(events, requireDelimiter, line, func() (string, error) {
+		err = m.inputLine(events, requireDelimiter, line, nil, func() (string, error) {
 			multi = true
 			bridge.current = ""
 			ed.SetPrompt(m.editorPrompt("PS2", "... > "))
@@ -1256,7 +1259,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 	}
 	fmt.Fprintln(out, prefix, message)
 }
-func (m *machine) inputLine(events *terminalEvents, mode inputMode, src string, next func() (string, error)) error {
+func (m *machine) inputLine(events *terminalEvents, mode inputMode, src string, newline *bool, next func() (string, error)) error {
 	m.exitAfterError = false
 	m.interrupted, m.conditionFailed = false, false
 	src = strings.TrimLeft(src, " \t")
@@ -1300,7 +1303,7 @@ func (m *machine) inputLine(events *terminalEvents, mode inputMode, src string, 
 		if m.fixedGrammar {
 			disabled = m.parseDisabled
 		}
-		stmts, full, query, err := parseInputLine(src, next, disabled, mode)
+		stmts, full, query, err := parseInputLine(src, next, disabled, mode, newline)
 		if err != nil {
 			return err
 		}

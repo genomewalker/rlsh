@@ -116,7 +116,7 @@ func finishInputHeredoc(e inputParseError, disabled map[string]bool, mode inputM
 		if !ok {
 			break
 		}
-		list, full, err := parseInput(src, func() (string, error) { return "", io.EOF }, true, disabled)
+		list, full, err := parseInput(src, func() (string, error) { return "", io.EOF }, true, disabled, nil)
 		if err == nil {
 			return list, full, true
 		}
@@ -151,7 +151,7 @@ func finishCommandHeredoc(src string, pe syntax.ParseError, disabled map[string]
 		stop = strings.TrimSuffix(stop, "'")
 		suffix += "\n\n" + stop
 		stops = append(stops, stop)
-		list, full, err := parseInput(src+suffix, func() (string, error) { return "", io.EOF }, true, disabled)
+		list, full, err := parseInput(src+suffix, func() (string, error) { return "", io.EOF }, true, disabled, nil)
 		if err == nil {
 			if trimCommandHeredocs(list, full, suffix, stops, src) {
 				return list, full, true
