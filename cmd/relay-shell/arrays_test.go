@@ -125,3 +125,30 @@ func TestMaskMathName(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandParameterContinuation(t *testing.T) {
+	first := "print \"${$(print 'a)}"
+	last := "b')[1]}\"; print tail"
+	reads := 0
+	list, src, err := parseCommand(first, func() (string, error) {
+		reads++
+		if reads > 1 {
+			t.Fatal("read past complete substitution")
+		}
+		return last, nil
+	})
+	if err != nil || len(list) != 2 || reads != 1 || src != first+"\n"+last {
+		t.Fatalf("got %q, %d statements, %d reads, %v", src, len(list), reads, err)
+	}
+	pos := list[1].Pos()
+	if pos.Line() != 2 || int(pos.Col()) != strings.Index(last, "print tail")+1 || int(pos.Offset()) != strings.Index(src, "print tail") {
+		t.Fatalf("bad suffix position %v (offset %d)", pos, pos.Offset())
+	}
+	for _, raw := range []string{"$(print abc)bad}\"", "$((1+2))}", "$(print a)$(print b)}", "$(print a); print b)}/"} {
+		in := &commandInput{next: func() (string, error) { t.Fatalf("unexpected continuation for %q", raw); return "", nil }}
+		in.source.WriteString(raw)
+		if got := in.commandNameMask(0); got != "" {
+			t.Errorf("accepted %q from %q", got, raw)
+		}
+	}
+}

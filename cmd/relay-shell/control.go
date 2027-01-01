@@ -29,6 +29,8 @@ var errBareBackground = errors.New("parse error near `&'")
 // Feed exactly one physical line per read. The parser requests more only
 // for unfinished syntax. Keep the original text for jobs and the journal.
 type commandInput struct {
+	commandBudget  *int
+	commandLines   map[int]int
 	rest           string
 	source         strings.Builder
 	next           func() (string, error)
@@ -259,6 +261,12 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				fill = "."
 			}
 			copy(buf[at:], strings.Repeat(fill, len(word)))
+			// A name cannot contain literal newlines. Use continuations
+			// inside its placeholder, preserving the suffix position.
+			if n := in.commandLines[at]; n > 0 {
+				end := at + strings.LastIndexByte(word, '\n') + 1
+				copy(buf[end-2*n:end], strings.Repeat("\\\n", n))
+			}
 		}
 		// Parse the substitution as the operand of a temporary
 		// default operator. Its command remains in the normal AST.
@@ -715,7 +723,8 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		} else if at >= 2 && src[at-2:at] == "$"+"{" {
 			mask = nestedMask(src, at)
 			if mask == "" {
-				mask = commandNameMask(src, at)
+				mask = in.commandNameMask(at)
+				src = in.source.String()
 			}
 			// An inner parameter can contain both colons and braces.
 			// Use its validated boundary to find the outer modifier.
@@ -752,7 +761,8 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		} else if at >= 3 && src[at-3:at] == "$"+"{#" && (strings.HasPrefix(src[at:], "$"+"{") || strings.HasPrefix(src[at:], "$(")) {
 			mask = nestedMask(src, at)
 			if mask == "" {
-				mask = commandNameMask(src, at)
+				mask = in.commandNameMask(at)
+				src = in.source.String()
 			}
 		} else if e.Text == "cannot combine multiple parameter expansion operators" {
 			// Zsh measures the result of the operator. Hide only the
@@ -1134,7 +1144,8 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 						delete(searches, pos)
 					}
 				}
-				if flag := commandFlags[int(b.Param.Pos().Offset())]; flag != "" {
+				pos := int(b.Param.Pos().Offset())
+				if flag := commandFlags[pos]; flag != "" {
 					if b.Exp == nil || b.Exp.Op != syntax.DefaultUnset || b.Exp.Word == nil || len(b.Exp.Word.Parts) != 1 {
 						err = errors.New("invalid flagged command substitution")
 					} else if _, ok := b.Exp.Word.Parts[0].(*syntax.CmdSubst); !ok {
@@ -1145,8 +1156,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 						b.Param.Value = in.source.String()[b.Param.Pos().Offset():b.Rbrace.Offset()]
 						b.Exp = nil
 					}
-				} else if flag := masks[int(b.Param.Pos().Offset())]; flag != "" && len(b.Param.Value) >= len(flag) {
-					b.Param.Value = flag + b.Param.Value[len(flag):]
+				} else if flag := masks[pos]; flag != "" && len(b.Param.Value) >= len(flag)-2*in.commandLines[pos] {
+					masked := len(flag) - 2*in.commandLines[pos]
+					b.Param.Value = flag + b.Param.Value[masked:]
 					if flag == "#" {
 						b.Length = true
 						b.Param.Value = b.Param.Value[1:]
