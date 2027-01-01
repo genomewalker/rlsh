@@ -121,6 +121,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	clobber := map[int]bool{}
 	positions := map[int]string{}
 	inlineArrays := map[int]*syntax.Assign{}
+	inlineIndexes := map[int]int{}
 	separators := map[int]int{}
 	masks := map[int]string{}
 	qualifiers := map[int]string{}
@@ -319,7 +320,25 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 		}
 		if e.Text == "inline variables cannot be arrays" && inlineArrays[at] == nil && positions[at] == "" {
-			if a := inlineArray(src, at); a != nil {
+			// Hide only the subscript. The outer parser still handles
+			// the entire RHS, including quotes and substitutions. Restore
+			// the index only on an assignment spanning the exact mask.
+			input := src
+			if open := strings.IndexByte(src[at:], '['); open > 0 && namePattern.MatchString(src[at:at+open]) {
+				open += at
+				if masks[open] == "" {
+					if token := prefixIndex(src[open:]); token != "" {
+						masks[open] = token
+						inlineIndexes[at] = open
+						err = replay(syntax.LangBash)
+						continue
+					}
+				} else if arraySlices[open+len(masks[open])+1] == open || arraySlices[open+len(masks[open])+2] == open {
+					// A slice with a list RHS already had its index masked.
+					input = src[:open] + strings.Repeat("_", len(masks[open])) + src[open+len(masks[open]):]
+				}
+			}
+			if a := inlineArray(input, at); a != nil {
 				inlineArrays[at] = a
 				err = replay(syntax.LangBash)
 				continue
@@ -671,6 +690,12 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 						delete(arraySlices, at)
 					}
 				}
+				if pos := int(b.Pos().Offset()); inlineIndexes[pos] != 0 && b.Name != nil && b.Index == nil && b.Array == nil {
+					open := inlineIndexes[pos]
+					if restoreArraySlice(b, open, masks[open]) {
+						delete(inlineIndexes, pos)
+					}
+				}
 				if b.Name != nil && b.Index != nil {
 					restoreKeyIndex(b.Index, keyIndexes)
 					start, end := b.Index.Pos(), b.Index.End()
@@ -896,7 +921,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			return err == nil
 		})
 	}
-	if len(inlineArrays) != 0 && err == nil {
+	if (len(inlineArrays) != 0 || len(inlineIndexes) != 0) && err == nil {
 		err = errors.New("invalid array prefix")
 	}
 	if len(positions) > 0 && err == nil {
@@ -1193,4 +1218,21 @@ func inlineArray(src string, at int) *syntax.Assign {
 		}
 	}
 	return nil
+}
+
+// prefixIndex runs only after the parser recognized an indexed assignment.
+// Require the closing bracket directly before its assignment operator.
+func prefixIndex(src string) string {
+	for i := 1; i < len(src) && i < 4098; i++ {
+		switch src[i] {
+		case '\n', '\r':
+			return ""
+		case ']':
+			if i > 1 && (strings.HasPrefix(src[i+1:], "=") || strings.HasPrefix(src[i+1:], "+=")) {
+				return src[:i+1]
+			}
+			return ""
+		}
+	}
+	return ""
 }

@@ -181,7 +181,10 @@ func (m *machine) storeScalar(k, v string) error {
 
 func (m *machine) exportVar(k string) error {
 	if _, ok := m.arrays[k]; ok || m.assoc[k] != nil {
-		return errors.New("cannot export array " + k)
+		// Zsh records the export attribute on arrays, but no
+		// scalar environment entry exists for their contents.
+		m.markPending(k)
+		return nil
 	}
 	if v, ok := m.vars[k]; ok {
 		delete(m.vars, k)
@@ -320,6 +323,13 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 		// A new local shadows all outer attributes. Install -r only after
 		// initialization succeeds, before processing another item of this command.
 		if !fresh {
+			// A scalar initializer alone cannot change an array's type.
+			// Explicit numeric conversions and fresh locals are different.
+			if !it.naked && !it.indexed && it.assoc == nil && !opts.integer && opts.floatMode == 0 {
+				if _, indexed := m.arrays[k]; indexed || m.assoc[k] != nil || pathScalar(k) != "" {
+					return declarationError{variant, k + ": inconsistent type for assignment"}
+				}
+			}
 			if opts.readonly < 0 {
 				m.markReadonly(k, false)
 			}

@@ -1077,11 +1077,15 @@ func (m *machine) inputLine(events *terminalEvents, src string, next func() (str
 type arrayWrite struct {
 	declItem
 	before                    int
+	element                   bool
 	aliasIndexed, aliasAppend bool
 }
 
 func (m *machine) commitArray(w arrayWrite) error {
 	if w.assoc == nil {
+		if !w.indexed {
+			return m.setVar(w.name, w.value)
+		}
 		return m.setArray(w.name, w.list)
 	}
 	if m.aliasParameter(w.name) {
@@ -1135,6 +1139,7 @@ func (m *machine) commitAssignments(c *command) error {
 
 type command struct {
 	arrayWrites  []arrayWrite
+	elements     []arrayWrite
 	unexport     []string
 	anonymous    *syntax.Stmt
 	replace      bool
@@ -1880,7 +1885,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return declarationError{"", a.Name.Value + ": attempt to set slice of associative array"}
 			}
 			if a.Name != nil && (a.Index != nil || a.Array != nil || a.Append && (values.Env.Get(a.Name.Value).Kind == expand.Indexed || values.Env.Get(a.Name.Value).Kind == expand.Associative)) {
-				if _, ok := st.Cmd.(*syntax.CallExpr); !ok || len(args) != 0 && (a.Index != nil || m.aliasParameter(a.Name.Value) || a.Name.Value == "commands" || a.Name.Value == "argv") {
+				if _, ok := st.Cmd.(*syntax.CallExpr); !ok || len(args) != 0 && (m.aliasParameter(a.Name.Value) || a.Name.Value == "commands" || a.Name.Value == "argv") {
 					return errors.New("use a standalone array assignment")
 				}
 				if a.Index != nil && a.Array == nil && !isIntegerKind(m.types[a.Name.Value]) {
@@ -1889,12 +1894,17 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 						if err != nil {
 							return err
 						}
-						c.env = append(c.env, a.Name.Value+"="+v)
-						stage(declItem{name: a.Name.Value, value: v})
+						item := declItem{name: a.Name.Value, value: v}
+						if len(args) == 0 {
+							c.env = append(c.env, a.Name.Value+"="+v)
+						} else {
+							c.arrayWrites = append(c.arrayWrites, arrayWrite{declItem: item, before: len(c.env), element: true})
+						}
+						stage(item)
 						continue
 					}
 				}
-				w := arrayWrite{declItem: declItem{name: a.Name.Value}, before: len(c.env)}
+				w := arrayWrite{declItem: declItem{name: a.Name.Value}, before: len(c.env), element: a.Index != nil}
 				if values.Env.Get(a.Name.Value).Kind == expand.Associative || m.aliasParameter(a.Name.Value) {
 					var err error
 					if m.aliasParameter(a.Name.Value) {
@@ -2002,7 +2012,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		}
 		var e error
 		preceding = env
-		if len(args) > 0 && (args[0].Lit() == "integer" || args[0].Lit() == "float") {
+		if len(args) > 0 && (args[0].Lit() == "integer" || args[0].Lit() == "float" || listed("export local readonly typeset declare", args[0].Lit())) {
 			// Declaration values do not undergo pathname expansion.
 			for _, arg := range args {
 				value, err := arrayLiteral(cfg, arg)
@@ -2239,6 +2249,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					return
 				}
 			}
+			c.splitElements()
 			c.persist = true
 			continue
 		}
@@ -2281,6 +2292,15 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					c.execOpts = &execOptions{}
 				}
 				continue
+			}
+		}
+		if canInline && i == len(cmds)-1 && len(c.arrayWrites) > 0 && (m.hasBuiltin(a[0]) || m.hasFunction(a[0]) || c.anonymous != nil) {
+			c.splitElements()
+			if single {
+				if err := m.commitElements(c); err != nil {
+					m.fail(err)
+					return
+				}
 			}
 		}
 		if canInline && i == len(cmds)-1 && (a[0] == "read" || a[0] == "getln") {
@@ -2528,7 +2548,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
+		case "export", "local", "readonly", "typeset", "declare", "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
 			if !canInline || i != len(cmds)-1 {
 				var program bytes.Buffer
 				if err := m.childOptions(&program); err != nil {
@@ -2645,6 +2665,41 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	scratch = nil
 }
 
+// A subscript changes the existing binding for a foreground builtin or
+// function. A whole assignment anywhere in the prefix makes that name
+// temporary instead. Keep child stages on the ordinary snapshot path.
+func (c *command) splitElements() {
+	temporary := make(map[string]bool)
+	for _, pair := range c.env {
+		k, _, _ := strings.Cut(pair, "=")
+		temporary[k] = true
+	}
+	for _, w := range c.arrayWrites {
+		if !w.element {
+			temporary[w.name] = true
+		}
+	}
+	kept := c.arrayWrites[:0]
+	for _, w := range c.arrayWrites {
+		if temporary[w.name] {
+			kept = append(kept, w)
+		} else {
+			c.elements = append(c.elements, w)
+		}
+	}
+	c.arrayWrites = kept
+}
+
+func (m *machine) commitElements(c *command) error {
+	for _, w := range c.elements {
+		if err := m.commitArray(w); err != nil {
+			return err
+		}
+	}
+	c.elements = nil
+	return nil
+}
+
 // Merge temporary arrays into an external command's environment in
 // assignment order. A later scalar may export the same name again.
 // A tied array also updates its exported peer before command lookup.
@@ -2655,6 +2710,19 @@ func (m *machine) arrayPrefixEnv(c *command) {
 	for _, w := range c.arrayWrites {
 		c.env = append(c.env, prefix[start:w.before]...)
 		start = w.before
+		if !w.indexed && w.assoc == nil {
+			// Updating a substring preserves the scalar's export flag.
+			_, exported := os.LookupEnv(w.name)
+			for _, pair := range c.env {
+				if strings.HasPrefix(pair, w.name+"=") {
+					exported = true
+				}
+			}
+			if exported {
+				c.env = append(c.env, w.name+"="+w.value)
+			}
+			continue
+		}
 		c.unexport = append(c.unexport, w.name)
 		kept := c.env[:0]
 		scalar := m.tiedScalar(w.name)
@@ -2868,6 +2936,38 @@ func (m *machine) builtin(a, previousPipe []string) error {
 		}
 	case "let":
 		return m.let(a[1:])
+	case "export", "local", "readonly", "typeset", "declare":
+		// With a command prefix these are ordinary arguments, not a
+		// DeclClause. Never reparse expanded text as shell source.
+		args := a[1:]
+		var flags []string
+		for len(args) > 0 && len(args[0]) > 1 && (args[0][0] == '-' || args[0][0] == '+') {
+			flag := args[0]
+			args = args[1:]
+			if flag == "--" {
+				break
+			}
+			if strings.Trim(flag[1:], "gxrulU") != "" {
+				return errors.New("unsupported declaration flag")
+			}
+			flags = append(flags, flag)
+		}
+		opts, err := declFlags(a[0], flags)
+		if err != nil {
+			return err
+		}
+		if len(args) == 0 {
+			return errors.New("expected a declaration name")
+		}
+		var items []declItem
+		for _, arg := range args {
+			k, v, assigned := strings.Cut(arg, "=")
+			if !namePattern.MatchString(k) {
+				return invalidDeclaration(a[0], k)
+			}
+			items = append(items, declItem{name: k, value: v, naked: !assigned})
+		}
+		return m.declare(a[0], opts, items)
 	case "integer":
 		return m.declareInteger(a[1:])
 	case "float":

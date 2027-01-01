@@ -193,6 +193,9 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 				return code
 			}
 			j.codes[i] = 1
+		} else if err := m.commitElements(&cmds[i]); err != nil {
+			m.fail(err)
+			return 1
 		}
 	}
 	if len(cmds) == 1 && cmds[0].persist {
@@ -453,7 +456,7 @@ func (m *machine) prepareRedirects(c command, files *[descriptorLimit]*os.File, 
 		return nil
 	}
 	failStage := func(err error) {
-		if files[2] == os.Stderr || !pipeOut && (c.inline != nil || c.printBuiltin || c.persist) {
+		if files[2] == os.Stderr || !pipeOut && (c.inline != nil || c.printBuiltin || c.persist || c.bindFD) {
 			m.reportCommandError("", err)
 		}
 		failed = true
