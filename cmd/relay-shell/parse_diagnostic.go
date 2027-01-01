@@ -90,6 +90,19 @@ func (m *machine) commandParseError(command string, err error) error {
 		if strings.HasSuffix(pe.Text, " must be followed by a word") && lastLine > m.sourceBase+e.base+1+strings.Count(src, "\n") {
 			src += "\n"
 		}
+		if isTestExpressionError(pe) {
+			// A -c string may have unread lines after the failed test.
+			// Only inspect supplied text, never pull more from a stream.
+			if rest := strings.SplitN(command, "\n", e.base+1); len(rest) > e.base {
+				if full := strings.TrimLeft(m.restoreCommandText(rest[e.base]), " \t"); strings.HasPrefix(full, e.src) {
+					src = full
+				}
+			}
+			if token, line := testExpressionToken(src, pe); token != "" {
+				m.sourceLine = m.sourceBase + e.base + line
+				return m.reportParseContext(src, pe, nearToken(token), lastLine)
+			}
+		}
 		if op := unexpectedOperator(src, pe); op != "" {
 			m.sourceLine = m.sourceBase + e.base + int(pe.Pos.Line())
 			if (pe.Text == loneNegation || pe.Text == "cannot negate a command multiple times") && int(pe.Pos.Offset()) < len(src) {
@@ -133,9 +146,61 @@ func (m *machine) reportParseContext(src string, pe syntax.ParseError, msg strin
 	return exitStatus(1)
 }
 
+func isTestExpressionError(e syntax.ParseError) bool {
+	return e.Text == "! must be followed by an expression" || e.Text == "( must be followed by an expression"
+}
+
+// Arithmetic expressions can fail with the very same parser message.
+// Confirm an actual test node at the failing byte before translating it.
+func testExpressionToken(src string, e syntax.ParseError) (string, int) {
+	at := int(e.Pos.Offset())
+	op := e.Text[:1]
+	if at >= len(src) || src[at:at+1] != op || !strings.Contains(src[:at], "[[") {
+		return "", 0
+	}
+	if _, found := probeTestOperator(src[:at+1], at, op); !found {
+		return "", 0
+	}
+	// Zsh looks past a bare ]] for the next token, falling back
+	// to the last token at EOF. Comments count as line breaks.
+	tail := src[at+1:]
+	last := op
+	closed, logical := false, false
+	for {
+		tail = negationTail(tail)
+		if tail == "" {
+			break
+		}
+		if tail[0] == '#' || tail[0] == '\n' {
+			_, tail, _ = strings.Cut(tail, "\n")
+			last = "\\n"
+			continue
+		}
+		if !closed && testEnd(tail) {
+			closed = true
+			last, tail = "]]", tail[2:]
+			continue
+		}
+		token := diagnosticWord(tail)
+		if closed && !logical && (token == "&&" || token == "||") {
+			logical = true
+			last, tail = token, tail[2:]
+			continue
+		}
+		if token != "" {
+			last = token
+		}
+		break
+	}
+	return last, 1 + strings.Count(src[:len(src)-len(tail)], "\n")
+}
+
 // Complete the failed condition for a recovery parse only. This
 // keeps its surrounding function and substitution nodes reachable.
 func testDiagnosticPrefix(prefix string, e syntax.ParseError) string {
+	if isTestExpressionError(e) {
+		return prefix + " arg ]]"
+	}
 	if strings.HasPrefix(e.Text, missingComparisonPrefix) {
 		if e.Text == missingComparisonPrefix+"condition expected: -" {
 			prefix += " ]]"

@@ -421,6 +421,15 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				continue
 			}
 		}
+		if !probe && !in.disabled["[["] && e.Text == "reached LitWord without matching ( with )" {
+			// Use the replayed spelling, including unary operators
+			// that Zsh accepts as words before a closing delimiter.
+			if line := missingTestParenLine(in.testPrefix(len(src)), at); line > 0 {
+				e.Pos = syntax.NewPos(uint(at), uint(line), e.Pos.Col())
+				e.Text = missingComparisonPrefix + "parse error near `]]'"
+				return nil, src, e
+			}
+		}
 		if conditional.mask(src, err) {
 			err = replay(syntax.LangBash)
 			continue
@@ -1557,6 +1566,27 @@ func prefixIndex(src string) string {
 // test and can consume a *second* ]] as the terminator. Check the actual
 // operand node and its raw spelling so quoted and escaped words stay data.
 const missingComparisonPrefix = "missing comparison: "
+
+func missingTestParenLine(src string, at int) int {
+	// Only the closing token of a recovered test clause counts.
+	// Quoted operands can contain any number of literal brackets.
+	if at >= len(src) || src[at] != '(' || !strings.Contains(src[:at], "[[") {
+		return 0
+	}
+	f, _ := syntax.NewParser(syntax.RecoverErrors(64)).Parse(strings.NewReader(src), "")
+	line := 0
+	syntax.Walk(f, func(n syntax.Node) bool {
+		group, ok := n.(*syntax.ParenTest)
+		if ok && int(group.Lparen.Offset()) == at && group.Rparen.IsRecovered() && group.X != nil {
+			end := skipListSpace(src, int(group.X.End().Offset()))
+			if end < len(src) && testEnd(src[end:]) {
+				line = 1 + strings.Count(src[:end], "\n")
+			}
+		}
+		return line == 0
+	})
+	return line
+}
 
 func comparisonCloser(src string, list []*syntax.Stmt) error {
 	var err error

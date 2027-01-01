@@ -165,6 +165,9 @@ func probeTestOperator(prefix string, at int, op string) (binary *syntax.BinaryT
 	f, _ := syntax.NewParser(syntax.RecoverErrors(64)).Parse(strings.NewReader(prefix+" arg ]]"), "")
 	syntax.Walk(f, func(n syntax.Node) bool {
 		pos, name := testOperator(n)
+		if group, ok := n.(*syntax.ParenTest); ok {
+			pos, name = &group.Lparen, "("
+		}
 		if pos != nil && int(pos.Offset()) == at && name == op {
 			found = true
 			binary, _ = n.(*syntax.BinaryTest)
