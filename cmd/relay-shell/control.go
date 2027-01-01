@@ -222,6 +222,29 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		if at < 0 || at >= len(src) || masks[at] != "" {
 			break
 		}
+		// Bash only allows subscripts on identifiers. Use a same-width
+		// name for a braced positional and restore it on the parameter
+		// node, leaving the index to the normal arithmetic/search parser.
+		if e.Text == "cannot index a special parameter name" && src[at] == '[' {
+			start := at
+			if at > 0 && (src[at-1] == '@' || src[at-1] == '*') {
+				start--
+			} else {
+				for start > 0 && src[start-1] >= '0' && src[start-1] <= '9' {
+					start--
+				}
+			}
+			if !positionalName(src[start:at]) || masks[start] != "" {
+				break
+			}
+			masks[start] = src[start:at]
+			if sub, _ := searchSpan(src[at:]); sub != "" {
+				masks[at+1] = sub
+				searches[at+1] = true
+			}
+			err = replay(syntax.LangBash)
+			continue
+		}
 		if !always[at] && strings.HasPrefix(src[at:], "always") && e.Text == "statements must be separated by &, ; or a newline" && (len(src) == at+6 || strings.ContainsRune(" \t\n", rune(src[at+6]))) {
 			always[at] = true
 			err = replay(syntax.LangBash)

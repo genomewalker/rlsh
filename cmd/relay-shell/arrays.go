@@ -556,7 +556,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	}
 	hasDefault := defaultOperator(p.Exp)
 
-	if !namePattern.MatchString(name) && !flagged && !inner && !(name == "" && hasDefault) && !((hasDefault || nested != nil || filter != "") && positionalName(name)) {
+	if !namePattern.MatchString(name) && !flagged && !inner && !(name == "" && hasDefault) && !((p.Index != nil || hasDefault || nested != nil || filter != "") && positionalName(name)) {
 		return nil, 0, false, nil
 	}
 	v := env.Get(name)
