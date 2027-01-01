@@ -517,11 +517,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	if forceAssign {
 		name = strings.TrimSuffix(name, ":")
 	}
-	command := flagged && strings.HasPrefix(name, "$(")
-	filter := ""
-	if !command {
-		name, filter = splitFilter(name)
-	}
+	name, filter := splitFilter(name)
 	zip := strings.HasPrefix(filter, ":^")
 	idx := ""
 	if zip || filter == ":" && p.Repl != nil {
@@ -532,13 +528,14 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		}
 	}
 	inner := strings.HasPrefix(name, "$"+"{")
-	if strings.HasPrefix(name, "#$"+"{") || (filter != "" || flagged) && len(name) > 1 && strings.HasPrefix(name, "#") {
+	if strings.HasPrefix(name, "#$"+"{") || strings.HasPrefix(name, "#$(") || (filter != "" || flagged) && len(name) > 1 && strings.HasPrefix(name, "#") {
 		inner = strings.HasPrefix(name, "#$"+"{")
 		name = name[1:]
 		copy := *p
 		copy.Length = true
 		p = &copy
 	}
+	command := strings.HasPrefix(name, "$(")
 	length := p.Length
 	used := 0
 	suffix := ""
@@ -556,7 +553,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	}
 	hasDefault := defaultOperator(p.Exp)
 
-	if !namePattern.MatchString(name) && !flagged && !inner && !(name == "" && hasDefault) && !((p.Index != nil || hasDefault || nested != nil || filter != "") && positionalName(name)) {
+	if !namePattern.MatchString(name) && !flagged && !inner && !command && !(name == "" && hasDefault) && !((p.Index != nil || hasDefault || nested != nil || filter != "") && positionalName(name)) {
 		return nil, 0, false, nil
 	}
 	v := env.Get(name)
@@ -1164,7 +1161,23 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		return []string{strconv.Itoa(count)}, used, true, nil
 	}
 	if nested != nil {
-		nested.array = flags.splits() || (!scalar && !single && flags.join == nil)
+		nested.array = !scalar && !single && flags.join == nil
+		if flags.splits() {
+			// A single split field behaves like a scalar. Tokenizing
+			// an unjoined array preserves its original array context.
+			nested.array = len(list) > 1 || flags.has("z") && nested.array && !quotedArray
+			// Outer operators see only nonempty fields unless the
+			// quoted (@) expansion explicitly preserves empty elements.
+			if flags.split != nil && !(quoted && flags.has("@")) {
+				fields := list[:0]
+				for _, field := range list {
+					if field != "" {
+						fields = append(fields, field)
+					}
+				}
+				return fields, used, true, nil
+			}
+		}
 		if quoted && !flags.has("@") && idx != "@" && name != "@" && !flags.splits() {
 			nested.array = false
 		}

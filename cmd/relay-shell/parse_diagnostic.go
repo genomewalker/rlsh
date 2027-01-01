@@ -613,6 +613,10 @@ func parseDiagnostic(src string, err error) string {
 	if pos >= len(src) {
 		return ""
 	}
+	// Flags go before the length marker, never after it.
+	if e.Text == "parameter expansion requires a literal" && strings.HasSuffix(src[:pos], "${#") && src[pos] == '(' {
+		return "bad substitution"
+	}
 	// Operators at the end of an unfinished parameter can trigger
 	// arithmetic or subscript errors before the closing brace is read.
 	if start := strings.LastIndex(src[:pos], "${"); start >= 0 && !strings.Contains(src[start:], "}") {

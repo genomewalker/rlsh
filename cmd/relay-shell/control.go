@@ -714,6 +714,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			searches[at] = true
 		} else if at >= 2 && src[at-2:at] == "$"+"{" {
 			mask = nestedMask(src, at)
+			if mask == "" {
+				mask = commandNameMask(src, at)
+			}
 			// An inner parameter can contain both colons and braces.
 			// Use its validated boundary to find the outer modifier.
 			if mask != "" {
@@ -746,8 +749,11 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			if pos := at + len(mask); mask != "" && !strings.HasSuffix(mask, "}") && pos < len(src) && (strings.ContainsRune("@*?$#!", rune(src[pos])) || src[pos] == '-' && mask != ":" || src[pos] == '+' && strings.HasPrefix(mask, "(")) {
 				mask += src[pos : pos+1]
 			}
-		} else if at >= 3 && src[at-3:at] == "$"+"{#" && strings.HasPrefix(src[at:], "$"+"{") {
+		} else if at >= 3 && src[at-3:at] == "$"+"{#" && (strings.HasPrefix(src[at:], "$"+"{") || strings.HasPrefix(src[at:], "$(")) {
 			mask = nestedMask(src, at)
+			if mask == "" {
+				mask = commandNameMask(src, at)
+			}
 		} else if e.Text == "cannot combine multiple parameter expansion operators" {
 			// Zsh measures the result of the operator. Hide only the
 			// length marker, keeping all operands in the normal parser.

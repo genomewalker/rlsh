@@ -65,6 +65,47 @@ func nestedMask(src string, at int) string {
 	return ""
 }
 
+// A command in the name position may have its own parentheses, quotes
+// and braces. Only accept an exact command node, never an arithmetic
+// expression or the command's output. Leave the suffix to the outer
+// parser. Bound both the source size and the number of tentative parses.
+func commandNameMask(src string, at int) string {
+	prefix := flagPrefix(src[at:])
+	start := at + len(prefix)
+	if start < len(src) && src[start] == '#' {
+		start++
+	}
+	if !strings.HasPrefix(src[start:], "$(") {
+		return ""
+	}
+	raw := src[start:min(len(src), start+4096)]
+	for i, attempts := 2, 0; i < len(raw) && attempts < 16; i++ {
+		if raw[i] == '\n' || raw[i] == '\r' {
+			break
+		}
+		if raw[i] != ')' {
+			continue
+		}
+		attempts++
+		valid := false
+		err := syntax.NewParser().Words(strings.NewReader(raw[:i+1]), func(w *syntax.Word) bool {
+			if len(w.Parts) == 1 {
+				sub, ok := w.Parts[0].(*syntax.CmdSubst)
+				valid = ok && int(sub.End().Offset()) == i+1
+			}
+			return false
+		})
+		if err == nil && valid {
+			end := start + i + 1
+			if end < len(src) && strings.ContainsRune("}[:#%/+-?", rune(src[end])) {
+				return src[at:end]
+			}
+			break
+		}
+	}
+	return ""
+}
+
 // Parse only the original source token. Never feed an expansion result
 // back to the parser. Keep the distinction between an array of one and
 // a single scalar so that an outer length or subscript is unambiguous.
