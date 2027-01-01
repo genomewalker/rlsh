@@ -165,12 +165,35 @@ with tempfile.TemporaryDirectory() as d:
         try:
             shell.stdin.write(b"[[ x -foo ( x && y ) ]]; touch marker\n")
             shell.stdin.flush()
-            assert shell.wait(timeout=5) == 1
-            assert shell.stderr.read() == b"rlsh: parse error near `)'\n"
-            assert not shell.stdout.read() and not Path(d, "marker").exists()
+            # Zsh reports the error while the writer is connected,
+            # discards the entire failed line and accepts a fresh one.
+            assert select.select([shell.stderr], [], [], 5)[0]
+            assert os.read(shell.stderr.fileno(), 128) == b"rlsh: parse error near `)'\n"
+            assert not Path(d, "marker").exists()
+            assert shell.communicate(b"print next:$?\n", timeout=5) == (b"next:1\n", b"")
+            assert shell.returncode == 0 and not Path(d, "marker").exists()
         finally:
             if shell.poll() is None:
                 shell.kill()
+    # Only an outer stdin script resumes after a complete failed unit.
+    for broken in ("fi", "else", ")", "}", "fi\ndone", "touch marker; then; touch marker",
+                   "touch marker | | touch marker", "touch marker && || touch marker",
+                   "[[ x = ]]; touch marker", "if true; then fi fi",
+                   "if ((0)) { :; } else\n{ touch marker; } fi; touch marker"):
+        src = "false | true\n" + broken + "\nprint next:$?:$pipestatus:$LINENO\n"
+        script.write_text(src)
+        for args, data in ((["-f"], src), (["-fs"], src), (["-f", str(script)], ""), (["-fc", src], "")):
+            ref = run([shutil.which("zsh") or "zsh", *args], data)
+            got = run([exe, *args], data)
+            assert (got.returncode, got.stdout) == (ref.returncode, ref.stdout), (ref, got)
+            assert got.stderr.replace("rlsh:", "zsh:") == ref.stderr, (ref, got)
+            assert not Path(d, "marker").exists(), got
+    # A later line may still belong to a document or an unfinished
+    # compound command. Never reinterpret it as a new top-level command.
+    for broken in ("cat <<EOF; fi\ntouch marker\nEOF", "if true; then\n[[ x = ]]\ntouch marker\nfi",
+                   "print $(fi\ntouch marker\n)", "if true; then\ndone\ntouch marker\nfi"):
+        got = run([exe, "-f"], broken + "\n")
+        assert got.returncode == 1 and not Path(d, "marker").exists(), got
     # A complete redirect must run before another input line or EOF.
     with sp.Popen([exe, "-f"], stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE,
                   cwd=d, env=env) as shell:

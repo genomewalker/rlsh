@@ -616,7 +616,7 @@ func native(home string, args []string) error {
 				return "", s.Err()
 			}
 			return "", io.EOF
-		}, false, &newline); err != nil {
+		}, false, &newline, true); err != nil {
 			return m.scriptParseError(err, "", newline)
 		}
 	default:
@@ -1010,7 +1010,7 @@ func checkCommandString(src string, disabled map[string]bool, mode inputMode) er
 func (m *machine) program(src string, profile bool) error {
 	n := 0
 	var newline bool
-	err := m.runLines(commandLines(src, &n, &newline), profile, &newline)
+	err := m.runLines(commandLines(src, &n, &newline), profile, &newline, false)
 	if err != nil {
 		return fmt.Errorf("line %d: %w", n, err)
 	}

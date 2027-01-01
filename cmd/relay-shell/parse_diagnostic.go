@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -18,7 +19,63 @@ type inputParseError struct {
 
 func (e inputParseError) Unwrap() error { return e.error }
 
-// Use only the failed input unit for [[ diagnostics. A stream can still
+// A misplaced reserved word or closer has a diagnostic at the
+// offending token, independent of the following physical line.
+func misplacedToken(pe syntax.ParseError) bool {
+	if op, ok := strings.CutSuffix(pe.Text, " must be followed by a statement"); ok {
+		return op == "|" || op == "&&" || op == "||"
+	}
+	return strings.Contains(pe.Text, " can only be used to ") ||
+		strings.Contains(pe.Text, " can only be used in ") ||
+		pe.Text == "a command can only contain words and redirects; encountered )" ||
+		pe.Text == "statements must be separated by &, ; or a newline"
+}
+
+// Never resume inside a pending document, substitution or unfinished
+// compound command. For a stray token the prefix must parse on its own.
+// These probes have no continuation reader and cannot consume stdin.
+func (e inputParseError) canResumeStdin() bool {
+	pe, ok := e.error.(syntax.ParseError)
+	if !ok || strings.Contains(e.src, "<<") {
+		return false
+	}
+	complete := func(prefix string) bool {
+		_, _, err := parseCommand(prefix, func() (string, error) { return "", io.EOF })
+		return err == nil
+	}
+	at := int(pe.Pos.Offset())
+	switch {
+	case misplacedToken(pe):
+		if at >= len(e.src) || parseDiagnostic(e.src, pe) == "" {
+			return false
+		}
+		if op, ok := strings.CutSuffix(pe.Text, " must be followed by a statement"); ok {
+			tail := strings.TrimLeft(e.src[at+len(op):], " \t")
+			if tail == "" || !strings.ContainsAny(tail[:1], "|&)") {
+				return false
+			}
+		}
+		return at == 0 || complete(e.src[:at])
+	case pe.Text == unmatchedTestClose || strings.HasPrefix(pe.Text, missingComparisonPrefix):
+		// Limit test recovery to a single, closed condition with
+		// no nested expansions, quoting or continuation lines.
+		if strings.HasPrefix(e.src, "[[ ") {
+			body, _, closed := strings.Cut(e.src[3:], "]]")
+			return closed && !strings.ContainsAny(body, "\n\\$`'\"[]")
+		}
+		// After a braced else, offsets refer to the rewritten if.
+		// Validate the original block through its last closing brace.
+		if strings.HasPrefix(e.src, "if ") && strings.HasPrefix(pe.Text, missingComparisonPrefix+"parse error near ") {
+			end := strings.LastIndexByte(e.src, '}') + 1
+			if end > 0 && end < len(e.src) {
+				return complete(e.src[:end])
+			}
+		}
+	}
+	return false
+}
+
+// Use only the failed input unit for diagnostics. A stream can still
 // be open, and subsequent file commands do not belong to this parse.
 func (m *machine) scriptParseError(err error, file string, newline bool) error {
 	var e inputParseError
@@ -26,7 +83,7 @@ func (m *machine) scriptParseError(err error, file string, newline bool) error {
 		return err
 	}
 	pe, ok := e.error.(syntax.ParseError)
-	if !ok || !(strings.HasPrefix(pe.Text, loopTokenError) || strings.HasPrefix(pe.Text, emptyGroupPrefix) || isTestExpressionError(pe) || isTestOperatorError(pe) ||
+	if !ok || !(misplacedToken(pe) || strings.HasPrefix(pe.Text, loopTokenError) || strings.HasPrefix(pe.Text, emptyGroupPrefix) || isTestExpressionError(pe) || isTestOperatorError(pe) ||
 		strings.HasPrefix(pe.Text, missingComparisonPrefix) ||
 		strings.HasPrefix(pe.Text, missingOperandEOFPref) ||
 		strings.HasPrefix(pe.Text, unfinishedInput) ||
@@ -174,7 +231,7 @@ func (m *machine) commandParseError(command string, err error) error {
 		m.sourceLine = lastLine
 		// A misplaced closing keyword or bracket fails immediately,
 		// even if more physical lines remain in the command string.
-		if pe, ok := e.error.(syntax.ParseError); ok && strings.Contains(pe.Text, " can only be used to ") {
+		if pe, ok := e.error.(syntax.ParseError); ok && misplacedToken(pe) {
 			m.sourceLine = m.sourceBase + e.base + int(pe.Pos.Line())
 		}
 	}

@@ -1401,7 +1401,7 @@ func preserveErrorWords(stmts []*syntax.Stmt, src string) {
 
 // Syntax errors and foreground interrupts abort script input. An invalid or unfinished block must
 // never fall through to execution of individual body lines.
-func (m *machine) runLines(read func() (string, error), profile bool, newline *bool) error {
+func (m *machine) runLines(read func() (string, error), profile bool, newline *bool, stdin bool) error {
 	saved := m.sourceBase
 	defer func() { m.sourceBase = saved }()
 	mode := requireDelimiter
@@ -1433,6 +1433,16 @@ func (m *machine) runLines(read func() (string, error), profile bool, newline *b
 		if err = m.inputLine(nil, mode, line, newline, next); err != nil {
 			if e, ok := err.(inputParseError); ok {
 				e.base = m.sourceBase
+				// Only the outer stdin reader can resume. A file or eval
+				// executed by that reader must still stop at its error.
+				if stdin && *newline && e.canResumeStdin() {
+					if err := m.scriptParseError(e, "", true); err != exitStatus(1) {
+						return err
+					}
+					// A parse failure has no pipeline of its own.
+					m.status = 1
+					continue
+				}
 				return e
 			}
 			return err
