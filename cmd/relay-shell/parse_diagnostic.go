@@ -321,6 +321,7 @@ func parseDiagnostic(src string, err error) string {
 	case e.Text == "reached EOF without matching ( with )" && strings.HasPrefix(src[pos:], "$("):
 		token = src[pos:]
 	case e.Text == "reached EOF without matching { with }", e.Text == `if statement must end with "fi"`,
+		e.Text == `"if <cond>" must be followed by "then"`, e.Text == `"elif <cond>" must be followed by "then"`,
 		e.Text == `for statement must end with "}"`, e.Text == `for statement must end with "done"`, e.Text == `while statement must end with "done"`,
 		e.Text == `until statement must end with "done"`, e.Text == `"for foo [in words]" must be followed by "do"`:
 		var missing bool
@@ -385,6 +386,17 @@ func groupErrorToken(src string) (string, bool) {
 					token = word
 				}
 			case *syntax.IfClause:
+				// Only real keyword positions can identify the last token.
+				// Recovery also inserts missing then and fi positions.
+				if pos := x.Position; pos.IsValid() && !pos.IsRecovered() && int(pos.Offset()) < len(line) {
+					switch word := line[pos.Offset():]; word {
+					case "if", "elif", "else":
+						token = word
+					}
+				}
+				if x.ThenPos.IsValid() && !x.ThenPos.IsRecovered() && int(x.ThenPos.Offset())+4 == len(line) {
+					token = "then"
+				}
 				if x.FiPos.IsValid() && !x.FiPos.IsRecovered() && int(x.FiPos.Offset())+2 == len(line) {
 					token = "fi"
 				}
