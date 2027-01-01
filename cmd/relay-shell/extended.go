@@ -484,6 +484,31 @@ func namedClassLen(s string) int {
 	return 0
 }
 
+// Format characters other than the byte order mark are controls in
+// the reference locale. Some are also printable. Use the same Zsh
+// display widths as parameter padding for that distinction.
+var formatControls, printableFormats = func() (string, string) {
+	var controls, printable strings.Builder
+	add := func(lo, hi, stride rune) {
+		for r := lo; r <= hi; r += stride {
+			if r == 0xfeff {
+				continue
+			}
+			controls.WriteRune(r)
+			if (padMeasure{display: 1}).cells(r) > 0 {
+				printable.WriteRune(r)
+			}
+		}
+	}
+	for _, v := range unicode.Cf.R16 {
+		add(rune(v.Lo), rune(v.Hi), rune(v.Stride))
+	}
+	for _, v := range unicode.Cf.R32 {
+		add(rune(v.Lo), rune(v.Hi), rune(v.Stride))
+	}
+	return controls.String(), printable.String()
+}()
+
 // Character classes use shell-local variables. Quote each member as
 // data, including any dash, closing bracket or backslash in IFS.
 func (env wordEnv) namedGlobClass(name string) string {
@@ -514,6 +539,9 @@ func (env wordEnv) namedGlobClass(name string) string {
 	case "IDENT":
 		return alnum + "_"
 	case "WORD":
+		if wide {
+			alnum += `\pM`
+		}
 		return alnum + members(value("WORDCHARS", "*?_-.[]~=/&;!#$%^(){}<>"))
 	case "IFS", "IFSSPACE":
 		ifs := value("IFS", " \t\n\x00")
@@ -544,15 +572,15 @@ func (env wordEnv) namedGlobClass(name string) string {
 		case "lower":
 			return `\p{Ll}`
 		case "space":
-			return `[:space:]\v\pZ\x{85}`
+			return `[:space:]\v\pZ`
 		case "punct":
 			return `[:punct:]\pP`
 		case "graph":
-			return `\pL\pM\pN\pP\pS`
+			return `\pL\pM\pN\pP\pS\p{Co}`
 		case "print":
-			return `\pL\pM\pN\pP\pS\p{Zs}`
+			return `\pL\pM\pN\pP\pS\p{Co}\p{Zs}` + printableFormats
 		case "cntrl":
-			return `\p{Cc}`
+			return `\p{Cc}` + formatControls
 		}
 	}
 	switch name {
