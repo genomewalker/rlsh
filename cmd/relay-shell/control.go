@@ -860,6 +860,14 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 			if mask == "" {
 				at, mask = globGroupAt(src, at)
+				// A simple group between a recognized case flag and a
+				// filename suffix is a pattern, even without alternatives.
+				if mask == "" && (groups[at-4] == "(#i)" || groups[at-4] == "(#I)") {
+					g := globGroup(src[at:], patternGroup)
+					if len(g) > 2 && at+len(g) < len(src) && groupChar(rune(src[at+len(g)])) {
+						mask = g
+					}
+				}
 				if mask == "" && maskParameterGroup(src, at, masks, groups) {
 					err = replay(syntax.LangBash)
 					continue

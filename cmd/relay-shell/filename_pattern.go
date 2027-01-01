@@ -11,11 +11,20 @@ import (
 // exclusions, combine sets of possible end offsets so a later suffix
 // can still use a shorter match.
 func compileFilenamePattern(s string, extended, fold bool) (func(string) bool, error) {
-	if !extended || !strings.Contains(s, "(") || (!strings.ContainsAny(s, "~^") && !(strings.Contains(s, "|") && strings.Contains(s, "(#"))) {
+	scopedFlags := (fold || strings.Contains(s, "|")) && strings.Contains(s, "(#")
+	if !extended || !strings.Contains(s, "(") || (!strings.ContainsAny(s, "~^") && !scopedFlags) {
 		m, err := compilePathPattern(s, extended, fold)
 		return m.matches, err
 	}
-	root, err := parseFilenameExpr(s, fold, false, 0)
+	// NO_CASE_GLOB sets the initial matching mode after leading flags.
+	// An explicit switch inside the component can still turn it off.
+	initial := fold
+	for strings.HasPrefix(s, "(#i)") || strings.HasPrefix(s, "(#I)") {
+		initial = s[2] == 'i'
+		s = s[4:]
+	}
+	mode := filenameCase{requested: initial, active: initial || fold, initial: initial}
+	root, err := parseFilenameExpr(s, &mode, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -108,9 +117,30 @@ func nextFilenameOffset(name string, i int) int {
 	return i + size
 }
 
+// Zsh emits a case switch only when the requested flag changes. The
+// first exclusion starts matching in the component's initial mode, even
+// when the preceding branch ended in a different mode. Later exclusions
+// share switches made by earlier exclusions.
+type filenameCase struct {
+	requested, active   bool
+	initial, switched   bool
+	excluding, positive bool
+}
+
+func (m *filenameCase) exclude() {
+	if m.excluding {
+		return
+	}
+	m.positive = m.active
+	if m.switched {
+		m.active = m.initial
+	}
+	m.excluding = true
+}
+
 // Split alternatives before exclusions. Quoted operators and bracket
 // expressions remain in their original regex atoms.
-func parseFilenameExpr(s string, fold, insensitive bool, level int) (*filenameExpr, error) {
+func parseFilenameExpr(s string, mode *filenameCase, level int) (*filenameExpr, error) {
 	if level > 128 {
 		return nil, fmt.Errorf("glob pattern nested too deeply")
 	}
@@ -160,7 +190,7 @@ func parseFilenameExpr(s string, fold, insensitive bool, level int) (*filenameEx
 	}
 	n := new(filenameExpr)
 	add := func(part string) error {
-		child, err := parseFilenameExpr(part, fold, insensitive, level+1)
+		child, err := parseFilenameExpr(part, mode, level+1)
 		if err == nil {
 			n.parts = append(n.parts, child)
 		}
@@ -174,11 +204,22 @@ func parseFilenameExpr(s string, fold, insensitive bool, level int) (*filenameEx
 			cuts = tildes
 		}
 		start := 0
-		for _, end := range append(cuts, len(s)) {
+		entry := *mode
+		var positive filenameCase
+		for i, end := range append(cuts, len(s)) {
+			if n.op == '|' {
+				*mode = entry
+			} else if i == 1 {
+				positive = *mode
+				mode.exclude()
+			}
 			if err := add(s[start:end]); err != nil {
 				return nil, err
 			}
 			start = end + 1
+		}
+		if n.op == '~' {
+			*mode = positive
 		}
 		return n, nil
 	}
@@ -192,10 +233,11 @@ func parseFilenameExpr(s string, fold, insensitive bool, level int) (*filenameEx
 	}
 	if caret == 0 {
 		n.op = '^'
+		mode.exclude()
 		return n, add(s[1:])
 	}
 	if len(groups) == 0 {
-		m, err := compilePathPattern(s, true, fold || insensitive)
+		m, err := compilePathPattern(s, true, mode.active)
 		n.atom = m
 		return n, err
 	}
@@ -210,13 +252,26 @@ func parseFilenameExpr(s string, fold, insensitive bool, level int) (*filenameEx
 		// A flag applies to subsequent atoms and nested groups in this
 		// branch. Returning from a group restores the enclosing setting.
 		if flag := s[span[0]:span[1]]; flag == "(#i)" || flag == "(#I)" {
-			insensitive = flag == "(#i)"
+			if want := flag == "(#i)"; want != mode.requested {
+				mode.requested, mode.active = want, want
+				mode.switched = true
+			}
 			start = span[1]
 			continue
 		}
-		child, err := parseFilenameExpr(s[span[0]+1:span[1]-1], fold, insensitive, level+1)
+		nested := *mode
+		child, err := parseFilenameExpr(s[span[0]+1:span[1]-1], &nested, level+1)
 		if err != nil {
 			return nil, err
+		}
+		// A group restores the enclosing flag only when it changed.
+		// The excluded part never contributes a switch to the suffix.
+		if !strings.HasPrefix(s[span[1]:], "#") {
+			if nested.requested != mode.requested {
+				mode.active = mode.requested
+			} else if nested.excluding && !mode.excluding {
+				mode.active = nested.positive
+			}
 		}
 		start = span[1]
 		if strings.HasPrefix(s[start:], "#") {
