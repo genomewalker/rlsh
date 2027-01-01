@@ -11,7 +11,7 @@ const forBodyError = `"for foo [in words]" must be followed by "do"`
 
 // Rewrite only at a rejected for keyword. Reparse the complete source
 // before execution, including the enclosing command and any continuations.
-func prepareShortFor(src string, pe *syntax.ParseError, next func() (string, error), newline *bool) (string, bool) {
+func prepareShortFor(src string, pe *syntax.ParseError, next func() (string, error), newline *bool, grammar parseGrammar) (string, bool) {
 	at := int(pe.Pos.Offset())
 	if at >= len(src) || !listKeyword(src[at:], "for") {
 		return "", false
@@ -20,7 +20,7 @@ func prepareShortFor(src string, pe *syntax.ParseError, next func() (string, err
 	case forHeaderError:
 		return parenthesizedFor(src, at, next)
 	case forBodyError:
-		return wrapForBody(src, at, next, false, pe, newline)
+		return wrapForBody(src, at, next, false, pe, newline, grammar)
 	}
 	return "", false
 }
@@ -114,7 +114,7 @@ func parenthesizedForMode(src string, at int, next func() (string, error), each 
 				if listKeyword(rest, "do") {
 					return "", false
 				}
-				return wrapForBody(src[:head]+"; "+rest, at, next, true, nil, nil)
+				return wrapForBody(src[:head]+"; "+rest, at, next, true, nil, nil, parseGrammar{})
 			}
 			sep := "; "
 			if strings.HasPrefix(rest, ";") {
@@ -163,7 +163,7 @@ func completeLoopBody(loop *syntax.ForClause) bool {
 // A short body consists of one sublist. Use the recovered loop only
 // to locate that sublist, preserving its pipelines and logical tails.
 // Leave the terminator outside the loop, along with any later commands.
-func wrapForBody(src string, at int, next func() (string, error), anonymous bool, problem *syntax.ParseError, newline *bool) (string, bool) {
+func wrapForBody(src string, at int, next func() (string, error), anonymous bool, problem *syntax.ParseError, newline *bool, grammar parseGrammar) (string, bool) {
 	var pending syntax.ParseError
 	for {
 		list, err := probeShortBody(src, &pending)
@@ -222,7 +222,7 @@ func wrapForBody(src string, at int, next func() (string, error), anonymous bool
 		}
 		if pe, ok := err.(syntax.ParseError); ok && pe.Text == statementSeparatorError {
 			if !completeLoopBody(loop) {
-				result, changed := prepareShortIf(src, &pe, next, newline)
+				result, changed := prepareShortCondition(src, &pe, next, newline, grammar)
 				if !changed && problem != nil {
 					*problem = pe
 				}

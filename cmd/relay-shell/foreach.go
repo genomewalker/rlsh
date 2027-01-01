@@ -54,7 +54,7 @@ func foreachDelimiter(src string, at, pos int, close bool) bool {
 			if !ok || int(pe.Pos.Offset()) <= at {
 				break
 			}
-			revised, ok := prepareShortFor(candidate, &pe, eof, nil)
+			revised, ok := prepareShortFor(candidate, &pe, eof, nil, parseGrammar{})
 			if !ok || !strings.HasSuffix(revised, suffix) {
 				break
 			}

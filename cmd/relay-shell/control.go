@@ -128,24 +128,22 @@ func parseInput(first string, next func() (string, error), short bool, grammar p
 		}
 		var revised string
 		switch {
-		case !disabled["if"] && pe.Text == statementSeparatorError:
-			if at := int(pe.Pos.Offset()); at < len(src) && src[at] == '{' {
+		case pe.Text == statementSeparatorError:
+			if at := int(pe.Pos.Offset()); !disabled["if"] && at < len(src) && src[at] == '{' && !shortWhileHeader(src[:at], disabled) {
 				var problem error
 				revised, ok, problem = prepareBraceIf(src, at, read, newline)
 				if problem != nil {
 					return nil, src + rest.String(), problem
 				}
-			} else if !grammar.noShortLoops {
-				revised, ok = prepareShortIf(src, &pe, read, newline)
-				err = pe
-			} else {
-				return list, src, err
+				break
 			}
+			revised, ok = prepareShortCondition(src, &pe, read, newline, grammar)
+			err = pe
 		case !disabled["for"]:
 			if grammar.noShortLoops && pe.Text == forBodyError {
 				return list, src, disabledForBody(src, pe)
 			}
-			revised, ok = prepareShortFor(src, &pe, read, newline)
+			revised, ok = prepareShortFor(src, &pe, read, newline, grammar)
 			err = pe
 		default:
 			return list, src, err
