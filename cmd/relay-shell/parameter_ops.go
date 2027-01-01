@@ -13,34 +13,31 @@ import (
 // Recognize the comma only on reads. A range is never an arithmetic
 // expression to evaluate or a valid index for a sparse write.
 func readIndex(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
-	// Allow a standalone counter update on reads only. Sparse writes
-	// use arrayIndexText directly. The counter must already be numeric.
+	return indexText(cfg, expr, true)
+}
+
+func indexText(cfg *expand.Config, expr syntax.ArithmExpr, direct bool) (string, error) {
+	// Text subscripts outside direct parameter syntax support only
+	// a standalone counter. Never enable updates within a stored range.
 	if u, ok := expr.(*syntax.UnaryArithm); ok && arithmeticWrite(u) {
-		w, ok := u.X.(*syntax.Word)
-		if !ok || !namePattern.MatchString(w.Lit()) {
-			return "", errIndex
-		}
-		if _, err := indexNumber(cfg, w, 0); err != nil {
-			return "", err
-		}
-		n, err := expandArithmetic(cfg, u)
-		if err != nil {
-			return "", err
-		}
-		return strconv.Itoa(n), nil
+		direct = true
+	}
+	bound := func(x syntax.ArithmExpr) (string, error) {
+		n, err := evalIndex(cfg, x, 0, direct)
+		return strconv.Itoa(n.integer()), err
 	}
 	if w, ok := expr.(*syntax.Word); ok && (w.Lit() == "@" || w.Lit() == "*") {
 		return w.Lit(), nil
 	}
 	pair, ok := expr.(*syntax.BinaryArithm)
 	if !ok || pair.Op.String() != "," {
-		return arrayIndexText(cfg, expr)
+		return bound(expr)
 	}
-	left, err := arrayIndexText(cfg, pair.X)
+	left, err := bound(pair.X)
 	if err != nil {
 		return "", err
 	}
-	right, err := arrayIndexText(cfg, pair.Y)
+	right, err := bound(pair.Y)
 	return left + "," + right, err
 }
 

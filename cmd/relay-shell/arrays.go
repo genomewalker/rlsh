@@ -794,7 +794,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			idx = "0"
 		} else if idx != "@" && idx != "*" {
 			var err error
-			idx, err = shortIndexText(cfg, idx)
+			idx, err = parseShortIndex(cfg, idx, true)
 			if err != nil {
 				return nil, 0, false, err
 			}
@@ -1798,36 +1798,8 @@ func assignmentBound(cfg *expand.Config, expr syntax.ArithmExpr) (int64, error) 
 	if !ok || (u.Op != syntax.Inc && u.Op != syntax.Dec) {
 		return indexNumber(cfg, expr, 0)
 	}
-	w, ok := u.X.(*syntax.Word)
-	env, live := cfg.Env.(wordEnv)
-	if !ok || !live || env.machine == nil || !namePattern.MatchString(w.Lit()) {
-		return 0, errIndex
-	}
-	prev, err := indexValue(cfg, w, 0)
-	if err != nil {
-		return 0, err
-	}
-	delta := 1
-	if u.Op == syntax.Dec {
-		delta = -1
-	}
-	next := prev
-	if next.real {
-		next.f += float64(delta)
-	} else {
-		next.i += delta
-	}
-	if _, err = checkedIndex(next); err != nil {
-		return 0, err
-	}
-	dst := arithmeticEnv{env, env.machine, nil}
-	if err = dst.Set(w.Lit(), shellString(next.arithmeticText())); err != nil {
-		return 0, err
-	}
-	if u.Post {
-		return int64(prev.integer()), nil
-	}
-	return int64(next.integer()), nil
+	n, err := updateIndexCounter(cfg, u)
+	return int64(n.integer()), err
 }
 
 // Zsh evaluates a direct arithmetic index once for lookup and again

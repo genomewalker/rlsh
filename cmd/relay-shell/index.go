@@ -29,12 +29,53 @@ func checkedIndex(n formatValue) (formatValue, error) {
 	return formatValue{}, errIndex
 }
 
+// Update only a named scalar. Keep floating-point counters fractional
+// until the entire subscript has been evaluated.
+func updateIndexCounter(cfg *expand.Config, u *syntax.UnaryArithm) (formatValue, error) {
+	w, ok := u.X.(*syntax.Word)
+	env, live := cfg.Env.(wordEnv)
+	if !ok || !live || env.machine == nil || !namePattern.MatchString(w.Lit()) {
+		return formatValue{}, errIndex
+	}
+	prev, err := indexValue(cfg, w, 0)
+	if err != nil {
+		return formatValue{}, err
+	}
+	delta := 1
+	if u.Op == syntax.Dec {
+		delta = -1
+	}
+	next := prev
+	if next.real {
+		next.f += float64(delta)
+	} else {
+		next.i += delta
+	}
+	if _, err = checkedIndex(next); err != nil {
+		return formatValue{}, err
+	}
+	dst := arithmeticEnv{env, env.machine, nil}
+	if err = dst.Set(w.Lit(), shellString(next.arithmeticText())); err != nil {
+		return formatValue{}, err
+	}
+	if u.Post {
+		return prev, nil
+	}
+	return next, nil
+}
+
 func indexValue(cfg *expand.Config, expr syntax.ArithmExpr, depth int) (formatValue, error) {
+	return evalIndex(cfg, expr, depth, false)
+}
+
+// Only direct parameter expansions opt into counter updates. Assignment
+// bounds, indirect names and arithmetic from stored text stay restricted.
+func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, counters bool) (formatValue, error) {
 	var zero formatValue
 	if depth > 64 {
 		return zero, errIndex
 	}
-	eval := func(child syntax.ArithmExpr) (formatValue, error) { return indexValue(cfg, child, depth+1) }
+	eval := func(child syntax.ArithmExpr) (formatValue, error) { return evalIndex(cfg, child, depth+1, counters) }
 	switch x := expr.(type) {
 	case *syntax.Word:
 		if len(x.Parts) != 1 {
@@ -97,6 +138,9 @@ func indexValue(cfg *expand.Config, expr syntax.ArithmExpr, depth int) (formatVa
 	case *syntax.ParenArithm:
 		return eval(x.X)
 	case *syntax.UnaryArithm:
+		if counters && arithmeticWrite(x) {
+			return updateIndexCounter(cfg, x)
+		}
 		a, err := eval(x.X)
 		if err != nil {
 			return zero, err
@@ -113,6 +157,12 @@ func indexValue(cfg *expand.Config, expr syntax.ArithmExpr, depth int) (formatVa
 			return numericTruth(a.number() == 0), nil
 		}
 	case *syntax.BinaryArithm:
+		// Do not run counters in unsupported assignments or lazy branches.
+		switch x.Op.String() {
+		case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "**":
+		default:
+			return zero, errIndex
+		}
 		if f, ok := signedExponent(x); ok {
 			return eval(f)
 		}
@@ -125,9 +175,7 @@ func indexValue(cfg *expand.Config, expr syntax.ArithmExpr, depth int) (formatVa
 			return zero, err
 		}
 		op := x.Op.String()
-		switch op {
-		case "+", "-", "*", "/", "%", "&", "|", "^":
-		case "<<", ">>", "**":
+		if op == "<<" || op == ">>" || op == "**" {
 			if b.number() < 0 || b.number() > 31 {
 				return zero, errIndex
 			}
@@ -142,8 +190,6 @@ func indexValue(cfg *expand.Config, expr syntax.ArithmExpr, depth int) (formatVa
 				}
 				return formatValue{i: n}, nil
 			}
-		default:
-			return zero, errIndex
 		}
 		n, err := numericBinary(op, a, b)
 		if err != nil {
@@ -226,6 +272,10 @@ func indexExpansion(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) 
 }
 
 func shortIndexText(cfg *expand.Config, s string) (string, error) {
+	return parseShortIndex(cfg, s, false)
+}
+
+func parseShortIndex(cfg *expand.Config, s string, direct bool) (string, error) {
 	if len(s) > 4096 || strings.Trim(s, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$.+-*/%&|^~<>,() \t") != "" {
 		return "", errIndex
 	}
@@ -233,7 +283,7 @@ func shortIndexText(cfg *expand.Config, s string) (string, error) {
 	if err != nil || expr == nil || int(expr.End().Offset()) != len(strings.TrimRight(s, " \t")) {
 		return "", errIndex
 	}
-	return readIndex(cfg, expr)
+	return indexText(cfg, expr, direct)
 }
 
 // Bash rejects the inner bracket of table[$keys[1]]. Mask only a
