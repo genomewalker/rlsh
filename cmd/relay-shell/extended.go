@@ -71,7 +71,7 @@ func scanGlobGroup(s string, context groupContext, parts *[][2]int) string {
 				if exclusion && !(path && strings.HasSuffix(g, "/)") && strings.HasPrefix(s[i+1:], "#")) {
 					return ""
 				}
-				if path && i+1 < len(s) && groupChar(rune(s[i+1])) {
+				if path && (i+1 < len(s) && groupChar(rune(s[i+1])) || qualifierPrefix.FindString(g) == g) {
 					continued = true
 				}
 				if alternative || nested || context != argumentGroup || continued || g == "(#i)" || g == "(#I)" {
@@ -205,6 +205,28 @@ func maskMixedExtGlobs(stmts []*syntax.Stmt, src string, masks, groups map[int]s
 	for _, st := range stmts {
 		syntax.Walk(st, func(n syntax.Node) bool {
 			switch v := n.(type) {
+			case *syntax.ExtGlob:
+				// Bash ends the word at the closing parenthesis and
+				// consumes an adjacent # and the rest of the line as
+				// a comment. Recover only literal Zsh groups so a
+				// repetition and any following commands stay visible.
+				if v.Op != syntax.GlobZeroOrMore && v.Op != syntax.GlobZeroOrOne {
+					break
+				}
+				at, end := int(v.Pos().Offset())+1, int(v.End().Offset())
+				if end >= len(src) || at >= end || masks[at] != "" {
+					break
+				}
+				if groupChar(rune(src[end])) {
+					g := globGroup(src[at:], argumentGroup)
+					if g == "" {
+						g = globGroup(src[at:], patternGroup)
+					}
+					if g != "" && at+len(g) == end {
+						masks[at], groups[at] = g, g
+						changed = true
+					}
+				}
 			case *syntax.CaseItem:
 				for _, w := range v.Patterns {
 					check(w, patternGroup)

@@ -1372,7 +1372,7 @@ func expandGlob(cfg *expand.Config, w *syntax.Word, qualifier string, mods globM
 			}
 			parts, ok := splitGlobPath(expr, env.opts.extendedGlob)
 			if !ok {
-				return nil, fmt.Errorf("bad pattern: %s%s", expr, qualifier)
+				return nil, qualifierError{fmt.Errorf("bad pattern: %s%s", expr, qualifier)}
 			}
 			return walkGlob(cfg, parts, true, env.opts.extendedGlob, mods)
 		}
