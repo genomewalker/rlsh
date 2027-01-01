@@ -110,7 +110,7 @@ func parseDiagnostic(src string, err error) string {
 		return "closing brace expected"
 	case e.Text == "reached EOF without matching ( with )" && strings.HasPrefix(src[pos:], "$("):
 		token = src[pos:]
-	case e.Text == "reached EOF without matching { with }":
+	case e.Text == "reached EOF without matching { with }", e.Text == `if statement must end with "fi"`:
 		var missing bool
 		token, missing = groupErrorToken(src)
 		if missing {
