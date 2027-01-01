@@ -171,11 +171,19 @@ func finishCommandHeredoc(src string, pe syntax.ParseError, disabled map[string]
 // entire suffix, including the end offsets after short loop rewriting.
 func trimCommandHeredocs(list []*syntax.Stmt, full, suffix string, stops []string, original string) bool {
 	end := len(full)
-	for strings.HasSuffix(full[:end], "\ndone") && !strings.HasSuffix(full[:end], suffix) {
-		end -= len("\ndone")
-	}
-	if !strings.HasSuffix(full[:end], suffix) {
-		return false
+	for !strings.HasSuffix(full[:end], suffix) {
+		switch {
+		case strings.HasSuffix(full[:end], "; done"):
+			end -= len("; done")
+		case strings.HasSuffix(full[:end], "; fi"):
+			end -= len("; fi")
+		case strings.HasSuffix(full[:end], "\ndone"):
+			end -= len("\ndone")
+		case strings.HasSuffix(full[:end], "\nfi"):
+			end -= len("\nfi")
+		default:
+			return false
+		}
 	}
 	docs := map[int]*syntax.Redirect{}
 	syntax.Walk(&syntax.File{Stmts: list}, func(n syntax.Node) bool {

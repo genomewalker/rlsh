@@ -12,7 +12,7 @@ const statementSeparatorError = "statements must be separated by &, ; or a newli
 // Only recognize "if [[ ... ]] command" where the parser rejected
 // adjacent statements. Match the inserted then to an actual conditional
 // and reparse the whole command before execution.
-func prepareShortIf(src string, pe syntax.ParseError, next func() (string, error)) (string, bool) {
+func prepareShortIf(src string, pe *syntax.ParseError, next func() (string, error), newline *bool) (string, bool) {
 	const open = " then "
 	at := int(pe.Pos.Offset())
 	if at >= len(src) || !strings.Contains(src[:at], "if") {
@@ -28,7 +28,14 @@ func prepareShortIf(src string, pe syntax.ParseError, next func() (string, error
 		}
 		return s, true
 	}
-	for len(outer) < 64 && !strings.HasPrefix(src[at:], "{") {
+	for len(outer) < 64 {
+		if src[at] == '{' {
+			revised, ok, _ := prepareBraceIf(src, at, next, newline)
+			if !ok {
+				return "", false
+			}
+			return restore(revised)
+		}
 		candidate := src[:at] + open + src[at:]
 		start := at + len(open)
 		list, err := probeGroups(candidate)
@@ -39,6 +46,14 @@ func prepareShortIf(src string, pe syntax.ParseError, next func() (string, error
 			}
 			switch {
 			case e.Text == statementSeparatorError:
+				// A later adjacent statement can hide the entire tree. Close
+				// the first complete sublist before parsing the rest again.
+				list, _ = probeGroups(candidate[:pos])
+				if body := shortIfBody(list, at, start); body != nil {
+					if _, _, complete := shortBodyEnd(body, "fi"); complete || hasShortLoopBody(body) {
+						break
+					}
+				}
 				outer = append(outer, at)
 				src, at = candidate, pos
 				continue
@@ -54,6 +69,14 @@ func prepareShortIf(src string, pe syntax.ParseError, next func() (string, error
 				}
 				line, problem := next()
 				if problem != nil {
+					// Keep the redirect error on the original input. Only
+					// command strings and eval can finish a document at EOF.
+					if problem == io.EOF {
+						offset := pos - (len(outer)+1)*len(open)
+						original, _ := restore(src)
+						e.Pos = conditionPos(original, offset)
+						*pe = e
+					}
 					return "", false
 				}
 				src += "\n" + line
@@ -64,20 +87,16 @@ func prepareShortIf(src string, pe syntax.ParseError, next func() (string, error
 				list, _ = probeGroups(candidate[:pos])
 			}
 		}
-		var body *syntax.Stmt
-		for _, st := range list {
-			syntax.Walk(st, func(n syntax.Node) bool {
-				if branch, ok := n.(*syntax.IfClause); ok && int(branch.ThenPos.Offset()) == at+1 && len(branch.Cond) > 0 && len(branch.Then) > 0 {
-					body = branch.Then[0]
-				}
-				return body == nil
-			})
-		}
-		if body == nil || int(body.Pos().Offset()) != start {
+		body := shortIfBody(list, at, start)
+		if body == nil {
+			if len(outer) > 0 {
+				original, _ := restore(src)
+				pe.Pos = conditionPos(original, at-len(outer)*len(open))
+			}
 			return "", false
 		}
 		if loop, ok := body.Cmd.(*syntax.ForClause); ok && loop.DoPos.IsRecovered() {
-			revised, ok := wrapForBody(candidate, start, next, false)
+			revised, ok := wrapForBody(candidate, start, next, false, nil, newline)
 			if !ok {
 				return "", false
 			}
@@ -92,6 +111,17 @@ func prepareShortIf(src string, pe syntax.ParseError, next func() (string, error
 		}
 		line, problem := next()
 		if problem != nil {
+			if problem == io.EOF {
+				_, _, err := parsePrepared(candidate[start:], func() (string, error) { return "", io.EOF }, true, nil)
+				if e, ok := err.(syntax.ParseError); ok && strings.HasPrefix(e.Text, "reached EOF without closing quote ") {
+					original, _ := restore(src)
+					offset := at - len(outer)*len(open) + int(e.Pos.Offset())
+					if offset >= 0 && offset < len(original) {
+						e.Pos = conditionPos(original, offset)
+						*pe = e
+					}
+				}
+			}
 			if bin, ok := body.Cmd.(*syntax.BinaryCmd); ok && problem == io.EOF && (bin.Op == syntax.AndStmt || bin.Op == syntax.OrStmt) && bin.Y.Pos().IsRecovered() {
 				pos := int(bin.OpPos.Offset())
 				if pos > start && pos+2 <= len(candidate) && skipListSpace(candidate, pos+2) == len(candidate) {
@@ -103,4 +133,20 @@ func prepareShortIf(src string, pe syntax.ParseError, next func() (string, error
 		src += "\n" + line
 	}
 	return "", false
+}
+
+func shortIfBody(list []*syntax.Stmt, at, start int) *syntax.Stmt {
+	var body *syntax.Stmt
+	for _, st := range list {
+		syntax.Walk(st, func(n syntax.Node) bool {
+			if branch, ok := n.(*syntax.IfClause); ok && int(branch.ThenPos.Offset()) == at+1 && len(branch.Cond) > 0 && len(branch.Then) > 0 {
+				body = branch.Then[0]
+			}
+			return body == nil
+		})
+	}
+	if body != nil && int(body.Pos().Offset()) == start {
+		return body
+	}
+	return nil
 }

@@ -11,7 +11,7 @@ const forBodyError = `"for foo [in words]" must be followed by "do"`
 
 // Rewrite only at a rejected for keyword. Reparse the complete source
 // before execution, including the enclosing command and any continuations.
-func prepareShortFor(src string, pe syntax.ParseError, next func() (string, error)) (string, bool) {
+func prepareShortFor(src string, pe *syntax.ParseError, next func() (string, error), newline *bool) (string, bool) {
 	at := int(pe.Pos.Offset())
 	if at >= len(src) || !listKeyword(src[at:], "for") {
 		return "", false
@@ -20,7 +20,7 @@ func prepareShortFor(src string, pe syntax.ParseError, next func() (string, erro
 	case forHeaderError:
 		return parenthesizedFor(src, at, next)
 	case forBodyError:
-		return wrapForBody(src, at, next, false)
+		return wrapForBody(src, at, next, false, pe, newline)
 	}
 	return "", false
 }
@@ -114,7 +114,7 @@ func parenthesizedForMode(src string, at int, next func() (string, error), each 
 				if listKeyword(rest, "do") {
 					return "", false
 				}
-				return wrapForBody(src[:head]+"; "+rest, at, next, true)
+				return wrapForBody(src[:head]+"; "+rest, at, next, true, nil, nil)
 			}
 			sep := "; "
 			if strings.HasPrefix(rest, ";") {
@@ -147,10 +147,23 @@ func parenthesizedForMode(src string, at int, next func() (string, error), each 
 	}
 }
 
+func hasShortLoopBody(st *syntax.Stmt) bool {
+	loop, ok := st.Cmd.(*syntax.ForClause)
+	return ok && loop.DoPos.IsRecovered() && completeLoopBody(loop)
+}
+
+func completeLoopBody(loop *syntax.ForClause) bool {
+	if loop == nil || len(loop.Do) == 0 {
+		return false
+	}
+	_, _, complete := shortBodyEnd(loop.Do[0], "done")
+	return complete
+}
+
 // A short body consists of one sublist. Use the recovered loop only
 // to locate that sublist, preserving its pipelines and logical tails.
 // Leave the terminator outside the loop, along with any later commands.
-func wrapForBody(src string, at int, next func() (string, error), anonymous bool) (string, bool) {
+func wrapForBody(src string, at int, next func() (string, error), anonymous bool, problem *syntax.ParseError, newline *bool) (string, bool) {
 	for {
 		list, err := probeGroups(src)
 		if pe, ok := err.(syntax.ParseError); ok && int(pe.Pos.Offset()) > at {
@@ -158,7 +171,12 @@ func wrapForBody(src string, at int, next func() (string, error), anonymous bool
 			case forHeaderError:
 				return parenthesizedFor(src, int(pe.Pos.Offset()), next)
 			case statementSeparatorError:
-				return prepareShortIf(src, pe, next)
+				// A later syntax error can hide a complete short body.
+				// Only use the prefix to find its end, never to execute it.
+				pos := int(pe.Pos.Offset())
+				if pos < len(src) {
+					list, _ = probeGroups(src[:pos])
+				}
 			}
 		}
 		// Finish reading here-documents before locating the end of the
@@ -200,6 +218,15 @@ func wrapForBody(src string, at int, next func() (string, error), anonymous bool
 				}
 				return loop == nil
 			})
+		}
+		if pe, ok := err.(syntax.ParseError); ok && pe.Text == statementSeparatorError {
+			if !completeLoopBody(loop) {
+				result, changed := prepareShortIf(src, &pe, next, newline)
+				if !changed && problem != nil {
+					*problem = pe
+				}
+				return result, changed
+			}
 		}
 		if loop == nil {
 			return "", false

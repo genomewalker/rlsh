@@ -135,10 +135,12 @@ func parseInput(first string, next func() (string, error), short bool, disabled 
 					return nil, src + rest.String(), problem
 				}
 			} else {
-				revised, ok = prepareShortIf(src, pe, read)
+				revised, ok = prepareShortIf(src, &pe, read, newline)
+				err = pe
 			}
 		case !disabled["for"]:
-			revised, ok = prepareShortFor(src, pe, read)
+			revised, ok = prepareShortFor(src, &pe, read, newline)
+			err = pe
 		default:
 			return list, src, err
 		}
