@@ -2532,7 +2532,9 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 						return
 					}
 					if !m.interrupted {
-						m.status = subStatus
+						// A successful declaration returns its own status, even
+						// when a command substitution in its value failed.
+						m.status = 0
 					}
 				}
 				if single {
