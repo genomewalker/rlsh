@@ -16,6 +16,7 @@ import (
 // Parenthesized commands and command substitutions reserve a hidden
 // first slot, with the caller's current and previous indices only.
 type subshellJob struct {
+	ErrorTrap         *errorTrap `json:",omitempty"`
 	Current, Previous int
 	LineOffset        int
 	Lines             []int `json:",omitempty"`

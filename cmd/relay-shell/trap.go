@@ -3,10 +3,51 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
 )
+
+// ERR and ZERR name the same trap. Keep the spelling used for listings.
+// Bytes preserve arbitrary shell text in a subshell's JSON header.
+type errorTrap struct {
+	Signal string
+	Action []byte
+}
+
+// LOCAL_TRAPS takes effect when the trap changes, even if the option
+// is reset before the function returns.
+func (m *machine) setErrorTrap(action *string, sig string) {
+	if f := m.frame; f != nil && m.extra.localTraps && !f.localErrorTrap {
+		f.savedErrorTrap, f.localErrorTrap = m.errorTrap, true
+	}
+	m.errorTrap = nil
+	if action != nil {
+		m.errorTrap = &errorTrap{Signal: sig, Action: []byte(*action)}
+	}
+}
+
+func listTrap(action, signal string) {
+	text := trapListing(action)
+	q := quoteParameter(text, 2)
+	if strings.ContainsAny(text, "\n\t") {
+		q = quoteParameter(text, 4)
+	}
+	fmt.Fprintln(os.Stdout, "trap -- "+q+" "+signal)
+}
+
+func trapName(sig string) string {
+	switch sig {
+	case "0", "EXIT", "SIGEXIT":
+		return "EXIT"
+	case "ERR", "SIGERR":
+		return "ERR"
+	case "ZERR", "SIGZERR":
+		return "ZERR"
+	}
+	return ""
+}
 
 // EXIT belongs to the current function or shell. A nil action means
 // unset. An explicitly empty action is still visible to trap listings.
@@ -16,34 +57,49 @@ func (m *machine) trap(args []string) int {
 	}
 	if len(args) == 0 {
 		if m.exitTrap != nil {
-			text := trapListing(*m.exitTrap)
-			q := quoteParameter(text, 2)
-			if strings.ContainsAny(text, "\n\t") {
-				q = quoteParameter(text, 4)
-			}
-			fmt.Fprintln(os.Stdout, "trap -- "+q+" EXIT")
+			listTrap(*m.exitTrap, "EXIT")
+		}
+		if t := m.errorTrap; t != nil {
+			listTrap(string(t.Action), t.Signal)
 		}
 		return 0
 	}
 	if len(args) == 1 && args[0] == "-" {
 		m.exitTrap = nil
+		m.setErrorTrap(nil, "")
 		return 0
 	}
 	var action *string
-	if args[0] != "0" && args[0] != "EXIT" && args[0] != "SIGEXIT" {
+	if trapName(args[0]) == "" {
 		if args[0] != "-" {
 			action = &args[0]
 		}
 		args = args[1:]
 	}
 	for _, sig := range args {
-		if sig != "EXIT" && sig != "0" && sig != "SIGEXIT" {
+		switch name := trapName(sig); name {
+		case "EXIT":
+			m.exitTrap = action
+		case "ZERR", "ERR":
+			m.setErrorTrap(action, name)
+		default:
 			m.reportCommandError("trap", fmt.Errorf("undefined signal: %s", sig))
 			return 1
 		}
-		m.exitTrap = action
 	}
 	return 0
+}
+
+func (m *machine) runErrorTrap() {
+	t := m.errorTrap
+	if t == nil || len(t.Action) == 0 || m.inErrorTrap || m.errorHandled {
+		return
+	}
+	m.inErrorTrap = true
+	action := string(t.Action)
+	m.runTrap(&action, false)
+	m.inErrorTrap = false
+	m.errorHandled = true
 }
 
 // Run shell cleanup while the terminating command's file descriptors,
@@ -52,14 +108,14 @@ func (m *machine) trap(args []string) int {
 func (m *machine) finishExitTrap() {
 	if !m.shellTrapRan {
 		m.shellTrapRan = true
-		m.runExitTrap(m.exitTrap)
+		m.runTrap(m.exitTrap, true)
 	}
 }
 
 // Restore the status that triggered cleanup unless the action explicitly
 // exits or returns. Never re-enter an action registered during cleanup.
 // Report whether the action selected its own status.
-func (m *machine) runExitTrap(action *string) bool {
+func (m *machine) runTrap(action *string, restorePipe bool) bool {
 	if m.replaced || action == nil || *action == "" || m.interrupted && !m.exitAfterError {
 		return false
 	}
@@ -75,7 +131,13 @@ func (m *machine) runExitTrap(action *string) bool {
 		m.fail(err)
 	}
 	if !m.done && !m.source.returning && (status != 0 || !m.interrupted) {
-		m.status, m.pipe = status, pipe
+		if restorePipe {
+			m.pipe = pipe
+		} else if m.pipe == nil {
+			// ZERR restores $? but exposes the handler's last pipeline.
+			m.pipe = []string{strconv.Itoa(m.status)}
+		}
+		m.status = status
 	}
 	returned := m.source.returning
 	override := m.done || returned

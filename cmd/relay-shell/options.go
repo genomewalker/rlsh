@@ -22,7 +22,10 @@ func (m *machine) checkFailure() {
 	if m.done {
 		return
 	}
-	if m.errexit && m.testDepth == 0 && m.status != 0 && !m.interrupted {
+	if m.testDepth == 0 && m.status != 0 && !m.interrupted {
+		m.runErrorTrap()
+	}
+	if m.errexit && m.testDepth == 0 && m.status != 0 && !m.interrupted && !m.done {
 		m.exitAfterError = true
 		m.interrupted = true
 	}
@@ -149,6 +152,9 @@ func (m *machine) subshellCommand(stmts []*syntax.Stmt, final bool, env wordEnv)
 	start := body.Len()
 	t := m.jobTable()
 	job := subshellJob{Current: t.current, Previous: t.previous, Final: final}
+	if m.testDepth == 0 && !m.inErrorTrap {
+		job.ErrorTrap = m.errorTrap
+	}
 	if len(stmts) > 0 {
 		// Parse the list as a unit. The printer can split semicolon lists or
 		// collapse blank lines, so carry relative positions in traversal order.

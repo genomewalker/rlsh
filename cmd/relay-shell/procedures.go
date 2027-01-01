@@ -21,7 +21,9 @@ type savedLocal struct {
 }
 
 type callFrame struct {
-	contexts map[string]savedContext
+	savedErrorTrap *errorTrap
+	localErrorTrap bool
+	contexts       map[string]savedContext
 	// Only standalone calls can release their expansion scratch before
 	// exec. A nil entry indicates a hook or a supervised pipeline stage.
 	scratch   *housekeeping.Scratch
@@ -311,16 +313,24 @@ func (m *machine) invokeFunction(body *syntax.Stmt, argv []string, src string, s
 	} else {
 		m.extra.localOptions = savedOpts.localOptions
 	}
+	if m.frame.localErrorTrap {
+		m.errorTrap = m.frame.savedErrorTrap
+	}
 	m.frame, m.args = prev, args
 	if !savedOpts.noFunctionArgZero {
 		m.zero = zero
+	}
+	// Crossing the function boundary replaces the handler's pipeline
+	// with the function's own return status.
+	if m.errorHandled {
+		m.pipe = nil
 	}
 	localTrap := m.exitTrap
 	m.exitTrap = outerTrap
 	// An explicit exit unwinds functions before shell cleanup. Keep its
 	// requested code separate from the status visible to each local trap.
 	if !m.interrupted {
-		overridden := m.runExitTrap(localTrap)
+		overridden := m.runTrap(localTrap, true)
 		if m.done && m.deferredExit != nil && m.frame == nil {
 			if !overridden {
 				m.status = *m.deferredExit

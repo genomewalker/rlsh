@@ -40,6 +40,8 @@ type machine struct {
 	exitAfterError                   bool
 	tryDepth                         int
 	exitTrap                         *string
+	errorTrap                        *errorTrap
+	inErrorTrap, errorHandled        bool
 	shellTrapRan                     bool
 	deferredExit                     *int
 	functionPipes                    []*processPipe
@@ -547,6 +549,7 @@ func native(home string, args []string) error {
 		}
 		m.commandEnd = 1 + strings.Count(strings.TrimRight(args[1], " \t\r\n"), "\n")
 		if job := m.background.subshell; job != nil {
+			m.errorTrap = job.ErrorTrap
 			m.sourceBase = job.LineOffset
 			m.pendingLines = job.Lines
 			m.commandEnd += job.LineOffset
@@ -1253,6 +1256,9 @@ func (e wordEnv) Each(f func(string, expand.Variable) bool) {
 }
 
 func (m *machine) eval(s *syntax.Stmt, src string) {
+	// Nested eval, source and function calls propagate a handled failure
+	// through their callers until the next statement starts.
+	m.errorHandled = false
 	previous := m.sourceLine
 	m.sourceLine = m.sourceBase + m.stmtLine(s)
 	defer func() { m.sourceLine = previous }()
@@ -1305,6 +1311,9 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			switch block := x.(type) {
 			case *syntax.Block:
 				m.statements(block.Stmts, src)
+				if m.errorHandled {
+					m.pipe = nil
+				}
 				return
 			case *syntax.Subshell:
 				m.subshell(block, src)
