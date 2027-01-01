@@ -6,7 +6,7 @@ import (
 )
 
 type optionState struct {
-	noBareGlobQual, markDirs, ignoreBraces, globStarShort                               bool
+	noBareGlobQual, markDirs, ignoreBraces, globStarShort, noBadPattern                 bool
 	disabledPatterns                                                                    patternMask
 	bashRematch, noCaseMatch                                                            bool
 	allExport, noFunctionArgZero, noHashCmds                                            bool
@@ -30,7 +30,7 @@ func (m *machine) applyOptions(o optionState) {
 	m.extra = o
 }
 
-var optionNames = strings.Fields("aliases allexport autopushd bareglobqual bashrematch caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots globstarshort hashcmds hashdirs ignorebraces kshautoload localoptions localpatterns localtraps login markdirs multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shglob shwordsplit unset")
+var optionNames = strings.Fields("aliases allexport autopushd badpattern bareglobqual bashrematch caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots globstarshort hashcmds hashdirs ignorebraces kshautoload localoptions localpatterns localtraps login markdirs multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shglob shwordsplit unset")
 
 func optionKey(name string) string {
 	return strings.ReplaceAll(strings.ToLower(name), "_", "")
@@ -59,6 +59,8 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 		return &o.pushdSilent, neg
 	case "pushdtohome":
 		return &o.pushdToHome, neg
+	case "badpattern":
+		return &o.noBadPattern, !neg
 	case "bareglobqual":
 		return &o.noBareGlobQual, !neg
 	case "ignorebraces":

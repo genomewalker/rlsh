@@ -156,7 +156,7 @@ func filterElements(cfg *expand.Config, p *syntax.ParamExp, list []string, op st
 			if err != nil {
 				return nil, err
 			}
-			s, active, err := zPattern(cfg, w, env.opts.extendedGlob, true)
+			s, active, err := zPattern(cfg, w, env.opts.extendedGlob, true, false)
 			if err != nil {
 				return nil, err
 			}

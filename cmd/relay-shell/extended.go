@@ -335,7 +335,7 @@ func maskParameterGroup(src string, at int, masks, groups map[int]string) bool {
 // nativeFieldWords already converted expansion results to quoted data.
 // Escape the extra operators here because pattern.QuoteMeta only knows
 // about shell wildcards, not Zsh repetition, exclusion and alternation.
-func zPattern(cfg *expand.Config, w *syntax.Word, extended, forced bool) (string, bool, error) {
+func zPattern(cfg *expand.Config, w *syntax.Word, extended, forced, filename bool) (string, bool, error) {
 	active, tilde, meta := false, false, forced
 	for _, p := range w.Parts {
 		switch v := p.(type) {
@@ -343,7 +343,7 @@ func zPattern(cfg *expand.Config, w *syntax.Word, extended, forced bool) (string
 			s := v.Value
 			meta = meta || pattern.HasMeta(s, 0)
 			tilde = tilde || strings.Contains(s, "~") && !strings.HasPrefix(s, "~/")
-			if strings.ContainsAny(s, "(|") || strings.Contains(s, "<") && hasNumericPattern(s) || extended && strings.ContainsAny(s, "^#") {
+			if filename && strings.Contains(s, "[") || strings.ContainsAny(s, "(|") || strings.Contains(s, "<") && hasNumericPattern(s) || extended && strings.ContainsAny(s, "^#") {
 				active = true
 			}
 		case *syntax.ExtGlob:
@@ -449,7 +449,10 @@ func globClassEnd(s string) int {
 	if i < len(s) && (s[i] == '!' || s[i] == '^') {
 		i++
 	}
+	// An initial ] is literal only if a later bracket closes the class.
+	empty := -1
 	if i < len(s) && s[i] == ']' {
+		empty = i
 		i++
 	}
 	for ; i < len(s); i++ {
@@ -459,20 +462,89 @@ func globClassEnd(s string) int {
 		case '\\':
 			i++
 		case '[':
-			if strings.HasPrefix(s[i:], "[:") {
-				i += 2
-				for i < len(s) && s[i] >= 'a' && s[i] <= 'z' {
-					i++
-				}
-				if !strings.HasPrefix(s[i:], ":]") {
-					return -1
-				}
-				i++
+			if n := namedClassLen(s[i:]); n > 0 {
+				i += n - 1
 			}
 		}
 	}
-	return -1
+	return empty
 }
+
+func namedClassLen(s string) int {
+	if strings.HasPrefix(s, "[:") {
+		for i := 2; i < len(s); i++ {
+			if strings.HasPrefix(s[i:], ":]") {
+				return i + 2
+			}
+			if !(s[i] >= 'a' && s[i] <= 'z' || s[i] >= 'A' && s[i] <= 'Z') {
+				break
+			}
+		}
+	}
+	return 0
+}
+
+// Translate shell class members separately. RE2 rejects descending
+// ranges and unknown classes, which contribute no characters in Zsh.
+func globClassExpr(body string) string {
+	neg := len(body) > 0 && (body[0] == '!' || body[0] == '^')
+	if neg {
+		body = body[1:]
+	}
+	var b strings.Builder
+	next := func() rune {
+		if len(body) > 1 && body[0] == '\\' {
+			body = body[1:]
+		}
+		r, n := utf8.DecodeRuneInString(body)
+		body = body[n:]
+		return r
+	}
+	put := func(r rune) {
+		if strings.ContainsRune("\\[]^-", r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	for len(body) > 0 {
+		if n := namedClassLen(body); n > 0 {
+			switch body[2 : n-2] {
+			case "alnum", "alpha", "ascii", "blank", "cntrl", "digit", "graph", "lower", "print", "punct", "space", "upper", "xdigit":
+				b.WriteString(body[:n])
+			case "IDENT":
+				b.WriteString("[:alnum:]_")
+			}
+			body = body[n:]
+			continue
+		}
+		lo := next()
+		if len(body) > 1 && body[0] == '-' && namedClassLen(body[1:]) == 0 {
+			body = body[1:]
+			hi := next()
+			if lo <= hi {
+				put(lo)
+				b.WriteByte('-')
+				put(hi)
+			}
+		} else {
+			put(lo)
+		}
+	}
+	if b.Len() == 0 {
+		if neg {
+			return "(?s:.)"
+		}
+		return "[^\\x00-\\x{10ffff}]"
+	}
+	if neg {
+		return "[^" + b.String() + "]"
+	}
+	return "[" + b.String() + "]"
+}
+
+type invalidGlobFlag rune
+
+func (f invalidGlobFlag) Error() string { return fmt.Sprintf("unsupported glob flag %c", f) }
 
 // (#l) accepts an uppercase counterpart only for lowercase literals.
 // (#i) folds both ways, and (#I) restores exact matching.
@@ -590,7 +662,7 @@ func compileCasePattern(s string, extended bool, initial globCase, before, after
 				case 'm', 'M':
 					m.whole = flag == 'm'
 				default:
-					return m, fmt.Errorf("unsupported glob flag %c", flag)
+					return m, invalidGlobFlag(flag)
 				}
 			}
 			s = s[end+1:]
@@ -636,12 +708,7 @@ func compileCasePattern(s string, extended bool, initial globCase, before, after
 			if end < 0 {
 				return m, fmt.Errorf("invalid glob class")
 			}
-			// RE2 accepts POSIX classes mixed with literals, and treats
-			// an initial ] as literal too. Normalize shell negation.
-			expr := s[:end+1]
-			if expr[1] == '!' {
-				expr = "[^" + expr[2:]
-			}
+			expr := globClassExpr(s[1:end])
 			atom = expr
 			// Bracket expressions match the original case even with NO_CASE_GLOB.
 			if initial == globFold || extended {

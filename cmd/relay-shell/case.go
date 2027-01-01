@@ -65,7 +65,7 @@ func matchWord(cfg *expand.Config, w *syntax.Word, subject string) (bool, error)
 		return false, err
 	}
 	env, _ := cfg.Env.(wordEnv)
-	if expr, active, err := zPattern(cfg, w, env.opts.extendedGlob, true); active {
+	if expr, active, err := zPattern(cfg, w, env.opts.extendedGlob, true, false); active {
 		if err != nil {
 			return false, err
 		}

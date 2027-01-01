@@ -79,7 +79,22 @@ var qualifierSuffix = regexp.MustCompile(qualifierSyntax + "$")
 
 const unknownAttributes = "bhijkqvyzBCHJKQVZ0123456789?<> ;_"
 
+// A plain suffix may start with a valid test and fail later. Preserve
+// only literal text for the expansion-time diagnostic. Never consume a
+// substitution, a redirect or a control operator during parser recovery.
+var diagnosticSuffix = regexp.MustCompile(`^\([a-zA-Z0-9_.*?#/!-]+\)`)
+
 func qualifierAt(src string, at int, afterRange bool) string {
+	if group := diagnosticSuffix.FindString(src[at:]); group != "" {
+		end := at + len(group)
+		trailing := end == len(src) || strings.ContainsRune(" \t\n;|&<>)", rune(src[end]))
+		if trailing && at > 0 && !strings.ContainsRune("$;|&(<>{", rune(src[at-1])) {
+			attached := !strings.ContainsRune(" \t\n", rune(src[at-1]))
+			if attached && strings.HasPrefix(group, "(#") || (attached || strings.Contains(group, "/")) && unknownAttributeBody(group[1:len(group)-1]) != nil {
+				return group
+			}
+		}
+	}
 	if at == 0 || !afterRange && strings.ContainsRune(" \t\n;|&(<>{", rune(src[at-1])) {
 		return ""
 	}
@@ -837,9 +852,13 @@ func unknownGlobAttribute(w *syntax.Word, opts optionState) error {
 		body = body[2:]
 	} else if opts.noBareGlobQual {
 		return nil
-	} else if strings.HasPrefix(body, "#q") {
+	} else if strings.HasPrefix(body, "#") && !opts.extendedGlob {
 		return qualifierError{fmt.Errorf("unknown file attribute: #")}
 	}
+	return unknownAttributeBody(body)
+}
+
+func unknownAttributeBody(body string) error {
 	initial := len(body)
 	for body != "" {
 		if strings.ContainsRune(unknownAttributes, rune(body[0])) || body[0] == '#' && len(body) < initial {
@@ -898,6 +917,20 @@ func groupedGlob(w *syntax.Word) *syntax.Word {
 	return &syntax.Word{Parts: parts}
 }
 
+// Use the already expanded spelling. Evaluating the word again could
+// repeat substitutions, and quoting escapes are not part of the name.
+type literalBadGlob string
+
+func (e literalBadGlob) Error() string { return string(e) }
+
+func (o optionState) badGlob(expr, qualifier string) ([]string, error) {
+	name := caseUnescape(expr) + qualifier
+	if o.noBadPattern {
+		return nil, literalBadGlob(name)
+	}
+	return nil, qualifierError{fmt.Errorf("bad pattern: %s", name)}
+}
+
 func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 	opts := *cfg
 	env, _ := cfg.Env.(wordEnv)
@@ -907,7 +940,10 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 		return []string{"["}, nil
 	}
 	if cfg.ReadDir2 != nil && env.opts.quotePattern(w.Lit()) == "[[" {
-		return nil, fmt.Errorf("bad pattern: [[")
+		if env.opts.noBadPattern {
+			return []string{"[["}, nil
+		}
+		return env.opts.badGlob("[[", "")
 	}
 	pattern, q := splitQualifier(w)
 	if cfg.ReadDir2 != nil && env.opts.noBareGlobQual {
@@ -974,6 +1010,9 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 		}
 	}
 	values, err := expandGlob(&opts, pattern, q, mods)
+	if name, ok := err.(literalBadGlob); ok {
+		return []string{string(name)}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1526,15 +1565,20 @@ func expandGlob(cfg *expand.Config, w *syntax.Word, qualifier string, mods globM
 	dots := mods.dots
 	if cfg.ReadDir2 != nil {
 		env, _ := cfg.Env.(wordEnv)
-		if expr, active, err := zPattern(cfg, w, env.opts.extendedGlob, qualifier != ""); active {
+		if expr, active, err := zPattern(cfg, w, env.opts.extendedGlob, qualifier != "", true); active {
 			if err != nil {
 				return nil, err
 			}
 			parts, ok := splitGlobPath(expr, env.opts.extendedGlob, env.opts.globStarShort)
 			if !ok {
-				return nil, qualifierError{fmt.Errorf("bad pattern: %s%s", expr, qualifier)}
+				return env.opts.badGlob(expr, qualifier)
 			}
-			return walkGlob(cfg, parts, true, env.opts.extendedGlob, mods)
+			values, err := walkGlob(cfg, parts, true, env.opts.extendedGlob, mods)
+			var flag invalidGlobFlag
+			if errors.As(err, &flag) {
+				return env.opts.badGlob(expr, qualifier)
+			}
+			return values, err
 		}
 		if mods.limit > 0 || slices.ContainsFunc(w.Parts, func(p syntax.WordPart) bool {
 			lit, ok := p.(*syntax.Lit)
@@ -1560,7 +1604,7 @@ func expandGlob(cfg *expand.Config, w *syntax.Word, qualifier string, mods globM
 				if err != nil {
 					var invalid *pattern.SyntaxError
 					if errors.As(err, &invalid) {
-						return nil, qualifierError{fmt.Errorf("bad pattern: %s%s", expr, qualifier)}
+						return env.opts.badGlob(expr, qualifier)
 					}
 				}
 				return values, err
