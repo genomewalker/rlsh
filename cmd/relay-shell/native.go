@@ -547,7 +547,7 @@ func native(home string, args []string) error {
 		}
 		if strings.Contains(strings.TrimSuffix(args[1], "\n"), "\n") {
 			if err := checkCommandString(args[1], m.parseDisabled); err != nil {
-				return err
+				return m.commandParseError(args[1], err)
 			}
 		}
 		m.commandEnd = 1 + strings.Count(strings.TrimRight(args[1], " \t\r\n"), "\n")
@@ -569,7 +569,7 @@ func native(home string, args []string) error {
 				m.reportCommandError("", errBareBackground)
 				return exitStatus(1)
 			}
-			return err
+			return m.commandParseError(args[1], err)
 		}
 	case len(args) >= 2 && args[0] == "run":
 		b, err := os.ReadFile(args[1])
@@ -685,6 +685,10 @@ func parseInputLine(line string, next func() (string, error), disabled map[strin
 		}
 	}
 	list, full, err := parseInput(line, next, true, disabled)
+	switch err.(type) {
+	case syntax.ParseError, syntax.LangError:
+		err = inputParseError{err, full}
+	}
 	return list, full, "", err
 }
 
