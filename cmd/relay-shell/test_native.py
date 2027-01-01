@@ -279,7 +279,8 @@ send('print KEYS; read -sk2 x <<< ignored; print "got:$x"\r')
 read(rb'\nKEYS\n')
 send_read('xy', silent=True, keys=True)
 data=read(rb'got:xy\nrlsh [^\n]+ > ')
-assert data.count(b'xy') == 1, data
+# The random directory in the following prompt can itself contain xy.
+assert data.rpartition(b'\nrlsh ')[0].count(b'xy') == 1, data
 send('print CANCEL; read -k; touch wrong\r')
 read(rb'\nCANCEL\n')
 send_read('\x03', keys=True)
