@@ -48,7 +48,7 @@ func nestedMask(src string, at int) string {
 			if i >= flagEnd {
 				// Only consume escapes that cannot change the nesting
 				// depth or conceal quotes, operators or a substitution.
-				if i+1 < len(src) && strings.ContainsRune("\\\\[]*?.:%#", rune(src[i+1])) {
+				if i+1 < len(src) && strings.ContainsRune("\\\\[]*?.:%#=", rune(src[i+1])) {
 					i++
 					continue
 				}

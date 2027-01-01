@@ -64,7 +64,7 @@ func globGroup(s string, context groupContext) string {
 			i += len(g) - 1
 		// In [[ ... ]] these characters are pattern data. Keep argument
 		// boundaries and case syntax unchanged in other contexts.
-		case context == testGroup && strings.ContainsRune(" \t=/,", c):
+		case context == testGroup && strings.ContainsRune(" \t=/,+", c):
 		case context == testGroup && c == '\\' && i+1 < len(s) && strings.ContainsRune("$`()|~*?#\\", rune(s[i+1])):
 			i++
 		case groupChar(c):
