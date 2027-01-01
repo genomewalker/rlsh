@@ -16,6 +16,7 @@ import (
 // Parenthesized commands and command substitutions reserve a hidden
 // first slot, with the caller's current and previous indices only.
 type subshellJob struct {
+	Pipeline          []string   // Preserve the difference between an empty and an implicit pipeline.
 	ErrorTrap         *errorTrap `json:",omitempty"`
 	Current, Previous int
 	LineOffset        int

@@ -123,7 +123,7 @@ type machine struct {
 	parseDisabled                    map[string]bool
 	jobs                             map[int]*job
 	next                             int
-	pipe                             []string
+	pipe                             []string // nil implies a single status equal to $?, empty means no pipeline yet
 }
 type exitStatus int
 
@@ -476,9 +476,13 @@ func native(home string, args []string) error {
 				m.functionOrder = order
 			}
 		}
-		m.status = status
+		m.status, m.pipe = status, nil
+		if job := m.background.subshell; job != nil {
+			m.pipe = job.Pipeline
+		}
 		args = args[4:]
 	} else {
+		m.pipe = []string{}
 		// Children inherit the caller's actual aliases, including an
 		// empty set after unalias -a. Seed only a new shell.
 		m.defineAlias("run-help", "man", false, false)
@@ -1567,10 +1571,7 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 	case "$":
 		value = strconv.Itoa(e.pid)
 	case "pipestatus", "PIPESTATUS":
-		list := e.pipeline
-		if len(list) == 0 {
-			list = []string{strconv.Itoa(e.status)}
-		}
+		list := e.pipelineStatus()
 		return expand.Variable{Set: true, Kind: expand.Indexed, List: list, Str: strings.Join(list, " ")}
 	default:
 		if startsWithDigit(name) {
@@ -1632,6 +1633,38 @@ func (e wordEnv) Each(f func(string, expand.Variable) bool) {
 	expand.ListEnviron(pairs...).Each(f)
 }
 
+func onlyScalarAssignments(s *syntax.Stmt) bool {
+	call, ok := s.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) != 0 || len(call.Assigns) == 0 {
+		return false
+	}
+	for _, a := range call.Assigns {
+		if a.Array != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func (e wordEnv) pipelineStatus() []string {
+	if e.pipeline != nil {
+		return e.pipeline
+	}
+	return []string{strconv.Itoa(e.status)}
+}
+
+// Negation changes $? without changing the last pipeline's exit codes.
+func (m *machine) negateStatus(bare bool) {
+	if m.pipe == nil {
+		m.pipe = []string{strconv.Itoa(m.status)}
+	}
+	if bare || m.status == 0 {
+		m.status = 1
+	} else {
+		m.status = 0
+	}
+}
+
 func (m *machine) eval(s *syntax.Stmt, src string) {
 	// Nested eval, source and function calls propagate a handled failure
 	// through their callers until the next statement starts.
@@ -1642,7 +1675,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	if s.Negated {
 		// A bare ! fails without executing a pipeline or triggering errexit.
 		if s.Cmd == nil && len(s.Redirs) == 0 {
-			m.status = 1
+			m.negateStatus(true)
 			return
 		}
 		positive := *s
@@ -1653,11 +1686,12 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		positive.Negated = false
 		m.testList([]*syntax.Stmt{&positive}, src)
 		if !m.stopList() {
-			if m.status == 0 {
-				m.status = 1
-			} else {
-				m.status = 0
+			// Only a real pipeline contributes multiple statuses. A negated
+			// assignment or function definition also counts as a command.
+			if b, ok := s.Cmd.(*syntax.BinaryCmd); !ok || (b.Op != syntax.Pipe && b.Op != syntax.PipeAll) {
+				m.pipe = nil
 			}
+			m.negateStatus(false)
 		}
 		return
 	}
@@ -1693,9 +1727,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			switch block := x.(type) {
 			case *syntax.Block:
 				m.statements(block.Stmts, src)
-				if m.errorHandled {
-					m.pipe = nil
-				}
+				m.pipe = nil
 				return
 			case *syntax.Subshell:
 				m.subshell(block, src)
@@ -1703,9 +1735,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return
 			case *syntax.IfClause:
 				m.conditional(block, src)
+				m.pipe = nil
 				return
 			case *syntax.WhileClause:
 				m.whileLoop(block, src)
+				m.pipe = nil
 				return
 			}
 		}
@@ -1764,21 +1798,30 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		return err
 	}
 	if count != nil {
+		m.pipe = env.pipeline
 		m.repeatLoop(count, body, cfg, src)
+		m.pipe = nil
 		return
 	}
 	if loop, ok := s.Cmd.(*syntax.ForClause); ok && len(s.Redirs) == 0 && !s.Background {
+		m.pipe = env.pipeline
 		m.forWords(loop, cfg, src)
+		m.pipe = nil
 		return
 	}
 	if c, ok := s.Cmd.(*syntax.CaseClause); ok && len(s.Redirs) == 0 && !s.Background {
+		m.pipe = env.pipeline
 		m.caseClause(c, cfg, src)
+		m.pipe = nil
 		return
 	}
 	defer m.checkFailure()
 	switch s.Cmd.(type) {
 	case *syntax.FuncDecl:
 		m.declareFunction(s.Cmd.(*syntax.FuncDecl), s)
+		if m.status == 0 {
+			m.pipe = env.pipelineStatus()
+		}
 		return
 	case *syntax.TestClause, *syntax.ArithmCmd:
 		m.expression(s, cfg)
@@ -2525,6 +2568,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			if single {
 				c.inline()
+				// Plain scalar assignments set $? without running a pipeline.
+				if onlyScalarAssignments(s) && m.status == subStatus {
+					m.pipe = env.pipelineStatus()
+				}
 				return
 			}
 			continue
@@ -2727,9 +2774,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			prefix := c.env
 			if single {
+				m.pipe = env.pipeline
 				m.withCommandPrefix(prefix, c.integerBases, c.arrayWrites, true, func() {
 					m.callWithPipes(c.processPipes, body, a, src, scratch)
 				})
+				m.pipe = nil
 				return
 			}
 			if canInline && i == len(cmds)-1 {
@@ -3156,7 +3205,8 @@ func (m *machine) builtin(a, previousPipe []string) error {
 	case "trap":
 		m.status = m.trap(a[1:])
 	case "source", ".", "eval":
-		m.status = prev
+		m.status, m.pipe = prev, previousPipe
+		defer func() { m.pipe = nil }()
 		return m.runBuiltinText(a)
 	case "return":
 		return m.returnFrom(a, prev)

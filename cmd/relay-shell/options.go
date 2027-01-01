@@ -142,7 +142,7 @@ func (m *machine) childOptions(body *bytes.Buffer) error {
 // Keep argv out of the source and keep the body inside a single compound
 // command so line-level prompt shortcuts cannot reinterpret its words.
 func (m *machine) subshell(sub *syntax.Subshell, src string) {
-	argv, err := m.subshellCommand(sub.Stmts, sub == m.finalSub, wordEnv{zero: m.zero, args: m.args})
+	argv, err := m.subshellCommand(sub.Stmts, sub == m.finalSub, wordEnv{zero: m.zero, args: m.args, pipeline: m.pipe})
 	if err != nil {
 		m.fail(err)
 		return
@@ -157,7 +157,7 @@ func (m *machine) subshellCommand(stmts []*syntax.Stmt, final bool, env wordEnv)
 	}
 	start := body.Len()
 	t := m.jobTable()
-	job := subshellJob{Current: t.current, Previous: t.previous, Final: final}
+	job := subshellJob{Pipeline: env.pipeline, Current: t.current, Previous: t.previous, Final: final}
 	if m.testDepth == 0 && !m.inErrorTrap {
 		job.ErrorTrap = m.errorTrap
 	}
