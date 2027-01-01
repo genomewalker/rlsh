@@ -132,7 +132,7 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 	if bg || m.tty {
 		j.dir, _ = os.Getwd()
 	}
-	var files [][10]*os.File
+	var files [][descriptorLimit]*os.File
 	var stages map[int]*redirectLaunch
 	if bg && !m.tty {
 		stages = make(map[int]*redirectLaunch)
@@ -185,6 +185,7 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 			stages[i] = stage
 			continue
 		}
+		c.bindFD = !bg && i == len(cmds)-1 && (c.bindFD || c.persist || c.inline != nil || c.printBuiltin)
 		code := m.prepareRedirects(c, &files[i], i > 0, i+1 < len(cmds), scratch.Path, &handles, &copies, nil)
 		if code != 0 {
 			if code != redirectStageFailed {
@@ -381,14 +382,14 @@ func createOutput(path string) (*os.File, error) {
 // A script can still run the other pipeline stages after a failed open.
 const redirectStageFailed = -1
 
-func (m *machine) prepareRedirects(c command, files *[10]*os.File, pipeIn, pipeOut bool, dir string, handles *[]*os.File, copies *[]<-chan error, child *redirectChild) int {
+func (m *machine) prepareRedirects(c command, files *[descriptorLimit]*os.File, pipeIn, pipeOut bool, dir string, handles *[]*os.File, copies *[]<-chan error, child *redirectChild) int {
 	failed := false
 	// In scripts the implicit pipeline is the first redirect. Freeze a
 	// combined stream before a duplication takes a snapshot of its fd.
 	script := !m.tty
 	multios := script && !m.extra.noMultios
-	var inputs, outputs [10][]*os.File
-	var closedMulti [10]bool
+	var inputs, outputs [descriptorLimit][]*os.File
+	var closedMulti [descriptorLimit]bool
 	if multios && pipeIn {
 		inputs[0] = []*os.File{files[0]}
 	}
@@ -448,10 +449,17 @@ redirects:
 		flags := os.O_RDONLY
 		switch r.op {
 		case syntax.DplOut, syntax.DplIn:
-			if r.value == "-" {
+			if r.closing() {
 				files[r.fd] = nil
 				closedMulti[r.fd] = len(inputs[r.fd]) > 1
 				inputs[r.fd], outputs[r.fd] = nil, nil
+				if r.name != "" && c.bindFD && r.fd >= 10 {
+					// A previous duplication can still refer to the old handle.
+					if old := m.descriptors[r.fd]; old != nil {
+						*handles = append(*handles, old)
+					}
+					m.descriptors[r.fd] = nil
+				}
 				continue
 			}
 			n, e := strconv.Atoi(r.value)
@@ -484,6 +492,12 @@ redirects:
 				output(r.fd, files[n])
 			} else {
 				input(r.fd, files[n])
+			}
+			if r.name != "" && c.bindFD {
+				if err := m.bindDescriptor(r, files[r.fd]); err != nil {
+					failStage(err)
+					break redirects
+				}
 			}
 			continue
 		case syntax.RdrInOut:
@@ -536,6 +550,12 @@ redirects:
 				break redirects
 			}
 			input(r.fd, f)
+		}
+		if r.name != "" && c.bindFD {
+			if err := m.bindDescriptor(r, f); err != nil {
+				failStage(err)
+				break redirects
+			}
 		}
 	}
 	if failed {
@@ -852,16 +872,16 @@ func commandPath(c command) (string, error) {
 	return "", &exec.Error{Name: name, Err: failure}
 }
 
-func (m *machine) runRedirected(c command, fds [10]*os.File) error {
+func (m *machine) runRedirected(c command, fds [descriptorLimit]*os.File) error {
 	if c.readFiles != nil {
 		*c.readFiles = fds
 	} else {
 		// A nested exec may close or replace a temporary descriptor.
 		// Keep the caller's handles and sibling duplicates independent.
-		var scoped [10]bool
+		var scoped [descriptorLimit]bool
 		for _, r := range c.redirects {
 			fd := r.fd
-			if fd < 3 || scoped[fd] {
+			if r.name != "" && fd >= 10 || fd < 3 || scoped[fd] {
 				continue
 			}
 			scoped[fd] = true

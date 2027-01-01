@@ -110,7 +110,7 @@ func executionError(name string, err error) (int, error) {
 
 // Descriptors above stderr can belong to the Go runtime. Leave remapping
 // those to StartProcess, which operates on the child side of fork.
-func standardOnly(files [10]*os.File) bool {
+func standardOnly(files [descriptorLimit]*os.File) bool {
 	for _, f := range files[3:] {
 		if f != nil {
 			return false
@@ -122,7 +122,7 @@ func standardOnly(files [10]*os.File) bool {
 // Only the final, unsupervised exec may change real standard descriptors.
 // Save changed destinations before touching any of them. The originals
 // serve both as sources for swaps and as rollback if exec fails.
-func execWithStreams(program string, argv, env []string, files [10]*os.File) error {
+func execWithStreams(program string, argv, env []string, files [descriptorLimit]*os.File) error {
 	var saved [3]int
 	for fd, f := range files[:3] {
 		if f != nil && f.Fd() == uintptr(fd) {

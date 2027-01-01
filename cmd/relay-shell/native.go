@@ -76,7 +76,7 @@ type machine struct {
 	detachedDirs                     map[string]string
 	assoc                            map[string]map[string]string
 	assocOrders                      map[string]assocOrder
-	descriptors                      [10]*os.File
+	descriptors                      [descriptorLimit]*os.File
 	stdoutFailed                     bool
 	streamCopies                     []<-chan error
 	shellPID, lastBG                 int
@@ -1079,8 +1079,9 @@ type command struct {
 	jobText      string
 	printBuiltin bool
 	persist      bool
+	bindFD       bool
 	inline       func()
-	readFiles    *[10]*os.File
+	readFiles    *[descriptorLimit]*os.File
 	argv, env    []string
 	positions    *positionals
 	declaration  bool
@@ -1093,6 +1094,7 @@ type command struct {
 }
 type redir struct {
 	fd    int
+	name  string
 	op    syntax.RedirOperator
 	value string
 }
@@ -1453,7 +1455,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			if b.Op == syntax.PipeAll {
 				// Zsh applies |& as a trailing 2>&1 on this producer.
 				producer := &cmds[len(cmds)-1]
-				producer.redirects = append(producer.redirects, redir{2, syntax.DplOut, "1"})
+				producer.redirects = append(producer.redirects, redir{fd: 2, op: syntax.DplOut, value: "1"})
 			}
 			return add(b.Y)
 		}
@@ -1923,6 +1925,8 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				isolate()
 			}
 		}
+		redirectCfg := *cfg
+		redirectEnv := env
 		for _, r := range st.Redirs {
 			fd := 1
 			switch r.Op {
@@ -1932,17 +1936,23 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			default:
 				return errors.New("unsupported redirection")
 			}
+			var name string
 			if r.N != nil {
-				fd, e = strconv.Atoi(r.N.Value)
-				if e != nil || fd < 0 || fd > 9 {
-					return errors.New("unsupported fd")
+				raw := r.N.Value
+				if len(raw) > 2 && raw[0] == '{' && raw[len(raw)-1] == '}' && namePattern.MatchString(raw[1:len(raw)-1]) {
+					name = raw[1 : len(raw)-1]
+				} else {
+					fd, e = strconv.Atoi(raw)
+					if e != nil || fd < 0 || fd > 9 {
+						return errors.New("unsupported fd")
+					}
 				}
 			}
 			var value string
 			if r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc {
 				value, e = heredocBody(cfg, r, src)
 			} else {
-				value, e = arrayLiteral(cfg, literalEscapes(r.Word))
+				value, e = arrayLiteral(&redirectCfg, literalEscapes(r.Word))
 				if r.Op == syntax.WordHdoc {
 					value += "\n"
 				}
@@ -1950,7 +1960,22 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			if e != nil {
 				return e
 			}
-			c.redirects = append(c.redirects, redir{fd, r.Op, value})
+			rdr := redir{fd: fd, name: name, op: r.Op, value: value}
+			if name != "" {
+				if e := m.planDescriptor(&rdr, c.redirects); e != nil {
+					return e
+				}
+				if rdr.fd < 0 {
+					continue
+				}
+				if !rdr.closing() {
+					// Later redirections on the same command can reference this
+					// number. Publish the binding only once its open succeeds.
+					redirectEnv.assigned = append(redirectEnv.assigned, name+"="+strconv.Itoa(rdr.fd))
+					redirectCfg.Env = redirectEnv
+				}
+			}
+			c.redirects = append(c.redirects, rdr)
 		}
 		for name := range env.stageWrites {
 			if v, ok := os.LookupEnv(name); ok {
@@ -2194,7 +2219,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 		}
 		if canInline && i == len(cmds)-1 && (a[0] == "read" || a[0] == "getln") {
-			var files [10]*os.File
+			var files [descriptorLimit]*os.File
 			c.readFiles = &files
 			c.inline = func() {
 				if err := m.readLine(cfg, a, c.env, files); err != nil {
@@ -2361,6 +2386,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			c.argv = []string{m.exe, "native", printStage, "print", "-r", "--", dir}
 			c.env = nil
 			continue
+		}
+		// These builtins use child execution for redirected commands,
+		// but their named descriptor bindings belong to the caller.
+		if a[0] == ":" || a[0] == "true" || a[0] == "false" || a[0] == "pwd" {
+			c.bindFD = true
 		}
 		if a[0] == ":" {
 			// Run through the normal child redirection path.

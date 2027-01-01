@@ -23,9 +23,21 @@ type redirectLaunch struct {
 	files []*os.File
 }
 
-const completionFD = 10
+// Low bits describe the inherited descriptor table. Keep stage flags
+// above the entire table, including dynamically allocated descriptors.
+const (
+	stagePipeIn uint64 = 1 << (descriptorLimit + iota)
+	stagePipeOut
+	stageNoMultios
+	stagePrint
+	stageNoClobber
+	stageExec
+	stageClearEnv
+	stageLookupFailed
+	stageMaskLimit
+)
 
-func (m *machine) redirectStage(c command, lookupErr error, files [10]*os.File, in, out bool, dir string, handles *[]*os.File, copies *[]<-chan error) (*redirectLaunch, error) {
+func (m *machine) redirectStage(c command, lookupErr error, files [descriptorLimit]*os.File, in, out bool, dir string, handles *[]*os.File, copies *[]<-chan error) (*redirectLaunch, error) {
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -43,8 +55,18 @@ func (m *machine) redirectStage(c command, lookupErr error, files [10]*os.File, 
 		done <- e
 	}()
 	*copies = append(*copies, done)
-	mask := 0
+	// Reserve only slots that can actually be addressed by this command.
+	completionFD := 10
 	for i, f := range files {
+		if f != nil {
+			completionFD = max(completionFD, i+1)
+		}
+	}
+	for _, r := range c.redirects {
+		completionFD = max(completionFD, r.fd+1)
+	}
+	var mask uint64
+	for i, f := range files[:completionFD] {
 		if f != nil {
 			mask |= 1 << i
 		} else {
@@ -53,39 +75,39 @@ func (m *machine) redirectStage(c command, lookupErr error, files [10]*os.File, 
 		}
 	}
 	if in {
-		mask |= 1 << 10
+		mask |= stagePipeIn
 	}
 	if out {
-		mask |= 1 << 11
+		mask |= stagePipeOut
 	}
 	if m.extra.noClobber {
-		mask |= 1 << 14
+		mask |= stageNoClobber
 	}
 	if m.extra.noMultios {
-		mask |= 1 << 12
+		mask |= stageNoMultios
 	}
 	if c.printBuiltin {
-		mask |= 1 << 13
+		mask |= stagePrint
 	}
 	if lookupErr != nil {
 		// Pass the diagnostic as data. The child opens redirects before
 		// reporting the failure and never evaluates the command name.
-		mask |= 1 << 17
+		mask |= stageLookupFailed
 		code, diagnostic := executionError(c.argv[0], lookupErr)
 		c.argv = []string{strconv.Itoa(code), diagnostic.Error()}
 		c.execOpts = nil
 	}
 	if c.execOpts != nil {
-		mask |= 1 << 15
+		mask |= stageExec
 		if c.execOpts.clear {
-			mask |= 1 << 16
+			mask |= stageClearEnv
 		}
 	}
 	stage := &redirectLaunch{
-		argv:  []string{m.exe, "native", "--redirect-stage", strconv.Itoa(mask), m.sourceName, strconv.Itoa(m.sourceLine), strconv.Itoa(len(c.redirects))},
-		files: withProcessPipes(append(files[:], writer), m.functionPipes, c.processPipes),
+		argv:  []string{m.exe, "native", "--redirect-stage", strconv.FormatUint(mask, 10), m.sourceName, strconv.Itoa(m.sourceLine), strconv.Itoa(len(c.redirects))},
+		files: withProcessPipes(append(files[:completionFD:completionFD], writer), m.functionPipes, c.processPipes),
 	}
-	stage.argv = append(stage.argv, strconv.Itoa(len(stage.files)))
+	stage.argv = append(stage.argv, strconv.Itoa(len(stage.files)), strconv.Itoa(completionFD))
 	for _, r := range c.redirects {
 		v := r.value
 		switch r.op {
@@ -124,30 +146,31 @@ func (r *redirectChild) document(key string) (*os.File, error) {
 var badStage = errors.New("invalid redirect stage")
 
 func runRedirectStage(args []string) error {
-	if len(args) < 9 {
+	if len(args) < 10 {
 		return badStage
 	}
-	mask, e1 := strconv.Atoi(args[0])
+	mask, e1 := strconv.ParseUint(args[0], 10, 64)
 	line, e2 := strconv.Atoi(args[2])
 	count, e3 := strconv.Atoi(args[3])
 	docBase, e4 := strconv.Atoi(args[4])
-	if e4 != nil || docBase <= completionFD || docBase > 1<<30 || e1 != nil || e2 != nil || e3 != nil || mask < 0 || mask >= 1<<18 || count < 1 || count > (len(args)-6)/3 {
+	completionFD, e5 := strconv.Atoi(args[5])
+	if e5 != nil || completionFD < 10 || completionFD > descriptorLimit || (mask&(stagePipeIn-1))>>completionFD != 0 || e4 != nil || docBase <= completionFD || docBase > 1<<30 || e1 != nil || e2 != nil || e3 != nil || mask >= stageMaskLimit || count < 1 || count > (len(args)-7)/3 {
 		return badStage
 	}
 	m := machine{sourceName: args[1], sourceLine: line}
-	m.extra.noClobber = mask&(1<<14) != 0
-	m.extra.noMultios = mask&(1<<12) != 0
-	args = args[5:]
-	child := &redirectChild{completion: os.NewFile(completionFD, "completion"), docs: make(map[string]*os.File)}
+	m.extra.noClobber = mask&stageNoClobber != 0
+	m.extra.noMultios = mask&stageNoMultios != 0
+	args = args[6:]
+	child := &redirectChild{completion: os.NewFile(uintptr(completionFD), "completion"), docs: make(map[string]*os.File)}
 	unix.CloseOnExec(completionFD)
 	var c command
 	for range count {
 		fd, err := strconv.Atoi(args[0])
 		op, e := strconv.Atoi(args[1])
-		if err != nil || e != nil || fd < 0 || fd >= 10 || op < 0 || op > 255 {
+		if err != nil || e != nil || fd < 0 || fd >= completionFD || op < 0 || op > 255 {
 			return badStage
 		}
-		r := redir{fd, syntax.RedirOperator(op), args[2]}
+		r := redir{fd: fd, op: syntax.RedirOperator(op), value: args[2]}
 		switch r.op {
 		case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
 			n := docBase + len(child.docs)
@@ -165,26 +188,26 @@ func runRedirectStage(args []string) error {
 	}
 	env := os.Environ()
 	var name string
-	if mask&(1<<15) != 0 {
-		if len(args) < 2 || mask&(1<<13) != 0 {
+	if mask&stageExec != 0 {
+		if len(args) < 2 || mask&stagePrint != 0 {
 			return badStage
 		}
 		name, args = args[0], args[1:]
-		if mask&(1<<16) != 0 {
+		if mask&stageClearEnv != 0 {
 			env = []string{}
 		}
-	} else if mask&(1<<16) != 0 {
+	} else if mask&stageClearEnv != 0 {
 		return badStage
 	}
-	failedLookup := mask&(1<<17) != 0
+	failedLookup := mask&stageLookupFailed != 0
 	if failedLookup {
-		if mask&((1<<13)|(1<<15)) != 0 || len(args) != 2 || (args[0] != "126" && args[0] != "127") {
+		if mask&(stagePrint|stageExec) != 0 || len(args) != 2 || (args[0] != "126" && args[0] != "127") {
 			return badStage
 		}
 	} else if !strings.ContainsRune(args[0], '/') {
 		return badStage
 	}
-	var files [10]*os.File
+	var files [descriptorLimit]*os.File
 	for i := range files {
 		if mask&(1<<i) != 0 {
 			if i < 3 {
@@ -199,7 +222,7 @@ func runRedirectStage(args []string) error {
 	defer runtime.KeepAlive(files)
 	var handles []*os.File
 	var copies []<-chan error
-	if code := m.prepareRedirects(c, &files, mask&(1<<10) != 0, mask&(1<<11) != 0, "", &handles, &copies, child); code != 0 {
+	if code := m.prepareRedirects(c, &files, mask&stagePipeIn != 0, mask&stagePipeOut != 0, "", &handles, &copies, child); code != 0 {
 		return exitStatus(code)
 	}
 	if failedLookup {
@@ -209,7 +232,7 @@ func runRedirectStage(args []string) error {
 	}
 	// Exec of another Go process would silently replace closed standard
 	// descriptors with /dev/null. Use the actual stream map for print.
-	if mask&(1<<13) != 0 {
+	if mask&stagePrint != 0 {
 		if len(args) < 4 || args[1] != "native" || !isPrintStage(args[2:]) {
 			return badStage
 		}
@@ -220,7 +243,7 @@ func runRedirectStage(args []string) error {
 	// Save every source above the destination range before remapping.
 	// A sequence like 3>&1 1>&2 2>&3 must survive the swaps.
 	defer runtime.KeepAlive(files)
-	var saved [10]int
+	var saved [descriptorLimit]int
 	for i, f := range files {
 		if f == nil {
 			continue
@@ -231,7 +254,7 @@ func runRedirectStage(args []string) error {
 		}
 		saved[i] = n
 	}
-	for i, n := range saved {
+	for i, n := range saved[:completionFD] {
 		if n == 0 {
 			unix.CloseOnExec(i)
 			continue
@@ -241,7 +264,7 @@ func runRedirectStage(args []string) error {
 		}
 	}
 	program := args[0]
-	if mask&(1<<15) != 0 {
+	if mask&stageExec != 0 {
 		args[0] = name
 	}
 	if err := syscall.Exec(program, args, env); err != nil {

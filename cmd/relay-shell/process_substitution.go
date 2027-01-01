@@ -45,7 +45,13 @@ func (m *machine) processSubstitution(sub *syntax.ProcSubst, env wordEnv) (*proc
 		child.Stdin = r
 		end = w
 	}
-	n, err := unix.FcntlInt(end.Fd(), unix.F_DUPFD_CLOEXEC, completionFD+1)
+	base := namedLimit
+	for i, f := range m.descriptors {
+		if f != nil {
+			base = max(base, i+1)
+		}
+	}
+	n, err := unix.FcntlInt(end.Fd(), unix.F_DUPFD_CLOEXEC, base+1)
 	if err != nil {
 		return nil, err
 	}
@@ -78,10 +84,18 @@ func (m *machine) callWithPipes(pipes []*processPipe, body *syntax.Stmt, a []str
 	m.callFunction(body, a, src, scratch)
 }
 
-// Pipe endpoints are live, distinct descriptors allocated above the ten
+// Pipe endpoints are live, distinct descriptors allocated above the
 // shell descriptors and the redirect helper's completion writer. Reserve
 // their slots before placing any here-documents in the child.
 func withProcessPipes(files []*os.File, groups ...[]*processPipe) []*os.File {
+	// The input may alias the machine's persistent descriptor table.
+	// A pipe inside its unused tail must not become a shell descriptor.
+	for _, pipes := range groups {
+		if len(pipes) != 0 {
+			files = append([]*os.File(nil), files...)
+			break
+		}
+	}
 	for _, pipes := range groups {
 		for _, p := range pipes {
 			n := int(p.end.Fd())
@@ -90,6 +104,9 @@ func withProcessPipes(files []*os.File, groups ...[]*processPipe) []*os.File {
 			}
 			files[n] = p.end
 		}
+	}
+	for len(files) > 3 && files[len(files)-1] == nil {
+		files = files[:len(files)-1]
 	}
 	return files
 }

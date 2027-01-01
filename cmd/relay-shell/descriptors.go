@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
 
 	"golang.org/x/sys/unix"
 	"mvdan.cc/sh/v3/syntax"
@@ -14,8 +15,11 @@ func standardStreams() [3]**os.File {
 	return [3]**os.File{&os.Stdin, &os.Stdout, &os.Stderr}
 }
 
-func redirectTargets(redirects []redir) (targets [10]bool) {
+func redirectTargets(redirects []redir) (targets [descriptorLimit]bool) {
 	for _, r := range redirects {
+		if r.name != "" && r.fd >= 10 {
+			continue
+		}
 		if r.op == syntax.RdrAll || r.op == syntax.AppAll {
 			targets[1], targets[2] = true, true
 		} else {
@@ -27,9 +31,9 @@ func redirectTargets(redirects []redir) (targets [10]bool) {
 
 // Duplicate each target separately so closing one alias leaves the other
 // usable. Never take ownership of the caller's or pipeline's handles.
-func (m *machine) persistStreams(redirects []redir, files [10]*os.File) error {
+func (m *machine) persistStreams(redirects []redir, files [descriptorLimit]*os.File) error {
 	targets := redirectTargets(redirects)
-	var owned [10]*os.File
+	var owned [descriptorLimit]*os.File
 	for fd, changed := range targets {
 		if !changed {
 			continue
@@ -101,4 +105,81 @@ func copyDescriptor(f *os.File) (*os.File, error) {
 		return nil, err
 	}
 	return os.NewFile(uintptr(n), f.Name()), nil
+}
+
+// Reserve a disjoint range for helper channels and process substitutions.
+// Zsh keeps 10 for the shell and allocates parameter descriptors from 11.
+const descriptorLimit = 48
+
+// Leave headroom for process substitution and background helpers even
+// when the shell starts with a small open-file limit.
+var namedLimit = func() int {
+	var lim unix.Rlimit
+	if unix.Getrlimit(unix.RLIMIT_NOFILE, &lim) == nil && lim.Cur < 2*descriptorLimit {
+		return max(10, int(lim.Cur)/2)
+	}
+	return descriptorLimit
+}()
+
+func (r redir) closing() bool {
+	return (r.op == syntax.DplIn || r.op == syntax.DplOut) && r.value == "-"
+}
+
+func (m *machine) planDescriptor(r *redir, earlier []redir) error {
+	old, set := m.lookupVar(r.name)
+	var used [descriptorLimit]bool
+	for i, f := range m.descriptors {
+		used[i] = f != nil
+	}
+	for _, prev := range earlier {
+		used[prev.fd] = !prev.closing()
+		if prev.name == r.name && !prev.closing() {
+			old, set = strconv.Itoa(prev.fd), true
+		}
+	}
+	n, err := strconv.Atoi(old)
+	if r.closing() {
+		if err != nil {
+			return fmt.Errorf("parameter %s does not contain a file descriptor", r.name)
+		}
+		if n < 0 || n >= len(used) || n >= 3 && !used[n] {
+			m.reportCommandError("", fmt.Errorf("failed to close file descriptor %d: bad file descriptor", n))
+			r.fd = -1
+		} else {
+			r.fd = n
+		}
+		return nil
+	}
+	if m.checkWritable(r.name) != nil {
+		return fmt.Errorf("can't allocate file descriptor to readonly parameter %s", r.name)
+	}
+	if m.extra.noClobber && set && err == nil && n >= 0 && n < len(used) && (n < 3 || used[n]) {
+		return fmt.Errorf("can't clobber parameter %s containing file descriptor %d", r.name, n)
+	}
+	for i := 11; i < namedLimit; i++ {
+		if !used[i] {
+			r.fd = i
+			return nil
+		}
+	}
+	return fmt.Errorf("no free file descriptor for %s", r.name)
+}
+
+// Named redirects in the current shell outlive the command that opened
+// them. Own a duplicate before releasing the redirect plan's handles.
+func (m *machine) bindDescriptor(r redir, file *os.File) error {
+	local, err := copyDescriptor(file)
+	if err != nil {
+		return err
+	}
+	kind := m.types[r.name]
+	if _, set := m.lookupVar(r.name); !set && kind == "" && !m.localParameter(r.name) {
+		kind = arithmeticKind
+	}
+	if err = m.assign(r.name, strconv.Itoa(r.fd), kind); err != nil {
+		local.Close()
+		return err
+	}
+	m.descriptors[r.fd] = local
+	return nil
 }

@@ -240,7 +240,7 @@ func ifsFields(line, ifs string, raw, byteMode bool, limit int, trimLeading bool
 	return append(fields, last)
 }
 
-func (m *machine) readLine(cfg *expand.Config, args, assignments []string, files [10]*os.File) error {
+func (m *machine) readLine(cfg *expand.Config, args, assignments []string, files [descriptorLimit]*os.File) error {
 	o, names, err := parseRead(args[1:], args[0] == "getln")
 	if err != nil {
 		return err
