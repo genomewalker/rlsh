@@ -23,6 +23,11 @@ func (m *machine) commandParseError(command string, err error) error {
 	if !errors.As(err, &e) {
 		return err
 	}
+	e.src = m.restoreCommandCR(e.src)
+	if pe, ok := e.error.(syntax.ParseError); ok {
+		pe.Text = m.restoreCommandCR(pe.Text)
+		e.error = pe
+	}
 	src := e.src
 	if strings.HasSuffix(command, "\n") {
 		src += "\n"

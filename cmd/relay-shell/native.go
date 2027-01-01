@@ -69,6 +69,7 @@ type machine struct {
 	disabledSuffixes                 map[string]bool
 	aliasOrder, suffixOrder          assocOrder
 	commandText, stdinScript         bool
+	commandCR                        string
 	lazy                             map[string]autoloadSpec
 	suppressAliases                  bool
 	extra                            optionState
@@ -545,7 +546,12 @@ func native(home string, args []string) error {
 			}
 			break
 		}
-		command, err := prepareCommandString(args[1], m.parseDisabled)
+		text, marker, err := protectCommandCR(args[1])
+		if err != nil {
+			return err
+		}
+		m.commandCR = marker
+		command, err := prepareCommandString(text, m.parseDisabled)
 		if err != nil {
 			return m.commandParseError(command, err)
 		}
@@ -713,6 +719,31 @@ func (m *machine) runQuery(src string) {
 	}
 	m.status = m.spawn([]command{{argv: []string{filepath.Join(filepath.Dir(m.exe), "relay-sh"), q}}}, false, false, src, nil)
 	m.checkFailure()
+}
+
+// Zsh treats CR in -c as data. Both the script reader and the shell
+// lexer normalize CRLF, which could turn a body line into an early
+// here-document delimiter. Protect CR through preflight and parsing,
+// using a byte absent from the entire command to keep offsets stable.
+func protectCommandCR(src string) (string, string, error) {
+	if !strings.ContainsRune(src, '\r') {
+		return src, "", nil
+	}
+	for c := byte(1); c < ' '; c++ {
+		if c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r' || strings.IndexByte(src, c) >= 0 {
+			continue
+		}
+		marker := string(c)
+		return strings.ReplaceAll(src, "\r", marker), marker, nil
+	}
+	return "", "", errors.New("cannot preserve carriage returns in command string")
+}
+
+func (m *machine) restoreCommandCR(s string) string {
+	if m.commandCR == "" || m.textDepth != 0 {
+		return s
+	}
+	return strings.ReplaceAll(s, m.commandCR, "\r")
 }
 
 // A final newline terminates a word list even when the last line
@@ -1020,7 +1051,7 @@ func (m *machine) inputLine(events *terminalEvents, src string, next func() (str
 	if strings.HasPrefix(src, "fn ") {
 		events.start()
 		m.pipe = nil
-		if e := m.define(src); e != nil {
+		if e := m.define(m.restoreCommandCR(src)); e != nil {
 			return e
 		} else {
 			m.status = 0
@@ -1048,7 +1079,7 @@ func (m *machine) inputLine(events *terminalEvents, src string, next func() (str
 	start := time.Now()
 	if strings.HasPrefix(src, ",") {
 		events.start()
-		m.runQuery(src)
+		m.runQuery(m.restoreCommandCR(src))
 	} else {
 		disabled := m.disabledReserved
 		if m.fixedGrammar {
@@ -1058,7 +1089,19 @@ func (m *machine) inputLine(events *terminalEvents, src string, next func() (str
 		if err != nil {
 			return err
 		}
-		src = full
+		src = m.restoreCommandCR(full)
+		if m.commandCR != "" && m.textDepth == 0 {
+			query = m.restoreCommandCR(query)
+			syntax.Walk(&syntax.File{Stmts: stmts}, func(n syntax.Node) bool {
+				switch x := n.(type) {
+				case *syntax.Lit:
+					x.Value = m.restoreCommandCR(x.Value)
+				case *syntax.SglQuoted:
+					x.Value = m.restoreCommandCR(x.Value)
+				}
+				return true
+			})
+		}
 		if len(m.pendingLines) > 0 {
 			if len(stmts) == 1 {
 				m.restoreNested(stmts[0], m.pendingLines)
