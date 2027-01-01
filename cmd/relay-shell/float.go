@@ -413,6 +413,12 @@ func (m *machine) usesFloat(expr syntax.ArithmExpr, depth int) bool {
 	case *syntax.Word:
 		s, _ := numericName(x)
 		if p := arithmeticElement(x); p != nil {
+			// A changing subscript can select a different value on each
+			// read. Use the mixed evaluator without running the update
+			// during dispatch, even if the current element is integral.
+			if u, ok := p.Index.(*syntax.UnaryArithm); ok && (u.Op == syntax.Inc || u.Op == syntax.Dec) && m.assoc[p.Param.Value] == nil {
+				return true
+			}
 			if m.numericSubscript(p) {
 				s = p.Param.Value
 			} else {

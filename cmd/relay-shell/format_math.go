@@ -71,8 +71,15 @@ func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatV
 				if w, ok := p.Index.(*syntax.Word); !ok || w.Lit() == "" || wholeArrayIndex(w) {
 					return zero, errIndex
 				}
-			} else if _, err := indexNumber(cfg, p.Index, 0); err != nil {
-				return zero, err
+			} else {
+				var err error
+				p, err = env.resolvedElement(p)
+				if err != nil {
+					return zero, err
+				}
+				if _, err = indexNumber(cfg, p.Index, 0); err != nil {
+					return zero, err
+				}
 			}
 			vals, _, _, err := arrayParam(cfg, p, nil, false, false, nil)
 			if err != nil || len(vals) == 0 {

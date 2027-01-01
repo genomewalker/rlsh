@@ -435,6 +435,23 @@ func (e arithmeticEnv) readNumericIndex(p *syntax.ParamExp) error {
 	return numericBounds(cfg, &syntax.Assign{Name: p.Param, Index: p.Index}, false)
 }
 
+// Resolve an updating index once. Keep the parsed tree intact for
+// loops, and use the same bound for the old value and the write.
+func (e arithmeticEnv) resolvedElement(p *syntax.ParamExp) (*syntax.ParamExp, error) {
+	u, ok := p.Index.(*syntax.UnaryArithm)
+	if !ok || (u.Op != syntax.Inc && u.Op != syntax.Dec) {
+		return p, nil
+	}
+	cfg := &expand.Config{Env: e.wordEnv, NoUnset: e.shell.nounset}
+	n, err := assignmentBound(cfg, u)
+	if err != nil {
+		return nil, err
+	}
+	resolved := *p
+	resolved.Index = mathLiteral(strconv.FormatInt(n, 10))
+	return &resolved, nil
+}
+
 // Zsh evaluates the RHS first. It may change both the subscript variable
 // and the value a compound assignment will read.
 func (e arithmeticEnv) updateElement(p *syntax.ParamExp, op string, post bool, eval func(syntax.ArithmExpr) (formatValue, error), rhs syntax.ArithmExpr) (formatValue, error) {
@@ -479,6 +496,10 @@ func (e arithmeticEnv) updateElement(p *syntax.ParamExp, op string, post bool, e
 			return zero, errIndex
 		}
 	} else {
+		p, err = e.resolvedElement(p)
+		if err != nil {
+			return zero, err
+		}
 		idx, err := arrayIndexText(cfg, p.Index)
 		if err != nil {
 			return zero, err
