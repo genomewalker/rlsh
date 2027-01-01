@@ -764,11 +764,47 @@ func (result *wordResult) parameterDefault(cfg *expand.Config, p *syntax.ParamEx
 	if assigning && !assignable && element == nil {
 		return nil, false, errors.New("expected a scalar for default assignment")
 	}
+	if e.Op == syntax.ErrorUnset || e.Op == syntax.ErrorUnsetOrNull {
+		message := ""
+		if e.Word != nil {
+			message = e.Word.Lit()
+			if message == "" {
+				// For a synthetic tree without a source span, print
+				// the syntax. Never evaluate a diagnostic.
+				var buf strings.Builder
+				if err := syntax.NewPrinter().Print(&buf, e.Word); err != nil {
+					return nil, false, err
+				}
+				message = buf.String()
+			}
+		}
+		if message == "" {
+			message = "parameter not set"
+		}
+		// The diagnostic names the selected parameter without display flags.
+		node, param := *p, *p.Param
+		param.Value = name
+		if strings.HasPrefix(name, "$") {
+			param.Value = ""
+		}
+		if p.Index != nil {
+			// Print the index in parameter context so compound arithmetic
+			// is rendered without evaluating it a second time.
+			ref := &syntax.ParamExp{Dollar: p.Dollar, Param: &syntax.Lit{Value: "v"}, Index: p.Index}
+			var index strings.Builder
+			if err := syntax.NewPrinter(syntax.Minify(true)).Print(&index, ref); err != nil {
+				return nil, false, err
+			}
+			param.Value += strings.TrimSuffix(strings.TrimPrefix(index.String(), "${v"), "}")
+		}
+		node.Param = &param
+		return nil, false, expand.UnsetParameterError{Node: &node, Message: message}
+	}
 	word := defaultWord(e.Word, quoted)
 	var value string
 	env, _ := cfg.Env.(wordEnv)
 	expandBraces := !quoted && !env.opts.ignoreBraces && word != nil && hasBrace(word)
-	if e.Op != syntax.ErrorUnset && e.Op != syntax.ErrorUnsetOrNull && e.Word != nil {
+	if e.Word != nil {
 		// Evaluate substitutions once before distributing the resulting
 		// fields over literal brace alternatives in the selected operand.
 		words, err := result.expandWords(cfg, !quoted, word)
@@ -842,12 +878,6 @@ func (result *wordResult) parameterDefault(cfg *expand.Config, p *syntax.ParamEx
 		if err != nil {
 			return nil, false, err
 		}
-	}
-	if e.Op == syntax.ErrorUnset || e.Op == syntax.ErrorUnsetOrNull {
-		if value == "" {
-			value = "parameter not set"
-		}
-		return nil, false, expand.UnsetParameterError{Node: p, Message: value}
 	}
 	if assigning && arrayMode > 0 {
 		if arrayMode == 1 {

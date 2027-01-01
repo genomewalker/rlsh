@@ -1286,6 +1286,12 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	if len(filters) != 0 && err == nil {
 		err = errors.New("invalid parameter filter")
 	}
+	// Zsh prints a parameter error operand verbatim. Keep its original
+	// spelling (including quotes and command spacing) after validation,
+	// before short parameters can be rewritten or sent to a child.
+	if err == nil && strings.Contains(in.source.String(), "?") {
+		preserveErrorWords(result, in.source.String())
+	}
 	if short && err == nil {
 		if revised := braceShortParameters(in.source.String(), result); revised != in.source.String() {
 			return parseInput(revised, func() (string, error) { return "", io.EOF }, false, in.disabled)
@@ -1295,6 +1301,23 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		normalizeRepeats(result)
 	}
 	return result, in.source.String(), err
+}
+
+func preserveErrorWords(stmts []*syntax.Stmt, src string) {
+	syntax.Walk(&syntax.File{Stmts: stmts}, func(n syntax.Node) bool {
+		p, ok := n.(*syntax.ParamExp)
+		if !ok || p.Exp == nil || p.Exp.Word == nil || (p.Exp.Op != syntax.ErrorUnset && p.Exp.Op != syntax.ErrorUnsetOrNull) {
+			return true
+		}
+		start := p.Exp.Word.Pos()
+		i, j := int(start.Offset()), int(p.Rbrace.Offset())
+		if i > 0 && i < j && j < len(src) && src[i-1] == '?' && src[j] == '}' {
+			p.Exp.Word = &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{
+				ValuePos: start, ValueEnd: p.Rbrace, Value: strings.Clone(src[i:j]),
+			}}}
+		}
+		return false
+	})
 }
 
 // Syntax errors and foreground interrupts abort script input. An invalid or unfinished block must
