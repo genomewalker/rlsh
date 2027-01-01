@@ -375,6 +375,11 @@ func testNumber(env wordEnv, raw string) (formatValue, error) {
 	}
 	// Zsh reports one diagnostic and stops the script, but the
 	// comparison (including negation) still sets the exit status.
+	// In a grouped expression, a missing operand is diagnosed at
+	// the closing parenthesis. Reuse the normal interrupted-test path.
+	if err == errInteger && missingGroupOperand.MatchString(s) {
+		s = ")"
+	}
 	if strings.Contains(err.Error(), "division by zero") || simpleMathError.MatchString(s) {
 		if diagnostic := testMathError(s, err); diagnostic != nil {
 			m.reportCommandError("", diagnostic)
@@ -385,7 +390,9 @@ func testNumber(env wordEnv, raw string) (formatValue, error) {
 	return formatValue{}, err
 }
 
-var simpleMathError = regexp.MustCompile(`^(?:[.(]|[0-9]+(?:[+*/%^-]|[a-zA-Z_][a-zA-Z_0-9]*))$`)
+var missingGroupOperand = regexp.MustCompile(`^\([ \t]*(?:(?:[a-zA-Z_][a-zA-Z_0-9]*|[0-9]+)[ \t]*(?:[+*/%^-]|\*\*)[ \t]*)?\)$`)
+
+var simpleMathError = regexp.MustCompile(`^(?:[.()]|[0-9]+(?:[+*/%^-]|[a-zA-Z_][a-zA-Z_0-9]*))$`)
 
 func arithmeticWrite(node syntax.Node) bool {
 	switch x := node.(type) {

@@ -82,18 +82,7 @@ func (m *machine) commandParseError(command string, err error) error {
 		}
 		if strings.HasPrefix(pe.Text, missingComparisonPrefix) {
 			m.sourceLine = m.sourceBase + e.base + int(pe.Pos.Line())
-			// Function bodies have their own line numbering. A syntax
-			// error on the declaration line has no line number in Zsh.
-			at := int(pe.Pos.Offset())
-			if at <= len(src) && strings.Contains(src[:at], "{") {
-				f, _ := syntax.NewParser(syntax.RecoverErrors(64)).Parse(strings.NewReader(testDiagnosticPrefix(src[:at], pe)), "")
-				syntax.Walk(f, func(n syntax.Node) bool {
-					if fn, ok := n.(*syntax.FuncDecl); ok && fn.Pos().Offset() < pe.Pos.Offset() && (fn.End().IsRecovered() || fn.End().Offset() >= pe.Pos.Offset()) {
-						m.sourceLine = int(pe.Pos.Line()) - int(fn.Pos().Line())
-					}
-					return true
-				})
-			}
+			m.testFunctionLine(src, pe)
 			msg = strings.TrimPrefix(pe.Text, missingComparisonPrefix)
 			return m.reportParseContext(src, pe, msg, lastLine)
 		}
@@ -144,6 +133,9 @@ func (m *machine) commandParseError(command string, err error) error {
 			}
 			if msg, line := testExpressionDiagnostic(src, pe); msg != "" {
 				m.sourceLine = m.sourceBase + e.base + line
+				if strings.Contains(msg, "condition expected: ") {
+					m.testFunctionLine(src, pe)
+				}
 				return m.reportParseContext(src, pe, msg, lastLine)
 			}
 		}
@@ -178,6 +170,21 @@ func (m *machine) commandParseError(command string, err error) error {
 	}
 	m.reportCommandError("", errors.New(msg))
 	return exitStatus(1)
+}
+
+func (m *machine) testFunctionLine(src string, pe syntax.ParseError) {
+	// Function bodies have their own line numbering. A syntax
+	// error on the declaration line has no line number in Zsh.
+	at := int(pe.Pos.Offset())
+	if at <= len(src) && strings.Contains(src[:at], "{") {
+		f, _ := syntax.NewParser(syntax.RecoverErrors(64)).Parse(strings.NewReader(testDiagnosticPrefix(src[:at], pe)), "")
+		syntax.Walk(f, func(n syntax.Node) bool {
+			if fn, ok := n.(*syntax.FuncDecl); ok && fn.Pos().Offset() < pe.Pos.Offset() && (fn.End().IsRecovered() || fn.End().Offset() >= pe.Pos.Offset()) {
+				m.sourceLine = int(pe.Pos.Line()) - int(fn.Pos().Line())
+			}
+			return true
+		})
+	}
 }
 
 func (m *machine) reportParseContext(src string, pe syntax.ParseError, msg string, lastLine int) error {
@@ -306,6 +313,10 @@ func testExpressionDiagnostic(src string, e syntax.ParseError) (string, int) {
 	// Zsh looks past a bare ]] for the next token, falling back
 	// to the last token at EOF. Comments count as line breaks.
 	tail := src[at+len(op):]
+	// The test lexer keeps an adjacent empty group as one token.
+	if op == "(" && strings.HasPrefix(tail, ")") {
+		return nearToken("()"), int(e.Pos.Line())
+	}
 	last := op
 	closed, logical := false, false
 	for {
@@ -335,6 +346,16 @@ func testExpressionDiagnostic(src string, e syntax.ParseError) (string, int) {
 		}
 		// Zsh treats a logical continuation after ]] as more
 		// condition terms. Scan words only, never expand them.
+		if logical && strings.HasPrefix(tail, "((") {
+			// Use the parser for the span, including nested parentheses.
+			syntax.NewParser().Stmts(strings.NewReader(tail), func(st *syntax.Stmt) bool {
+				if ar, ok := st.Cmd.(*syntax.ArithmCmd); ok && int(ar.End().Offset()) <= len(tail) {
+					last = tail[:ar.End().Offset()]
+				}
+				return false
+			})
+			break
+		}
 		if logical && !strings.ContainsAny(token[:1], ";&|()<>") {
 			start := len(src) - len(tail)
 			end := start + len(token)
@@ -342,6 +363,9 @@ func testExpressionDiagnostic(src string, e syntax.ParseError) (string, int) {
 			rest := src[next:]
 			if rest == "" {
 				break
+			}
+			if strings.HasPrefix(rest, "(") {
+				return "parse error: condition expected: " + token, 1 + strings.Count(src[:next], "\n")
 			}
 			if strings.ContainsAny(rest[:1], ";&|()") {
 				tail = rest
@@ -351,10 +375,21 @@ func testExpressionDiagnostic(src string, e syntax.ParseError) (string, int) {
 				rest = rest[loc[1]:]
 				if arg := diagnosticWord(rest); arg != "" {
 					last, tail = arg, rest[len(arg):]
+					if testEnd(negationTail(tail)) {
+						return "condition expected: " + token, 1 + strings.Count(src[:len(src)-len(tail)], "\n")
+					}
 					continue
 				}
 			}
-			if word := diagnosticWord(rest); word != "" && !testEnd(rest) {
+			// Once a bare ]] was consumed above, another ]] is
+			// an operand of the malformed condition.
+			if word := diagnosticWord(rest); word != "" {
+				if !testEnd(rest) && !(len(word) == 2 && strings.HasPrefix(word, "-")) {
+					third := negationTail(rest[len(word):])
+					if arg := diagnosticWord(third); arg != "" && testEnd(negationTail(third[len(arg):])) {
+						return "condition expected: " + token, 1 + strings.Count(src[:len(src)-len(third)], "\n")
+					}
+				}
 				return testWordDiagnostic(src, start, end, next, word)
 			}
 		}
@@ -857,6 +892,9 @@ func invalidTestOperator(src string, e syntax.ParseError) (string, int) {
 	tail := src[at:]
 	if strings.ContainsAny(tail[:1], ";&|()") {
 		token := diagnosticWord(tail)
+		if strings.HasPrefix(tail, "()") {
+			token = "()"
+		}
 		if strings.HasPrefix(tail, "|&") {
 			token = "|&"
 		}
@@ -920,6 +958,9 @@ func testWordDiagnostic(src string, start, end, at int, token string) (string, i
 	}
 	if prefix && len(token) == 2 && strings.HasPrefix(token, "-") && rest != "" && !testEnd(rest) {
 		return nearToken(diagnosticWord(rest)), line
+	}
+	if strings.HasPrefix(rest, "(") && !strings.HasPrefix(rest, "()") && !prefix && !strings.HasPrefix(token, "-") {
+		return "condition expected: " + token, line
 	}
 	if rest == "" || testEnd(rest) || strings.ContainsAny(rest[:1], ";&|()") || (strings.HasPrefix(token, "-") && len(token) <= 2) {
 		return "parse error: condition expected: " + src[start:end], line

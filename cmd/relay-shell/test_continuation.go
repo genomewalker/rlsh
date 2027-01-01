@@ -47,6 +47,10 @@ func (in *commandInput) testContinuation(e syntax.ParseError, prev []testBreak) 
 	op := strings.TrimSuffix(e.Text, " must be followed by a word")
 	at := int(e.Pos.Offset())
 	end := at + len(op)
+	// The parser reports the -a file test by its canonical name.
+	if op == "-e" && end <= len(src) && src[at:end] == "-a" {
+		op = "-a"
+	}
 	if at < 1 || end > len(src) || src[at:end] != op || !strings.ContainsAny(src[at-1:at], " \t") || !strings.Contains(src[:at], "[[") {
 		return testBreak{}, false
 	}
@@ -56,6 +60,15 @@ func (in *commandInput) testContinuation(e syntax.ParseError, prev []testBreak) 
 		return testBreak{}, false
 	}
 	rest := strings.TrimLeft(src[end:], " \t")
+	if strings.HasPrefix(rest, "(") {
+		binary, found := probeTestOperator(in.testPrefix(end), at, op)
+		if found {
+			if invalid := testGroupOperand(binary, op, src, len(src)-len(rest)); invalid != nil {
+				return testBreak{invalid: invalid}, true
+			}
+		}
+		return testBreak{}, false
+	}
 	if rest != "" && rest[0] != '\n' && rest[0] != '#' && rest != "\\" && !strings.HasPrefix(rest, "\\\n") {
 		return testBreak{}, false
 	}
@@ -124,7 +137,9 @@ scan:
 		br.word = true
 		return br, true
 	}
-	if testEnd(tail) {
+	if invalid := testGroupOperand(binary, op, src, end); invalid != nil {
+		br.invalid = invalid
+	} else if testEnd(tail) {
 		pos := syntax.NewPos(uint(end), e.Pos.Line()+uint(br.lines), uint(end-strings.LastIndexByte(src[:end], '\n')))
 		msg := missingOperandMessage(binary, op, src, at, "parse error near `]]'")
 		br.invalid = syntax.ParseError{Pos: pos, Text: missingComparisonPrefix + msg}
@@ -146,7 +161,7 @@ func restoreBreaks(list []*syntax.Stmt, breaks []testBreak) error {
 		pos, op := testOperator(n)
 		if pos != nil {
 			at := int(pos.Offset())
-			if b, ok := byPos[at]; ok && b.op == op {
+			if b, ok := byPos[at]; ok && (b.op == op || b.op == "-a" && op == "-e") {
 				*pos = b.original.Pos
 				delete(byPos, at)
 			}
@@ -168,7 +183,7 @@ func probeTestOperator(prefix string, at int, op string) (binary *syntax.BinaryT
 		if group, ok := n.(*syntax.ParenTest); ok {
 			pos, name = &group.Lparen, "("
 		}
-		if pos != nil && int(pos.Offset()) == at && name == op {
+		if pos != nil && int(pos.Offset()) == at && (name == op || op == "-a" && name == "-e") {
 			found = true
 			binary, _ = n.(*syntax.BinaryTest)
 		}
@@ -274,4 +289,22 @@ func missingOperandMessage(binary *syntax.BinaryTest, op, src string, at int, ms
 		}
 	}
 	return msg
+}
+
+// Zsh recognizes () as a single token, even before a suffix. Only
+// nonempty groups can begin a pattern, regex, numeric or file operand.
+// Ordering and unary tests require an ordinary word instead.
+func testGroupOperand(binary *syntax.BinaryTest, op, src string, at int) error {
+	if at >= len(src) || src[at] != '(' || op == "!" {
+		return nil
+	}
+	token := "("
+	if strings.HasPrefix(src[at:], "()") {
+		token = "()"
+	} else if binary != nil && op != "<" && op != ">" {
+		return nil
+	}
+	pos := syntax.NewPos(uint(at), uint(1+strings.Count(src[:at], "\n")), uint(at-strings.LastIndexByte(src[:at], '\n')))
+	msg := missingOperandMessage(binary, op, src, at, nearToken(token))
+	return syntax.ParseError{Pos: pos, Text: missingComparisonPrefix + msg}
 }

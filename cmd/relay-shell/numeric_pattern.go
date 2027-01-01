@@ -51,7 +51,10 @@ func numericRangeStart(src string, end int) int {
 
 func patternOperandAt(src string, at int, problem string) (int, string) {
 	switch problem {
-	case "= must be followed by a word", "== must be followed by a word", "!= must be followed by a word":
+	case "= must be followed by a word", "== must be followed by a word", "!= must be followed by a word",
+		"-nt must be followed by a word", "-ot must be followed by a word", "-ef must be followed by a word",
+		"-eq must be followed by a word", "-ne must be followed by a word", "-lt must be followed by a word",
+		"-le must be followed by a word", "-gt must be followed by a word", "-ge must be followed by a word":
 		op, _, _ := strings.Cut(problem, " ")
 		if !strings.HasPrefix(src[at:], op) {
 			return at, ""

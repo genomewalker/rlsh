@@ -1643,7 +1643,19 @@ func comparisonCloser(src string, list []*syntax.Stmt) error {
 			return true
 		}
 		w, ok := operand.(*syntax.Word)
-		if !ok || w.Lit() != "]]" {
+		if !ok {
+			return true
+		}
+		// The Bash regex lexer can consume an empty group without
+		// asking for an operand. Check the original spelling here too.
+		if pos, op := testOperator(n); pos != nil {
+			binary, _ := n.(*syntax.BinaryTest)
+			if invalid := testGroupOperand(binary, op, src, int(w.Pos().Offset())); invalid != nil {
+				err = invalid
+				return false
+			}
+		}
+		if w.Lit() != "]]" {
 			return true
 		}
 		at, end := int(w.Pos().Offset()), int(w.End().Offset())
