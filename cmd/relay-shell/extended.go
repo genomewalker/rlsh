@@ -343,7 +343,7 @@ func zPattern(cfg *expand.Config, w *syntax.Word, extended, forced, filename boo
 			s := v.Value
 			meta = meta || pattern.HasMeta(s, 0)
 			tilde = tilde || strings.Contains(s, "~") && !strings.HasPrefix(s, "~/")
-			if filename && strings.Contains(s, "[") || strings.ContainsAny(s, "(|") || strings.Contains(s, "<") && hasNumericPattern(s) || extended && strings.ContainsAny(s, "^#") {
+			if (filename && strings.Contains(s, "[")) || strings.Contains(s, "[[:") || strings.ContainsAny(s, "(|") || strings.Contains(s, "<") && hasNumericPattern(s) || extended && strings.ContainsAny(s, "^#") {
 				active = true
 			}
 		case *syntax.ExtGlob:
@@ -402,7 +402,7 @@ func patternText(cfg *expand.Config, w *syntax.Word, forced bool) (string, error
 func escapeZPattern(s string) string {
 	var b strings.Builder
 	for _, c := range s {
-		if strings.ContainsRune("\\*?[]^#~()|<>", c) {
+		if strings.ContainsRune("\\*?[]^#~()|<>!-", c) {
 			b.WriteByte('\\')
 		}
 		b.WriteRune(c)
@@ -435,11 +435,11 @@ func (m zMatcher) allowed(s string) bool {
 // regex syntax. The remaining characters are literal, including regex
 // punctuation. Separate negative patterns avoid backtracking/lookahead.
 func compileZPattern(s string, extended bool) (zMatcher, error) {
-	return compilePathPattern(s, extended, false)
+	return (wordEnv{}).compilePathPattern(s, extended, false)
 }
 
-func compilePathPattern(s string, extended, fold bool) (zMatcher, error) {
-	return compilePatternExpr(s, extended, fold, "^(?:", ")$")
+func (env wordEnv) compilePathPattern(s string, extended, fold bool) (zMatcher, error) {
+	return env.compilePatternExpr(s, extended, fold, "^(?:", ")$")
 }
 
 // Find the closing bracket of a glob class starting at s[0]. A POSIX
@@ -484,9 +484,87 @@ func namedClassLen(s string) int {
 	return 0
 }
 
+// Character classes use shell-local variables. Quote each member as
+// data, including any dash, closing bracket or backslash in IFS.
+func (env wordEnv) namedGlobClass(name string) string {
+	value := func(key, fallback string) string {
+		if v := env.Get(key); v.IsSet() {
+			return v.String()
+		}
+		return fallback
+	}
+	members := func(s string) string {
+		var b strings.Builder
+		for _, r := range s {
+			if strings.ContainsRune("\\[]^-", r) {
+				b.WriteByte('\\')
+			}
+			b.WriteRune(r)
+		}
+		return b.String()
+	}
+	wide := !byteLocale(env)
+	alnum := "[:alnum:]"
+	if wide {
+		alnum = `\pL\p{Nd}`
+	}
+	switch name {
+	case "alnum":
+		return alnum
+	case "IDENT":
+		return alnum + "_"
+	case "WORD":
+		return alnum + members(value("WORDCHARS", "*?_-.[]~=/&;!#$%^(){}<>"))
+	case "IFS", "IFSSPACE":
+		ifs := value("IFS", " \t\n\x00")
+		if name == "IFS" {
+			return members(ifs)
+		}
+		// Adjacent equal whitespace characters designate a non-space
+		// separator. An unpaired occurrence still counts as whitespace.
+		var spaces strings.Builder
+		for i := 0; i < len(ifs); i++ {
+			if strings.IndexByte(" \t\n", ifs[i]) < 0 {
+				continue
+			}
+			if i+1 < len(ifs) && ifs[i+1] == ifs[i] {
+				i++
+			} else {
+				spaces.WriteByte(ifs[i])
+			}
+		}
+		return spaces.String()
+	}
+	if wide {
+		switch name {
+		case "alpha":
+			return `\pL`
+		case "upper":
+			return `\p{Lu}`
+		case "lower":
+			return `\p{Ll}`
+		case "space":
+			return `[:space:]\v\pZ\x{85}`
+		case "punct":
+			return `[:punct:]\pP`
+		case "graph":
+			return `\pL\pM\pN\pP\pS`
+		case "print":
+			return `\pL\pM\pN\pP\pS\p{Zs}`
+		case "cntrl":
+			return `\p{Cc}`
+		}
+	}
+	switch name {
+	case "alpha", "ascii", "blank", "cntrl", "digit", "graph", "lower", "print", "punct", "space", "upper", "xdigit":
+		return "[:" + name + ":]"
+	}
+	return ""
+}
+
 // Translate shell class members separately. RE2 rejects descending
 // ranges and unknown classes, which contribute no characters in Zsh.
-func globClassExpr(body string) string {
+func (env wordEnv) globClassExpr(body string) string {
 	neg := len(body) > 0 && (body[0] == '!' || body[0] == '^')
 	if neg {
 		body = body[1:]
@@ -508,12 +586,7 @@ func globClassExpr(body string) string {
 	}
 	for len(body) > 0 {
 		if n := namedClassLen(body); n > 0 {
-			switch body[2 : n-2] {
-			case "alnum", "alpha", "ascii", "blank", "cntrl", "digit", "graph", "lower", "print", "punct", "space", "upper", "xdigit":
-				b.WriteString(body[:n])
-			case "IDENT":
-				b.WriteString("[:alnum:]_")
-			}
+			b.WriteString(env.namedGlobClass(body[2 : n-2]))
 			body = body[n:]
 			continue
 		}
@@ -577,15 +650,15 @@ func globCasePrefix(s string) int {
 
 func isGlobCaseFlag(s string) bool { return s != "" && globCasePrefix(s) == len(s) }
 
-func compilePatternExpr(s string, extended, fold bool, before, after string) (zMatcher, error) {
+func (env wordEnv) compilePatternExpr(s string, extended, fold bool, before, after string) (zMatcher, error) {
 	initial := globExact
 	if fold {
 		initial = globFold
 	}
-	return compileCasePattern(s, extended, initial, before, after)
+	return env.compileCasePattern(s, extended, initial, before, after)
 }
 
-func compileCasePattern(s string, extended bool, initial globCase, before, after string) (zMatcher, error) {
+func (env wordEnv) compileCasePattern(s string, extended bool, initial globCase, before, after string) (zMatcher, error) {
 	var m zMatcher
 	flags := "(?s)"
 	if initial == globFold {
@@ -708,7 +781,7 @@ func compileCasePattern(s string, extended bool, initial globCase, before, after
 			if end < 0 {
 				return m, fmt.Errorf("invalid glob class")
 			}
-			expr := globClassExpr(s[1:end])
+			expr := env.globClassExpr(s[1:end])
 			atom = expr
 			// Bracket expressions match the original case even with NO_CASE_GLOB.
 			if initial == globFold || extended {

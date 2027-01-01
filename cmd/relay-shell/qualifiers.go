@@ -616,7 +616,7 @@ func globSortMetadata(fi os.FileInfo) globMetadata {
 	return globMetadata{size: fi.Size(), links: int64(st.Nlink), modified: fi.ModTime().UnixNano(), accessed: access.Nano(), changed: change.Nano()}
 }
 
-func orderGlob(values []string, order []globSortKey, span string, numeric bool, names map[string]string) []string {
+func orderGlob(values []string, order []globSortKey, span string, numeric bool, names map[string]string, locale string) []string {
 	unsorted := len(order) > 0 && order[0].kind == 'N'
 	if !unsorted && len(order) > 0 && len(values) > 1 {
 		var meta, targets map[string]globMetadata
@@ -643,6 +643,25 @@ func orderGlob(values []string, order []globSortKey, span string, numeric bool, 
 				}
 			}
 		}
+		byName := slices.ContainsFunc(order, func(k globSortKey) bool { return k.kind == 'n' })
+		// Different names can share a locale key. Preserve the directory
+		// stream until after filtering and use the platform sort for ties.
+		var keys map[string]string
+		if byName && locale != "C" && locale != "POSIX" {
+			fields := make([]sortField, len(values))
+			for i, path := range values {
+				name := path
+				if names != nil {
+					name = names[path]
+				}
+				fields[i] = sortField{name, name, path}
+			}
+			collateFields(locale, fields)
+			keys = make(map[string]string, len(values))
+			for _, field := range fields {
+				keys[field.key] = field.order
+			}
+		}
 		// Zsh sorts the directory stream and emits it backwards. The
 		// direction matters when a key compares several entries equal.
 		compare := func(a, b string) int {
@@ -663,10 +682,14 @@ func orderGlob(values []string, order []globSortKey, span string, numeric bool, 
 				var c int
 				switch key.kind {
 				case 'n':
+					ak, bk := aName, bName
+					if keys != nil {
+						ak, bk = keys[aName], keys[bName]
+					}
 					if numeric {
-						c = compareNumbered(aName, bName, false)
+						c = compareDigits(aName, bName, false, ak, bk)
 					} else {
-						c = strings.Compare(aName, bName)
+						c = strings.Compare(ak, bk)
 					}
 				case 'd':
 					c = compareGlobDepth(aName, bName)
@@ -692,7 +715,7 @@ func orderGlob(values []string, order []globSortKey, span string, numeric bool, 
 		}
 		// An unmodified path is a unique tie breaker, so the common
 		// name sort can stay entirely in Go.
-		if names == nil && slices.ContainsFunc(order, func(k globSortKey) bool { return k.kind == 'n' }) {
+		if names == nil && keys == nil && byName {
 			slices.SortStableFunc(values, compare)
 		} else {
 			sortTiedGlobs(values, compare)
@@ -1005,6 +1028,12 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 		if err != nil {
 			return nil, qualifierError{err}
 		}
+	}
+	locale := shellLocale(env, "LC_COLLATE")
+	if opts.ReadDir2 != nil {
+		if len(mods.order) == 0 && locale != "C" && locale != "POSIX" {
+			mods.order = []globSortKey{{kind: 'n'}}
+		}
 		if len(mods.order) != 0 {
 			opts.ReadDir2 = readDirectoryOrder
 		}
@@ -1021,7 +1050,7 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 	if len(mods.order) == 0 && mods.numeric && len(values) > 1 {
 		slices.SortFunc(values, func(a, b string) int { return compareNumbered(a, b, false) })
 	}
-	if q != "" || mods.mark {
+	if q != "" || mods.mark || len(mods.order) != 0 {
 		if strings.HasPrefix(q, "(#q") && !env.opts.extendedGlob {
 			return nil, fmt.Errorf("unknown file attribute: #")
 		}
@@ -1060,7 +1089,7 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 					mods.order = []globSortKey{{kind: 'n'}}
 				}
 			}
-			kept = orderGlob(kept, mods.order, mods.span, mods.numeric, names)
+			kept = orderGlob(kept, mods.order, mods.span, mods.numeric, names, locale)
 			if names != nil {
 				for i, path := range kept {
 					kept[i] = names[path]
@@ -1317,13 +1346,13 @@ func recursiveGlobDirs(cfg *expand.Config, roots globStream, part globComponent,
 		part.expr, literal = name, true
 	}
 	if !literal && part.expr != "*" {
-		m, err := compileFilenamePattern(part.expr, true, fold)
+		m, err := env.compileFilenamePattern(part.expr, true, fold)
 		if err != nil {
 			return nil, err
 		}
 		match = m
 		if !dots && strings.Contains(part.expr, ".") {
-			dot, err := compileFilenamePattern(explicitDotPattern(part.expr), true, fold)
+			dot, err := env.compileFilenamePattern(explicitDotPattern(part.expr), true, fold)
 			if err != nil {
 				return nil, err
 			}
@@ -1466,13 +1495,13 @@ func walkGlob(cfg *expand.Config, parts []globComponent, zsh, extended bool, mod
 		}
 		var matches, hidden func(string) bool
 		if zsh {
-			m, err := compileFilenamePattern(part, extended, fold)
+			m, err := env.compileFilenamePattern(part, extended, fold)
 			if err != nil {
 				return nil, err
 			}
 			matches = m
 			if !dots && strings.HasPrefix(part, "(") && strings.Contains(part, ".") {
-				hidden, err = compileFilenamePattern(explicitDotPattern(part), extended, fold)
+				hidden, err = env.compileFilenamePattern(explicitDotPattern(part), extended, fold)
 				if err != nil {
 					return nil, err
 				}
@@ -1520,7 +1549,7 @@ func walkGlob(cfg *expand.Config, parts []globComponent, zsh, extended bool, mod
 		// NO_CASE_GLOB overrides leading flags. A switch within
 		// the component sets the exclusion's initial mode directly.
 		var err error
-		allow, err = compileFilenamePattern(last.pathFilter, true, fold && !last.pathSwitched)
+		allow, err = env.compileFilenamePattern(last.pathFilter, true, fold && !last.pathSwitched)
 		if err != nil {
 			return nil, err
 		}

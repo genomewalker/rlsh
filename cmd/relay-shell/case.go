@@ -73,7 +73,7 @@ func matchWord(cfg *expand.Config, w *syntax.Word, subject string) (bool, error)
 		if byteLocale(env) {
 			subject, expr = matchBytes(subject), matchBytes(expr)
 		}
-		m, err := env.opts.compilePattern(expr)
+		m, err := env.compilePattern(expr)
 		if err != nil {
 			return false, err
 		}

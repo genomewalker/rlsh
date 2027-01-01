@@ -83,7 +83,7 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, flags pa
 		before = "^.*(" + before
 		after += ")"
 	}
-	m, err := compilePatternExpr(expr, env.opts.extendedGlob, false, before, after)
+	m, err := env.compilePatternExpr(expr, env.opts.extendedGlob, false, before, after)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +91,7 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, flags pa
 	// Alternation can defeat ungreedy repetition in shortest matches.
 	exact := m.negate || len(m.exclude) > 0 || short && !suffix && strings.Contains(expr, "|")
 	if exact {
-		m, err = compileZPattern(expr, env.opts.extendedGlob)
+		m, err = env.compilePathPattern(expr, env.opts.extendedGlob, false)
 		if err != nil {
 			return nil, err
 		}

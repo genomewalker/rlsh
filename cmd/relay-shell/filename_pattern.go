@@ -57,10 +57,10 @@ func exactCaseLiteral(s string, fold bool) (string, bool) {
 // Keep ordinary patterns on the regular expression path. For grouped
 // exclusions, combine sets of possible end offsets so a later suffix
 // can still use a shorter match.
-func compileFilenamePattern(s string, extended, fold bool) (func(string) bool, error) {
+func (env wordEnv) compileFilenamePattern(s string, extended, fold bool) (func(string) bool, error) {
 	scopedFlags := (fold || strings.Contains(s, "|")) && strings.Contains(s, "(#")
 	if !extended || !strings.Contains(s, "(") || (!strings.ContainsAny(s, "~^") && !scopedFlags) {
-		m, err := compilePathPattern(s, extended, fold)
+		m, err := env.compilePathPattern(s, extended, fold)
 		return m.matches, err
 	}
 	// NO_CASE_GLOB sets the initial matching mode after leading flags.
@@ -70,7 +70,7 @@ func compileFilenamePattern(s string, extended, fold bool) (func(string) bool, e
 	if fold {
 		mode.active = globFold
 	}
-	root, err := parseFilenameExpr(s, &mode, 0)
+	root, err := env.parseFilenameExpr(s, &mode, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +185,7 @@ func (m *filenameCase) exclude() {
 
 // Split alternatives before exclusions. Quoted operators and bracket
 // expressions remain in their original regex atoms.
-func parseFilenameExpr(s string, mode *filenameCase, level int) (*filenameExpr, error) {
+func (env wordEnv) parseFilenameExpr(s string, mode *filenameCase, level int) (*filenameExpr, error) {
 	if level > 128 {
 		return nil, fmt.Errorf("glob pattern nested too deeply")
 	}
@@ -235,7 +235,7 @@ func parseFilenameExpr(s string, mode *filenameCase, level int) (*filenameExpr, 
 	}
 	n := new(filenameExpr)
 	add := func(part string) error {
-		child, err := parseFilenameExpr(part, mode, level+1)
+		child, err := env.parseFilenameExpr(part, mode, level+1)
 		if err == nil {
 			n.parts = append(n.parts, child)
 		}
@@ -291,7 +291,7 @@ func parseFilenameExpr(s string, mode *filenameCase, level int) (*filenameExpr, 
 		return n, add(s[1:])
 	}
 	if len(groups) == 0 {
-		m, err := compileCasePattern(s, true, mode.active, "^(?:", ")$")
+		m, err := env.compileCasePattern(s, true, mode.active, "^(?:", ")$")
 		n.atom = m
 		return n, err
 	}
@@ -314,7 +314,7 @@ func parseFilenameExpr(s string, mode *filenameCase, level int) (*filenameExpr, 
 			continue
 		}
 		nested := *mode
-		child, err := parseFilenameExpr(s[span[0]+1:span[1]-1], &nested, level+1)
+		child, err := env.parseFilenameExpr(s[span[0]+1:span[1]-1], &nested, level+1)
 		if err != nil {
 			return nil, err
 		}

@@ -94,6 +94,10 @@ func (o optionState) globWord(w *syntax.Word) *syntax.Word {
 	return &copyWord
 }
 
+func (env wordEnv) compilePattern(expr string) (zMatcher, error) {
+	return env.compilePathPattern(env.opts.quotePattern(expr), env.opts.extendedGlob, false)
+}
+
 func (o optionState) compilePattern(expr string) (zMatcher, error) {
 	return compileZPattern(o.quotePattern(expr), o.extendedGlob)
 }

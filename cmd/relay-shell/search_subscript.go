@@ -372,11 +372,11 @@ func searchPattern(cfg *expand.Config, p *syntax.ParamExp, raw string) (string, 
 }
 
 // With (e), metacharacters in both source and expanded operands are literal.
-func (f searchFlags) matcher(pat string, opts optionState) (func(string) bool, error) {
+func (f searchFlags) matcher(pat string, env wordEnv) (func(string) bool, error) {
 	if f.literal {
 		return func(s string) bool { return s == pat }, nil
 	}
-	m, err := compilePatternExpr(opts.quotePattern(pat), opts.extendedGlob, false, "^(?:", ")$")
+	m, err := env.compilePattern(pat)
 	if err != nil {
 		return nil, err
 	}
@@ -402,7 +402,7 @@ func searchAssoc(cfg *expand.Config, p *syntax.ParamExp, table map[string]string
 	values := !keys || flags.has("v")
 	var match func(string) bool
 	if !keyPatterns {
-		match, err = f.matcher(pat, env.opts)
+		match, err = f.matcher(pat, env)
 		if err != nil {
 			return nil, err
 		}
@@ -412,7 +412,7 @@ func searchAssoc(cfg *expand.Config, p *syntax.ParamExp, table map[string]string
 		subject := table[key]
 		switch {
 		case keyPatterns:
-			match, err = f.matcher(key, env.opts)
+			match, err = f.matcher(key, env)
 			if err != nil {
 				continue
 			}
@@ -577,7 +577,7 @@ func findSearch(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, f sea
 	var value string
 	if v.Kind == expand.Indexed {
 		env, _ := cfg.Env.(wordEnv)
-		matcher, err := f.matcher(pat, env.opts)
+		matcher, err := f.matcher(pat, env)
 		if err != nil {
 			return "", false, err
 		}
@@ -614,7 +614,7 @@ func findSearch(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, f sea
 			return "", false, nil
 		}
 		env, _ := cfg.Env.(wordEnv)
-		at, err := f.scalarOffset(subject, pat, size, last, env.opts, end)
+		at, err := f.scalarOffset(subject, pat, size, last, env, end)
 		if err != nil {
 			return "", false, err
 		}
@@ -644,10 +644,10 @@ func findSearch(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, f sea
 
 // A start position limits the start of the match, not its end. In
 // particular, a reverse search at position 1 can match a whole word.
-func (f searchFlags) scalarOffset(subject, pat string, size int, last bool, opts optionState, end bool) (int, error) {
-	extended := opts.extendedGlob
+func (f searchFlags) scalarOffset(subject, pat string, size int, last bool, env wordEnv, end bool) (int, error) {
+	extended := env.opts.extendedGlob
 	if !f.literal {
-		pat = opts.quotePattern(pat)
+		pat = env.opts.quotePattern(pat)
 	}
 	glob := !f.literal && strings.ContainsAny(pat, "*?[]()^~#|"+string(rune(92)))
 	// Zsh adds a trailing wildcard for a start search and a leading
@@ -675,7 +675,7 @@ func (f searchFlags) scalarOffset(subject, pat string, size int, last bool, opts
 			if last {
 				prefix = "^.*"
 			}
-			m, err := compilePatternExpr(pat, extended, false, prefix+"(", after)
+			m, err := env.compilePatternExpr(pat, extended, false, prefix+"(", after)
 			if err != nil {
 				return -1, err
 			}
@@ -712,7 +712,7 @@ func (f searchFlags) scalarOffset(subject, pat string, size int, last bool, opts
 				before = "^(?:.*"
 			}
 		}
-		m, err := compilePatternExpr(pat, extended, false, before, after)
+		m, err := env.compilePatternExpr(pat, extended, false, before, after)
 		if err != nil {
 			return -1, err
 		}
@@ -921,14 +921,14 @@ func assocWriteKey(cfg *expand.Config, a *syntax.Assign) (string, error) {
 			if f.mode == 'k' {
 				// Keys are patterns in a reverse lookup.
 				for key := range cfg.Env.Get(a.Name.Value).Map {
-					matcher, e := env.opts.compilePattern(key)
+					matcher, e := env.compilePattern(key)
 					if e == nil && matcher.matches(pat) {
 						matched = true
 						break
 					}
 				}
 			} else {
-				matcher, e := f.matcher(pat, env.opts)
+				matcher, e := f.matcher(pat, env)
 				if e != nil {
 					return "", e
 				}
