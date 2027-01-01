@@ -159,6 +159,14 @@ func isTestExpressionError(e syntax.ParseError) bool {
 // Arithmetic expressions can fail with the very same parser message.
 // Confirm an actual test node using the spelling accepted on replay.
 func (in *commandInput) testExpressionError(e syntax.ParseError) syntax.ParseError {
+	// For an unmatched ) the parser points at [[. It has already
+	// stopped on the offending physical line. Keep the opener offset
+	// for substitution diagnostics and never request another line.
+	if e.Text == unmatchedTestClose {
+		line := 1 + strings.Count(in.source.String(), "\n")
+		e.Pos = syntax.NewPos(e.Pos.Offset(), uint(line), e.Pos.Col())
+		return e
+	}
 	op, ok := strings.CutSuffix(e.Text, " must be followed by an expression")
 	if !ok || (op != "!" && op != "(" && op != "&&" && op != "||") {
 		return e
@@ -706,10 +714,12 @@ func heredocDiagnostic(src string, e syntax.ParseError, last, base int) (string,
 	return "parse error", last
 }
 
+const unmatchedTestClose = "reached ) without matching [[ with ]]"
+
 func isTestOperatorError(e syntax.ParseError) bool {
 	return strings.HasPrefix(e.Text, "not a valid test operator: ") ||
 		e.Text == "expected &&, || or ]] after complex expr" ||
-		e.Text == "reached ) without matching [[ with ]]"
+		e.Text == unmatchedTestClose
 }
 
 // The parser flags the unexpected operator. Zsh instead names the
@@ -720,7 +730,7 @@ func invalidTestOperator(src string, e syntax.ParseError) (string, int) {
 	if at >= len(src) {
 		return "", 0
 	}
-	if e.Text == "reached ) without matching [[ with ]]" {
+	if e.Text == unmatchedTestClose {
 		return nearToken(")"), int(e.Pos.Line())
 	}
 	if !isTestOperatorError(e) {
@@ -788,6 +798,21 @@ func testWordDiagnostic(src string, start, end, at int, token string) (string, i
 			return nearToken(diagnosticWord(after)), line
 		}
 		if after != "" && !testEnd(after) && !strings.ContainsAny(after[:1], ";&|()") {
+			// A user-defined infix condition accepts exactly two
+			// operands. Zsh scans any extra words to the delimiter
+			// before rejecting the condition. Keep quoted words intact.
+			if len(token) > 2 && conditionName.MatchString(token) {
+				tail := after
+				syntax.NewParser().Words(strings.NewReader(after), func(w *syntax.Word) bool {
+					stop := int(w.End().Offset())
+					if stop > len(after) || testEnd(after[w.Pos().Offset():]) {
+						return false
+					}
+					tail = conditionTail(after, stop)
+					return !conditionBoundary(tail)
+				})
+				line += strings.Count(after[:len(after)-len(tail)], "\n")
+			}
 			return "condition expected: " + src[start:end], line
 		}
 	}
