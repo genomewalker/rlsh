@@ -25,8 +25,11 @@ func (in *commandInput) nestedMask(at int) string {
 		remaining := 32
 		budget = &remaining
 	}
-	start := nameOperand(in.source.String(), at)
-	end := in.operandEnd(start, budget)
+	src := in.source.String()
+	start := nameOperand(src, at)
+	quoted := strings.HasPrefix(src[start:], "${") &&
+		strings.Contains(src[start:min(len(src), start+4096)], "'") && in.nestedQuoted(at)
+	end := in.operandEnd(start, budget, quoted)
 	if end == 0 {
 		return ""
 	}
@@ -45,7 +48,38 @@ func (in *commandInput) nestedMask(at int) string {
 	return mask
 }
 
-func (in *commandInput) operandEnd(start int, budget *int) int {
+// Replace the rejected expansion with a simple default at the same
+// offset. The recovered syntax tree distinguishes outer double quotes
+// from completed quotes and quotes outside a command substitution.
+func (in *commandInput) nestedQuoted(at int) bool {
+	src := in.source.String()
+	if at >= 3 && src[at-3:at] == "${#" {
+		at--
+	}
+	if at < 2 || src[at-2:at] != "${" {
+		return false
+	}
+	prefix := src[:at]
+	if len(in.replayed) >= at {
+		prefix = in.replayed[:at]
+	}
+	if !strings.Contains(prefix, `"`) {
+		return false
+	}
+	f, err := syntax.NewParser(syntax.RecoverErrors(64)).Parse(strings.NewReader(prefix+"x:-v}"), "")
+	if err != nil {
+		return false
+	}
+	quoted := false
+	visitQuotedDefaults(f.Stmts, func(p *syntax.ParamExp) {
+		if int(p.Pos().Offset()) == at-2 {
+			quoted = true
+		}
+	})
+	return quoted
+}
+
+func (in *commandInput) operandEnd(start int, budget *int, outerQuoted bool) int {
 	src := in.source.String()
 	// Inner quotes enclose exactly one substitution. The surrounding
 	// expansion still controls its own field splitting and operators.
@@ -58,7 +92,7 @@ func (in *commandInput) operandEnd(start int, budget *int) int {
 	case strings.HasPrefix(src[start:], "$("):
 		end = in.commandEnd(start, budget)
 	case strings.HasPrefix(src[start:], "$"+"{"):
-		end = in.parameterEnd(start, budget)
+		end = in.parameterEnd(start, budget, outerQuoted || quoted)
 	}
 	if end == 0 {
 		return 0
@@ -70,13 +104,17 @@ func (in *commandInput) operandEnd(start int, budget *int) int {
 		}
 		end++
 	}
-	if end >= len(src) || !strings.ContainsRune("}[:#%/+-?", rune(src[end])) {
+	if !operandSuffix(src, end) {
 		return 0
 	}
 	return end
 }
 
-func (in *commandInput) parameterEnd(start int, budget *int) int {
+func operandSuffix(src string, end int) bool {
+	return end < len(src) && strings.ContainsRune("}[:#%/+-?", rune(src[end]))
+}
+
+func (in *commandInput) parameterEnd(start int, budget *int, outerQuoted bool) int {
 	src := in.source.String()
 	depth, flagEnd, operand := 0, 0, -1
 	for i := start; i < len(src) && i-start < 4096; i++ {
@@ -102,7 +140,7 @@ func (in *commandInput) parameterEnd(start int, budget *int) int {
 			}
 			// A default word may contain a quoted closing brace or
 			// another substitution. Let the word parser find its end.
-			if end := in.defaultEnd(i-1, operand, depth, budget); end != 0 {
+			if end := in.defaultEnd(i-1, operand, depth, budget, outerQuoted); end != 0 {
 				if depth == 1 {
 					return end
 				}
@@ -136,7 +174,7 @@ func (in *commandInput) parameterEnd(start int, budget *int) int {
 				if i != operand {
 					return 0
 				}
-				end := in.operandEnd(i, budget)
+				end := in.operandEnd(i, budget, outerQuoted)
 				if end == 0 {
 					return 0
 				}
@@ -151,7 +189,7 @@ func (in *commandInput) parameterEnd(start int, budget *int) int {
 // Probe only the original source. Parsing never runs a default word.
 // Match the entire parameter, including its operator, before skipping
 // any bytes that could change the surrounding expression's structure.
-func (in *commandInput) defaultEnd(start, operand, depth int, budget *int) int {
+func (in *commandInput) defaultEnd(start, operand, depth int, budget *int, outerQuoted bool) int {
 	src := in.source.String()
 	word := operand
 	for word < len(src) && word-start < 4096 && (src[word] == '_' || src[word] >= 'a' && src[word] <= 'z' || src[word] >= 'A' && src[word] <= 'Z' || src[word] >= '0' && src[word] <= '9') {
@@ -172,12 +210,17 @@ func (in *commandInput) defaultEnd(start, operand, depth int, budget *int) int {
 			if strings.Count(raw, "$"+"{")+depth-1 > 16 {
 				return 0
 			}
+			wantEnd := len("print ") + len(raw)
+			if outerQuoted {
+				raw = `"` + raw + `"`
+				wantEnd++
+			}
 			stmts, err := in.probeOperand(raw, budget)
 			if err != nil {
 				continue
 			}
-			p, err := singleParameter(stmts, false)
-			if err != nil || !defaultOperator(p.Exp) || int(p.End().Offset()) != len("print ")+len(raw) {
+			p, err := singleParameter(stmts, outerQuoted)
+			if err != nil || !defaultOperator(p.Exp) || int(p.End().Offset()) != wantEnd {
 				return 0
 			}
 			if p.Exp.Word != nil {

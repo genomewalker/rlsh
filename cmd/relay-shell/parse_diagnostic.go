@@ -429,6 +429,11 @@ func substitutionDiagnostics(src string, e syntax.ParseError, msg string) (strin
 		return msg, nil
 	}
 	prefix := src[:pos]
+	// Complete the rejected parameter name so an open command
+	// substitution and its enclosing quotes survive recovery.
+	if msg == "unmatched '" && (strings.HasSuffix(prefix, "${") || strings.HasSuffix(prefix, "${#")) {
+		prefix += "x}"
+	}
 	prefix = testDiagnosticPrefix(prefix, e)
 	stmts, err := probeGroups(prefix)
 	if err != nil {
@@ -598,6 +603,33 @@ func diagnosticWord(tail string) string {
 	return token
 }
 
+// A failed nested name is reported at its flags or inner dollar.
+// Inspect the operand itself to distinguish an unclosed single quote
+// from a literal apostrophe followed by a malformed outer operator.
+func nestedDiagnostic(src string, at int) string {
+	if !strings.HasSuffix(src[:at], "${") && !strings.HasSuffix(src[:at], "${#") {
+		return ""
+	}
+	start := nameOperand(src, at)
+	if !strings.HasPrefix(src[start:], "${") || !strings.Contains(src[start:], "'") {
+		return ""
+	}
+	var in commandInput
+	in.source.WriteString(src)
+	if in.nestedQuoted(at) {
+		budget := 32
+		if end := in.parameterEnd(start, &budget, true); end != 0 && end < len(src) && !operandSuffix(src, end) {
+			return "bad substitution"
+		}
+	} else {
+		_, err := syntax.NewParser().Parse(strings.NewReader(src[start:]), "")
+		if e, ok := err.(syntax.ParseError); ok && e.Text == "reached EOF without closing quote '" {
+			return "unmatched '"
+		}
+	}
+	return ""
+}
+
 func parseDiagnostic(src string, err error) string {
 	if lang, ok := err.(syntax.LangError); ok {
 		if lang.Feature == `"${ stmts;}"` && strings.HasSuffix(strings.TrimSpace(src), "${") {
@@ -612,6 +644,11 @@ func parseDiagnostic(src string, err error) string {
 	pos := int(e.Pos.Offset())
 	if pos >= len(src) {
 		return ""
+	}
+	if e.Text == "invalid parameter name" || e.Text == "parameter expansion requires a literal" {
+		if msg := nestedDiagnostic(src, pos); msg != "" {
+			return msg
+		}
 	}
 	// A quoted operand must wrap a substitution, and cannot
 	// immediately follow the length marker.

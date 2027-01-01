@@ -128,3 +128,23 @@ func TestNestedDefaultBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestNestedApostropheBoundary(t *testing.T) {
+	for _, tt := range []struct{ prefix, suffix, want string }{
+		{`print "`, `}}"`, `(U)${x:-a'b}`},
+		{`print "done" `, `}}`, ""},
+		{`print "$(`, `}})"`, ""},
+		{`print "`, `}tail}"`, ""},
+		{`print "`, `}$(touch BAD)}"`, ""},
+	} {
+		prefix := tt.prefix + "${"
+		src := prefix + "(U)${x:-a'b" + tt.suffix
+		if got := testNestedMask(src, len(prefix)); got != tt.want {
+			t.Errorf("mask for %q = %q, want %q", src, got, tt.want)
+		}
+	}
+	// A malformed suffix must never admit a command from a default.
+	if got := testNestedMask(`"${(U)${x:-a'b$(touch BAD)}tail}"`, 3); got != "" {
+		t.Errorf("masked malformed operand as %q", got)
+	}
+}
