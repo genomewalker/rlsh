@@ -4,7 +4,9 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
@@ -195,4 +197,93 @@ func trimCommandHeredocs(list []*syntax.Stmt, full, suffix string, stops []strin
 		}
 	}
 	return true
+}
+
+// mvdan v3.12 compares a quoted stop word starting at the final byte
+// of the line's first rune. On its specific error, give the parser an
+// ASCII stop word and recheck the complete command before execution.
+// Never change body text or guess where a rewritten header came from.
+func repairQuotedHeredoc(src string, err error) (string, bool) {
+	var e inputParseError
+	var pe syntax.ParseError
+	if !errors.As(err, &e) || !errors.As(e.error, &pe) {
+		return "", false
+	}
+	if pe.Text == forBodyError {
+		_, err = probeGroups(e.src)
+		if !errors.As(err, &pe) {
+			return "", false
+		}
+	}
+	stop, ok := strings.CutPrefix(pe.Text, "unclosed here-document '")
+	if !ok || !strings.HasSuffix(stop, "'") || stop[0] < utf8.RuneSelf || strings.ContainsAny(stop, "\r\n") {
+		return "", false
+	}
+	stop = strings.TrimSuffix(stop, "'")
+	at := int(pe.Pos.Offset())
+	// A short loop can have a rewritten prefix. Match every byte from
+	// the failing redirect to EOF, including any subsequent commands.
+	if at >= len(e.src) || !strings.HasSuffix(src, e.src[at:]) {
+		return "", false
+	}
+	op := strings.TrimLeft(e.src[at:], "0123456789")
+	if !strings.HasPrefix(op, "<<") {
+		return "", false
+	}
+	word, tabs := strings.CutPrefix(op[2:], "-")
+	word = strings.TrimLeft(word, " \t")
+	var size int
+	_ = syntax.NewParser().Words(strings.NewReader(word), func(w *syntax.Word) bool {
+		if w.Pos().Offset() == 0 && quotedDelimiter(&syntax.Redirect{Word: w}) {
+			size = int(w.End().Offset())
+		}
+		return false
+	})
+	if size == 0 || size > len(word) || strings.ContainsAny(word[:size], "\r\n") {
+		return "", false
+	}
+	marker := "__rlsh_hdoc_0"
+	for i := 1; strings.Contains(src, marker); i++ {
+		marker = "__rlsh_hdoc_" + strconv.Itoa(i)
+	}
+	header := "'" + marker + "'"
+	rest := word[size:]
+	// A matching line can be part of a continued header or a previous
+	// document. Probe through this candidate only. An earlier or still
+	// pending redirect means the line must be left alone.
+	revised := e.src[:len(e.src)-len(word)] + header
+	probes := 0
+	for line := 0; ; {
+		i := strings.IndexByte(rest[line:], '\n')
+		if i < 0 {
+			break
+		}
+		line += i + 1
+		raw, _, _ := strings.Cut(rest[line:], "\n")
+		value := raw
+		if tabs {
+			value = strings.TrimLeft(value, "\t")
+		}
+		if value != stop {
+			continue
+		}
+		if probes == 64 {
+			return "", false
+		}
+		probes++
+		pos := line + len(raw) - len(stop)
+		_, err := probeGroups(revised + rest[:pos] + marker)
+		if err != nil {
+			pending, ok := err.(syntax.ParseError)
+			if !ok || !strings.HasPrefix(pending.Text, "unclosed here-document '") {
+				return "", false
+			}
+			if pending.Pos.Offset() <= pe.Pos.Offset() {
+				continue
+			}
+		}
+		rest = rest[:pos] + marker + rest[pos+len(stop):]
+		break
+	}
+	return src[:len(src)-len(word)] + header + rest, true
 }

@@ -545,12 +545,11 @@ func native(home string, args []string) error {
 			}
 			break
 		}
-		if strings.Contains(strings.TrimSuffix(args[1], "\n"), "\n") {
-			if err := checkCommandString(args[1], m.parseDisabled); err != nil {
-				return m.commandParseError(args[1], err)
-			}
+		command, err := prepareCommandString(args[1], m.parseDisabled)
+		if err != nil {
+			return m.commandParseError(command, err)
 		}
-		m.commandEnd = 1 + strings.Count(strings.TrimRight(args[1], " \t\r\n"), "\n")
+		m.commandEnd = 1 + strings.Count(strings.TrimRight(command, " \t\r\n"), "\n")
 		if job := m.background.subshell; job != nil {
 			m.errorTrap = job.ErrorTrap
 			m.sourceBase = job.LineOffset
@@ -563,13 +562,13 @@ func native(home string, args []string) error {
 			m.sourceBase = stageLine - 1
 			m.commandEnd += stageLine - 1
 		}
-		if err := m.program(args[1], false); err != nil {
+		if err := m.program(command, false); err != nil {
 			if errors.Is(err, errBareBackground) {
 				m.sourceLine = m.sourceBase + 1
 				m.reportCommandError("", errBareBackground)
 				return exitStatus(1)
 			}
-			return m.commandParseError(args[1], err)
+			return m.commandParseError(command, err)
 		}
 	case len(args) >= 2 && args[0] == "run":
 		b, err := os.ReadFile(args[1])
@@ -729,6 +728,24 @@ func commandLines(src string, n *int) func() (string, error) {
 		line, src, more = strings.Cut(src, "\n")
 		(*n)++
 		return strings.TrimSuffix(line, "\r"), nil
+	}
+}
+
+func prepareCommandString(src string, disabled map[string]bool) (string, error) {
+	if !strings.Contains(strings.TrimSuffix(src, "\n"), "\n") &&
+		!(strings.Contains(src, "<<") && strings.IndexFunc(src, func(r rune) bool { return r > 127 }) >= 0) {
+		return src, nil
+	}
+	for tries := 0; ; tries++ {
+		err := checkCommandString(src, disabled)
+		if err == nil || tries == 64 {
+			return src, err
+		}
+		revised, ok := repairQuotedHeredoc(src, err)
+		if !ok {
+			return src, err
+		}
+		src = revised
 	}
 }
 
