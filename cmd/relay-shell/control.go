@@ -288,16 +288,19 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				continue
 			}
 		}
-		if !in.disabled["else"] && strings.Contains(in.source.String(), "else") {
-			src := replayed
-			src += in.source.String()[len(src):]
-			if pos, at := misplacedElse(src, result, err); pos.IsValid() {
-				if at >= 0 && !bodies[at] {
+		if original := in.source.String(); strings.Contains(original, "else") || strings.Contains(original, "elif") || strings.Contains(original, "fi") {
+			src := replayed + original[len(replayed):]
+			if strings.ContainsAny(src, "=<>") {
+				if at := branchSeparator(src, result, err, in.disabled); at >= 0 && !bodies[at] {
 					bodies[at] = true
 					err = replay(syntax.LangBash)
 					continue
 				}
-				err = syntax.ParseError{Pos: pos, Text: `"else" can only be used in an if`}
+			}
+			if !in.disabled["else"] && strings.Contains(src, "else") {
+				if pos := misplacedElse(src, result, err); pos.IsValid() {
+					err = syntax.ParseError{Pos: pos, Text: `"else" can only be used in an if`}
+				}
 			}
 		}
 		if maskDisown(in.source.String(), result, err, suffix) {

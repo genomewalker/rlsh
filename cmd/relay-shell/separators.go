@@ -158,11 +158,76 @@ func logicalTail(src string, e syntax.ParseError) int {
 	return at
 }
 
+// After a redirect or assignment Bash can consume a branch keyword
+// as the command name. Locate the first such word, then reparse the
+// complete input with a separator. Never execute the recovered tree.
+func branchSeparator(src string, stmts []*syntax.Stmt, err error, disabled map[string]bool) int {
+	if err != nil {
+		e, ok := err.(syntax.ParseError)
+		if !ok {
+			return -1
+		}
+		prefix := src
+		switch e.Text {
+		case `"then" can only be used in an if`, `"fi" can only be used to end an if`, `"else" can only be used in an if`:
+			// A swallowed elif can make its then an unexpected token.
+			if at := int(e.Pos.Offset()); at < len(src) {
+				prefix = src[:at]
+			}
+		case `if statement must end with "fi"`:
+		default:
+			return -1
+		}
+		f, _ := syntax.NewParser(syntax.RecoverErrors(64)).Parse(strings.NewReader(prefix), "")
+		stmts = f.Stmts
+	}
+	sep := -1
+	for _, st := range stmts {
+		syntax.Walk(st, func(n syntax.Node) bool {
+			if sep >= 0 {
+				return false
+			}
+			x, ok := n.(*syntax.Stmt)
+			if !ok {
+				return true
+			}
+			c, ok := x.Cmd.(*syntax.CallExpr)
+			if !ok || len(c.Args) == 0 {
+				return true
+			}
+			word := c.Args[0].Lit()
+			if word != "else" && word != "elif" && word != "fi" || disabled[word] {
+				return true
+			}
+			at := int(c.Args[0].Pos().Offset())
+			if at <= 0 || at >= len(src) || !listKeyword(src[at:], word) || src[at-1] != ' ' && src[at-1] != '\t' {
+				return true
+			}
+			if len(c.Assigns) > 0 || len(x.Redirs) > 0 && int(x.Redirs[0].Pos().Offset()) < at {
+				sep = at - 1
+			}
+			return sep < 0
+		})
+		if sep >= 0 {
+			break
+		}
+	}
+	return sep
+}
+
 // Bash also accepts "else" as a command after a list operator. In Zsh
 // it is a reserved word, even if the command would be short-circuited.
-func misplacedElse(src string, stmts []*syntax.Stmt, err error) (syntax.Pos, int) {
-	sep := -1
+func misplacedElse(src string, stmts []*syntax.Stmt, err error) syntax.Pos {
 	var found syntax.Pos
+	// A later stray fi can hide an earlier else parsed as a command.
+	// Only inspect independently complete statements before that fi.
+	if e, ok := err.(syntax.ParseError); ok && e.Text == `"fi" can only be used to end an if` {
+		if at := int(e.Pos.Offset()); at < len(src) {
+			if f, prefixErr := syntax.NewParser().Parse(strings.NewReader(src[:at]), ""); prefixErr == nil {
+				stmts, err = f.Stmts, nil
+			}
+		}
+	}
 	if err != nil {
 		// A compound else body can fail before the parser returns a
 		// statement. Verify the operator on the prefix, never by spelling
@@ -185,10 +250,10 @@ func misplacedElse(src string, stmts []*syntax.Stmt, err error) (syntax.Pos, int
 			_, e := syntax.NewParser().Parse(strings.NewReader(src[:i]), "")
 			pe, ok := e.(syntax.ParseError)
 			if ok && int(pe.Pos.Offset()) == at && pe.Text == src[at:off]+" must be followed by a statement" {
-				return syntax.NewPos(uint(i), uint(1+strings.Count(src[:i], "\n")), uint(i-strings.LastIndexByte(src[:i], '\n'))), -1
+				return syntax.NewPos(uint(i), uint(1+strings.Count(src[:i], "\n")), uint(i-strings.LastIndexByte(src[:i], '\n')))
 			}
 		}
-		return found, sep
+		return found
 	}
 	for _, st := range stmts {
 		syntax.Walk(st, func(n syntax.Node) bool {
@@ -202,12 +267,6 @@ func misplacedElse(src string, stmts []*syntax.Stmt, err error) (syntax.Pos, int
 					break
 				}
 				found = c.Args[0].Pos()
-				// A leading assignment or redirect is itself a command.
-				// Separate it from the branch only at an actual blank.
-				at := int(found.Offset())
-				if at > 0 && at <= len(src) && (src[at-1] == ' ' || src[at-1] == '\t') && (len(c.Assigns) > 0 || len(x.Redirs) > 0 && x.Redirs[0].Pos().Offset() < found.Offset()) {
-					sep = at - 1
-				}
 			case *syntax.FuncDecl:
 				if !x.RsrvWord && x.Name != nil && x.Name.Value == "else" {
 					found = x.Name.Pos()
@@ -215,12 +274,11 @@ func misplacedElse(src string, stmts []*syntax.Stmt, err error) (syntax.Pos, int
 			}
 			if found.IsValid() && (int(found.Offset()) >= len(src) || !listKeyword(src[found.Offset():], "else")) {
 				found = syntax.Pos{}
-				sep = -1
 			}
 			return true
 		})
 	}
-	return found, sep
+	return found
 }
 
 func listKeyword(tail, word string) bool {
