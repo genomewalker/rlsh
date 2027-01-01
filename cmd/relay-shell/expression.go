@@ -573,6 +573,31 @@ func updateIntegerElement(cfg *expand.Config, p *syntax.ParamExp, op string, pos
 	return val.integer(), err
 }
 
+// Zsh keeps a bare reference on the arithmetic stack until the
+// operator consumes it. The right operand is popped first. Computed
+// left operands (including ++ and unary +) already have a value.
+func deferredLeft(x *syntax.BinaryArithm) bool {
+	switch x.Op.String() {
+	case "&&", "||", "?", ":", ",":
+		return false
+	}
+	left := x.X
+	for {
+		switch v := left.(type) {
+		case *syntax.ParenArithm:
+			left = v.X
+		case *syntax.Word:
+			if syntax.ValidName(v.Lit()) {
+				return true
+			}
+			p := arithmeticElement(v)
+			return p != nil && p.Short && p.Dollar == p.Param.ValuePos
+		default:
+			return false
+		}
+	}
+}
+
 // Preserve short-circuiting even in assignments and nested arithmetic.
 // The expansion library evaluates both operands of logical operators.
 func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
@@ -695,6 +720,17 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 			if p := arithmeticElement(x.X); p != nil {
 				return updateIntegerElement(cfg, p, x.Op.String(), false, x.Y)
 			}
+		} else if deferredLeft(x) {
+			b, err := arithmetic(cfg, x.Y)
+			if err != nil {
+				return 0, err
+			}
+			a, err := arithmetic(cfg, x.X)
+			if err != nil {
+				return 0, err
+			}
+			copy.X, copy.Y = literal(a), literal(b)
+			return expand.Arithm(cfg, &copy)
 		} else {
 			a, err := arithmetic(cfg, x.X)
 			if err != nil {

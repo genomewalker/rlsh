@@ -127,6 +127,17 @@ func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatV
 		if f, ok := signedExponent(x); ok {
 			return child(f)
 		}
+		if m.writable && deferredLeft(x) {
+			b, err := child(x.Y)
+			if err != nil {
+				return zero, err
+			}
+			a, err := child(x.X)
+			if err != nil {
+				return zero, err
+			}
+			return numericBinary(x.Op.String(), a, b)
+		}
 		a, e := child(x.X)
 		if e != nil {
 			return zero, e
