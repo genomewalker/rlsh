@@ -50,7 +50,8 @@ func (m *machine) let(args []string) error {
 	env := wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc, opts: m.options()}
 	for _, arg := range args {
 		n, err := letNumber(m, env, strings.TrimSpace(arg))
-		if _, blocked := err.(readonlyError); blocked {
+		switch err.(type) {
+		case readonlyError, invalidScalarIndex:
 			m.reportCommandError("", err)
 			m.status = 1
 			return nil

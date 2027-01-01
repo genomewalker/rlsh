@@ -70,7 +70,8 @@ func (m *machine) expression(s *syntax.Stmt, cfg *expand.Config) {
 		var n formatValue
 		n, err = m.arithmeticNumber(cfg, x.X)
 		ok = n.number() != 0
-		if _, blocked := err.(readonlyError); blocked {
+		switch err.(type) {
+		case readonlyError, invalidScalarIndex:
 			m.reportCommandError("", err)
 			m.status = 2
 			return
@@ -402,6 +403,131 @@ func addSignedOffset(cfg *expand.Config, n int, offset *syntax.ParamExp) (int, e
 	return n + d, nil
 }
 
+func arithmeticElement(expr syntax.ArithmExpr) *syntax.ParamExp {
+	w, ok := expr.(*syntax.Word)
+	if !ok || len(w.Parts) != 1 {
+		return nil
+	}
+	p, ok := w.Parts[0].(*syntax.ParamExp)
+	if !ok || p.Index == nil || p.Length || p.Excl || p.Width || p.Exp != nil || p.Slice != nil || p.Repl != nil || p.Names != 0 || !syntax.ValidName(p.Param.Value) {
+		return nil
+	}
+	return p
+}
+
+// Zsh evaluates the RHS first. It may change both the subscript variable
+// and the value a compound assignment will read.
+func (e arithmeticEnv) updateElement(p *syntax.ParamExp, op string, post bool, eval func(syntax.ArithmExpr) (formatValue, error), rhs syntax.ArithmExpr) (formatValue, error) {
+	var zero, old formatValue
+	name := p.Param.Value
+	m := e.shell
+	if m == nil {
+		return zero, errInteger
+	}
+	var err error
+	val := formatValue{i: 1}
+	if rhs != nil {
+		val, err = eval(rhs)
+		if err != nil {
+			return zero, err
+		}
+	}
+	if err := m.checkWritable(name); err != nil {
+		return zero, err
+	}
+	cfg := &expand.Config{Env: e.wordEnv, NoUnset: m.nounset}
+	v := e.rawVariable(name)
+	a := &syntax.Assign{Name: p.Param, Index: p.Index}
+	if v.Kind == expand.Associative {
+		// Do not turn data in a key into an executable expansion.
+		w, ok := p.Index.(*syntax.Word)
+		if !ok || w.Lit() == "" || wholeArrayIndex(w) || m.assoc[name] == nil || m.aliasParameter(name) || name == "commands" {
+			return zero, errIndex
+		}
+	} else {
+		idx, err := arrayIndexText(cfg, p.Index)
+		if err != nil {
+			return zero, err
+		}
+		if _, err = arrayOffset(idx, 0); err != nil {
+			return zero, err
+		}
+		if idx == "0" {
+			return zero, invalidScalarIndex(name)
+		}
+		a.Index = mathLiteral(idx)
+	}
+	if op != "=" {
+		old, err = eval(&syntax.Word{Parts: []syntax.WordPart{p}})
+		if err != nil {
+			return zero, err
+		}
+		if op == "++" {
+			op = "+="
+		} else if op == "--" {
+			op = "-="
+		}
+		val, err = numericBinary(strings.TrimSuffix(op, "="), old, val)
+		if err != nil {
+			return zero, err
+		}
+	}
+	if e.stageWrites != nil {
+		m.rememberVariable(e.stageWrites, name)
+	}
+	a.Value = mathLiteral(val.arithmeticText())
+	switch {
+	case v.Kind == expand.Associative:
+		var order assocOrder
+		pairs, err := assocAssignment(cfg, a, "", &order)
+		if err != nil {
+			return zero, err
+		}
+		if err = m.setOrderedAssoc(name, pairs, order); err != nil {
+			return zero, err
+		}
+	case v.Kind == expand.String && v.IsSet():
+		if isIntegerKind(m.types[name]) || isFloatKind(m.types[name]) {
+			return zero, errInteger
+		}
+		text, err := scalarAssignment(cfg, a, e.rawVariable(name).Str)
+		if err != nil {
+			return zero, err
+		}
+		if err = m.assign(name, text, m.types[name]); err != nil {
+			return zero, err
+		}
+	default:
+		list, err := arrayAssignment(cfg, a, "")
+		if err != nil {
+			return zero, err
+		}
+		if err = m.setArray(name, list); err != nil {
+			return zero, err
+		}
+	}
+	if post {
+		return old, nil
+	}
+	return val, nil
+}
+
+func mathLiteral(s string) *syntax.Word {
+	return &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: s}}}
+}
+
+func updateIntegerElement(cfg *expand.Config, p *syntax.ParamExp, op string, post bool, rhs syntax.ArithmExpr) (int, error) {
+	e, ok := cfg.Env.(arithmeticEnv)
+	if !ok {
+		return 0, errInteger
+	}
+	val, err := e.updateElement(p, op, post, func(expr syntax.ArithmExpr) (formatValue, error) {
+		n, err := arithmetic(cfg, expr)
+		return formatValue{i: n}, err
+	}, rhs)
+	return val.integer(), err
+}
+
 // Preserve short-circuiting even in assignments and nested arithmetic.
 // The expansion library evaluates both operands of logical operators.
 func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
@@ -492,6 +618,9 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 		return arithmetic(cfg, x.X)
 	case *syntax.UnaryArithm:
 		if x.Op == syntax.Inc || x.Op == syntax.Dec {
+			if p := arithmeticElement(x.X); p != nil {
+				return updateIntegerElement(cfg, p, x.Op.String(), x.Post, nil)
+			}
 			return expand.Arithm(cfg, x)
 		}
 		v, err := arithmetic(cfg, x.X)
@@ -508,7 +637,11 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 			return arithmetic(cfg, joined)
 		}
 		copy := *x
-		if !arithmeticWrite(x) {
+		if arithmeticWrite(x) {
+			if p := arithmeticElement(x.X); p != nil {
+				return updateIntegerElement(cfg, p, x.Op.String(), false, x.Y)
+			}
+		} else {
 			a, err := arithmetic(cfg, x.X)
 			if err != nil {
 				return 0, err
