@@ -169,6 +169,11 @@ completion = ("f(){ print -r -- $WIDGET $WIDGETFUNC $CONTEXT $CURRENT $PREFIX:$S
               "print -r -- $? $compstate[nmatches] >>trace; }; "
               "zle -C custom complete-word f; bindkey '^Xc' custom; a='%s'")
 for cmd, initial, edit in [
+    ("local -a a data other out more; a=( apple apricot applet app apple ); "
+     "data=( a b c d e f ); other=( A B ); compadd -D data -D other -O out -A more -a a; "
+     "print -r -- $? $compstate[nmatches] : $data : $other : $out : $more >>trace; "
+     "compadd -D a -a a; print -r -- $? $a >>trace; compadd -O out xxx; "
+     "print -r -- $? $#out >>trace; compadd apple", "print app", "X"),
     ("comptags -i ctx a b; comptry -m 'a:one' 'b a:two'; comptags -N && ! comptags -R b && "
      "comptags -N && comptags -A a x && comptags -A b y && comptags -A a z && "
      "print -r -- $x $y $z >>trace && compadd apple", "print app", "X"),

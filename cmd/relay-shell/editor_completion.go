@@ -267,6 +267,7 @@ func (c *widgetCompletion) insertion(mode string) (string, bool, string) {
 }
 
 type compaddOptions struct {
+	filters                                   []string
 	array, keys, unmatched, literal, unsorted bool
 	file, removable                           bool
 	group                                     string
@@ -305,7 +306,7 @@ func parseCompadd(args []string) (compaddOptions, []string, error) {
 					args = args[1:]
 				}
 			case 'n': // Only affects list display.
-			case 'P', 'S', 'p', 's', 'i', 'I', 'J', 'V', 'X', 'd', 'W':
+			case 'P', 'S', 'p', 's', 'i', 'I', 'J', 'V', 'X', 'd', 'W', 'D', 'A', 'O':
 				v := flags
 				flags = ""
 				if v == "" {
@@ -313,6 +314,9 @@ func parseCompadd(args []string) (compaddOptions, []string, error) {
 						return o, nil, fmt.Errorf("compadd: missing argument: -%c", opt)
 					}
 					v, args = args[0], args[1:]
+				}
+				if opt == 'D' {
+					o.filters = append(o.filters, v)
 				}
 				if _, set := o.args[opt]; !set {
 					o.args[opt] = v
@@ -348,13 +352,28 @@ func (m *machine) compadd(args []string) error {
 	tail, explicit := o.args['S']
 	m.status = 1
 	var group *completionGroup
+	// Output options select candidates without inserting them. Keep indices
+	// in the original argument list so -D works with parallel arrays, even
+	// when the input array itself is a destination.
+	_, output := o.args['O']
+	_, matches := o.args['A']
+	filter := output || matches || len(o.filters) > 0
+	var selected []string
+	var indices []int
+	index := -1
 	add := func(s string) {
+		index++
 		part := o.args['p'] + s + o.args['s']
 		if !o.unmatched {
 			matched := strings.HasPrefix(part, prefix) || strings.HasPrefix(visible+part, prefix)
 			if !matched || !strings.HasSuffix(part, suffix) || len(prefix)+len(suffix) > len(visible)+len(part) {
 				return
 			}
+		}
+		if filter {
+			indices = append(indices, index)
+			selected = append(selected, s)
+			return
 		}
 		if !o.literal {
 			var ok bool
@@ -408,6 +427,28 @@ func (m *machine) compadd(args []string) error {
 				add(s)
 			}
 		}
+	}
+	if filter {
+		for _, name := range o.filters {
+			original := m.arrays[name]
+			var values []string
+			for _, i := range indices {
+				if i < len(original) {
+					values = append(values, original[i])
+				}
+			}
+			if err := m.setArray(name, values); err != nil {
+				return err
+			}
+		}
+		for _, opt := range []byte{'O', 'A'} {
+			if name, ok := o.args[opt]; ok {
+				if err := m.setArray(name, append([]string(nil), selected...)); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	}
 	if state := m.assoc["compstate"]; state != nil {
 		state["nmatches"] = strconv.Itoa(c.count)
