@@ -685,6 +685,10 @@ func parseSource(first string, next func() (string, error), disabled map[string]
 	var used lexerControls
 	used.observe(first)
 	var lines []string
+	var doc streamHeredoc
+	if !command {
+		doc.observe(first)
+	}
 	for {
 		encode, decode, markers, err := used.mapping("")
 		if err != nil {
@@ -694,7 +698,7 @@ func parseSource(first string, next func() (string, error), disabled map[string]
 		if encode != nil {
 			line = encode.Replace(first)
 		}
-		at, retry := 0, false
+		at, retry, probe := 0, false, false
 		read := next
 		if next != nil {
 			read = func() (string, error) {
@@ -702,11 +706,18 @@ func parseSource(first string, next func() (string, error), disabled map[string]
 					return "", io.EOF
 				}
 				if at == len(lines) {
+					if doc.candidate {
+						probe = true
+						return "", io.EOF
+					}
 					s, err := next()
 					if err != nil {
 						return "", err
 					}
 					lines = append(lines, s)
+					if !command {
+						doc.observe(s)
+					}
 					before := used
 					used.observe(s)
 					// A continuation may introduce a reserved rune or
@@ -727,6 +738,10 @@ func parseSource(first string, next func() (string, error), disabled map[string]
 		}
 		list, full, query, err := parseMaskedLine(line, read, disabled, command, queries)
 		if retry {
+			continue
+		}
+		if probe {
+			first, lines = doc.close(first, lines, err, encode, decode)
 			continue
 		}
 		if encode != nil {
@@ -913,7 +928,7 @@ func prepareCommandString(src string, disabled map[string]bool) (string, error) 
 		if err == nil || tries == 64 {
 			return src, err
 		}
-		revised, ok := repairQuotedHeredoc(src, err)
+		revised, ok := repairQuotedHeredoc(src, err, nil)
 		if !ok {
 			return src, err
 		}

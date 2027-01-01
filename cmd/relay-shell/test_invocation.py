@@ -1,6 +1,7 @@
 """Exercise the actual executable, including its operating system shebang path."""
 from pathlib import Path
 import os
+import select
 import shutil
 import subprocess as sp
 import sys
@@ -87,6 +88,15 @@ with tempfile.TemporaryDirectory() as d:
          "A\x80\n\x82\n\x81\n\x83\nnext\n".encode()),
         ("cat <<'EOF'\nEOF\x80\ntouch marker\nEOF\nprint done", 0,
          "EOF\x80\ntouch marker\ndone\n".encode()),
+        ("cat <<'猫'\n\x80\n\x81\ntouch marker\n猫\nprint next", 0,
+         "\x80\n\x81\ntouch marker\nnext\n".encode()),
+        ("cat <<'猫' <<'ß'\nß\ntouch marker\n猫\nhello\nß\nprint next", 0,
+         "ß\ntouch marker\nhello\nnext\n".encode()),
+        ("cat <<'猫' \\\n猫\ntouch marker\n猫\nprint next", 0, b"next\n"),
+        ("cat <<-'\x81'\n\t\x82\n\ttouch marker\n\t\x81\nprint next", 0,
+         "\x82\ntouch marker\nnext\n".encode()),
+        ("cat <<'猫'\n__rlsh_hdoc_0\ntouch marker\n猫\nprint next", 0,
+         b"__rlsh_hdoc_0\ntouch marker\nnext\n"),
         ("alias rlsh_test_alias='\x81touch marker'\nrlsh_test_alias", 127, b""),
         ("( \x81touch marker )", 127, b""),
         ("print $(\x81touch marker)", 0, b"\n"),
@@ -98,6 +108,19 @@ with tempfile.TemporaryDirectory() as d:
                          capture_output=True, timeout=5, cwd=d, env=env)
             assert not Path(d, "marker").exists(), (src, args, got)
             assert (got.returncode, got.stdout) == (status, output), (src, args, got)
+    # A complete redirect must run before another input line or EOF.
+    with sp.Popen([exe, "-f"], stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE,
+                  cwd=d, env=env) as shell:
+        try:
+            shell.stdin.write("cat <<'猫'\ntouch marker\n猫\n".encode())
+            shell.stdin.flush()
+            assert select.select([shell.stdout], [], [], 5)[0]
+            assert os.read(shell.stdout.fileno(), 128) == b"touch marker\n"
+            assert shell.communicate(b"print done\n", timeout=5) == (b"done\n", b"")
+            assert shell.returncode == 0 and not Path(d, "marker").exists()
+        finally:
+            if shell.poll() is None:
+                shell.kill()
     for chars in ("\x80" + "".join(map(chr, range(130, 160))),
                   "\r" + "".join(map(chr, range(1, 32)))):
         got = run([exe, "-fc", "touch marker; print '" + chars + "'"])

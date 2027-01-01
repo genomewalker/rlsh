@@ -203,7 +203,7 @@ func trimCommandHeredocs(list []*syntax.Stmt, full, suffix string, stops []strin
 // of the line's first rune. On its specific error, give the parser an
 // ASCII stop word and recheck the complete command before execution.
 // Never change body text or guess where a rewritten header came from.
-func repairQuotedHeredoc(src string, err error) (string, bool) {
+func repairQuotedHeredoc(src string, err error, stream *streamHeredoc) (string, bool) {
 	var e inputParseError
 	var pe syntax.ParseError
 	if !errors.As(err, &e) || !errors.As(e.error, &pe) {
@@ -241,6 +241,18 @@ func repairQuotedHeredoc(src string, err error) (string, bool) {
 	})
 	if size == 0 || size > len(word) || strings.ContainsAny(word[:size], "\r\n") {
 		return "", false
+	}
+	if stream != nil {
+		// Avoid replaying an entire document for every Unicode body line.
+		// The stream tracks the original bytes across marker changes.
+		last := src[strings.LastIndexByte(src, '\n')+1:]
+		if tabs {
+			last = strings.TrimLeft(last, "\t")
+		}
+		if last != stop {
+			stream.pending = stop
+			return "", false
+		}
 	}
 	marker := "__rlsh_hdoc_0"
 	for i := 1; strings.Contains(src, marker); i++ {
@@ -282,8 +294,61 @@ func repairQuotedHeredoc(src string, err error) (string, bool) {
 				continue
 			}
 		}
+		if stream != nil && pos+len(stop) != len(rest) {
+			return "", false
+		}
 		rest = rest[:pos] + marker + rest[pos+len(stop):]
-		break
+		return src[:len(src)-len(word)] + header + rest, true
+	}
+	// Only -c may synthesize a stop at EOF.
+	if stream != nil {
+		return "", false
 	}
 	return src[:len(src)-len(word)] + header + rest, true
+}
+
+// A possible quoted delimiter must be checked before asking for another
+// physical line. Only the parser can distinguish a stop from data in a
+// previous document, a continued header or a quoted string.
+type streamHeredoc struct {
+	initials  map[rune]bool
+	candidate bool
+	pending   string
+}
+
+func (h *streamHeredoc) observe(line string) {
+	value := strings.TrimLeft(line, "\t")
+	r, _ := utf8.DecodeRuneInString(value)
+	h.candidate = h.initials[r] && (h.pending == "" || value == h.pending)
+	if strings.Contains(line, "<<") {
+		for _, c := range line {
+			if c >= utf8.RuneSelf {
+				if h.initials == nil {
+					h.initials = make(map[rune]bool)
+				}
+				h.initials[c] = true
+			}
+		}
+	}
+}
+
+func (h *streamHeredoc) close(first string, lines []string, err error, encode, decode *strings.Replacer) (string, []string) {
+	h.candidate = false
+	h.pending = ""
+	src := first + "\n" + strings.Join(lines, "\n")
+	if encode != nil {
+		src = encode.Replace(src)
+	}
+	revised, ok := repairQuotedHeredoc(src, err, h)
+	if !ok {
+		if decode != nil {
+			h.pending = decode.Replace(h.pending)
+		}
+		return first, lines
+	}
+	if decode != nil {
+		revised = decode.Replace(revised)
+	}
+	parts := strings.Split(revised, "\n")
+	return parts[0], parts[1:]
 }
