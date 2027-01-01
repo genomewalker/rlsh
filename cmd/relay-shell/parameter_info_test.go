@@ -53,12 +53,25 @@ func TestIndirectWriteRejectsPartialOrActiveIndex(t *testing.T) {
 	m := &machine{}
 	cfg := &expand.Config{Env: wordEnv{machine: m, shell: map[string]string{"i": "1"}, assignDefault: func(name, value string) error { t.Fatalf("unexpected scalar write to %q", name); return nil }}}
 	for _, ref := range []string{"missing[1]tail", "missing[1][2]", "missing[i++]", "missing[i=2]", "missing[$(touch injected)]", "missing[999999999]"} {
-		target := indirectWrite{target: ref}
+		target := elementWrite{target: ref}
 		if err := target.assign(cfg, "missing", "foo"); err == nil {
 			t.Errorf("accepted write via %q", ref)
 		}
 	}
 	if cfg.Env.Get("i").Str != "1" || cfg.Env.Get("missing").IsSet() {
 		t.Fatal("failed write changed the environment")
+	}
+}
+
+func TestForcedIndexSource(t *testing.T) {
+	for _, raw := range []string{"[]", "[1][2]", "[1]tail", "[i=2]", "[$(touch injected)]", "[1;exit]", "[1\n2]", "[1 2]"} {
+		if forcedIndex(raw) != nil {
+			t.Errorf("accepted index %q", raw)
+		}
+	}
+	for _, raw := range []string{"[1]", "[$i]", "[i++]", "[i+1]", "[key]"} {
+		if forcedIndex(raw) == nil {
+			t.Errorf("rejected index %q", raw)
+		}
 	}
 }

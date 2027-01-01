@@ -354,3 +354,20 @@ func restoreMathName(p *syntax.ParamExp, names map[int]string) {
 		delete(names, at)
 	}
 }
+
+// Accept only a complete, bounded source expression in ${a[i]::=word}.
+// Expanded values never pass through the parser.
+func forcedIndex(raw string) syntax.ArithmExpr {
+	if len(raw) < 3 || len(raw) > 4098 || raw[0] != '[' || raw[len(raw)-1] != ']' {
+		return nil
+	}
+	sub := raw[1 : len(raw)-1]
+	if strings.Trim(sub, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$+-*/%&|^~<>() \t") != "" || strings.Contains(sub, "$(") {
+		return nil
+	}
+	expr, err := syntax.NewParser().Arithmetic(strings.NewReader(sub))
+	if err != nil || expr == nil || int(expr.End().Offset()) != len(strings.TrimRight(sub, " \t")) {
+		return nil
+	}
+	return expr
+}

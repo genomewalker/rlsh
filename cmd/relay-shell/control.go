@@ -566,8 +566,18 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		// In ${name::=word}, let the parser read the first colon as
 		// part of the name. Restore only a confirmed parameter suffix.
 		if at >= 2 && src[at-2:at+1] == "::=" && masks[at-2] == "" {
-			masks[at-2] = ":"
-			filters[at-1] = ":"
+			start := at - 2
+			// A subscript must end the parsed name. Keep a simple
+			// source index with the colon for child serialization.
+			if start > 0 && src[start-1] == ']' {
+				open := strings.LastIndexByte(src[:start-1], '[')
+				if open <= 0 || masks[open] != "" || forcedIndex(src[open:start]) == nil {
+					break
+				}
+				start = open
+			}
+			masks[start] = src[start : at-1]
+			filters[at-1] = masks[start]
 			err = replay(syntax.LangBash)
 			continue
 		}

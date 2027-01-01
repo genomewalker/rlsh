@@ -518,6 +518,15 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	forceAssign := p.Exp != nil && p.Exp.Op == syntax.AssignUnsetOrNull && strings.HasSuffix(name, ":")
 	if forceAssign {
 		name = strings.TrimSuffix(name, ":")
+		if open := strings.IndexByte(name, '['); open > 0 && namePattern.MatchString(name[:open]) {
+			index := forcedIndex(name[open:])
+			if index == nil || p.Index != nil {
+				return nil, 0, false, errIndex
+			}
+			copy := *p
+			copy.Index = index
+			p, name = &copy, name[:open]
+		}
 	}
 	name, filter := splitFilter(name)
 	zip := strings.HasPrefix(filter, ":^")
@@ -653,6 +662,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		return nil, 0, false, expand.UnsetParameterError{Node: p, Message: "unbound variable"}
 	}
 	var search, selection string
+	var writeIndex syntax.ArithmExpr
 	literalKey := false
 	if w, ok := p.Index.(*syntax.Word); ok && w.Lit() != "" {
 		token := "[" + w.Lit() + "]"
@@ -720,15 +730,16 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		} else if key, ok := p.Index.(*syntax.Word); missingTest && ok && namePattern.MatchString(key.Lit()) {
 			idx = "0"
 		} else {
-			// Evaluate explicit arithmetic in the parsed source once.
+			// Resolve nested source expressions before reading the index.
 			// Never parse an expanded parameter value as shell input.
 			var expr syntax.ArithmExpr
 			expr, err = nestedArithmeticText(cfg, indexExpansion, p.Index)
 			if err == nil {
 				idx, err = readIndex(cfg, expr)
+				writeIndex = expr
 			}
 		}
-		if err == errIndex && flags.has("P") && !indirectIndex && p.Exp != nil &&
+		if err == errIndex && !indirectIndex && p.Exp != nil &&
 			(p.Exp.Op == syntax.AssignUnset || p.Exp.Op == syntax.AssignUnsetOrNull) {
 			return nil, 0, false, invalidScalarIndex(name)
 		}
@@ -897,8 +908,8 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			}
 		}
 		// A nonzero scalar position beyond the end is set but empty.
-		// An unset-only indirect default must leave the scalar intact.
-		if flags.has("P") && !indirectIndex && scalar && v.IsSet() && idx != "0" && search == "" {
+		// An unset-only default must leave the scalar intact.
+		if !indirectIndex && scalar && v.IsSet() && idx != "0" && search == "" {
 			set = true
 		}
 		if indirectIndex && flags.has("k") && !scalar && search == "" {
@@ -1038,15 +1049,17 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		arrayMode := strings.Count(flags.opts, "A")
 		assignable := (scalar || arrayMode > 0) && !single && p.Index == nil && namePattern.MatchString(name)
 		// A read can use a prefix. A write must resolve the full name.
-		var indirect *indirectWrite
+		var element *elementWrite
 		if flags.has("P") && p.Param.Value != name {
 			assignable = false
 			if arrayMode == 0 && !indirectIndex {
-				indirect = &indirectWrite{target: p.Param.Value, kind: v.Kind, index: idx, single: single && search == "" && cut == nil}
+				element = &elementWrite{target: p.Param.Value, kind: v.Kind, index: idx, single: single && search == "" && cut == nil}
 			}
+		} else if !flags.has("P") && p.Index != nil && single && search == "" && cut == nil && arrayMode == 0 && namePattern.MatchString(name) {
+			element = &elementWrite{kind: v.Kind, index: idx, single: true, expr: writeIndex}
 		}
 		var result wordResult
-		list, replaced, err = result.parameterDefault(cfg, p, name, sep, list, set && !forceAssign, arraySubject, assignable, quoted, arrayMode, indirect)
+		list, replaced, err = result.parameterDefault(cfg, p, name, sep, list, set && !forceAssign, arraySubject, assignable, quoted, arrayMode, element)
 		if err != nil {
 			return nil, 0, false, err
 		}
@@ -1786,21 +1799,23 @@ func assignmentBound(cfg *expand.Config, expr syntax.ArithmExpr) (int64, error) 
 	return int64(next.integer()), nil
 }
 
-// Use the index already resolved during lookup. An unset target has no
-// lookup index, so resolve it only when its default is actually selected.
-type indirectWrite struct {
+// Zsh evaluates a direct arithmetic index once for lookup and again
+// after expanding a selected assignment word. Indirect names remain
+// restricted to inert subscripts, including when the target is unset.
+type elementWrite struct {
+	expr          syntax.ArithmExpr
 	target, index string
 	kind          expand.ValueKind
 	single        bool
 }
 
-func (w *indirectWrite) assign(cfg *expand.Config, name, value string) error {
+func (w *elementWrite) assign(cfg *expand.Config, name, value string) error {
 	env, ok := cfg.Env.(wordEnv)
 	if !ok || env.machine == nil || env.assignDefault == nil {
 		return errors.New("read-only environment")
 	}
 	rest := strings.TrimPrefix(w.target, name)
-	if !namePattern.MatchString(name) || !strings.HasPrefix(rest, "[") || strings.IndexByte(rest, ']') != len(rest)-1 {
+	if !namePattern.MatchString(name) || w.target != "" && (!strings.HasPrefix(w.target, name+"[") || strings.IndexByte(rest, ']') != len(rest)-1) {
 		return declarationError{"", "not an identifier: " + w.target}
 	}
 	v := env.Get(name)
@@ -1808,7 +1823,7 @@ func (w *indirectWrite) assign(cfg *expand.Config, name, value string) error {
 		return invalidScalarIndex(name)
 	}
 	idx := w.index
-	if !v.IsSet() {
+	if !v.IsSet() && w.target != "" {
 		expr, err := indirectSubscript(rest, false)
 		if err != nil {
 			return err
@@ -1819,6 +1834,12 @@ func (w *indirectWrite) assign(cfg *expand.Config, name, value string) error {
 		}
 	} else if !w.single {
 		return invalidScalarIndex(name)
+	} else if w.expr != nil {
+		var err error
+		idx, err = readIndex(cfg, w.expr)
+		if err != nil {
+			return invalidScalarIndex(name)
+		}
 	}
 	m := env.machine
 	if v.Kind == expand.Associative {

@@ -737,7 +737,7 @@ func (f paramFlags) assignArrayDefault(cfg *expand.Config, name, sep string, fie
 // Evaluate only the chosen branch. A substitution in the other branch
 // must never run. Keep an existing array as separate fields until quoting
 // and flags have been applied. Assign the original value before conversion.
-func (result *wordResult) parameterDefault(cfg *expand.Config, p *syntax.ParamExp, name, sep string, values []string, set, arraySubject, assignable, quoted bool, arrayMode int, indirect *indirectWrite) ([]string, bool, error) {
+func (result *wordResult) parameterDefault(cfg *expand.Config, p *syntax.ParamExp, name, sep string, values []string, set, arraySubject, assignable, quoted bool, arrayMode int, element *elementWrite) ([]string, bool, error) {
 	e := p.Exp
 	missing := !set
 	switch e.Op {
@@ -752,7 +752,7 @@ func (result *wordResult) parameterDefault(cfg *expand.Config, p *syntax.ParamEx
 		return values, false, nil
 	}
 	assigning := e.Op == syntax.AssignUnset || e.Op == syntax.AssignUnsetOrNull
-	if assigning && !assignable && indirect == nil {
+	if assigning && !assignable && element == nil {
 		return nil, false, errors.New("expected a scalar for default assignment")
 	}
 	word := defaultWord(e.Word, quoted)
@@ -844,8 +844,8 @@ func (result *wordResult) parameterDefault(cfg *expand.Config, p *syntax.ParamEx
 			return nil, false, errors.New("read-only environment")
 		}
 		assign := env.assignDefault
-		if indirect != nil {
-			assign = func(name, value string) error { return indirect.assign(cfg, name, value) }
+		if element != nil {
+			assign = func(name, value string) error { return element.assign(cfg, name, value) }
 		}
 		if err := assign(name, value); err != nil {
 			return nil, false, err
