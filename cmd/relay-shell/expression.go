@@ -61,6 +61,13 @@ func (m *machine) expression(s *syntax.Stmt, cfg *expand.Config) {
 	switch x := s.Cmd.(type) {
 	case *syntax.TestClause:
 		ok, err = testExpression(cfg, x.X)
+		if _, unknown := err.(unknownCondition); unknown {
+			m.reportCommandError("", err)
+			m.interrupted = true
+			m.conditionFailed = m.textDepth > 0
+			m.status = 2
+			return
+		}
 		if _, unknown := err.(unknownTestOption); unknown {
 			m.status = 3
 			return
@@ -174,12 +181,20 @@ func testOption(env wordEnv, name string) (bool, error) {
 	return false, err
 }
 
+// Resolve a bare condition only when its branch is evaluated.
+type unknownCondition string
+
+func (op unknownCondition) Error() string { return "unknown condition: " + string(op) }
+
 func testTerm(cfg *expand.Config, expr syntax.TestExpr) (bool, error) {
 	env := cfg.Env.(wordEnv)
 	switch x := expr.(type) {
 	case *syntax.ParenTest:
 		return testExpression(cfg, x.X)
 	case *syntax.Word:
+		if op := x.Lit(); len(op) == 2 && op[0] == '-' {
+			return false, unknownCondition(op)
+		}
 		v, err := testWord(cfg, x)
 		return v != "", err
 	case *syntax.UnaryTest:

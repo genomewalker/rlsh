@@ -151,6 +151,18 @@ func (m *machine) runContextText(argv []string, frame string) error {
 	// Preserve the incoming $? for the first command. Empty input succeeds.
 	for line := range strings.SplitSeq(text, "\n") {
 		if s := strings.TrimLeft(line, " \t"); s != "" && !strings.HasPrefix(s, "#") {
+			// An unknown condition aborts only the innermost eval or
+			// source. Never clear a real interrupt at this boundary.
+			defer func() {
+				if m.conditionFailed {
+					m.conditionFailed, m.interrupted = false, false
+					if frame == "eval" {
+						m.status = 2
+					} else {
+						m.status = 126
+					}
+				}
+			}()
 			if err := m.program(text, false); err != nil {
 				return fmt.Errorf("%s: %w", cmd, err)
 			}

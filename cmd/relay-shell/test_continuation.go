@@ -11,6 +11,7 @@ import (
 // allows it before the operator instead. Exchange only whitespace and
 // the operator, keeping operand offsets and subsequent lines intact.
 type testBreak struct {
+	word     bool
 	original syntax.ParseError
 	invalid  error
 	op       string
@@ -20,6 +21,14 @@ type testBreak struct {
 
 func (b testBreak) apply(buf []byte) {
 	start := int(b.original.Pos.Offset()) - 1
+	if b.word {
+		for i := start + 1 + len(b.op); i < b.end; i++ {
+			if buf[i] != '\n' {
+				buf[i] = ' '
+			}
+		}
+		return
+	}
 	copy(buf[start:b.end], strings.Repeat("\n", b.lines)+b.op+strings.Repeat(" ", b.end-start-b.lines-len(b.op)))
 }
 
@@ -111,7 +120,11 @@ scan:
 	// A second terminator can otherwise make the parser accept the
 	// first as the operand, and run commands following an invalid test.
 	tail := src[end:]
-	if strings.HasPrefix(tail, "]]") && (len(tail) == 2 || strings.ContainsAny(tail[2:3], " \t\n;&|()<>")) {
+	if binary == nil && strings.HasPrefix(op, "-") && testWordFollows(tail) {
+		br.word = true
+		return br, true
+	}
+	if testEnd(tail) {
 		pos := syntax.NewPos(uint(end), e.Pos.Line()+uint(br.lines), uint(end-strings.LastIndexByte(src[:end], '\n')))
 		msg := missingOperandMessage(binary, op, src, at, "parse error near `]]'")
 		br.invalid = syntax.ParseError{Pos: pos, Text: missingComparisonPrefix + msg}
@@ -124,6 +137,9 @@ scan:
 func restoreBreaks(list []*syntax.Stmt, breaks []testBreak) error {
 	byPos := map[int]testBreak{}
 	for _, b := range breaks {
+		if b.word {
+			continue
+		}
 		byPos[int(b.original.Pos.Offset())+b.lines-1] = b
 	}
 	syntax.Walk(&syntax.File{Stmts: list}, func(n syntax.Node) bool {
@@ -161,6 +177,16 @@ func probeTestOperator(prefix string, at int, op string) (binary *syntax.BinaryT
 // New lines can follow a replay of earlier syntax repairs. The raw
 // source alone no longer describes the prefix that the parser accepted.
 func (in *commandInput) testPrefix(end int) string {
+	if len(in.testWords) > 0 {
+		buf := []byte(in.source.String()[:end])
+		copy(buf, in.replayed)
+		for at := range in.testWords {
+			if at < end {
+				buf[at] = '_'
+			}
+		}
+		return string(buf)
+	}
 	if end <= len(in.replayed) {
 		return in.replayed[:end]
 	}

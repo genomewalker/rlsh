@@ -41,6 +41,8 @@ type commandInput struct {
 	comparisonErr  error
 	replayed       string
 	regexCost      int
+	wordCost       int
+	testWords      map[int]string
 }
 
 func (in *commandInput) Read(p []byte) (int, error) {
@@ -53,6 +55,7 @@ func (in *commandInput) Read(p []byte) (int, error) {
 		if err := in.readLine(); err != nil {
 			return 0, err
 		}
+		in.maskTestWords()
 		in.maskRegexComments()
 	}
 	n := copy(p, in.rest)
@@ -153,6 +156,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			result = f.Stmts
 			return err
 		}
+		in.maskTestWords()
 		in.maskRegexComments()
 		parser = syntax.NewParser(syntax.Variant(lang))
 		if in.next == nil {
@@ -273,6 +277,8 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		for _, br := range breaks {
 			br.apply(buf)
 		}
+		in.testWords = nil
+		in.wordCost = 0
 		in.replayed = string(buf)
 		in.rest = in.replayed + "\n"
 		result = nil
@@ -815,6 +821,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 			empty[pos] = true
 		}
+	}
+	if err == nil && len(in.testWords) > 0 {
+		err = in.restoreTestWords(result)
 	}
 	if err == nil && len(breaks) > 0 {
 		if invalid := restoreBreaks(result, breaks); invalid != nil {
@@ -1514,7 +1523,7 @@ func prefixIndex(src string) string {
 	return ""
 }
 
-// The Bash parser accepts a closing ]] as the right word in a binary
+// The Bash parser accepts a closing ]] as an operand in a
 // test and can consume a *second* ]] as the terminator. Check the actual
 // operand node and its raw spelling so quoted and escaped words stay data.
 const missingComparisonPrefix = "missing comparison: "
@@ -1522,17 +1531,30 @@ const missingComparisonPrefix = "missing comparison: "
 func comparisonCloser(src string, list []*syntax.Stmt) error {
 	var err error
 	syntax.Walk(&syntax.File{Stmts: list}, func(n syntax.Node) bool {
-		b, ok := n.(*syntax.BinaryTest)
-		if !ok || err != nil {
-			return err == nil
+		if err != nil {
+			return false
 		}
-		w, ok := b.Y.(*syntax.Word)
+		var operand syntax.TestExpr
+		switch x := n.(type) {
+		case *syntax.UnaryTest:
+			operand = x.X
+		case *syntax.BinaryTest:
+			operand = x.Y
+		default:
+			return true
+		}
+		w, ok := operand.(*syntax.Word)
 		if !ok || w.Lit() != "]]" {
 			return true
 		}
 		at, end := int(w.Pos().Offset()), int(w.End().Offset())
 		if end > len(src) || end != at+2 || src[at:end] != "]]" {
 			return true
+		}
+		b, binary := n.(*syntax.BinaryTest)
+		if !binary {
+			err = syntax.ParseError{Pos: w.Pos(), Text: missingComparisonPrefix + "parse error near `]]'"}
+			return false
 		}
 		left, right := int(b.X.Pos().Offset()), int(b.X.End().Offset())
 		if left >= right || right > at {

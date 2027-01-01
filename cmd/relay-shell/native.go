@@ -103,6 +103,7 @@ type machine struct {
 	exe, goal, draft, runRef         string
 	status                           int
 	interrupted                      bool
+	conditionFailed                  bool
 	signals                          <-chan os.Signal
 	loopDepth, testDepth             int
 	errexit, nounset                 bool
