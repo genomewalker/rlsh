@@ -203,6 +203,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	modifierMasks := map[int]bool{}
 	chains := map[int]int{}
 	var breaks []testBreak
+	var closerCommands bool
 	replay := func(lang syntax.LangVariant) error {
 		buf := []byte(in.source.String())
 		in.maskReserved(buf)
@@ -383,6 +384,14 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		src := in.source.String()
 		if at < 0 || at >= len(src) || masks[at] != "" {
 			break
+		}
+		// Zsh recognizes ]] only inside a test. Replay a rejected command
+		// word as a literal, preserving its exact spelling in the AST.
+		if e.Text == `"]]" can only be used to close a test` && strings.HasPrefix(src[at:], "]]") {
+			closerCommands = true
+			masks[at], groups[at] = "]]", "]]"
+			err = replay(syntax.LangBash)
+			continue
 		}
 		// A closing reserved word can directly follow a bare !.
 		// Confirm that the prefix really ends in a negation, not an
@@ -873,6 +882,11 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		}
 	}
 	if !probe && strings.Contains(in.source.String(), "]]") && !in.disabled["[["] {
+		if err == nil && closerCommands {
+			if invalid := testSubstitutionCloser(in.source.String(), result, groups); invalid != nil {
+				return nil, in.source.String(), invalid
+			}
+		}
 		if err != nil {
 			if invalid := in.missingComparison(); invalid != nil {
 				return nil, in.source.String(), invalid

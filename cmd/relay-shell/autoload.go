@@ -128,7 +128,8 @@ func (m *machine) restorePathBodies(raw string) error {
 		return errors.New("invalid child function table")
 	}
 	for name, data := range bodies {
-		if !validAutoloadKey(name) || functionName.MatchString(name) {
+		// The literal ]] is a valid declaration, never an autoload path.
+		if name != "]]" && (!validAutoloadKey(name) || functionName.MatchString(name)) {
 			return errors.New("invalid child function path")
 		}
 		body, err := m.functionFile("__body", "__body() "+string(data), false, &functionOrigin{})

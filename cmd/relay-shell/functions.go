@@ -136,7 +136,7 @@ func (m *machine) showFunctionWidth(name string, width int) bool {
 		}
 		body = strings.Join(lines, "\n")
 	}
-	fmt.Printf("%s () {\n%s\n}\n", name, body)
+	fmt.Printf("%s () {\n%s\n}\n", zshQuote(name), body)
 	return true
 }
 

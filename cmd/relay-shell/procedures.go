@@ -150,7 +150,7 @@ func (in *commandInput) restoreFunctionNames(list []*syntax.Stmt) bool {
 func (m *machine) declareFunction(f *syntax.FuncDecl, s *syntax.Stmt) {
 	names := strings.Fields(f.Name.Value)
 	for _, name := range names {
-		if name != "-" && !functionName.MatchString(name) {
+		if name != "-" && name != "]]" && !functionName.MatchString(name) {
 			m.fail(fmt.Errorf("expected a foreground function definition"))
 			return
 		}

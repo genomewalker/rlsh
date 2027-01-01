@@ -422,3 +422,59 @@ func deferredTestOperator(w *syntax.Word) string {
 	}
 	return ""
 }
+
+const substitutionCloser = "test closer in substitution: "
+
+// At the start of a substitution in a test, Zsh still recognizes the
+// test terminator. Only the first token inherits this context. Inspect
+// the replayed tree before allowing any part of the command to run.
+func testSubstitutionCloser(src string, list []*syntax.Stmt, groups map[int]string) error {
+	var stack []syntax.Node
+	var issue error
+	syntax.Walk(&syntax.File{Stmts: list}, func(n syntax.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		if issue != nil {
+			return false
+		}
+		stack = append(stack, n)
+		sub, ok := n.(*syntax.CmdSubst)
+		if !ok || sub.Backquotes {
+			return true
+		}
+		left := int(sub.Left.Offset())
+		if left >= len(src) || !strings.HasPrefix(src[left:], "$(") {
+			return true
+		}
+		at := len(src) - len(strings.TrimLeft(src[left+2:], " \t"))
+		if groups[at] != "]]" {
+			return true
+		}
+		context := ""
+		for i := len(stack) - 2; i >= 0; i-- {
+			switch x := stack[i].(type) {
+			case *syntax.CmdSubst:
+				return true
+			case *syntax.TestClause:
+				pos := syntax.NewPos(uint(at), sub.Left.Line(), sub.Left.Col()+uint(at-left))
+				if context == "" {
+					context = nearToken(src[left:])
+				}
+				issue = syntax.ParseError{Pos: pos, Text: substitutionCloser + context}
+				return true
+			case *syntax.DblQuoted:
+				context = `unmatched "`
+			case *syntax.ParamExp:
+				context = "closing brace expected"
+			case *syntax.BinaryTest:
+				if x.Op != syntax.AndTest && x.Op != syntax.OrTest && x.Y.Pos().Offset() <= sub.Left.Offset() && context == "" {
+					context = "parse error: condition expected: " + src[x.X.Pos().Offset():x.X.End().Offset()]
+				}
+			}
+		}
+		return true
+	})
+	return issue
+}
