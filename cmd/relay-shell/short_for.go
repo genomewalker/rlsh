@@ -317,6 +317,25 @@ func shortBodyEnd(body *syntax.Stmt, keyword string) (int, string, bool) {
 	end := int(body.End().Offset())
 	if body.Semicolon.IsValid() {
 		end = int(body.Semicolon.Offset())
+	} else {
+		// ForClause.End counts four bytes for "done" even when the
+		// terminator is "}". Follow a trailing pipeline or logical
+		// operand, keeping any redirects inside the short body.
+		last := body
+		var redirectEnd int
+		for {
+			if n := len(last.Redirs); n > 0 {
+				redirectEnd = max(redirectEnd, int(last.Redirs[n-1].End().Offset()))
+			}
+			bin, ok := last.Cmd.(*syntax.BinaryCmd)
+			if !ok {
+				break
+			}
+			last = bin.Y
+		}
+		if loop, ok := last.Cmd.(*syntax.ForClause); ok && loop.Braces && !loop.DonePos.IsRecovered() {
+			end = max(int(loop.DonePos.Offset())+1, redirectEnd)
+		}
 	}
 	closeBody := "; " + keyword
 	syntax.Walk(body, func(n syntax.Node) bool {
