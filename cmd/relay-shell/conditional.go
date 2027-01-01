@@ -558,8 +558,8 @@ func (m operatorMasks) restore(node syntax.Node) {
 			if chain && op != syntax.Pow {
 				// In v ||= w += n, Zsh writes v ||= w first. The
 				// following += applies to v, including after a short circuit.
-				w, ok := rhs.X.(*syntax.Word)
-				if !ok || !namePattern.MatchString(w.Lit()) {
+				w := counterWord(rhs.X)
+				if w == nil {
 					return true
 				}
 				first, next := *x, *rhs
