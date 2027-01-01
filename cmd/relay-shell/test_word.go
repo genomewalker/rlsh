@@ -241,6 +241,51 @@ func conditionBoundary(tail string) bool {
 	return testEnd(tail) || strings.HasPrefix(tail, ")") || strings.HasPrefix(tail, "&&") || strings.HasPrefix(tail, "||")
 }
 
+// A parenthesized pattern is one argument after a prefix condition's
+// first operand, or on the right of an infix condition. Let Words handle
+// quoted delimiters and substitutions. Only consume unquoted parentheses
+// and pattern alternatives between complete words.
+func conditionGroup(in *commandInput, start int) int {
+	depth := 1
+	for at := start + 1; ; {
+		src := in.source.String()
+		tail := conditionTail(src, at)
+		at = len(src) - len(tail)
+		if tail == "" {
+			if in.next == nil || in.readLine() != nil {
+				return 0
+			}
+			continue
+		}
+		switch tail[0] {
+		case '(':
+			depth++
+			at++
+		case ')':
+			depth--
+			at++
+			if depth == 0 {
+				if at == start+2 {
+					return 0
+				}
+				return at
+			}
+		case '|':
+			at++
+		default:
+			base := at
+			r := &testWordReader{in, tail + "\n"}
+			syntax.NewParser().Words(r, func(w *syntax.Word) bool {
+				at = base + int(w.End().Offset())
+				return true
+			})
+			if at <= base || at > in.source.Len() {
+				return 0
+			}
+		}
+	}
+}
+
 func (m unknownTests) mask(in *commandInput, e syntax.ParseError) bool {
 	src := in.source.String()
 	prefix := in.testPrefix(len(src))
@@ -262,27 +307,51 @@ func (m unknownTests) mask(in *commandInput, e syntax.ParseError) bool {
 	// Accept only whole words ending at a real test delimiter.
 	var first, second string
 	var mid, count, end int
-	r := &testWordReader{in, src[start:] + "\n"}
-	syntax.NewParser().Words(r, func(w *syntax.Word) bool {
-		src = in.source.String()
-		pos, stop := start+int(w.Pos().Offset()), start+int(w.End().Offset())
-		if pos >= stop || stop > len(src) || (count == 0 && pos != start) || testEnd(src[pos:]) {
-			return false
-		}
-		switch count {
-		case 0:
-			first = src[pos:stop]
-		case 1:
-			second = src[pos:stop]
-			mid = pos
-		}
-		count++
-		end = stop
-		return !conditionBoundary(conditionTail(src, stop))
-	})
+	scan := func(base int) {
+		r := &testWordReader{in, src[base:] + "\n"}
+		syntax.NewParser().Words(r, func(w *syntax.Word) bool {
+			src = in.source.String()
+			pos, stop := base+int(w.Pos().Offset()), base+int(w.End().Offset())
+			if pos >= stop || stop > len(src) || (count == 0 && pos != start) || testEnd(src[pos:]) {
+				return false
+			}
+			switch count {
+			case 0:
+				first = src[pos:stop]
+			case 1:
+				second = src[pos:stop]
+				mid = pos
+			}
+			if count == 0 || pos > end {
+				count++
+			}
+			end = stop
+			return !conditionBoundary(conditionTail(src, stop))
+		})
+	}
+	scan(start)
 	// A delimiter on the next line may have arrived after the
 	// last word callback, including when Words stops on an operator.
 	src = in.source.String()
+	if tail := conditionTail(src, end); count >= 2 && strings.HasPrefix(tail, "(") {
+		open := len(src) - len(tail)
+		if open == end || (src[open-1] != ' ' && src[open-1] != '\t' && src[open-1] != '\n') {
+			return false
+		}
+		end = conditionGroup(in, open)
+		if end == 0 {
+			return false
+		}
+		src = in.source.String()
+		count++
+		// A suffix belongs to the same pattern. A separate word is
+		// another argument, which rules out an infix condition.
+		if !conditionBoundary(conditionTail(src, end)) {
+			scan(end)
+			src = in.source.String()
+		}
+
+	}
 	if !conditionBoundary(conditionTail(src, end)) {
 		return false
 	}

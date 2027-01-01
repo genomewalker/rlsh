@@ -77,8 +77,8 @@ func (m *machine) tryAlways(b *syntax.BinaryCmd, src string) {
 		*target = false
 	}
 	m.jump = loopJump{}
-	interrupted := m.interrupted
-	m.interrupted = false
+	interrupted, conditionFailed := m.interrupted, m.conditionFailed
+	m.interrupted, m.conditionFailed = false, false
 	if m.vars == nil {
 		m.vars = make(map[string]string)
 	}
@@ -113,6 +113,9 @@ func (m *machine) tryAlways(b *syntax.BinaryCmd, src string) {
 	}
 	if jump.target != 0 {
 		m.jump = jump
+	}
+	if conditionFailed && m.vars["TRY_BLOCK_ERROR"] != "0" {
+		m.conditionFailed = true
 	}
 	m.interrupted = m.interrupted || m.vars["TRY_BLOCK_ERROR"] != "0" || m.vars["TRY_BLOCK_INTERRUPT"] != "0"
 }

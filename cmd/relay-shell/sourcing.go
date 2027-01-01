@@ -156,9 +156,7 @@ func (m *machine) runContextText(argv []string, frame string) error {
 			defer func() {
 				if m.conditionFailed {
 					m.conditionFailed, m.interrupted = false, false
-					if frame == "eval" {
-						m.status = 2
-					} else {
+					if frame != "eval" {
 						m.status = 126
 					}
 				}

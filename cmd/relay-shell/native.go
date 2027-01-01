@@ -1053,7 +1053,7 @@ func (m *machine) interactive(root string) error {
 	for !m.done {
 		events.finish(m.status)
 		m.reap()
-		m.interrupted = false
+		m.interrupted, m.conditionFailed = false, false
 		m.runHooks("precmd")
 		if m.done {
 			break
@@ -1225,7 +1225,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 }
 func (m *machine) inputLine(events *terminalEvents, mode inputMode, src string, next func() (string, error)) error {
 	m.exitAfterError = false
-	m.interrupted = false
+	m.interrupted, m.conditionFailed = false, false
 	src = strings.TrimLeft(src, " \t")
 	if src == "" || src[0] == '#' {
 		return nil
@@ -1706,6 +1706,12 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	}
 	if b, ok := s.Cmd.(*syntax.BinaryCmd); count == nil && ok && (b.Op == syntax.AndStmt || b.Op == syntax.OrStmt) {
 		m.testList([]*syntax.Stmt{b.X}, src)
+		// With an unknown condition pending, Zsh still assigns the
+		// failure status of a selected expression on the right of ||.
+		// Never evaluate that expression or its substitutions.
+		if m.interrupted && m.conditionFailed && b.Op == syntax.OrStmt && bareExpression(b.Y) {
+			m.status = 1
+		}
 		if !m.stopList() && (m.status == 0) == (b.Op == syntax.AndStmt) {
 			tail := *b.Y
 			if line, ok := m.childLines[b.Y]; ok {

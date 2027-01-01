@@ -51,6 +51,23 @@ func (e arithmeticEnv) Set(name string, v expand.Variable) error {
 	return e.shell.assign(name, v.Str, kind)
 }
 
+func bareExpression(s *syntax.Stmt) bool {
+	for !s.Negated && !s.Background && !s.Coprocess && len(s.Redirs) == 0 {
+		switch x := s.Cmd.(type) {
+		case *syntax.TestClause, *syntax.ArithmCmd:
+			return true
+		case *syntax.Block:
+			if len(x.Stmts) != 1 {
+				return false
+			}
+			s = x.Stmts[0]
+		default:
+			return false
+		}
+	}
+	return false
+}
+
 func (m *machine) expression(s *syntax.Stmt, cfg *expand.Config) {
 	if s.Background || len(s.Redirs) != 0 {
 		m.fail(fmt.Errorf("run expressions alone in the foreground"))
@@ -64,7 +81,7 @@ func (m *machine) expression(s *syntax.Stmt, cfg *expand.Config) {
 		if _, unknown := err.(unknownCondition); unknown {
 			m.reportCommandError("", err)
 			m.interrupted = true
-			m.conditionFailed = m.textDepth > 0
+			m.conditionFailed = true
 			m.status = 2
 			return
 		}
