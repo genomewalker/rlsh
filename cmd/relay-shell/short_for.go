@@ -25,6 +25,31 @@ func prepareShortFor(src string, pe syntax.ParseError, next func() (string, erro
 	return "", false
 }
 
+// Use same-width placeholders only to locate list words. The normal
+// shell parser must still accept the original expansions and patterns
+// after the header has been rewritten.
+func shortForMask(src string, e syntax.ParseError) (int, string) {
+	at := int(e.Pos.Offset())
+	if at >= len(src) {
+		return 0, ""
+	}
+	if src[at] == '(' {
+		if at >= 2 && src[at-2:at] == "$"+"{" {
+			return at, flagPrefix(src[at:])
+		}
+		if q := qualifierAt(src, at, false); q != "" {
+			return at, q
+		}
+		return at, globGroup(src[at:], argumentGroup)
+	}
+	if i := strings.LastIndex(src[:at], "[("); i >= 0 {
+		if sub := searchSubscript(src[i:]); i+1+len(sub) > at {
+			return i + 1, sub
+		}
+	}
+	return 0, ""
+}
+
 // Words stops at the actual closing token, ignoring parentheses inside
 // quotes, parameter expansions, substitutions and escaped literals.
 func parenthesizedFor(src string, at int, next func() (string, error)) (string, bool) {
@@ -38,11 +63,13 @@ func parenthesizedFor(src string, at int, next func() (string, error)) (string, 
 		return "", false
 	}
 	start := len(src) - len(tail) + 1
+	probe := src[start:]
+	masks := 0
 	for {
 		// Retain the source of each word. Copying raw newlines between
 		// items into an "in" list would start a command at the next item.
 		var items []string
-		err := syntax.NewParser().Words(strings.NewReader(src[start:]), func(w *syntax.Word) bool {
+		err := syntax.NewParser().Words(strings.NewReader(probe), func(w *syntax.Word) bool {
 			lo, hi := start+int(w.Pos().Offset()), start+int(w.End().Offset())
 			if hi > len(src) || lo >= hi {
 				return false
@@ -72,6 +99,19 @@ func parenthesizedFor(src string, at int, next func() (string, error)) (string, 
 			}
 			return src[:head] + " in " + strings.Join(items, " ") + sep + rest, true
 		}
+		if e, ok := err.(syntax.ParseError); ok && masks < 128 {
+			if pos, part := shortForMask(probe, e); part != "" {
+				placeholder := strings.Repeat("_", len(part))
+				// Keep nested operands inside the braced expansion while
+				// letting Words parse their own quotes and parentheses.
+				if pos >= 2 && probe[pos-2:pos] == "$"+"{" && len(part) >= 3 && strings.HasPrefix(probe[pos+len(part):], "$") {
+					placeholder = placeholder[:len(part)-2] + ":-"
+				}
+				probe = probe[:pos] + placeholder + probe[pos+len(part):]
+				masks++
+				continue
+			}
+		}
 		if err != nil && !syntax.IsIncomplete(err) || next == nil {
 			return "", false
 		}
@@ -80,6 +120,7 @@ func parenthesizedFor(src string, at int, next func() (string, error)) (string, 
 			return "", false
 		}
 		src += "\n" + line
+		probe += "\n" + line
 	}
 }
 
