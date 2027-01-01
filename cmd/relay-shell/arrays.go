@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -727,6 +728,10 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 				idx, err = readIndex(cfg, expr)
 			}
 		}
+		if err == errIndex && flags.has("P") && !indirectIndex && p.Exp != nil &&
+			(p.Exp.Op == syntax.AssignUnset || p.Exp.Op == syntax.AssignUnsetOrNull) {
+			return nil, 0, false, invalidScalarIndex(name)
+		}
 		if err != nil {
 			return nil, 0, false, err
 		}
@@ -891,6 +896,11 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 				}
 			}
 		}
+		// A nonzero scalar position beyond the end is set but empty.
+		// An unset-only indirect default must leave the scalar intact.
+		if flags.has("P") && !indirectIndex && scalar && v.IsSet() && idx != "0" && search == "" {
+			set = true
+		}
 		if indirectIndex && flags.has("k") && !scalar && search == "" {
 			value, set = idx, true
 		}
@@ -1027,13 +1037,16 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		arraySubject := !single && !scalar && !quotedArray
 		arrayMode := strings.Count(flags.opts, "A")
 		assignable := (scalar || arrayMode > 0) && !single && p.Index == nil && namePattern.MatchString(name)
-		// An indirect read can consume a prefix. A write must address
-		// the complete target, including an index on an unset name.
+		// A read can use a prefix. A write must resolve the full name.
+		var indirect *indirectWrite
 		if flags.has("P") && p.Param.Value != name {
 			assignable = false
+			if arrayMode == 0 && !indirectIndex {
+				indirect = &indirectWrite{target: p.Param.Value, kind: v.Kind, index: idx, single: single && search == "" && cut == nil}
+			}
 		}
 		var result wordResult
-		list, replaced, err = result.parameterDefault(cfg, p, name, sep, list, set && !forceAssign, arraySubject, assignable, quoted, arrayMode)
+		list, replaced, err = result.parameterDefault(cfg, p, name, sep, list, set && !forceAssign, arraySubject, assignable, quoted, arrayMode, indirect)
 		if err != nil {
 			return nil, 0, false, err
 		}
@@ -1771,4 +1784,75 @@ func assignmentBound(cfg *expand.Config, expr syntax.ArithmExpr) (int64, error) 
 		return int64(prev.integer()), nil
 	}
 	return int64(next.integer()), nil
+}
+
+// Use the index already resolved during lookup. An unset target has no
+// lookup index, so resolve it only when its default is actually selected.
+type indirectWrite struct {
+	target, index string
+	kind          expand.ValueKind
+	single        bool
+}
+
+func (w *indirectWrite) assign(cfg *expand.Config, name, value string) error {
+	env, ok := cfg.Env.(wordEnv)
+	if !ok || env.machine == nil || env.assignDefault == nil {
+		return errors.New("read-only environment")
+	}
+	rest := strings.TrimPrefix(w.target, name)
+	if !namePattern.MatchString(name) || !strings.HasPrefix(rest, "[") || strings.IndexByte(rest, ']') != len(rest)-1 {
+		return declarationError{"", "not an identifier: " + w.target}
+	}
+	v := env.Get(name)
+	if v.Kind != w.kind {
+		return invalidScalarIndex(name)
+	}
+	idx := w.index
+	if !v.IsSet() {
+		expr, err := indirectSubscript(rest, false)
+		if err != nil {
+			return err
+		}
+		idx, err = arrayIndexText(cfg, expr)
+		if err != nil {
+			return invalidScalarIndex(name)
+		}
+	} else if !w.single {
+		return invalidScalarIndex(name)
+	}
+	m := env.machine
+	if v.Kind == expand.Associative {
+		if m.assoc[name] == nil {
+			return invalidScalarIndex(name)
+		}
+		pairs := maps.Clone(v.Map)
+		order := m.assocOrders[name]
+		if _, found := pairs[idx]; !found {
+			if len(pairs) >= maxArraySize {
+				return errIndex
+			}
+			order.Keys = slices.Clone(order.Keys)
+			order.insert(idx)
+		}
+		pairs[idx] = value
+		return m.setOrderedAssoc(name, pairs, order)
+	}
+	if strings.Contains(idx, ",") {
+		return invalidScalarIndex(name)
+	}
+	a := &syntax.Assign{Name: &syntax.Lit{Value: name}}
+	if !v.IsSet() || v.Kind == expand.Indexed {
+		items, err := replaceArrayRange(a, slices.Clone(v.List), idx, idx, []string{value}, false)
+		if err != nil {
+			return err
+		}
+		return m.setArray(name, items)
+	}
+	a.Index = &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: idx}}}
+	a.Value = &syntax.Word{Parts: []syntax.WordPart{&syntax.SglQuoted{Value: value}}}
+	next, err := scalarAssignment(cfg, a, v.Str)
+	if err != nil {
+		return err
+	}
+	return env.assignDefault(name, next)
 }
