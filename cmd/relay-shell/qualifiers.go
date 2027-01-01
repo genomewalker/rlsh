@@ -1071,10 +1071,24 @@ type globComponent struct {
 	requireOne   bool
 }
 
+// GLOB_STAR_SHORT shares the last star with the next component.
+// **x means **/*x and ***x means ***/*x. Keep an explicit **/ or ***/.
+func shortGlobPrefix(parts *[]globComponent, part string, more bool) string {
+	for strings.HasPrefix(part, "**") && !(more && (part == "**" || part == "***")) {
+		n := 2
+		if strings.HasPrefix(part, "***") {
+			n = 3
+		}
+		*parts = append(*parts, globComponent{expr: part[:n]})
+		part = part[n-1:]
+	}
+	return part
+}
+
 // A group cannot span directories. With EXTENDED_GLOB, (pattern/)#
 // repeats one component, and a second # requires at least one match.
 // Validate separators even if an earlier directory will have no matches.
-func splitGlobPath(expr string, extended bool) ([]globComponent, bool) {
+func splitGlobPath(expr string, extended, short bool) ([]globComponent, bool) {
 	var parts []globComponent
 	start, depth, opening := 0, 0, 0
 	exclusion := false
@@ -1082,11 +1096,27 @@ func splitGlobPath(expr string, extended bool) ([]globComponent, bool) {
 	// recursive ** operator and direct lookups for . and .. intact.
 	var inherited, current, inner string
 	leadingEnd, switched := 0, false
-	component := func(part string) string {
+	component := func(part string, more, repeat bool) string {
 		prefix := inherited
 		inherited = current
+		if !repeat {
+			// A flag at the start of the entire pattern does not
+			// prevent recognition of the recursive directory operator.
+			if extended && start == 0 {
+				n := globCasePrefix(part)
+				if n > 0 && strings.HasPrefix(part[n:], "**") {
+					prefix, part = part[:n], part[n:]
+				}
+			}
+			if short {
+				part = shortGlobPrefix(&parts, part, more)
+			}
+		}
 		switch part {
-		case "", ".", "..", "**", "***":
+		case "", ".", "..":
+			return part
+		}
+		if more && (part == "**" || part == "***") {
 			return part
 		}
 		return prefix + part
@@ -1142,8 +1172,8 @@ func splitGlobPath(expr string, extended bool) ([]globComponent, bool) {
 			// Outside a group the exclusion consumes the remaining
 			// pattern, including slashes. It filters complete pathnames
 			// and never selects directories to visit.
-			if extended && depth == 0 && i > start && i+1 < len(expr) && (start > 0 || strings.Contains(expr[i+1:], "/")) {
-				part := component(expr[start:i])
+			if extended && depth == 0 && i > start && i+1 < len(expr) && (start > 0 || short && strings.HasPrefix(expr[leadingEnd:i], "**") || strings.Contains(expr[i+1:], "/")) {
+				part := component(expr[start:i], false, false)
 				filter := current + "*" + expr[i:]
 				return append(parts, globComponent{expr: part, pathFilter: filter, pathSwitched: switched}), true
 			}
@@ -1152,13 +1182,14 @@ func splitGlobPath(expr string, extended bool) ([]globComponent, bool) {
 			}
 		case '/':
 			if depth == 0 {
-				parts = append(parts, globComponent{expr: component(expr[start:i])})
+				part := component(expr[start:i], true, false)
+				parts = append(parts, globComponent{expr: part})
 			} else {
 				if !extended || depth != 1 || opening != start || exclusion || !strings.HasPrefix(expr[i:], "/)#") {
 					return nil, false
 				}
 				current = inner
-				part := component(expr[start+1 : i])
+				part := component(expr[start+1:i], false, true)
 				// A third # ends the path at the group body in Zsh.
 				if strings.HasPrefix(expr[i:], "/)###") {
 					return append(parts, globComponent{expr: part}), true
@@ -1176,7 +1207,8 @@ func splitGlobPath(expr string, extended bool) ([]globComponent, bool) {
 			exclusion = false
 		}
 	}
-	return append(parts, globComponent{expr: component(expr[start:])}), true
+	part := component(expr[start:], false, false)
+	return append(parts, globComponent{expr: part}), true
 }
 
 // For a leading dot, only alternatives starting with a literal dot
@@ -1377,7 +1409,7 @@ func walkGlob(cfg *expand.Config, parts []globComponent, zsh, extended bool, mod
 			continue
 		}
 		// With CASE_PATHS, only components containing a pattern are folded.
-		literal := !fold || env.opts.casePaths || part == "" || part == "." || part == ".."
+		literal := (!fold || env.opts.casePaths) && component.pathFilter == "" || part == "" || part == "." || part == ".."
 		if zsh && extended {
 			if name, ok := exactCaseLiteral(part, fold); ok {
 				part, literal = name, true
@@ -1498,7 +1530,7 @@ func expandGlob(cfg *expand.Config, w *syntax.Word, qualifier string, mods globM
 			if err != nil {
 				return nil, err
 			}
-			parts, ok := splitGlobPath(expr, env.opts.extendedGlob)
+			parts, ok := splitGlobPath(expr, env.opts.extendedGlob, env.opts.globStarShort)
 			if !ok {
 				return nil, qualifierError{fmt.Errorf("bad pattern: %s%s", expr, qualifier)}
 			}
@@ -1517,7 +1549,11 @@ func expandGlob(cfg *expand.Config, w *syntax.Word, qualifier string, mods globM
 			// even if its regular expression would otherwise match.
 			if mods.limit > 0 || pattern.HasMeta(expr, 0) {
 				var parts []globComponent
-				for _, part := range strings.Split(expr, "/") {
+				fields := strings.Split(expr, "/")
+				for i, part := range fields {
+					if env.opts.globStarShort {
+						part = shortGlobPrefix(&parts, part, i+1 < len(fields))
+					}
 					parts = append(parts, globComponent{expr: part})
 				}
 				values, err := walkGlob(cfg, parts, false, false, mods)

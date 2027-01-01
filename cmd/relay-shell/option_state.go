@@ -6,7 +6,7 @@ import (
 )
 
 type optionState struct {
-	noBareGlobQual, markDirs, ignoreBraces                                              bool
+	noBareGlobQual, markDirs, ignoreBraces, globStarShort                               bool
 	disabledPatterns                                                                    patternMask
 	bashRematch, noCaseMatch                                                            bool
 	allExport, noFunctionArgZero, noHashCmds                                            bool
@@ -30,7 +30,7 @@ func (m *machine) applyOptions(o optionState) {
 	m.extra = o
 }
 
-var optionNames = strings.Fields("aliases allexport autopushd bareglobqual bashrematch caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots hashcmds hashdirs ignorebraces kshautoload localoptions localpatterns localtraps login markdirs multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shglob shwordsplit unset")
+var optionNames = strings.Fields("aliases allexport autopushd bareglobqual bashrematch caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots globstarshort hashcmds hashdirs ignorebraces kshautoload localoptions localpatterns localtraps login markdirs multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shglob shwordsplit unset")
 
 func optionKey(name string) string {
 	return strings.ReplaceAll(strings.ToLower(name), "_", "")
@@ -87,6 +87,8 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 		return &o.extendedGlob, neg
 	case "glob":
 		return &o.noGlob, !neg
+	case "globstarshort":
+		return &o.globStarShort, neg
 	case "globdots", "dotglob":
 		return &o.globDots, neg
 	case "functionargzero":
