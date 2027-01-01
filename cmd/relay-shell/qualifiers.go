@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"os/user"
@@ -902,6 +903,9 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 	env, _ := cfg.Env.(wordEnv)
 	// Without its reserved-word meaning, [[ opens an incomplete
 	// character class. The single [ test builtin remains a literal.
+	if w.Lit() == "[" {
+		return []string{"["}, nil
+	}
 	if cfg.ReadDir2 != nil && env.opts.quotePattern(w.Lit()) == "[[" {
 		return nil, fmt.Errorf("bad pattern: [[")
 	}
@@ -1191,7 +1195,7 @@ func explicitDotPattern(expr string) string {
 			continue
 		}
 		if leading && c != '(' {
-			if c != '.' {
+			if c != '.' && !strings.HasPrefix(expr[i:], `\.`) {
 				b.WriteByte(0)
 			}
 			leading = false
@@ -1352,7 +1356,15 @@ func walkGlob(cfg *expand.Config, parts []globComponent, zsh, extended bool, mod
 	dots := mods.dots
 	env, _ := cfg.Env.(wordEnv)
 	fold := env.opts.noCaseGlob
-	dirs := globStream(func(yield func(string) bool) error { yield(""); return nil })
+	// Standalone expansion uses the caller's PWD, just like expand.Fields.
+	// A running shell uses its actual directory even if PWD was reassigned.
+	base := ""
+	if cfg.Env != nil && env.machine == nil && parts[0].expr != "" {
+		if pwd := env.Get("PWD").String(); strings.HasPrefix(pwd, "/") {
+			base = strings.TrimSuffix(pwd, "/") + "/"
+		}
+	}
+	dirs := globStream(func(yield func(string) bool) error { yield(base); return nil })
 	for i, component := range parts {
 		part := component.expr
 		more := i+1 < len(parts)
@@ -1411,7 +1423,7 @@ func walkGlob(cfg *expand.Config, parts []globComponent, zsh, extended bool, mod
 				entries, _ := cfg.ReadDir2(dirName(dir))
 				for _, e := range entries {
 					match := matches
-					if !dots && e.Name()[0] == '.' && !strings.HasPrefix(part, ".") {
+					if !dots && e.Name()[0] == '.' && !strings.HasPrefix(part, ".") && !strings.HasPrefix(part, `\.`) {
 						match = hidden
 					}
 					if match == nil || !match(e.Name()) {
@@ -1443,17 +1455,21 @@ func walkGlob(cfg *expand.Config, parts []globComponent, zsh, extended bool, mod
 		}
 	}
 	var out []string
-	err := dirs(func(name string) bool {
+	err := dirs(func(path string) bool {
+		name := strings.TrimPrefix(path, base)
+		if name == "" {
+			return true
+		}
 		if allow != nil && !allow(name) {
 			return true
 		}
 		if mods.limit > 0 {
-			if mods.qualifies(name) {
+			if mods.qualifies(path) {
 				out = append(out, name)
 			}
 			return len(out) < mods.limit
 		}
-		if _, err := os.Lstat(name); err == nil {
+		if _, err := os.Lstat(path); err == nil {
 			out = append(out, name)
 		}
 		return true
@@ -1490,21 +1506,28 @@ func expandGlob(cfg *expand.Config, w *syntax.Word, qualifier string, mods globM
 		}
 		if mods.limit > 0 || slices.ContainsFunc(w.Parts, func(p syntax.WordPart) bool {
 			lit, ok := p.(*syntax.Lit)
-			return ok && (dots || strings.Contains(lit.Value, "**"))
+			return ok && (dots || pattern.HasMeta(lit.Value, 0))
 		}) {
 			expr, err := expand.Pattern(cfg, w)
 			if err != nil {
 				return nil, err
 			}
-			// Longer star runs need ordinary leading-dot handling even
-			// when they are not recursive (terminal *** or ****/).
-			if mods.limit > 0 || strings.Contains("/"+expr, "/**/") ||
-				(dots || strings.Contains(expr, "***")) && pattern.HasMeta(expr, 0) {
+			// Keep leading-dot checks at the component boundary. A
+			// question mark or bracket class cannot consume the dot
+			// even if its regular expression would otherwise match.
+			if mods.limit > 0 || pattern.HasMeta(expr, 0) {
 				var parts []globComponent
 				for _, part := range strings.Split(expr, "/") {
 					parts = append(parts, globComponent{expr: part})
 				}
-				return walkGlob(cfg, parts, false, false, mods)
+				values, err := walkGlob(cfg, parts, false, false, mods)
+				if err != nil {
+					var invalid *pattern.SyntaxError
+					if errors.As(err, &invalid) {
+						return nil, qualifierError{fmt.Errorf("bad pattern: %s%s", expr, qualifier)}
+					}
+				}
+				return values, err
 			}
 		}
 	}

@@ -96,6 +96,9 @@ func scanGlobGroup(s string, context groupContext, parts *[][2]int) string {
 			path = true
 		case context == argumentGroup && (c == '^' || c == '~'):
 			exclusion = true
+		case context == argumentGroup && c == '\\' && i+1 < len(s) && s[i+1] == '.':
+			i++
+
 		// In [[ ... ]] these characters are pattern data. Keep argument
 		// boundaries and case syntax unchanged in other contexts.
 		case context == testGroup && strings.ContainsRune(" \t=/,+", c):
