@@ -49,7 +49,7 @@ func foreachDelimiter(src string, at, pos int, close bool) bool {
 	if close && strings.Contains(src[at+3:pos], "for") {
 		eof := func() (string, error) { return "", io.EOF }
 		for tries := 0; tries < 64; tries++ {
-			_, _, err := parsePrepared(candidate, eof, false, nil)
+			_, _, err := parsePrepared(candidate, eof, false, parseGrammar{})
 			pe, ok := err.(syntax.ParseError)
 			if !ok || int(pe.Pos.Offset()) <= at {
 				break

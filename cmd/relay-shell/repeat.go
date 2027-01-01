@@ -195,3 +195,67 @@ func normalizeRepeats(list []*syntax.Stmt) {
 		})
 	}
 }
+
+// Inspect parsed calls so quoted text, arguments and here-documents
+// cannot trigger the restriction. The long form has a synthetic while
+// condition and braced forms use a split count before the block.
+func checkRepeatForms(list []*syntax.Stmt, src string) error {
+	var err error
+	long := make(map[*syntax.Stmt]bool)
+	for _, stmt := range list {
+		syntax.Walk(stmt, func(n syntax.Node) bool {
+			if err != nil {
+				return false
+			}
+			st, ok := n.(*syntax.Stmt)
+			if !ok {
+				return true
+			}
+			switch c := st.Cmd.(type) {
+			case *syntax.WhileClause:
+				if len(c.Cond) == 1 {
+					if count, body := repeatBody(c.Cond[0], src); count != nil && body == nil {
+						long[c.Cond[0]] = true
+					}
+				}
+			case *syntax.BinaryCmd:
+				if c.Op == syntax.AndStmt && splitRepeatCount(c.X) != nil {
+					at := int(c.Y.Pos().Offset())
+					if at < len(src) && src[at] != '{' {
+						err = repeatToken(src, at)
+					}
+				}
+			case *syntax.CallExpr:
+				if count, body := repeatBody(st, src); count != nil && !long[st] {
+					at := int(count.Pos().Offset())
+					if body != nil {
+						at = int(body.Pos().Offset())
+					}
+					for _, r := range st.Redirs {
+						if pos := int(r.Pos().Offset()); pos > int(count.Pos().Offset()) && (body == nil || pos < at) {
+							at = pos
+						}
+					}
+					if at < len(src) {
+						err = repeatToken(src, at)
+					}
+				}
+			}
+			return err == nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func repeatToken(src string, at int) error {
+	token := diagnosticWord(src[at:])
+	if strings.HasPrefix(src[at:], "((") {
+		if expr, _, ok := strings.Cut(src[at+2:], "))"); ok {
+			token = expr
+		}
+	}
+	return loopToken(src, at, token)
+}

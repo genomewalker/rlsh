@@ -178,7 +178,7 @@ func shortQuoteError(src string, start int) (syntax.ParseError, bool) {
 	if start >= len(src) {
 		return syntax.ParseError{}, false
 	}
-	_, _, err := parsePrepared(src[start:], func() (string, error) { return "", io.EOF }, true, nil)
+	_, _, err := parsePrepared(src[start:], func() (string, error) { return "", io.EOF }, true, parseGrammar{})
 	e, ok := err.(syntax.ParseError)
 	if !ok || !strings.HasPrefix(e.Text, "reached EOF without closing quote ") {
 		return syntax.ParseError{}, false

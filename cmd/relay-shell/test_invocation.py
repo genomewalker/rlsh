@@ -188,9 +188,21 @@ with tempfile.TemporaryDirectory() as d:
             assert (got.returncode, got.stdout) == (ref.returncode, ref.stdout), (ref, got)
             assert got.stderr.replace("rlsh:", "zsh:") == ref.stderr, (ref, got)
             assert not Path(d, "marker").exists(), got
+    for broken in ("if ((1)) touch marker", "for x (a) touch marker",
+                   "repeat 1 touch marker", "repeat 1\ntouch marker"):
+        src = "unsetopt shortloops\n" + broken + "\nprint next:$?\n"
+        script.write_text(src)
+        for args, data in ((["-f"], src), (["-f", str(script)], "")):
+            ref = run([shutil.which("zsh") or "zsh", *args], data)
+            got = run([exe, *args], data)
+            assert (got.returncode, got.stdout) == (ref.returncode, ref.stdout), (ref, got)
+            assert got.stderr.replace("rlsh:", "zsh:") == ref.stderr, (ref, got)
+            assert not Path(d, "marker").exists(), got
     # A later line may still belong to a document or an unfinished
     # compound command. Never reinterpret it as a new top-level command.
-    for broken in ("cat <<EOF; fi\ntouch marker\nEOF", "if true; then\n[[ x = ]]\ntouch marker\nfi",
+    for broken in ("unsetopt shortloops\nfor x (a) cat <<EOF\ntouch marker\nEOF",
+                   "unsetopt shortloops\nif true; then\nfor x (a) :\ntouch marker\nfi",
+                   "cat <<EOF; fi\ntouch marker\nEOF", "if true; then\n[[ x = ]]\ntouch marker\nfi",
                    "print $(fi\ntouch marker\n)", "if true; then\ndone\ntouch marker\nfi"):
         got = run([exe, "-f"], broken + "\n")
         assert got.returncode == 1 and not Path(d, "marker").exists(), got

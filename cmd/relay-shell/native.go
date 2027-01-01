@@ -120,7 +120,7 @@ type machine struct {
 	disabledFunctions                map[string]bool
 	disabledReserved                 map[string]bool
 	fixedGrammar                     bool
-	parseDisabled                    map[string]bool
+	grammar                          parseGrammar
 	jobs                             map[int]*job
 	next                             int
 	pipe                             []string // nil implies a single status equal to $?, empty means no pipeline yet
@@ -538,7 +538,7 @@ func native(home string, args []string) error {
 		m.commandText = true
 		m.fixedGrammar = true
 		if !m.preparsed {
-			m.parseDisabled = maps.Clone(m.disabledReserved)
+			m.grammar = m.currentGrammar()
 		}
 		m.commandAliases = m.snapshotAliases()
 		if len(args) > 2 {
@@ -556,7 +556,7 @@ func native(home string, args []string) error {
 			return err
 		}
 		m.commandRestore = restore
-		command, err := prepareCommandString(text, m.parseDisabled)
+		command, err := prepareCommandString(text, m.grammar)
 		if err != nil {
 			return m.commandParseError(command, err)
 		}
@@ -727,7 +727,7 @@ const (
 	commandString
 )
 
-func parseSource(first string, next func() (string, error), disabled map[string]bool, mode inputMode, queries bool, newline *bool) ([]*syntax.Stmt, string, string, error) {
+func parseSource(first string, next func() (string, error), grammar parseGrammar, mode inputMode, queries bool, newline *bool) ([]*syntax.Stmt, string, string, error) {
 	var used lexerControls
 	used.observe(first)
 	var lines []string
@@ -784,7 +784,7 @@ func parseSource(first string, next func() (string, error), disabled map[string]
 				return s, nil
 			}
 		}
-		list, full, query, err := parseMaskedLine(line, read, disabled, queries, newline)
+		list, full, query, err := parseMaskedLine(line, read, grammar, queries, newline)
 		if readErr != nil && readErr != io.EOF {
 			return nil, "", "", readErr
 		}
@@ -798,7 +798,7 @@ func parseSource(first string, next func() (string, error), disabled map[string]
 		// Only the underlying reader can complete the last document.
 		// Marker replays and Unicode stop probes also signal EOF.
 		if e, ok := err.(inputParseError); ok && mode != requireDelimiter && readErr == io.EOF && strings.Contains(full, "<<") {
-			list, full, err = finishInputHeredoc(e, disabled, mode)
+			list, full, err = finishInputHeredoc(e, grammar, mode)
 		}
 		if encode != nil {
 			restore := decode.Replace
@@ -831,8 +831,8 @@ func restoreLiterals(list []*syntax.Stmt, restore func(string) string) {
 	})
 }
 
-func parseInputLine(line string, next func() (string, error), disabled map[string]bool, mode inputMode, newline *bool) ([]*syntax.Stmt, string, string, error) {
-	return parseSource(line, next, disabled, mode, true, newline)
+func parseInputLine(line string, next func() (string, error), grammar parseGrammar, mode inputMode, newline *bool) ([]*syntax.Stmt, string, string, error) {
+	return parseSource(line, next, grammar, mode, true, newline)
 }
 
 // A standalone comma after a top-level semicolon consumes the remainder
@@ -840,7 +840,7 @@ func parseInputLine(line string, next func() (string, error), disabled map[strin
 // reading continuations: even unmatched quotes in a query are literal.
 // Require the parser to confirm the exact separator, so comments, escaped
 // semicolons and nested lists do not introduce a query.
-func parseMaskedLine(line string, next func() (string, error), disabled map[string]bool, queries bool, newline *bool) ([]*syntax.Stmt, string, string, error) {
+func parseMaskedLine(line string, next func() (string, error), grammar parseGrammar, queries bool, newline *bool) ([]*syntax.Stmt, string, string, error) {
 	if queries && strings.Contains(line, ",") {
 		budget := 64 * len(line)
 		for start := 0; start < len(line); {
@@ -878,7 +878,7 @@ func parseMaskedLine(line string, next func() (string, error), disabled map[stri
 				}
 				rest = trailingQuery(line[start:])
 			}
-			list, full, err := parseInput(line[:start], func() (string, error) { return "", io.EOF }, true, disabled, nil)
+			list, full, err := parseInput(line[:start], func() (string, error) { return "", io.EOF }, true, grammar, nil)
 			if err == nil && len(list) > 0 && strings.HasSuffix(full, ";") {
 				semi := list[len(list)-1].Semicolon
 				if semi.IsValid() && int(semi.Offset()) == len(full)-1 {
@@ -890,7 +890,7 @@ func parseMaskedLine(line string, next func() (string, error), disabled map[stri
 			}
 		}
 	}
-	list, full, err := parseInput(line, next, true, disabled, newline)
+	list, full, err := parseInput(line, next, true, grammar, newline)
 	switch err.(type) {
 	case syntax.ParseError, syntax.LangError:
 		err = inputParseError{error: err, src: full}
@@ -949,13 +949,26 @@ func commandLines(src string, n *int, newline *bool) func() (string, error) {
 	}
 }
 
-func prepareCommandString(src string, disabled map[string]bool) (string, error) {
+// Command strings and eval freeze grammar before executing any part of
+// the list. In files the next complete command sees the current options.
+type parseGrammar struct {
+	disabled                    map[string]bool
+	noShortLoops, noShortRepeat bool
+}
+
+func (m *machine) currentGrammar() parseGrammar {
+	return parseGrammar{disabled: maps.Clone(m.disabledReserved),
+		noShortLoops:  m.extra.noShortLoops,
+		noShortRepeat: m.extra.noShortLoops && !m.extra.shortRepeat}
+}
+
+func prepareCommandString(src string, grammar parseGrammar) (string, error) {
 	if !strings.Contains(strings.TrimSuffix(src, "\n"), "\n") &&
 		!(strings.Contains(src, "<<") && strings.IndexFunc(src, func(r rune) bool { return r > 127 }) >= 0) {
 		return src, nil
 	}
 	for tries := 0; ; tries++ {
-		err := checkCommandString(src, disabled, commandString)
+		err := checkCommandString(src, grammar, commandString)
 		if err == nil || tries == 64 {
 			return src, err
 		}
@@ -970,7 +983,7 @@ func prepareCommandString(src string, disabled map[string]bool) (string, error) 
 // Zsh parses -c and eval as units. Check the string before running any
 // command, including an early exit. Files, stdin and interactive input
 // still execute incrementally. Never expand or execute during this pass.
-func checkCommandString(src string, disabled map[string]bool, mode inputMode) error {
+func checkCommandString(src string, grammar parseGrammar, mode inputMode) error {
 	n := 0
 	var newline bool
 	next := commandLines(src, &n, &newline)
@@ -994,7 +1007,7 @@ func checkCommandString(src string, disabled map[string]bool, mode inputMode) er
 			continue
 		}
 		base := n - 1
-		if _, _, _, err := parseInputLine(line, next, disabled, mode, &newline); err != nil {
+		if _, _, _, err := parseInputLine(line, next, grammar, mode, &newline); err != nil {
 			if e, ok := err.(inputParseError); ok {
 				e.base = base
 				err = e
@@ -1297,11 +1310,11 @@ func (m *machine) inputLine(events *terminalEvents, mode inputMode, src string, 
 		events.start()
 		m.runQuery(m.restoreCommandText(src))
 	} else {
-		disabled := m.disabledReserved
+		grammar := m.currentGrammar()
 		if m.fixedGrammar {
-			disabled = m.parseDisabled
+			grammar = m.grammar
 		}
-		stmts, full, query, err := parseInputLine(src, next, disabled, mode, newline)
+		stmts, full, query, err := parseInputLine(src, next, grammar, mode, newline)
 		if err != nil {
 			return err
 		}

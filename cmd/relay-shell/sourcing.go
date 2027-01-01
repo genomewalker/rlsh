@@ -3,7 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
-	"maps"
+
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,12 +89,12 @@ func (m *machine) runContextText(argv []string, frame string) error {
 	}
 	// An eval string is parsed as one unit. Sourced files pick up
 	// changes between complete commands.
-	fixed, disabled := m.fixedGrammar, m.parseDisabled
-	defer func() { m.fixedGrammar, m.parseDisabled = fixed, disabled }()
+	fixed, grammar := m.fixedGrammar, m.grammar
+	defer func() { m.fixedGrammar, m.grammar = fixed, grammar }()
 	m.fixedGrammar = cmd == "eval"
 	var text string
 	if cmd == "eval" {
-		m.parseDisabled = maps.Clone(m.disabledReserved)
+		m.grammar = m.currentGrammar()
 		text = strings.Join(args, " ")
 		if frame == "eval" {
 			defer m.pushEvalTrace()()
@@ -103,7 +103,7 @@ func (m *machine) runContextText(argv []string, frame string) error {
 			defer func() { m.sourceName = source }()
 			// A parse failure belongs to eval. Return its status to the
 			// caller without executing a prefix or aborting the caller.
-			if err := checkCommandString(text, m.parseDisabled, evalString); err != nil {
+			if err := checkCommandString(text, m.grammar, evalString); err != nil {
 				base, line := m.sourceBase, m.sourceLine
 				m.sourceBase = 0
 				err = m.commandParseError(text, err)

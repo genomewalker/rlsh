@@ -34,7 +34,7 @@ func misplacedToken(pe syntax.ParseError) bool {
 // Never resume inside a pending document, substitution or unfinished
 // compound command. For a stray token the prefix must parse on its own.
 // These probes have no continuation reader and cannot consume stdin.
-func (e inputParseError) canResumeStdin() bool {
+func (e inputParseError) canResumeStdin(noShortLoops bool) bool {
 	pe, ok := e.error.(syntax.ParseError)
 	if !ok || strings.Contains(e.src, "<<") {
 		return false
@@ -45,6 +45,11 @@ func (e inputParseError) canResumeStdin() bool {
 	}
 	at := int(pe.Pos.Offset())
 	switch {
+	case noShortLoops && (pe.Text == statementSeparatorError || strings.HasPrefix(pe.Text, loopTokenError)):
+		// A disabled short form can fail in the middle of a compound
+		// statement. Resume only if the entire unit parses with the
+		// default grammar, without consuming another line.
+		return complete(e.src)
 	case misplacedToken(pe):
 		if at >= len(e.src) || parseDiagnostic(e.src, pe) == "" {
 			return false
@@ -124,8 +129,7 @@ func (m *machine) commandParseError(command string, err error) error {
 				token = `\n`
 				m.sourceLine = lastLine
 			}
-			m.reportCommandError("", errors.New(nearToken(token)))
-			return exitStatus(1)
+			return m.reportParseContext(src, pe, nearToken(token), lastLine)
 		}
 		if token, ok := strings.CutPrefix(pe.Text, emptyGroupPrefix); ok {
 			m.sourceLine = 0

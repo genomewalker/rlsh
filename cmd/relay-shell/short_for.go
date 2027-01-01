@@ -347,3 +347,36 @@ func shortBodyEnd(body *syntax.Stmt, keyword string) (int, string, bool) {
 	})
 	return end, closeBody, true
 }
+
+// A parenthesized word list may still introduce a braced or do body.
+// Reject only a missing do, at the first word of the recovered body.
+func disabledForBody(src string, pe syntax.ParseError) error {
+	list, problem := probeGroups(src)
+	// An invalid nested header can prevent recovery of the outer
+	// loop. Confirm the next keyword is its body using a placeholder.
+	if e, ok := problem.(syntax.ParseError); ok && e.Pos.Offset() > pe.Pos.Offset() {
+		at := int(e.Pos.Offset())
+		if at < len(src) {
+			switch e.Text {
+			case forHeaderError:
+				list, _ = probeGroups(src[:at] + ":")
+			case statementSeparatorError:
+				list, _ = probeGroups(src[:at])
+			}
+		}
+	}
+	var err error = pe
+	for _, st := range list {
+		syntax.Walk(st, func(n syntax.Node) bool {
+			if f, ok := n.(*syntax.ForClause); ok && f.ForPos == pe.Pos && f.DoPos.IsRecovered() && len(f.Do) > 0 {
+				at := int(f.Do[0].Pos().Offset())
+				if at > int(pe.Pos.Offset()) && at < len(src) {
+					err = loopToken(src, at, diagnosticWord(src[at:]))
+				}
+				return false
+			}
+			return true
+		})
+	}
+	return err
+}

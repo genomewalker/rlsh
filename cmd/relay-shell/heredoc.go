@@ -242,7 +242,7 @@ func quotedDelimiter(r *syntax.Redirect) bool {
 
 // Zsh allows clean EOF to terminate a command-string here-document.
 // Retry only a missing delimiter. The entire statement must parse.
-func finishInputHeredoc(e inputParseError, disabled map[string]bool, mode inputMode) ([]*syntax.Stmt, string, error) {
+func finishInputHeredoc(e inputParseError, grammar parseGrammar, mode inputMode) ([]*syntax.Stmt, string, error) {
 	// Command strings already repair quoted stops during preflight.
 	// Eval reads the complete string here, including any continuations.
 	original := e
@@ -251,7 +251,7 @@ func finishInputHeredoc(e inputParseError, disabled map[string]bool, mode inputM
 		if !ok {
 			break
 		}
-		list, full, err := parseInput(src, func() (string, error) { return "", io.EOF }, true, disabled, nil)
+		list, full, err := parseInput(src, func() (string, error) { return "", io.EOF }, true, grammar, nil)
 		if err == nil {
 			return list, full, nil
 		}
@@ -261,10 +261,10 @@ func finishInputHeredoc(e inputParseError, disabled map[string]bool, mode inputM
 	if !ok {
 		return nil, original.src, original
 	}
-	return finishCommandHeredoc(e.src, pe, disabled, original)
+	return finishCommandHeredoc(e.src, pe, grammar, original)
 }
 
-func finishCommandHeredoc(src string, pe syntax.ParseError, disabled map[string]bool, original inputParseError) ([]*syntax.Stmt, string, error) {
+func finishCommandHeredoc(src string, pe syntax.ParseError, grammar parseGrammar, original inputParseError) ([]*syntax.Stmt, string, error) {
 	if pe.Text == forBodyError {
 		// A short for reports the missing "do" before its redirect.
 		_, err := probeGroups(src)
@@ -286,7 +286,7 @@ func finishCommandHeredoc(src string, pe syntax.ParseError, disabled map[string]
 		stop = strings.TrimSuffix(stop, "'")
 		suffix += "\n\n" + stop
 		stops = append(stops, stop)
-		list, full, err := parseInput(src+suffix, func() (string, error) { return "", io.EOF }, true, disabled, nil)
+		list, full, err := parseInput(src+suffix, func() (string, error) { return "", io.EOF }, true, grammar, nil)
 		if err == nil {
 			if trimCommandHeredocs(list, full, suffix, stops, src) {
 				return list, full, nil

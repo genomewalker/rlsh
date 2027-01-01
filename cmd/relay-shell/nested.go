@@ -315,7 +315,7 @@ func (in *commandInput) probeOperand(raw string, budget *int) ([]*syntax.Stmt, e
 		return nil, errors.New("command nesting limit")
 	}
 	*budget--
-	sub := &commandInput{commandBudget: budget, disabled: in.disabled}
+	sub := &commandInput{commandBudget: budget, parseGrammar: in.parseGrammar}
 	sub.source.WriteString("print " + raw)
 	sub.rest = sub.parserLine(sub.source.String()) + "\n"
 	stmts, _, err := parseShell(sub, false, false)

@@ -32,13 +32,13 @@ var errBareBackground = errors.New("parse error near `&'")
 // Feed exactly one physical line per read. The parser requests more only
 // for unfinished syntax. Keep the original text for jobs and the journal.
 type commandInput struct {
-	commandBudget  *int
-	commandLines   map[int]int
-	rest           string
-	source         strings.Builder
-	next           func() (string, error)
-	apostrophes    map[int]bool
-	disabled       map[string]bool
+	commandBudget *int
+	commandLines  map[int]int
+	rest          string
+	source        strings.Builder
+	next          func() (string, error)
+	apostrophes   map[int]bool
+	parseGrammar
 	reserved       map[int]string
 	multiNames     map[int]string
 	comparisonScan int
@@ -87,16 +87,17 @@ func (in *commandInput) readLine() error {
 }
 
 func parseCommand(first string, next func() (string, error)) ([]*syntax.Stmt, string, error) {
-	list, full, _, err := parseSource(first, next, nil, requireDelimiter, false, nil)
+	list, full, _, err := parseSource(first, next, parseGrammar{}, requireDelimiter, false, nil)
 	return list, full, err
 }
 
-func parseInput(first string, next func() (string, error), short bool, disabled map[string]bool, newline *bool) ([]*syntax.Stmt, string, error) {
+func parseInput(first string, next func() (string, error), short bool, grammar parseGrammar, newline *bool) ([]*syntax.Stmt, string, error) {
+	disabled := grammar.disabled
 	if !disabled["repeat"] {
 		first = prepareRepeat("", first, next)
 	}
 	for tries := 0; ; tries++ {
-		list, src, err := parsePrepared(first, next, short, disabled)
+		list, src, err := parsePrepared(first, next, short, grammar)
 		if tries < 64 && !disabled["foreach"] && strings.Contains(src, "foreach") {
 			revised, changed, problem := prepareForeach(src, next, 0, 0)
 			if problem != nil {
@@ -134,11 +135,16 @@ func parseInput(first string, next func() (string, error), short bool, disabled 
 				if problem != nil {
 					return nil, src + rest.String(), problem
 				}
-			} else {
+			} else if !grammar.noShortLoops {
 				revised, ok = prepareShortIf(src, &pe, read, newline)
 				err = pe
+			} else {
+				return list, src, err
 			}
 		case !disabled["for"]:
+			if grammar.noShortLoops && pe.Text == forBodyError {
+				return list, src, disabledForBody(src, pe)
+			}
 			revised, ok = prepareShortFor(src, &pe, read, newline)
 			err = pe
 		default:
@@ -159,12 +165,12 @@ func parseInput(first string, next func() (string, error), short bool, disabled 
 	}
 }
 
-func parsePrepared(first string, next func() (string, error), short bool, disabled map[string]bool) ([]*syntax.Stmt, string, error) {
+func parsePrepared(first string, next func() (string, error), short bool, grammar parseGrammar) ([]*syntax.Stmt, string, error) {
 	if strings.ContainsAny(first, "{}") {
-		first = prepareAnonymous("", first, disabled)
+		first = prepareAnonymous("", first, grammar.disabled)
 		first = compactGroups("", first)
 	}
-	in := &commandInput{next: next, disabled: disabled}
+	in := &commandInput{next: next, parseGrammar: grammar}
 	in.source.WriteString(first)
 	in.rest = in.parserLine(first) + "\n"
 	return parseShell(in, short, false)
@@ -1034,9 +1040,6 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		return nil, in.source.String(), errors.New("invalid brace in parameter expansion")
 	}
 	if probe {
-		if !probe && err == nil && strings.Contains(in.source.String(), "repeat") {
-			normalizeRepeats(result)
-		}
 		return result, in.source.String(), err
 	}
 	if err == nil && result == nil {
@@ -1372,10 +1375,13 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	}
 	if short && err == nil {
 		if revised := braceShortParameters(in.source.String(), result); revised != in.source.String() {
-			return parseInput(revised, func() (string, error) { return "", io.EOF }, false, in.disabled, nil)
+			return parseInput(revised, func() (string, error) { return "", io.EOF }, false, in.parseGrammar, nil)
 		}
 	}
 	if !probe && err == nil && strings.Contains(in.source.String(), "repeat") {
+		if in.noShortRepeat && !in.disabled["repeat"] {
+			err = checkRepeatForms(result, in.source.String())
+		}
 		normalizeRepeats(result)
 	}
 	return result, in.source.String(), err
@@ -1459,7 +1465,7 @@ func (m *machine) runLines(read func() (string, error), profile bool, newline *b
 				e.base = m.sourceBase
 				// Only the outer stdin reader can resume. A file or eval
 				// executed by that reader must still stop at its error.
-				if stdin && *newline && e.canResumeStdin() {
+				if stdin && *newline && e.canResumeStdin(m.extra.noShortLoops) {
 					if err := m.scriptParseError(e, "", true); err != exitStatus(1) {
 						return err
 					}
