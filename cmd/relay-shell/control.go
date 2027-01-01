@@ -48,24 +48,31 @@ func (in *commandInput) Read(p []byte) (int, error) {
 		if err := in.missingComparison(); err != nil {
 			return 0, err
 		}
-		line, err := in.next()
-		if err != nil {
+		if err := in.readLine(); err != nil {
 			return 0, err
 		}
-		if !in.disabled["repeat"] && strings.Contains(line, "repeat") {
-			line = prepareRepeat(in.source.String()+"\n", line, in.next)
-		}
-		if strings.ContainsAny(line, "{}") {
-			line = prepareAnonymous(in.source.String()+"\n", line, in.disabled)
-			line = compactGroups(in.source.String()+"\n", line)
-		}
-		in.source.WriteByte('\n')
-		in.source.WriteString(line)
-		in.rest = in.parserLine(line) + "\n"
 	}
 	n := copy(p, in.rest)
 	in.rest = in.rest[n:]
 	return n, nil
+}
+
+func (in *commandInput) readLine() error {
+	line, err := in.next()
+	if err != nil {
+		return err
+	}
+	if !in.disabled["repeat"] && strings.Contains(line, "repeat") {
+		line = prepareRepeat(in.source.String()+"\n", line, in.next)
+	}
+	if strings.ContainsAny(line, "{}") {
+		line = prepareAnonymous(in.source.String()+"\n", line, in.disabled)
+		line = compactGroups(in.source.String()+"\n", line)
+	}
+	in.source.WriteByte('\n')
+	in.source.WriteString(line)
+	in.rest = in.parserLine(line) + "\n"
+	return nil
 }
 
 func parseCommand(first string, next func() (string, error)) ([]*syntax.Stmt, string, error) {
@@ -186,6 +193,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	modifierMasks := map[int]bool{}
 	chains := map[int]int{}
 	var replayed string
+	var breaks []testBreak
 	replay := func(lang syntax.LangVariant) error {
 		buf := []byte(in.source.String())
 		in.maskReserved(buf)
@@ -259,6 +267,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			buf[pos] = '.'
 		}
 		conditional.apply(buf)
+		for _, br := range breaks {
+			br.apply(buf)
+		}
 		replayed = string(buf)
 		in.rest = replayed + "\n"
 		result = nil
@@ -361,6 +372,16 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				if block {
 					bodies[pos+len(names)] = true
 				}
+				err = replay(syntax.LangBash)
+				continue
+			}
+		}
+		if !probe && !in.disabled["[["] && strings.HasSuffix(e.Text, " must be followed by a word") {
+			if br, ok := in.testContinuation(e, breaks); ok {
+				if br.invalid != nil {
+					return nil, in.source.String(), br.invalid
+				}
+				breaks = append(breaks, br)
 				err = replay(syntax.LangBash)
 				continue
 			}
@@ -787,6 +808,11 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				break
 			}
 			empty[pos] = true
+		}
+	}
+	if err == nil && len(breaks) > 0 {
+		if invalid := restoreBreaks(result, breaks); invalid != nil {
+			return nil, in.source.String(), invalid
 		}
 	}
 	if !probe && strings.Contains(in.source.String(), "]]") && !in.disabled["[["] {
