@@ -1072,6 +1072,18 @@ func splitGlobPath(expr string, extended bool) ([]globComponent, bool) {
 	var parts []globComponent
 	start, depth, opening := 0, 0, 0
 	exclusion := false
+	// Top-level case switches survive a path separator. Keep the
+	// recursive ** operator and direct lookups for . and .. intact.
+	var inherited, current, inner string
+	component := func(part string) string {
+		prefix := inherited
+		inherited = current
+		switch part {
+		case "", ".", "..", "**":
+			return part
+		}
+		return prefix + part
+	}
 	for i := 0; i < len(expr); i++ {
 		switch expr[i] {
 		case '\\':
@@ -1085,6 +1097,19 @@ func splitGlobPath(expr string, extended bool) ([]globComponent, bool) {
 		case '(':
 			if depth == 0 {
 				opening = i
+				inner = current
+			}
+			if extended {
+				if n := globCasePrefix(expr[i:]); n > 0 {
+					flag := "(#" + expr[i+n-2:i+n]
+					switch depth {
+					case 0:
+						current = flag
+					case 1:
+						// Only a repeated directory exports its inner mode.
+						inner = flag
+					}
+				}
 			}
 			depth++
 		case ')':
@@ -1107,12 +1132,13 @@ func splitGlobPath(expr string, extended bool) ([]globComponent, bool) {
 			}
 		case '/':
 			if depth == 0 {
-				parts = append(parts, globComponent{expr: expr[start:i]})
+				parts = append(parts, globComponent{expr: component(expr[start:i])})
 			} else {
 				if !extended || depth != 1 || opening != start || exclusion || !strings.HasPrefix(expr[i:], "/)#") {
 					return nil, false
 				}
-				part := expr[start+1 : i]
+				current = inner
+				part := component(expr[start+1 : i])
 				// A third # ends the path at the group body in Zsh.
 				if strings.HasPrefix(expr[i:], "/)###") {
 					return append(parts, globComponent{expr: part}), true
@@ -1129,7 +1155,7 @@ func splitGlobPath(expr string, extended bool) ([]globComponent, bool) {
 			exclusion = false
 		}
 	}
-	return append(parts, globComponent{expr: expr[start:]}), true
+	return append(parts, globComponent{expr: component(expr[start:])}), true
 }
 
 // For a leading dot, only alternatives starting with a literal dot
@@ -1191,6 +1217,9 @@ func recursiveGlobDirs(cfg *expand.Config, roots globStream, part globComponent,
 	var match, hidden func(string) bool
 	env, _ := cfg.Env.(wordEnv)
 	literal := (!fold || env.opts.casePaths) && !patternHasOperators(part.expr, true) && !strings.Contains(part.expr, "\\")
+	if name, ok := exactCaseLiteral(part.expr, fold); ok {
+		part.expr, literal = name, true
+	}
 	if !literal && part.expr != "*" {
 		m, err := compileFilenamePattern(part.expr, true, fold)
 		if err != nil {
