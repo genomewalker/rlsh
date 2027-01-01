@@ -267,6 +267,7 @@ func invalidDeclaration(variant, name string) error {
 }
 
 type declItem struct {
+	literal     bool
 	element     *elementDecl
 	assoc       map[string]string
 	order       assocOrder
@@ -293,7 +294,7 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 	}
 	// A successful element assignment clears an earlier type error's
 	// interrupt, but the builtin still returns failure.
-	var failed bool
+	var failed, mathFailed bool
 	lastElement := -1
 	for i, it := range items {
 		if it.element != nil {
@@ -372,7 +373,52 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 				return readonlyError(k)
 			}
 		}
-		if err := m.declareItem(variant, opts, it, scoped, isLocal); err != nil {
+
+		itemOpts := opts
+		if (opts.integer || opts.floatMode != 0) && !it.indexed && it.assoc == nil {
+			if mathFailed {
+				// Later items are still declared but their initializers don't run.
+				it.value, it.naked = "0", false
+			} else if it.literal && strings.TrimSpace(it.value) != "" {
+				expr, err := parseLet(strings.TrimSpace(it.value))
+				if errors.Is(err, errInteger) {
+					return err
+				}
+				// Install the new type before reading a self-reference.
+				// An existing numeric parameter retains its old value.
+				same := !fresh && (opts.integer && isIntegerKind(m.types[k]) || opts.floatMode != 0 && isFloatKind(m.types[k]))
+				if !same {
+					zero := declItem{name: k, value: "0"}
+					if err := m.declareItem(variant, opts, zero, scoped, isLocal); err != nil {
+						return err
+					}
+					isLocal = scoped
+				}
+				var n formatValue
+				var base int
+				if err == nil {
+					n, base, err = m.numericInitializer(expr)
+				}
+				if err != nil {
+					if errors.Is(err, errInteger) {
+						return err
+					}
+					m.reportCommandError("", err)
+					mathFailed = true
+					failed = failed || same
+					n = formatValue{}
+				}
+				if opts.integer {
+					it.value = strconv.Itoa(n.integer())
+					if opts.base == 0 && integerBase(m.types[k]) == 0 {
+						itemOpts.base = base
+					}
+				} else {
+					it.value = rawFloat(n.number())
+				}
+			}
+		}
+		if err := m.declareItem(variant, itemOpts, it, scoped, isLocal); err != nil {
 			return err
 		}
 		if (it.indexed || it.assoc != nil) && (export || variant == "export") {
@@ -384,6 +430,14 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 		if opts.readonly > 0 {
 			m.markReadonly(k, true)
 		}
+	}
+	if mathFailed {
+		m.interrupted = true
+		m.status = 0
+		if failed {
+			m.status = 1
+		}
+		return nil
 	}
 	if failed {
 		return errDeclarationReported

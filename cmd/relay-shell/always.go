@@ -102,6 +102,11 @@ func (m *machine) tryAlways(b *syntax.BinaryCmd, src string) {
 	if m.done || m.exitAfterError {
 		return
 	}
+	// Cleanup sees the failing command's own status. The compound
+	// command still fails on an error, even if cleanup clears it.
+	if interrupted && status == 0 {
+		status = 1
+	}
 	m.status, m.pipe = status, nil
 	if returning {
 		*target = true

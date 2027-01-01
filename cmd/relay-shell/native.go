@@ -1176,6 +1176,7 @@ func (m *machine) commitAssignments(c *command) error {
 }
 
 type command struct {
+	numericWords []*syntax.Word
 	arrayWrites  []arrayWrite
 	elements     []arrayWrite
 	unexport     []string
@@ -2065,7 +2066,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				v = local.rawVariable(a.Name.Value).Str + v
 			}
 			if c.variant != "" {
-				c.decls = append(c.decls, declItem{name: a.Name.Value, value: v})
+				c.decls = append(c.decls, declItem{name: a.Name.Value, value: v, literal: !a.Append && declarationLiteral(a.Value, v)})
 			}
 			if posIndex >= 0 {
 				if err := c.positions.update(&local, posIndex, []string{v}, false); err != nil {
@@ -2090,6 +2091,9 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		var e error
 		preceding = env
 		if len(args) > 0 && (args[0].Lit() == "integer" || args[0].Lit() == "float" || listed("export local readonly typeset declare", args[0].Lit())) {
+			if args[0].Lit() == "integer" || args[0].Lit() == "float" {
+				c.numericWords = args[1:]
+			}
 			// Declaration values do not undergo pathname expansion.
 			for _, arg := range args {
 				value, err := arrayLiteral(cfg, arg)
@@ -2223,7 +2227,9 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 						m.fail(err)
 						return
 					}
-					m.status = subStatus
+					if !m.interrupted {
+						m.status = subStatus
+					}
 				}
 				if single {
 					c.inline()
@@ -2409,7 +2415,12 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 						m.status = m.unsetCommand(cfg, a[1:])
 					} else if a[0] == "functions" || a[0] == "unfunction" {
 						m.status = m.functionCommand(a[0], a[1:])
-					} else if a[0] == "umask" || a[0] == "float" || a[0] == "integer" || a[0] == "setopt" || a[0] == "unsetopt" {
+					} else if a[0] == "integer" || a[0] == "float" {
+						m.status = 0
+						if err := m.declareNumeric(a[0], a[1:], c.numericWords); err != nil {
+							m.failCommand(a[0], err)
+						}
+					} else if a[0] == "umask" || a[0] == "setopt" || a[0] == "unsetopt" {
 						if err := m.builtin(a, env.pipeline); err != nil {
 							m.failCommand(a[0], err)
 						}
@@ -3055,7 +3066,7 @@ func (m *machine) builtin(a, previousPipe []string) error {
 	case "integer":
 		return m.declareInteger(a[1:])
 	case "float":
-		return m.declareNumeric(a[0], a[1:])
+		return m.declareNumeric(a[0], a[1:], nil)
 	case "bind":
 		if len(a) != 3 {
 			return errors.New("bind NAME:TYPE VALUE")

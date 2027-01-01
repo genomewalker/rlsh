@@ -219,9 +219,12 @@ func integerOperands(env wordEnv, expr syntax.ArithmExpr, depth int) bool {
 	return false
 }
 
-func (m *machine) declareInteger(args []string) error { return m.declareNumeric("integer", args) }
+func (m *machine) declareInteger(args []string) error { return m.declareNumeric("integer", args, nil) }
 
-func (m *machine) declareNumeric(variant string, args []string) error {
+func (m *machine) declareNumeric(variant string, args []string, words []*syntax.Word) error {
+	if len(words) != len(args) {
+		words = nil
+	}
 	if variant == "float" && len(args) == 1 && (args[0] == "+F" || args[0] == "+E" || args[0] == "+") {
 		mode := byte('E')
 		if args[0] == "+F" {
@@ -271,12 +274,12 @@ func (m *machine) declareNumeric(variant string, args []string) error {
 		return errors.New("use " + variant + " NAME[=value]")
 	}
 	var items []declItem
-	for _, arg := range args {
+	for i, arg := range args {
 		k, v, set := strings.Cut(arg, "=")
 		if !namePattern.MatchString(k) {
 			return invalidDeclaration(variant, k)
 		}
-		items = append(items, declItem{name: k, value: v, naked: !set})
+		items = append(items, declItem{name: k, value: v, naked: !set, literal: set && words != nil && declarationLiteral(words[len(words)-len(args)+i], arg)})
 	}
 	return m.declare(variant, opts, items)
 }
@@ -486,4 +489,24 @@ func (m *machine) listIntegers() {
 			}
 		}
 	}
+}
+
+// A declaration may contain explicit arithmetic writes. Expanded arguments
+// and values inherited from earlier assignments remain read-only data.
+func declarationLiteral(w *syntax.Word, value string) bool {
+	if w == nil {
+		return false
+	}
+	if w.Lit() == value {
+		return true
+	}
+	s, ok := interruptedLiteral(w.Parts)
+	return ok && s == value
+}
+
+func (m *machine) numericInitializer(expr syntax.ArithmExpr) (formatValue, int, error) {
+	env := wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc, opts: m.options()}
+	var base int
+	n, err := m.arithmeticNumber(&expand.Config{Env: arithmeticEnv{env, m, &base}}, expr)
+	return n, base, err
 }

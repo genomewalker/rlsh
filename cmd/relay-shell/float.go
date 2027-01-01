@@ -160,7 +160,7 @@ func (n formatValue) arithmeticText() string {
 	return s
 }
 
-// Only explicit arithmetic can write. Declaration values and printf use
+// Only explicit arithmetic can write. Expanded data and printf use
 // the same numeric operators but never acquire a writable evaluator.
 type numericEvaluator struct {
 	*machine
