@@ -19,6 +19,14 @@ func TestSearchFlagBounds(t *testing.T) {
 	}
 }
 
+func TestBracedSearchNameBounds(t *testing.T) {
+	for _, raw := range []string{"${(q)$(echo bad)}", "${(b)x:-$(echo bad)}", "${(e)x}", "${a[1]}", "${(q)x", "${(q)" + strings.Repeat("x", 4096) + "}"} {
+		if got := searchSubscript("[(I)" + raw + "]"); got != "" {
+			t.Errorf("accepted unsafe or malformed search %.40q", raw)
+		}
+	}
+}
+
 func TestSearchRangeGuards(t *testing.T) {
 	for _, raw := range []string{"1/0", "n++", "n=1", "2147483647+1", "$(echo bad)"} {
 		if _, _, err := searchBounds(&expand.Config{Env: wordEnv{}}, nil, expand.Variable{}, raw, "(r)b"); err == nil {

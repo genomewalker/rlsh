@@ -155,6 +155,40 @@ func (f searchFlags) start(size int, last bool) int {
 	return max(0, f.begin-1)
 }
 
+// In (q) output, escapes for shell syntax outside the pattern
+// language contribute a literal backslash to the search.
+var searchQuoteEscapes = strings.NewReplacer(
+	"\\ ", "\\\\ ",
+	"\\\"", "\\\\\"",
+	"\\$", "\\\\$",
+	"\\&", "\\\\&",
+	"\\'", "\\\\'",
+	"\\;", "\\\\;",
+	"\\`", "\\\\`",
+	"\\{", "\\\\{",
+	"\\}", "\\\\}",
+)
+
+// Keep the operand grammar identical at parse and expansion time.
+// Only a name and a quoting flag are allowed inside these braces.
+func bracedSearchName(s string) (name, flag string, used int) {
+	if !strings.HasPrefix(s, "${") {
+		return "", "", 0
+	}
+	body, _, ok := strings.Cut(s[2:], "}")
+	if !ok {
+		return "", "", 0
+	}
+	used = len(body) + 3
+	if strings.HasPrefix(body, "(q)") || strings.HasPrefix(body, "(b)") {
+		flag, body = body[1:2], body[3:]
+	}
+	if !namePattern.MatchString(body) {
+		return "", "", 0
+	}
+	return body, flag, used
+}
+
 func flaggedSubscript(s, flags string) string {
 	if len(s) < 5 || s[0] != '[' {
 		return ""
@@ -198,6 +232,13 @@ func flaggedSubscript(s, flags string) string {
 		case '$':
 			if i+1 == len(s) || s[i+1] == '(' {
 				return ""
+			}
+			if s[i+1] == '{' {
+				_, _, used := bracedSearchName(s[i:limit])
+				if used == 0 {
+					return ""
+				}
+				i += used - 1
 			}
 		}
 	}
@@ -270,22 +311,39 @@ func searchPattern(cfg *expand.Config, p *syntax.ParamExp, raw string) (string, 
 			i++
 			continue
 		}
-		i++
-		start := i
-		for i < len(raw) && strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789", rune(raw[i])) {
+		name, flag, used := bracedSearchName(raw[i:])
+		if used == 0 {
 			i++
+			start := i
+			for i < len(raw) && strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789", rune(raw[i])) {
+				i++
+			}
+			name = raw[start:i]
+			if !namePattern.MatchString(name) && (name == "" || strings.Trim(name, "0123456789") != "") {
+				return "", errIndex
+			}
+		} else {
+			i += used
 		}
-		if !namePattern.MatchString(raw[start:i]) && (i == start || strings.Trim(raw[start:i], "0123456789") != "") {
-			return "", errIndex
-		}
-		v := cfg.Env.Get(raw[start:i])
+		v := cfg.Env.Get(name)
 		if !v.IsSet() && cfg.NoUnset {
 			return "", expand.UnsetParameterError{Node: p, Message: "unbound search pattern"}
 		}
 		if b.Len()+len(v.Str) > 1<<20 {
 			return "", errIndex
 		}
-		b.WriteString(v.Str)
+		value := v.Str
+		switch flag {
+		case "b":
+			value = quotePattern(value)
+		case "q":
+			value = quoteParameterLocale(value, 1, byteLocale(cfg.Env))
+			value = searchQuoteEscapes.Replace(value)
+		}
+		if b.Len()+len(value) > 1<<20 {
+			return "", errIndex
+		}
+		b.WriteString(value)
 	}
 	return b.String(), nil
 }
