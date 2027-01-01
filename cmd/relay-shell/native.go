@@ -944,7 +944,7 @@ func prepareCommandString(src string, disabled map[string]bool) (string, error) 
 		return src, nil
 	}
 	for tries := 0; ; tries++ {
-		err := checkCommandString(src, disabled)
+		err := checkCommandString(src, disabled, commandString)
 		if err == nil || tries == 64 {
 			return src, err
 		}
@@ -956,10 +956,10 @@ func prepareCommandString(src string, disabled map[string]bool) (string, error) 
 	}
 }
 
-// Zsh parses -c as a unit. Check multiline strings before running any
+// Zsh parses -c and eval as units. Check the string before running any
 // command, including an early exit. Files, stdin and interactive input
 // still execute incrementally. Never expand or execute during this pass.
-func checkCommandString(src string, disabled map[string]bool) error {
+func checkCommandString(src string, disabled map[string]bool, mode inputMode) error {
 	n := 0
 	next := commandLines(src, &n)
 	for {
@@ -967,7 +967,7 @@ func checkCommandString(src string, disabled map[string]bool) error {
 		if err != nil {
 			break
 		}
-		line = strings.TrimLeft(line, " \t\r")
+		line = strings.TrimLeft(line, " \t")
 		if line == "" || line[0] == '#' || strings.HasPrefix(line, "fn ") {
 			continue
 		}
@@ -975,14 +975,14 @@ func checkCommandString(src string, disabled map[string]bool) error {
 		// literal arguments to relay-sh, outside the shell grammar.
 		if line[0] == ':' && len(line) > 1 && valid.MatchString(line[1:2]) {
 			if i := strings.IndexAny(line, " \t"); i > 1 {
-				line = strings.TrimSpace(line[i:])
+				line = strings.TrimLeft(line[i:], " \t")
 			}
 		}
 		if strings.HasPrefix(line, ",") {
 			continue
 		}
 		base := n - 1
-		if _, _, _, err := parseInputLine(line, next, disabled, commandString); err != nil {
+		if _, _, _, err := parseInputLine(line, next, disabled, mode); err != nil {
 			if e, ok := err.(inputParseError); ok {
 				e.base = base
 				err = e

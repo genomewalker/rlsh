@@ -116,6 +116,19 @@ with tempfile.TemporaryDirectory() as d:
                          capture_output=True, timeout=5, cwd=d, env=env)
             assert not Path(d, "marker").exists(), (src, args, got)
             assert (got.returncode, got.stdout) == (status, output), (src, args, got)
+    # Parse the entire eval string before running its prefix. A failed
+    # eval returns status 1 to its caller, including through nested eval.
+    for src, diagnostic in (
+        ("touch marker\n(", b"(eval):2: parse error near `('\n"),
+        ("touch marker\nif true; then", b"(eval):2: parse error near `then'\n"),
+        ("touch marker\nprint 'oops", b"(eval):2: unmatched '\n"),
+        ("cat <<'猫'\ntext\n猫\ntouch marker\n(", b"(eval):5: parse error near `('\n"),
+    ):
+        for command in ('eval "$1"', 'eval \'eval "$1"\'', 'f() { eval "$1"; }; f "$1"'):
+            got = sp.run([exe, "-fc", "true\n" + command + "; print status:$?", "test", src],
+                         capture_output=True, timeout=5, cwd=d, env=env)
+            assert not Path(d, "marker").exists(), (src, command, got)
+            assert (got.returncode, got.stdout, got.stderr) == (0, b"status:1\n", diagnostic), got
     # The end of an eval string ends a document without adding a newline. A failed
     # read or an unfinished compound command must never run its prefix.
     for src, output in (

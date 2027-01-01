@@ -101,6 +101,19 @@ func (m *machine) runContextText(argv []string, frame string) error {
 			source := m.sourceName
 			m.sourceName = "(eval)"
 			defer func() { m.sourceName = source }()
+			// A parse failure belongs to eval. Return its status to the
+			// caller without executing a prefix or aborting the caller.
+			if err := checkCommandString(text, m.parseDisabled, evalString); err != nil {
+				base, line := m.sourceBase, m.sourceLine
+				m.sourceBase = 0
+				err = m.commandParseError(text, err)
+				m.sourceBase, m.sourceLine = base, line
+				if status, ok := err.(exitStatus); ok {
+					m.status = int(status)
+					return nil
+				}
+				return fmt.Errorf("eval: %w", err)
+			}
 		}
 	} else {
 		if len(args) == 0 {
