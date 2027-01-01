@@ -300,12 +300,12 @@ func (m *machine) functionFile(name, text string, ksh bool, origin *functionOrig
 		lines++
 		var line string
 		line, text, _ = strings.Cut(text, "\n")
-		return strings.TrimSuffix(line, "\r"), nil
+		return line, nil
 	}
 	for text != "" {
 		base := lines
 		first, _ := next()
-		if line := strings.TrimSpace(first); line == "" || strings.HasPrefix(line, "#") {
+		if line := strings.TrimLeft(first, " \t"); line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		list, _, err := parseCommand(first, next)

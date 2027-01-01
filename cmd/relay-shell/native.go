@@ -594,6 +594,7 @@ func native(home string, args []string) error {
 	case len(args) == 0 || args[0] == "-s":
 		m.stdinScript = true
 		s := bufio.NewScanner(os.Stdin)
+		s.Split(scanShellLine)
 		s.Buffer(nil, 1<<20)
 		if err := m.runLines(func() (string, error) {
 			if s.Scan() {
@@ -634,39 +635,63 @@ func trailingQuery(s string) string {
 	return rest
 }
 
+// bufio.ScanLines drops a trailing CR. That can turn here-document data
+// into the terminator and execute the rest of the body.
+func scanShellLine(data []byte, atEOF bool) (int, []byte, error) {
+	if i := bytes.IndexByte(data, '\n'); i >= 0 {
+		return i + 1, data[:i], nil
+	}
+	if atEOF && len(data) != 0 {
+		return len(data), data, nil
+	}
+	return 0, nil, nil
+}
+
 // The lexer in mvdan v3.12 reserves U+0080 for EOF and U+0081 for
 // escaped newlines. A literal can truncate a here-document or disappear
 // from a command name. Hide these two runes behind unused two-byte
 // controls so offsets, word boundaries and delimiter equality survive.
 // Keep the mapping local to one parse, including nested eval and aliases.
-type lexerControls [32]bool
+type lexerControls struct{ ascii, c1 [32]bool }
 
 func (used *lexerControls) observe(s string) {
-	if strings.IndexByte(s, 0xc2) < 0 {
-		return
-	}
-	for _, r := range s {
-		if r >= 0x80 && r < 0xa0 {
-			used[r-0x80] = true
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c < 32 {
+			used.ascii[c] = true
+		} else if c == 0xc2 && i+1 < len(s) && s[i+1] >= 0x80 && s[i+1] < 0xa0 {
+			used.c1[s[i+1]-0x80] = true
 		}
 	}
 }
 
-func (used lexerControls) mapping(cr string) (encode, decode *strings.Replacer, markers string, err error) {
+func (used lexerControls) mapping() (encode, decode *strings.Replacer, markers string, err error) {
 	var mask, unmask []string
+	var cr string
+	if used.ascii['\r'] {
+		for c := byte(1); c < ' '; c++ {
+			if (c < '\t' || c > '\r') && !used.ascii[c] {
+				cr = string(c)
+				break
+			}
+		}
+		if cr == "" {
+			return nil, nil, "", errors.New("cannot preserve carriage returns in command string")
+		}
+	}
 	if cr != "" {
+		markers = cr
 		mask = append(mask, "\r", cr)
 		unmask = append(unmask, cr, "\r")
 	}
 	marker := 2
-	for i, present := range used[:2] {
+	for i, present := range used.c1[:2] {
 		if !present {
 			continue
 		}
-		for marker < len(used) && (used[marker] || marker == 5) { // U+0085 is whitespace
+		for marker < len(used.c1) && (used.c1[marker] || marker == 5) { // U+0085 is whitespace
 			marker++
 		}
-		if marker == len(used) {
+		if marker == len(used.c1) {
 			return nil, nil, "", errors.New("cannot preserve lexer controls in command")
 		}
 		from, to := string(rune(i+0x80)), string(rune(marker+0x80))
@@ -699,7 +724,7 @@ func parseSource(first string, next func() (string, error), disabled map[string]
 		doc.observe(first)
 	}
 	for {
-		encode, decode, markers, err := used.mapping("")
+		encode, decode, markers, err := used.mapping()
 		if err != nil {
 			return nil, "", "", err
 		}
@@ -734,7 +759,7 @@ func parseSource(first string, next func() (string, error), disabled map[string]
 					// A continuation may introduce a reserved rune or
 					// contain a marker. Replay only the lines already read,
 					// with a new mapping, before requesting further input.
-					if before != used && (before[0] != used[0] || before[1] != used[1] || strings.ContainsAny(s, markers)) {
+					if before != used && (before.ascii['\r'] != used.ascii['\r'] || before.c1[0] != used.c1[0] || before.c1[1] != used.c1[1] || strings.ContainsAny(s, markers)) {
 						retry = true
 						return "", io.EOF
 					}
@@ -880,19 +905,7 @@ func (m *machine) runQuery(src string) {
 func protectCommandText(src string) (string, *strings.Replacer, error) {
 	var used lexerControls
 	used.observe(src)
-	var cr string
-	if strings.ContainsRune(src, '\r') {
-		for c := byte(1); c < ' '; c++ {
-			if (c < '\t' || c > '\r') && strings.IndexByte(src, c) < 0 {
-				cr = string(c)
-				break
-			}
-		}
-		if cr == "" {
-			return "", nil, errors.New("cannot preserve carriage returns in command string")
-		}
-	}
-	encode, decode, _, err := used.mapping(cr)
+	encode, decode, _, err := used.mapping()
 	if err != nil {
 		return "", nil, err
 	}
@@ -921,7 +934,7 @@ func commandLines(src string, n *int) func() (string, error) {
 		var line string
 		line, src, more = strings.Cut(src, "\n")
 		(*n)++
-		return strings.TrimSuffix(line, "\r"), nil
+		return line, nil
 	}
 }
 
@@ -1208,7 +1221,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 func (m *machine) inputLine(events *terminalEvents, mode inputMode, src string, next func() (string, error)) error {
 	m.exitAfterError = false
 	m.interrupted = false
-	src = strings.TrimLeft(src, " \t\r")
+	src = strings.TrimLeft(src, " \t")
 	if src == "" || src[0] == '#' {
 		return nil
 	}
@@ -1236,7 +1249,7 @@ func (m *machine) inputLine(events *terminalEvents, mode inputMode, src string, 
 		m.runRef = ref
 		defer func() { m.runRef = old }()
 		label = src[1:i]
-		src = strings.TrimSpace(src[i:])
+		src = strings.TrimLeft(src[i:], " \t")
 	}
 	dir, _ := os.Getwd()
 	g := m.goal

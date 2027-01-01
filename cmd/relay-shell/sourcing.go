@@ -137,7 +137,7 @@ func (m *machine) runContextText(argv []string, frame string) error {
 	}
 	// Preserve the incoming $? for the first command. Empty input succeeds.
 	for line := range strings.SplitSeq(text, "\n") {
-		if s := strings.TrimSpace(line); s != "" && !strings.HasPrefix(s, "#") {
+		if s := strings.TrimLeft(line, " \t"); s != "" && !strings.HasPrefix(s, "#") {
 			if err := m.program(text, false); err != nil {
 				return fmt.Errorf("%s: %w", cmd, err)
 			}
