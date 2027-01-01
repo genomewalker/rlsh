@@ -787,7 +787,9 @@ func (result *wordResult) parameterDefault(cfg *expand.Config, p *syntax.ParamEx
 		if strings.HasPrefix(name, "$") {
 			param.Value = ""
 		}
-		if p.Index != nil {
+		if raw := errorSubscript(e); raw != "" {
+			param.Value += raw
+		} else if p.Index != nil {
 			// Print the index in parameter context so compound arithmetic
 			// is rendered without evaluating it a second time.
 			ref := &syntax.ParamExp{Dollar: p.Dollar, Param: &syntax.Lit{Value: "v"}, Index: p.Index}

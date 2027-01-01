@@ -5,9 +5,12 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
+	"weak"
 
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
@@ -1303,14 +1306,39 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	return result, in.source.String(), err
 }
 
+// Keep the spelling of an error subscript separate from the arithmetic
+// tree. Functions may outlive their input buffer, and the same tree may be
+// evaluated repeatedly. A weak key lets both go when the AST is discarded.
+var errorSubscripts sync.Map // weak.Pointer[syntax.Expansion] -> string
+
+func errorSubscript(e *syntax.Expansion) string {
+	value, _ := errorSubscripts.Load(weak.Make(e))
+	raw, _ := value.(string)
+	return raw
+}
+
 func preserveErrorWords(stmts []*syntax.Stmt, src string) {
 	syntax.Walk(&syntax.File{Stmts: stmts}, func(n syntax.Node) bool {
 		p, ok := n.(*syntax.ParamExp)
-		if !ok || p.Exp == nil || p.Exp.Word == nil || (p.Exp.Op != syntax.ErrorUnset && p.Exp.Op != syntax.ErrorUnsetOrNull) {
+		if !ok || p.Exp == nil || (p.Exp.Op != syntax.ErrorUnset && p.Exp.Op != syntax.ErrorUnsetOrNull) {
 			return true
 		}
-		start := p.Exp.Word.Pos()
+		start := p.Rbrace
+		if p.Exp.Word != nil {
+			start = p.Exp.Word.Pos()
+		}
 		i, j := int(start.Offset()), int(p.Rbrace.Offset())
+		if p.Index != nil && i <= j && j < len(src) && src[j] == '}' {
+			op := p.Exp.Op.String()
+			lo, hi := int(p.Param.End().Offset()), i-len(op)
+			if lo >= 0 && hi > lo+1 && src[lo] == '[' && src[hi-1] == ']' && src[hi:i] == op {
+				key := weak.Make(p.Exp)
+				errorSubscripts.Store(key, strings.Clone(src[lo:hi]))
+				runtime.AddCleanup(p.Exp, func(k weak.Pointer[syntax.Expansion]) {
+					errorSubscripts.Delete(k)
+				}, key)
+			}
+		}
 		if i > 0 && i < j && j < len(src) && src[i-1] == '?' && src[j] == '}' {
 			p.Exp.Word = &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{
 				ValuePos: start, ValueEnd: p.Rbrace, Value: strings.Clone(src[i:j]),
