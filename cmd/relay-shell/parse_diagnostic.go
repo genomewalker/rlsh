@@ -12,7 +12,8 @@ import (
 // consumed complete lines, and the parser normalizes compact groups.
 type inputParseError struct {
 	error
-	src string
+	src  string
+	base int
 }
 
 func (e inputParseError) Unwrap() error { return e.error }
@@ -26,13 +27,59 @@ func (m *machine) commandParseError(command string, err error) error {
 	if strings.HasSuffix(command, "\n") {
 		src += "\n"
 	}
-	msg := parseDiagnostic(src, e.error)
-	if msg == "" {
-		return err
+	var msg string
+	if pe, ok := e.error.(syntax.ParseError); ok {
+		if op := unexpectedOperator(src, pe); op != "" {
+			m.sourceLine = m.sourceBase + e.base + int(pe.Pos.Line())
+			msg = fmt.Sprintf("parse error near `%s'", op)
+		}
 	}
-	m.sourceLine = m.sourceBase + 1 + strings.Count(command, "\n")
+	if msg == "" {
+		msg = parseDiagnostic(src, e.error)
+		if msg == "" {
+			return err
+		}
+		m.sourceLine = m.sourceBase + 1 + strings.Count(command, "\n")
+	}
 	m.reportCommandError("", errors.New(msg))
 	return exitStatus(1)
+}
+
+func unexpectedOperator(src string, e syntax.ParseError) string {
+	op, why, _ := strings.Cut(e.Text, " ")
+	pos := int(e.Pos.Offset())
+	if pos >= len(src) || !strings.HasPrefix(src[pos:], op) {
+		return ""
+	}
+	switch why {
+	case "can only be used in a case clause", "can only immediately follow a statement":
+		switch op {
+		case ";;&":
+			return ";;"
+		case ";;", ";|", ";&", "&&", "||", "|", "&":
+			return op
+		}
+	case "must be followed by a word", "must be followed by a statement":
+		tail := strings.TrimLeft(src[pos+len(op):], " \t")
+		for strings.HasPrefix(tail, ";") {
+			if len(tail) > 1 && strings.ContainsRune(";&|", rune(tail[1])) {
+				return tail[:2]
+			}
+			if why == "must be followed by a word" {
+				return ";"
+			}
+			tail = strings.TrimLeft(tail[1:], " \t")
+			if tail == "" {
+				return ";"
+			}
+			for _, bad := range []string{"&&", "||", "|", "&"} {
+				if strings.HasPrefix(tail, bad) {
+					return bad
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func parseDiagnostic(src string, err error) string {

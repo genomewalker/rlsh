@@ -88,11 +88,16 @@ func parseInput(first string, next func() (string, error), short bool, disabled 
 func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, error) {
 	var parser *syntax.Parser
 	var result []*syntax.Stmt
+	empty := map[int]bool{}
 	consume := func(stmts []*syntax.Stmt) bool {
 		if parser.Incomplete() {
 			return true
 		}
 		result = stmts
+		if result == nil && len(empty) > 0 {
+			// A completed empty list is distinct from incomplete input.
+			result = []*syntax.Stmt{}
+		}
 		return false
 	}
 	parse := func(lang syntax.LangVariant) error {
@@ -152,6 +157,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		}
 		for pos := range in.apostrophes {
 			buf[pos] = '.'
+		}
+		for pos := range empty {
+			buf[pos] = ' '
 		}
 		for _, pos := range separators {
 			buf[pos] = ' '
@@ -408,6 +416,15 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				err = replay(syntax.LangBash)
 				continue
 			}
+		}
+		current := replayed
+		if current == "" {
+			current = src
+		}
+		if pos := emptySeparator(current, e); pos >= 0 && !empty[pos] {
+			empty[pos] = true
+			err = replay(syntax.LangBash)
+			continue
 		}
 		var mask string
 		if e.Text == "arrays cannot be nested" && at > 0 && src[at-1:at+1] == "=(" {
@@ -672,7 +689,18 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	// The Korn grammar recognizes ;| as a case terminator. Replay the
 	// buffered input only on a parse error, without editing quoted text.
 	if err != nil && strings.Contains(in.source.String(), ";|") {
-		err = replay(syntax.LangMirBSDKorn)
+		for {
+			err = replay(syntax.LangMirBSDKorn)
+			e, ok := err.(syntax.ParseError)
+			if !ok || len(empty) >= 128 || e.Text != "; can only immediately follow a statement" {
+				break
+			}
+			pos := emptySeparator(replayed, e)
+			if pos < 0 || empty[pos] {
+				break
+			}
+			empty[pos] = true
+		}
 	}
 	if err == nil && len(conditional) > 0 {
 		for _, st := range result {

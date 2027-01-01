@@ -687,7 +687,7 @@ func parseInputLine(line string, next func() (string, error), disabled map[strin
 	list, full, err := parseInput(line, next, true, disabled)
 	switch err.(type) {
 	case syntax.ParseError, syntax.LangError:
-		err = inputParseError{err, full}
+		err = inputParseError{error: err, src: full}
 	}
 	return list, full, "", err
 }
@@ -732,7 +732,12 @@ func checkCommandString(src string, disabled map[string]bool) error {
 		if strings.HasPrefix(line, ",") {
 			continue
 		}
+		base := n - 1
 		if _, _, _, err := parseInputLine(line, next, disabled); err != nil {
+			if e, ok := err.(inputParseError); ok {
+				e.base = base
+				err = e
+			}
 			return fmt.Errorf("line %d: %w", n, err)
 		}
 	}
