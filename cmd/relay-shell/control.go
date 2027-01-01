@@ -135,12 +135,14 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	keyIndexes := map[int]string{}
 	mathNames := map[int]string{}
 	conditional := conditionalMasks{}
+	braces := map[int]bool{}
 	offsets := map[int]int{}
 	arrayPrefixes := map[int]string{}
 	arrayAppends := map[int]bool{}
 	arraySlices := map[int]int{}
 	modifierMasks := map[int]bool{}
 	chains := map[int]int{}
+	var replayed string
 	replay := func(lang syntax.LangVariant) error {
 		buf := []byte(in.source.String())
 		in.maskReserved(buf)
@@ -198,13 +200,39 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				}
 			}
 		}
+		for pos := range braces {
+			buf[pos] = '.'
+		}
 		conditional.apply(buf)
-		in.rest = string(buf) + "\n"
+		replayed = string(buf)
+		in.rest = replayed + "\n"
 		result = nil
 		return parse(lang)
 	}
 
 	for attempts := 0; attempts < 128; attempts++ {
+		// An apparent block terminator can abort the parse before it
+		// returns the preceding parameter. Recover its prefix for
+		// delimiter locations only, then reparse the complete input.
+		candidates := result
+		if e, ok := err.(syntax.ParseError); ok && e.Text == `"}" can only be used to close a block` && strings.Contains(in.source.String(), "${") {
+			src := replayed
+			if src == "" {
+				src = in.source.String()
+			}
+			if end := int(e.Pos.Offset()); end < len(src) {
+				f, _ := syntax.NewParser(syntax.RecoverErrors(64)).Parse(strings.NewReader(src[:end]), "")
+				candidates = f.Stmts
+			}
+		}
+		if at := defaultBrace(candidates, in.source.String(), braces); at >= 0 {
+			if attempts == 127 {
+				return nil, in.source.String(), errors.New("too many parameter delimiters")
+			}
+			braces[at] = true
+			err = replay(syntax.LangBash)
+			continue
+		}
 		if src := in.source.String(); err == nil && (strings.Contains(src, "*(") || strings.Contains(src, "?(")) && maskMixedExtGlobs(result, src, masks, groups) {
 			err = replay(syntax.LangBash)
 			continue
@@ -653,6 +681,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		for _, original := range conditional {
 			return nil, in.source.String(), original
 		}
+	}
+	if err == nil && len(braces) != 0 && !restoreDefaultBraces(result, braces, in.source.String()) {
+		return nil, in.source.String(), errors.New("invalid brace in parameter expansion")
 	}
 	if probe {
 		if !probe && err == nil && strings.Contains(in.source.String(), "repeat") {

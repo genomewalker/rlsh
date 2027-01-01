@@ -8,6 +8,9 @@ import (
 
 func TestCompactGroupsRejectPartialBody(t *testing.T) {
 	for _, src := range []string{
+		"{ print before; print ${x:-{abc}}",
+		"{ print before; print ${x:-${y:-{a,b}}}",
+		"print ${x:-{a,b}; print bad",
 		"{ typeset x=unclosed}; print bad",
 		"{ export x=unclosed}; print bad",
 		"{ typeset x=ok; print bad",

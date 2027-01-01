@@ -595,25 +595,43 @@ func parameterDefault(cfg *expand.Config, p *syntax.ParamExp, name string, value
 		return nil, false, errors.New("expected a scalar for default assignment")
 	}
 	word := defaultWord(e.Word, quoted)
-	if !assigning && e.Op != syntax.ErrorUnset && e.Op != syntax.ErrorUnsetOrNull && e.Word != nil {
-		// Do not collapse a fallback array into a space-separated scalar.
+	var value string
+	env, _ := cfg.Env.(wordEnv)
+	expandBraces := !quoted && !env.opts.ignoreBraces && word != nil && hasBrace(word)
+	if (!assigning || expandBraces) && e.Op != syntax.ErrorUnset && e.Op != syntax.ErrorUnsetOrNull && e.Word != nil {
+		// Evaluate substitutions once before distributing the resulting
+		// fields over literal brace alternatives in the selected operand.
 		words, err := arrayWords(cfg, false, word)
 		if err != nil {
 			return nil, false, err
 		}
 		values := make([]string, 0, len(words))
 		for _, w := range words {
-			field, err := expand.Literal(cfg, w)
-			if err != nil {
-				return nil, false, err
+			variants := []*syntax.Word{w}
+			if expandBraces && hasBrace(w) {
+				variants, err = braceWords(w)
+				if err != nil {
+					return nil, false, err
+				}
 			}
-			values = append(values, field)
+			for _, v := range variants {
+				field, err := expand.Literal(cfg, v)
+				if err != nil {
+					return nil, false, err
+				}
+				values = append(values, field)
+			}
 		}
-		return values, true, nil
-	}
-	value, err := arrayLiteral(cfg, word)
-	if err != nil {
-		return nil, false, err
+		if !assigning {
+			return values, true, nil
+		}
+		value = strings.Join(values, " ")
+	} else {
+		var err error
+		value, err = arrayLiteral(cfg, word)
+		if err != nil {
+			return nil, false, err
+		}
 	}
 	if e.Op == syntax.ErrorUnset || e.Op == syntax.ErrorUnsetOrNull {
 		if value == "" {

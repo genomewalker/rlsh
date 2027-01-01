@@ -10,13 +10,19 @@ import (
 // Ask the parser which quotes belong directly to the operand, skipping
 // arguments of command substitutions and independently quoted words.
 func quotedDefaults(stmts []*syntax.Stmt, visit func(syntax.WordPart)) {
+	visitQuotedDefaults(stmts, func(p *syntax.ParamExp) {
+		for _, child := range p.Exp.Word.Parts {
+			visit(child)
+		}
+	})
+}
+
+func visitQuotedDefaults(stmts []*syntax.Stmt, visit func(*syntax.ParamExp)) {
 	var walk func([]syntax.WordPart)
 	walk = func(parts []syntax.WordPart) {
 		for _, part := range parts {
 			if p, ok := part.(*syntax.ParamExp); ok && defaultOperator(p.Exp) && p.Exp.Word != nil {
-				for _, child := range p.Exp.Word.Parts {
-					visit(child)
-				}
+				visit(p)
 				walk(p.Exp.Word.Parts)
 			}
 		}
@@ -107,32 +113,100 @@ func restoreApostrophes(stmts []*syntax.Stmt, positions map[int]bool, src string
 	if len(positions) == 0 {
 		return true
 	}
-	restore := func(part syntax.WordPart) {
-		lit, ok := part.(*syntax.Lit)
-		if !ok {
-			return
+	quotedDefaults(stmts, func(part syntax.WordPart) {
+		restoreDefaultLiteral(part, positions, src, '\'')
+	})
+	return len(positions) == 0
+}
+
+func restoreDefaultLiteral(part syntax.WordPart, positions map[int]bool, src string, original byte) {
+	lit, ok := part.(*syntax.Lit)
+	if !ok {
+		return
+	}
+	// Source offsets include backslash-newline pairs that are
+	// absent from the parsed word. Match both before restoring dots.
+	start := int(lit.Pos().Offset())
+	value := []byte(lit.Value)
+	for i, j := start, 0; i < len(src) && j < len(value); i++ {
+		if src[i] == '\\' && i+1 < len(src) && src[i+1] == '\n' {
+			i++
+			continue
 		}
-		// Source offsets include backslash-newline pairs that are
-		// absent from the parsed word. Match both before restoring dots.
-		start := int(lit.Pos().Offset())
-		value := []byte(lit.Value)
-		for i, j := start, 0; i < len(src) && j < len(value); i++ {
-			if src[i] == '\\' && i+1 < len(src) && src[i+1] == '\n' {
-				i++
-				continue
-			}
-			if positions[i] && value[j] == '.' {
-				value[j] = '\''
-				delete(positions, i)
-			}
-			if src[i] == '\\' && j+1 < len(value) && value[j] == '\\' {
-				i++
-				j++
-			}
+		if positions[i] && value[j] == '.' {
+			value[j] = original
+			delete(positions, i)
+		}
+		if src[i] == '\\' && j+1 < len(value) && value[j] == '\\' {
+			i++
 			j++
 		}
-		lit.Value = string(value)
+		j++
 	}
-	quotedDefaults(stmts, restore)
+	lit.Value = string(value)
+}
+
+// In an unquoted default Zsh balances literal braces independently of
+// the enclosing parameter. The Bash parser stops at the first unescaped
+// right brace. Hide only that delimiter, then let the parser identify the
+// next one. Quoted words and substitutions have their own delimiters.
+func defaultBrace(stmts []*syntax.Stmt, src string, masked map[int]bool) int {
+	if !strings.Contains(src, "${") || strings.Count(src, "{") < 2 {
+		return -1
+	}
+	quoted := map[*syntax.ParamExp]bool{}
+	visitQuotedDefaults(stmts, func(p *syntax.ParamExp) { quoted[p] = true })
+	for _, st := range stmts {
+		at := -1
+		syntax.Walk(st, func(n syntax.Node) bool {
+			p, ok := n.(*syntax.ParamExp)
+			if !ok || quoted[p] || !defaultOperator(p.Exp) || p.Exp.Word == nil || !p.Rbrace.IsValid() {
+				return true
+			}
+			end := int(p.Rbrace.Offset())
+			if end >= len(src) || src[end] != '}' || masked[end] {
+				return true
+			}
+			depth := 0
+			for _, part := range p.Exp.Word.Parts {
+				lit, ok := part.(*syntax.Lit)
+				if !ok {
+					continue
+				}
+				start, stop := int(lit.Pos().Offset()), int(lit.End().Offset())
+				for i := start; i < stop && i < end; i++ {
+					switch src[i] {
+					case '\\':
+						i++
+					case '{':
+						depth++
+					case '}':
+						depth--
+					}
+				}
+			}
+			if depth > 0 && (at < 0 || end < at) {
+				at = end
+			}
+			return true
+		})
+		if at >= 0 {
+			return at
+		}
+	}
+	return -1
+}
+
+func restoreDefaultBraces(stmts []*syntax.Stmt, positions map[int]bool, src string) bool {
+	for _, st := range stmts {
+		syntax.Walk(st, func(n syntax.Node) bool {
+			if p, ok := n.(*syntax.ParamExp); ok && defaultOperator(p.Exp) && p.Exp.Word != nil {
+				for _, part := range p.Exp.Word.Parts {
+					restoreDefaultLiteral(part, positions, src, '}')
+				}
+			}
+			return true
+		})
+	}
 	return len(positions) == 0
 }
