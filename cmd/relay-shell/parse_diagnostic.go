@@ -27,6 +27,7 @@ func (m *machine) commandParseError(command string, err error) error {
 	if strings.HasSuffix(command, "\n") {
 		src += "\n"
 	}
+	lastLine := m.sourceBase + 1 + strings.Count(command, "\n")
 	var msg string
 	if pe, ok := e.error.(syntax.ParseError); ok {
 		if op := unexpectedOperator(src, pe); op != "" {
@@ -39,10 +40,120 @@ func (m *machine) commandParseError(command string, err error) error {
 		if msg == "" {
 			return err
 		}
-		m.sourceLine = m.sourceBase + 1 + strings.Count(command, "\n")
+		m.sourceLine = lastLine
+	}
+	var context []string
+	if pe, ok := e.error.(syntax.ParseError); ok {
+		// The parser may stop before reading the next physical line.
+		if lastLine > m.sourceBase+e.base+1+strings.Count(src, "\n") && strings.Contains(src, "$(") {
+			lines := strings.Split(command, "\n")
+			src = e.src + "\n" + strings.Join(lines[e.base+1+strings.Count(e.src, "\n"):], "\n")
+		}
+		msg, context = substitutionDiagnostics(src, pe, msg)
 	}
 	m.reportCommandError("", errors.New(msg))
+	for i := len(context) - 1; i >= 0; i-- {
+		m.sourceLine = lastLine
+		m.reportCommandError("", errors.New(context[i]))
+	}
 	return exitStatus(1)
+}
+
+// Recover only the prefix preceding the error. A complete parse can drop
+// the failing statement, while a text search also finds literal or already
+// closed substitutions. These nodes are used only for diagnostics.
+func substitutionDiagnostics(src string, e syntax.ParseError, msg string) (string, []string) {
+	pos := int(e.Pos.Offset())
+	if pos > len(src) || !strings.Contains(src[:pos], "$(") {
+		return msg, nil
+	}
+	stmts, err := probeGroups(src[:pos])
+	if err != nil {
+		return msg, nil
+	}
+	var path []syntax.Node
+	var context []string
+	start, inner := -1, -1
+	syntax.Walk(&syntax.File{Stmts: stmts}, func(n syntax.Node) bool {
+		if n == nil {
+			path = path[:len(path)-1]
+			return true
+		}
+		path = append(path, n)
+		sub, ok := n.(*syntax.CmdSubst)
+		if !ok || !sub.Right.IsRecovered() || !sub.Left.IsValid() {
+			return true
+		}
+		left := int(sub.Left.Offset())
+		if left >= pos || !strings.HasPrefix(src[left:], "$(") {
+			return true
+		}
+		// Walk out to the enclosing word. A quoted or braced expansion
+		// reports its own missing delimiter as the parser unwinds.
+		delimiter := ""
+		for _, parent := range path[:len(path)-1] {
+			switch x := parent.(type) {
+			case *syntax.CmdSubst:
+				delimiter = ""
+			case *syntax.DblQuoted:
+				if delimiter == "" {
+					delimiter = `unmatched "`
+				}
+			case *syntax.ParamExp:
+				if delimiter == "" {
+					delimiter = "closing brace expected"
+				}
+			case *syntax.Assign, *syntax.Word:
+				if start < 0 {
+					start = int(x.Pos().Offset())
+				}
+			}
+		}
+		if delimiter != "" {
+			context = append(context, delimiter)
+		} else if inner < 0 && start >= 0 && start <= left {
+			context = append(context, nearToken(src[start:]))
+		}
+		inner = left
+		return true
+	})
+	if inner < 0 {
+		return msg, nil
+	}
+	if strings.HasSuffix(e.Text, " must be followed by a word") {
+		op, _, _ := strings.Cut(e.Text, " ")
+		if strings.HasPrefix(src[pos:], op) && strings.HasPrefix(strings.TrimLeft(src[pos+len(op):], " \t"), "\n") {
+			msg = nearToken("\\n")
+		}
+	}
+	// An unfinished if consumes the closing parenthesis before looking
+	// for the next word. Use the recovered close, even for nested groups.
+	if e.Text == `if statement must end with "fi"` {
+		full, _ := syntax.NewParser(syntax.RecoverErrors(64)).Parse(strings.NewReader(src), "")
+		syntax.Walk(full, func(n syntax.Node) bool {
+			sub, ok := n.(*syntax.CmdSubst)
+			if !ok || int(sub.Left.Offset()) != inner || sub.Right.IsRecovered() {
+				return true
+			}
+			at := int(sub.Right.Offset())
+			if at >= len(src) || src[at] != ')' {
+				return true
+			}
+			tail := strings.TrimLeft(src[at+1:], " \t\n;")
+			switch {
+			case strings.HasPrefix(tail, `"`):
+				msg = `unmatched "`
+			case tail == "":
+				msg = nearToken(")")
+			default:
+				if token := diagnosticWord(tail); token != "" {
+					msg = nearToken(token)
+				}
+			}
+			return true
+		})
+	}
+	return msg, context
 }
 
 func unexpectedOperator(src string, e syntax.ParseError) string {
@@ -61,6 +172,9 @@ func unexpectedOperator(src string, e syntax.ParseError) string {
 		}
 	case "must be followed by a word":
 		tail := strings.TrimLeft(src[pos+len(op):], " \t")
+		if strings.HasPrefix(tail, ")") {
+			return ")"
+		}
 		if strings.HasPrefix(tail, ";") {
 			if len(tail) > 1 && strings.ContainsRune(";&|", rune(tail[1])) {
 				return tail[:2]
@@ -194,6 +308,10 @@ func parseDiagnostic(src string, err error) string {
 	if token == "" {
 		return ""
 	}
+	return nearToken(token)
+}
+
+func nearToken(token string) string {
 	token, _, _ = strings.Cut(strings.ReplaceAll(token, "\\\n", ""), "\n")
 	if len(token) >= 20 {
 		token = token[:20] + "..."
