@@ -965,7 +965,7 @@ func heredocDiagnostic(src string, e syntax.ParseError, last, base int) (string,
 	if pos > len(src) {
 		return "", 0
 	}
-	parameter := e.Text == "not a valid parameter expansion operator: Newl"
+	parameter := e.Text == heredocParamError
 	if parameter {
 		pos = strings.LastIndex(src[:pos], "${")
 		if pos < 0 {

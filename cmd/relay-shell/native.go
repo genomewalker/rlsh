@@ -1177,7 +1177,7 @@ func expansionFailure(e error) bool {
 	var direct badDirectIndex
 	var sub invalidScalarIndex
 	var quote unquoteError
-	return errors.As(e, &quote) || e == errBadFloatConstant || conditionalError(e) || errors.Is(e, errExpansionDivision) || errors.As(e, &ro) ||
+	return e == errDocSubstitution || errors.As(e, &quote) || e == errBadFloatConstant || conditionalError(e) || errors.Is(e, errExpansionDivision) || errors.As(e, &ro) ||
 		errors.As(e, &decl) || errors.As(e, &direct) || errors.As(e, &sub) || errors.As(e, &unset) || errors.As(e, &invalidQualifier) || errors.As(e, &unmatched) ||
 		errors.As(e, &unknown) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) ||
 		errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) || errors.Is(e, errSplitLimit)
@@ -1954,17 +1954,17 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		}
 		if st != last || s.Background {
 			isolate()
-			defer func() {
-				if err != nil {
-					if expansionFailure(err) {
-						diagnostic, _ := expansionDiagnostic(err)
-						m.reportCommandError("", diagnostic)
-						cmds = append(cmds, command{argv: []string{m.exe, "native", "-fc", "false"}})
-						err = nil
-					}
-				}
-			}()
 		}
+		// A final external command also isolates its redirections below.
+		// Expansion failure belongs to that stage, including its status.
+		defer func() {
+			if err != nil && env.stageWrites != nil && expansionFailure(err) {
+				diagnostic, _ := expansionDiagnostic(err)
+				m.reportCommandError("", diagnostic)
+				cmds = append(cmds, command{argv: []string{m.exe, "native", "-fc", "false"}})
+				err = nil
+			}
+		}()
 		defer func() {
 			m.restoreLocals(env.stageWrites)
 			// argv is stored separately from ordinary arrays.
@@ -2487,7 +2487,12 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		// External programs expand redirections after the fork in Zsh.
 		if len(st.Redirs) > 0 && len(c.argv) > 0 && env.stageWrites == nil {
 			name := c.argv[0]
-			if c.anonymous == nil && !m.hasBuiltin(name) && name != "exec" && !m.hasFunction(name) {
+			external := !m.hasBuiltin(name) && name != "exec" && !m.hasFunction(name)
+			if name == "command" && !m.hasFunction(name) {
+				args, mode, _ := commandOptions(c.argv[1:])
+				external = mode == 0 && len(args) > 0
+			}
+			if c.anonymous == nil && external {
 				isolate()
 			}
 		}

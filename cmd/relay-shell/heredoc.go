@@ -12,6 +12,58 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
+const heredocParamError = "not a valid parameter expansion operator: Newl"
+
+var errDocSubstitution = errors.New("bad substitution")
+
+// Zsh expands an unfinished ${name in a here-document only when
+// the redirect runs. Probe the parser's prefix for a pending document
+// before temporarily parsing it as a short parameter of the same width.
+func incompleteDocParam(src string, e syntax.ParseError, probe bool) int {
+	pos := int(e.Pos.Offset()) - 2
+	if pos < 0 || pos+2 > len(src) || src[pos:pos+2] != "${" || !strings.Contains(src[:pos], "<<") {
+		return -1
+	}
+	name, _, _ := strings.Cut(src[pos+2:], "\n")
+	if !namePattern.MatchString(name) {
+		return -1
+	}
+	parser := syntax.NewParser()
+	if probe {
+		parser = syntax.NewParser(syntax.RecoverErrors(64))
+	}
+	_, err := parser.Parse(strings.NewReader(src[:pos]), "")
+	if doc, ok := err.(syntax.ParseError); ok && strings.HasPrefix(doc.Text, "unclosed here-document '") {
+		return pos
+	}
+	return -1
+}
+
+// Only accept a direct body part, never an argument, a nested command
+// or a delimiter. Restore the original spelling for child programs.
+func restoreDocParams(list []*syntax.Stmt, pending map[int]syntax.ParseError) error {
+	syntax.Walk(&syntax.File{Stmts: list}, func(n syntax.Node) bool {
+		if r, ok := n.(*syntax.Redirect); ok && r.Hdoc != nil {
+			for _, part := range r.Hdoc.Parts {
+				p, ok := part.(*syntax.ParamExp)
+				if !ok || !p.Short || !strings.HasPrefix(p.Param.Value, "_") {
+					continue
+				}
+				pos := int(p.Pos().Offset())
+				if _, exists := pending[pos]; exists {
+					p.Param.Value = "{" + p.Param.Value[1:]
+					delete(pending, pos)
+				}
+			}
+		}
+		return len(pending) > 0
+	})
+	for _, e := range pending {
+		return e
+	}
+	return nil
+}
+
 func heredocBody(cfg *expand.Config, r *syntax.Redirect, src string) (string, error) {
 	if r.Hdoc == nil {
 		return "", nil
@@ -67,6 +119,16 @@ func heredocBody(cfg *expand.Config, r *syntax.Redirect, src string) (string, er
 			b.WriteString(lit.Value)
 		}
 		return b.String(), nil
+	}
+	// A short parameter cannot normally start with an opening brace.
+	// Preserve expansion order and stop before any later substitutions.
+	for i, part := range body.Parts {
+		if p, ok := part.(*syntax.ParamExp); ok && p.Short && strings.HasPrefix(p.Param.Value, "{") {
+			if _, err := expand.Document(cfg, &syntax.Word{Parts: body.Parts[:i]}); err != nil {
+				return "", err
+			}
+			return "", errDocSubstitution
+		}
 	}
 	return expand.Document(cfg, body)
 }

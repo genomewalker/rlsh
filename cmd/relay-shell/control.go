@@ -234,6 +234,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	operators := operatorMasks{}
 	unknown := unknownTests{}
 	braces := map[int]bool{}
+	brokenDocs := map[int]syntax.ParseError{}
 	offsets := map[int]int{}
 	arrayPrefixes := map[int]string{}
 	arrayAppends := map[int]bool{}
@@ -323,6 +324,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		for pos := range braces {
 			buf[pos] = '.'
 		}
+		for pos := range brokenDocs {
+			buf[pos+1] = '_'
+		}
 		operators.apply(buf)
 		targets.apply(buf)
 		unknown.apply(buf)
@@ -338,6 +342,14 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	}
 
 	for attempts := 0; attempts < 128; attempts++ {
+		if e, ok := err.(syntax.ParseError); ok && e.Text == heredocParamError && attempts < 127 {
+			src := in.source.String()
+			if pos := incompleteDocParam(in.replayed+src[len(in.replayed):], e, probe); pos >= 0 {
+				brokenDocs[pos] = e
+				err = replay(syntax.LangBash)
+				continue
+			}
+		}
 		// An apparent block terminator can abort the parse before it
 		// returns the preceding parameter. Recover its prefix for
 		// delimiter locations only, then reparse the complete input.
@@ -950,6 +962,11 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				break
 			}
 			empty[pos] = true
+		}
+	}
+	if err == nil && len(brokenDocs) > 0 {
+		if invalid := restoreDocParams(result, brokenDocs); invalid != nil {
+			return nil, in.source.String(), invalid
 		}
 	}
 	if err == nil && strings.Contains(in.source.String(), "()") {
