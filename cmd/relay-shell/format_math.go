@@ -50,8 +50,8 @@ func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatV
 		if !m.writable {
 			return zero, errInteger
 		}
-		if x, ok := expr.(*syntax.BinaryArithm); ok && conditionalTarget(x) {
-			return zero, invalidConditionalWrite(x, child)
+		if x, ok := expr.(*syntax.BinaryArithm); ok && invalidWriteTarget(x) {
+			return zero, invalidArithmeticWrite(x, child)
 		}
 		return m.numericWrite(expr, depth)
 	}

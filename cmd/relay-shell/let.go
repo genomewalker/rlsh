@@ -247,20 +247,6 @@ func parseLet(s string) (syntax.ArithmExpr, error) {
 		return nil, errInteger
 	}
 	expr, err := parseZshArithmetic(s, true)
-	if err != nil {
-		masks := conditionalMasks{}
-		for len(masks) < 128 && masks.mask(s, err) {
-			buf := []byte(s)
-			masks.apply(buf)
-			expr, err = parseZshArithmetic(string(buf), true)
-		}
-		if err == nil && expr != nil {
-			masks.restore(expr)
-			if len(masks) > 0 {
-				return nil, errInteger
-			}
-		}
-	}
 	if err != nil || expr == nil || int(expr.End().Offset()) != len(s) {
 		return nil, errors.New("bad math expression: operand expected at end of string")
 	}

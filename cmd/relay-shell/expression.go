@@ -779,8 +779,8 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 		}
 		copy := *x
 		eval := func(child syntax.ArithmExpr) (int, error) { return arithmetic(cfg, child) }
-		if conditionalTarget(x) {
-			return 0, invalidConditionalWrite(x, eval)
+		if invalidWriteTarget(x) {
+			return 0, invalidArithmeticWrite(x, eval)
 		}
 		if arithmeticWrite(x) {
 			if p := arithmeticElement(x.X); p != nil {

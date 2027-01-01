@@ -16,77 +16,144 @@ func conditionalError(err error) bool {
 	return err == errConditionalColon || err == errConditionalTarget
 }
 
-// In Zsh an assignment after the false arm applies to the result of
-// the conditional. mvdan rejects that target at parse time. Use a comma
-// of the same width, then verify the target and restore precedence before
-// executing anything. No operands are reparsed as shell input.
-type conditionalMasks map[int]syntax.ParseError
+// mvdan requires a bare name before an assignment. Mask the operator
+// with a same-width comma until its arithmetic operands can be verified.
+type targetMasks map[int]syntax.ParseError
 
-func (m conditionalMasks) mask(src string, err error) bool {
+var assignmentOps = map[string]syntax.BinAritOperator{
+	"=": syntax.Assgn, "+=": syntax.AddAssgn, "-=": syntax.SubAssgn,
+	"*=": syntax.MulAssgn, "/=": syntax.QuoAssgn, "%=": syntax.RemAssgn,
+	"&=": syntax.AndAssgn, "|=": syntax.OrAssgn, "^=": syntax.XorAssgn,
+	"<<=": syntax.ShlAssgn, ">>=": syntax.ShrAssgn,
+}
+
+func (m targetMasks) mask(src string, err error, operators operatorMasks) bool {
 	e, ok := err.(syntax.ParseError)
 	if !ok {
 		return false
 	}
 	op, ok := strings.CutSuffix(e.Text, " must follow a name")
-	if !ok || !strings.HasSuffix(op, "=") {
+	if !ok || assignmentOps[op] == 0 {
 		return false
 	}
 	at := int(e.Pos.Offset())
-	if _, found := m[at]; found || at >= len(src) || !strings.HasPrefix(src[at:], op) || !strings.Contains(src[:at], "?") {
+	if _, found := m[at]; found || at >= len(src) {
+		return false
+	}
+	// A Zsh-only compound operator was already replaced by "=  ".
+	if !strings.HasPrefix(src[at:], op) && !(op == "=" && operators[at].op != "") {
 		return false
 	}
 	m[at] = e
 	return true
 }
 
-func (m conditionalMasks) apply(buf []byte) {
+func (m targetMasks) apply(buf []byte) {
 	for at, e := range m {
 		width := len(strings.TrimSuffix(e.Text, " must follow a name"))
 		copy(buf[at:], ","+strings.Repeat(" ", width-1))
 	}
 }
 
-func (m conditionalMasks) restore(node syntax.Node) {
+var assignmentValues = map[syntax.BinAritOperator]syntax.BinAritOperator{
+	syntax.Assgn: syntax.Comma, syntax.AddAssgn: syntax.Add, syntax.SubAssgn: syntax.Sub,
+	syntax.MulAssgn: syntax.Mul, syntax.QuoAssgn: syntax.Quo, syntax.RemAssgn: syntax.Rem,
+	syntax.AndAssgn: syntax.And, syntax.OrAssgn: syntax.Or, syntax.XorAssgn: syntax.Xor,
+	syntax.ShlAssgn: syntax.Shl, syntax.ShrAssgn: syntax.Shr,
+}
+
+// A parenthesized assignment carries both the destination and the
+// value of the completed write. In (v=4) += (v=5) the left operand
+// is 4 even though a later read of v would give 5. Use the inner
+// expression exactly once and only copy a plain destination name.
+func (m operatorMasks) assignedTarget(x *syntax.BinaryArithm, inner *syntax.BinaryArithm) {
+	w, ok := inner.X.(*syntax.Word)
+	if !ok || !syntax.ValidName(w.Lit()) || !arithmeticWrite(inner) || m[int(inner.OpPos.Offset())].op == "^^=" {
+		return
+	}
+	at := int(x.OpPos.Offset())
+	op := assignmentValues[x.Op]
+	switch m[at].op {
+	case "^^=":
+		return // XOR returns a value without writing the destination.
+	case "&&=":
+		op = syntax.AndArit
+	case "||=":
+		op = syntax.OrArit
+	case "**=":
+		op = syntax.Pow
+	}
+	delete(m, at)
+	result := &syntax.BinaryArithm{Op: op, OpPos: x.OpPos, X: x.X, Y: groupedArithmetic(x.Y)}
+	x.Op, x.X, x.Y = syntax.Assgn, w, groupedArithmetic(result)
+}
+
+func (m targetMasks) restore(node syntax.Node, operators operatorMasks) {
+	// Restore inner commas first so a chain like (a) = (b) = 1 can
+	// attach its last assignment to the right of the preceding write.
+	var pending []*syntax.BinaryArithm
 	syntax.Walk(node, func(n syntax.Node) bool {
-		x, ok := n.(*syntax.BinaryArithm)
-		if !ok || x.Op != syntax.Comma {
-			return true
+		if x, ok := n.(*syntax.BinaryArithm); ok && x.Op == syntax.Comma {
+			if _, masked := m[int(x.OpPos.Offset())]; masked {
+				pending = append(pending, x)
+			}
 		}
+		return true
+	})
+	for i := len(pending) - 1; i >= 0; i-- {
+		x := pending[i]
 		at := int(x.OpPos.Offset())
-		if _, ok := m[at]; !ok {
-			return true
-		}
-		// A comma binds more loosely than the preceding assignments and is
-		// left associative. Keep all those operations outside the invalid write.
 		slot := &x.X
 		for {
 			b, ok := (*slot).(*syntax.BinaryArithm)
-			if !ok {
-				return true
-			}
-			if b.Op == syntax.TernQuest {
+			if !ok || b.Op != syntax.Comma && !arithmeticWrite(b) {
 				break
-			}
-			if b.Op != syntax.Comma && !arithmeticWrite(b) {
-				return true
 			}
 			slot = &b.Y
 		}
-		write := &syntax.BinaryArithm{Op: syntax.Assgn, OpPos: x.OpPos, X: *slot, Y: x.Y}
-		*slot = write
-		*x = *x.X.(*syntax.BinaryArithm)
+		lhs := *slot
+		for {
+			group, ok := lhs.(*syntax.ParenArithm)
+			if !ok {
+				break
+			}
+			lhs = group.X
+		}
+		op := assignmentOps[strings.TrimSuffix(m[at].Text, " must follow a name")]
+		write := syntax.BinaryArithm{Op: op, OpPos: x.OpPos, X: *slot, Y: x.Y}
+		// A grouped scalar or bare indexed element is still writable.
+		// Never derive a destination name from expanded text.
+		switch value := lhs.(type) {
+		case *syntax.Word:
+			p := arithmeticElement(value)
+			switch {
+			case syntax.ValidName(value.Lit()), p != nil && p.Short && p.Dollar == p.Param.ValuePos:
+				write.X = value
+			case value.Lit() == "":
+				continue
+			default:
+				write.X = groupedArithmetic(value)
+			}
+		case *syntax.BinaryArithm:
+			operators.assignedTarget(&write, value)
+		}
+		if slot == &x.X {
+			*x = write
+		} else {
+			*slot = &write
+			*x = *x.X.(*syntax.BinaryArithm)
+		}
 		delete(m, at)
-		return true
-	})
+	}
 }
 
-func conditionalTarget(x *syntax.BinaryArithm) bool {
-	lhs, ok := x.X.(*syntax.BinaryArithm)
-	return ok && x.Op == syntax.Assgn && lhs.Op == syntax.TernQuest
+func invalidWriteTarget(x *syntax.BinaryArithm) bool {
+	_, word := x.X.(*syntax.Word)
+	return !word && arithmeticWrite(x)
 }
 
 // Both operands are evaluated before Zsh diagnoses the invalid target.
-func invalidConditionalWrite[T any](x *syntax.BinaryArithm, eval func(syntax.ArithmExpr) (T, error)) error {
+func invalidArithmeticWrite[T any](x *syntax.BinaryArithm, eval func(syntax.ArithmExpr) (T, error)) error {
 	if _, err := eval(x.X); err != nil {
 		return err
 	}
@@ -125,7 +192,7 @@ func skippedConditional(expr syntax.ArithmExpr) error {
 				if _, bad := conditionalPrefix(x.X); bad {
 					err = errConditionalColon
 				}
-			} else if conditionalTarget(x) {
+			} else if invalidWriteTarget(x) {
 				err = errConditionalTarget
 			}
 		}
@@ -266,6 +333,28 @@ func (m operatorMasks) restore(node syntax.Node) {
 			}
 			return true
 		}
+		if invalidWriteTarget(x) {
+			// A bad destination still short-circuits logical operands. ^^=
+			// never writes, so it needs no destination at all.
+			switch mask.op {
+			case "^^=":
+				lowerXOR(x)
+			case "&&=", "||=":
+				op := syntax.AndArit
+				if mask.op == "||=" {
+					op = syntax.OrArit
+				}
+				start := x.X.Pos()
+				zero := &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{ValuePos: start, ValueEnd: x.X.End(), Value: "0"}}}
+				x.Y = &syntax.BinaryArithm{Op: op, OpPos: x.OpPos, X: x.X, Y: groupedArithmetic(x.Y)}
+				x.X = groupedArithmetic(zero)
+			case "**=":
+			default:
+				return true
+			}
+			delete(m, at)
+			return true
+		}
 		// Never duplicate evaluation of a subscript or an expansion.
 		lhs, ok := x.X.(*syntax.Word)
 		if !ok || x.Op != syntax.Assgn || !namePattern.MatchString(lhs.Lit()) {
@@ -311,16 +400,26 @@ func parseZshArithmetic(src string, assignments bool) (syntax.ArithmExpr, error)
 		return expr, err
 	}
 	masks := operatorMasks{}
-	for len(masks) < 128 && masks.mask(src, err) {
+	targets := targetMasks{}
+	for len(masks)+len(targets) < 128 && (masks.mask(src, err) || assignments && targets.mask(src, err, masks)) {
 		if !assignments && masks[int(err.(syntax.ParseError).Pos.Offset())].op != "^^" {
 			return nil, err
 		}
 		buf := []byte(src)
 		masks.apply(buf)
+		targets.apply(buf)
 		expr, err = syntax.NewParser().Arithmetic(strings.NewReader(string(buf)))
 	}
 	if err == nil && expr != nil {
-		masks.restore(expr)
+		if len(targets) > 0 {
+			targets.restore(expr, masks)
+		}
+		for _, original := range targets {
+			return nil, original
+		}
+		if len(masks) > 0 {
+			masks.restore(expr)
+		}
 		for _, mask := range masks {
 			return nil, mask.original
 		}

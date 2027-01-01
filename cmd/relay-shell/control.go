@@ -198,7 +198,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	writeSearches := map[int]bool{}
 	keyIndexes := map[int]string{}
 	mathNames := map[int]string{}
-	conditional := conditionalMasks{}
+	targets := targetMasks{}
 	operators := operatorMasks{}
 	unknown := unknownTests{}
 	braces := map[int]bool{}
@@ -292,7 +292,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			buf[pos] = '.'
 		}
 		operators.apply(buf)
-		conditional.apply(buf)
+		targets.apply(buf)
 		unknown.apply(buf)
 		for _, br := range breaks {
 			br.apply(buf)
@@ -466,7 +466,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 		}
 		// In ${name::=word}, let the parser read the first colon as
-		// part of the name. Handle this before conditional.mask, since
+		// part of the name. Handle this before targets.mask, since
 		// a preceding ? can make the = look like an arithmetic write.
 		if at >= 2 && src[at-2:at+1] == "::=" && masks[at-2] == "" {
 			start := at - 2
@@ -491,7 +491,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			err = replay(syntax.LangBash)
 			continue
 		}
-		if operators.mask(src, err) || conditional.mask(src, err) {
+		if operators.mask(src, err) || targets.mask(src, err, operators) {
 			err = replay(syntax.LangBash)
 			continue
 		}
@@ -960,20 +960,20 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			return nil, in.source.String(), invalid
 		}
 	}
+	if err == nil && len(targets) > 0 {
+		for _, st := range result {
+			targets.restore(st, operators)
+		}
+		for _, original := range targets {
+			return nil, in.source.String(), original
+		}
+	}
 	if err == nil && len(operators) > 0 {
 		for _, st := range result {
 			operators.restore(st)
 		}
 		for _, mask := range operators {
 			return nil, in.source.String(), mask.original
-		}
-	}
-	if err == nil && len(conditional) > 0 {
-		for _, st := range result {
-			conditional.restore(st)
-		}
-		for _, original := range conditional {
-			return nil, in.source.String(), original
 		}
 	}
 	if err == nil && len(braces) != 0 && !restoreDefaultBraces(result, braces, in.source.String()) {
