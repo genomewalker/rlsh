@@ -18,11 +18,15 @@ import (
 
 // Restrict parser recovery to a trailing qualifier on an existing word.
 const (
-	qualifierParam  = `\$\{[a-zA-Z_][a-zA-Z0-9_]*\}`
-	qualifierID     = `[ug](?:[0-9]+|:[a-zA-Z0-9_.-]+:)`
-	qualifierTest   = `[NDMn./@*,^-]|[oO][nmLacN]|\[-?[0-9]{1,9}(?:,-?[0-9]{1,9})?\]|f:(?:[ug]\+[rwxs]+|o\+[rwxt]+):|` + qualifierID
-	qualifierPath   = `(?::(?:[ht][0-9]*|[reulaAqQ]))+`
-	qualifierSyntax = `\((?:#q|` + qualifierPath + `|(?:#q)?(?:` + qualifierTest + `|` + qualifierParam + `|[ug](?:` + qualifierParam + `|:` + qualifierParam + `:))+(?:` + qualifierPath + `)?)\)`
+	qualifierParam = `\$\{[a-zA-Z_][a-zA-Z0-9_]*\}`
+	qualifierID    = `[ug](?:[0-9]+|:[a-zA-Z0-9_.-]+:)`
+	qualifierTest  = `[NDMn./@*,^-]|[oO][nmLacN]|\[-?[0-9]{1,9}(?:,-?[0-9]{1,9})?\]|f:(?:[ug]\+[rwxs]+|o\+[rwxt]+):|` + qualifierID
+	qualifierItem  = `(?:` + qualifierTest + `|` + qualifierParam + `|[ug](?:` + qualifierParam + `|:` + qualifierParam + `:))`
+	// Leave quotes, expansions and shell control operators to the parser.
+	// After P, exact word boundaries depend on the chosen delimiter.
+	qualifierWord   = `P[a-zA-Z0-9_ .,+:!#=/@%{}\[\]^*-]*`
+	qualifierPath   = `:[a-zA-Z0-9:^_./\[\],-]*`
+	qualifierSyntax = `\((?:#q|` + qualifierPath + `|(?:#q)?(?:` + qualifierItem + `*(?:` + qualifierWord + `)|` + qualifierItem + `+(?:` + qualifierPath + `)?))\)`
 )
 
 var qualifierReference = regexp.MustCompile(qualifierParam)
@@ -131,6 +135,7 @@ type fileTest struct {
 }
 
 type globModifiers struct {
+	before, after       []string
 	clauses             [][]fileTest
 	dots, null, numeric bool
 	mark, markFollow    bool
@@ -190,6 +195,26 @@ func permissionMask(token string) os.FileMode {
 	return bits
 }
 
+// P adds one literal argument per match. Brackets close with their
+// partner, while other delimiters close with themselves.
+func globWordArgument(s string) (string, string, error) {
+	if len(s) >= 2 {
+		end := s[1]
+		switch end {
+		case '[':
+			end = ']'
+		case '{':
+			end = '}'
+		case '<':
+			end = '>'
+		}
+		if arg, tail, ok := strings.Cut(s[2:], string(end)); ok {
+			return arg, tail, nil
+		}
+	}
+	return "", "", fmt.Errorf("missing end of string")
+}
+
 // Commas start alternative lists of tests. Negation and symlink
 // following apply to subsequent tests in the same list.
 func parseGlobModifiers(q string, mods globModifiers) (globModifiers, error) {
@@ -198,15 +223,37 @@ func parseGlobModifiers(q string, mods globModifiers) (globModifiers, error) {
 	var negate, follow bool
 	for rest := strings.TrimPrefix(q[1:len(q)-1], "#q"); rest != ""; {
 		if rest[0] == ':' {
+			// Zsh applies the recognized prefix, stopping at the first
+			// unrecognized modifier or trailing non-modifier text.
 			var used int
-			mods.paths, used = parseModifiers(rest, true)
-			if used != len(rest) {
-				return mods, fmt.Errorf("invalid glob modifier")
+			mods.paths, used = scanModifiers(rest, true)
+			tail := rest[used:]
+			if strings.HasPrefix(tail, ":s") || strings.HasPrefix(tail, ":gs") {
+				return mods, fmt.Errorf("bad substitution")
+			}
+			if strings.HasPrefix(tail, ":P") {
+				mods.paths = append(mods.paths, parameterModifier{kind: 'A'})
 			}
 			break
 		}
+		if rest[0] == 'P' {
+			arg, tail, err := globWordArgument(rest)
+			if err != nil {
+				return mods, err
+			}
+			if negate {
+				mods.after = append(mods.after, arg)
+			} else {
+				mods.before = append(mods.before, arg)
+			}
+			rest = tail
+			continue
+		}
 		token := qualifierToken.FindString(rest)
 		if token == "" {
+			if strings.ContainsRune(unknownAttributes, rune(rest[0])) {
+				return mods, fmt.Errorf("unknown file attribute: %c", rest[0])
+			}
 			return mods, fmt.Errorf("invalid glob qualifier")
 		}
 		rest = rest[len(token):]
@@ -435,21 +482,9 @@ func unknownGlobAttribute(w *syntax.Word) error {
 			continue
 		}
 		if body[0] == 'P' {
-			if len(body) < 2 {
-				return qualifierError{fmt.Errorf("missing end of string")}
-			}
-			end := body[1]
-			switch end {
-			case '[':
-				end = ']'
-			case '{':
-				end = '}'
-			case '<':
-				end = '>'
-			}
-			_, tail, found := strings.Cut(body[2:], string(end))
-			if !found {
-				return qualifierError{fmt.Errorf("missing end of string")}
+			_, tail, err := globWordArgument(body)
+			if err != nil {
+				return qualifierError{err}
 			}
 			body = tail
 			continue
@@ -601,6 +636,20 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 				for i, path := range kept {
 					kept[i] = names[path]
 				}
+			}
+			// P inserts separate words for each selected filename, after
+			// ordering, range selection and filename transformations.
+			if width := 1 + len(mods.before) + len(mods.after); width > 1 {
+				if len(kept) > maxArraySize/width {
+					return nil, fmt.Errorf("too many glob words")
+				}
+				words := make([]string, 0, width*len(kept))
+				for _, name := range kept {
+					words = append(words, mods.before...)
+					words = append(words, name)
+					words = append(words, mods.after...)
+				}
+				return words, nil
 			}
 			return kept, nil
 		}
