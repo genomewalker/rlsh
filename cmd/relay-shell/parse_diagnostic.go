@@ -90,13 +90,17 @@ func (m *machine) commandParseError(command string, err error) error {
 		if strings.HasSuffix(pe.Text, " must be followed by a word") && lastLine > m.sourceBase+e.base+1+strings.Count(src, "\n") {
 			src += "\n"
 		}
-		if isTestExpressionError(pe) {
+		if isTestExpressionError(pe) || isTestOperatorError(pe) {
 			// A -c string may have unread lines after the failed test.
 			// Only inspect supplied text, never pull more from a stream.
 			if rest := strings.SplitN(command, "\n", e.base+1); len(rest) > e.base {
 				if full := strings.TrimLeft(m.restoreCommandText(rest[e.base]), " \t"); strings.HasPrefix(full, e.src) {
 					src = full
 				}
+			}
+			if msg, line := invalidTestOperator(src, pe); msg != "" {
+				m.sourceLine = m.sourceBase + e.base + line
+				return m.reportParseContext(src, pe, msg, lastLine)
 			}
 			if token, line := testExpressionToken(src, pe); token != "" {
 				m.sourceLine = m.sourceBase + e.base + line
@@ -155,7 +159,7 @@ func isTestExpressionError(e syntax.ParseError) bool {
 func testExpressionToken(src string, e syntax.ParseError) (string, int) {
 	at := int(e.Pos.Offset())
 	op := e.Text[:1]
-	if at >= len(src) || src[at:at+1] != op || !strings.Contains(src[:at], "[[") {
+	if !isTestExpressionError(e) || at >= len(src) || src[at:at+1] != op || !strings.Contains(src[:at], "[[") {
 		return "", 0
 	}
 	if _, found := probeTestOperator(src[:at+1], at, op); !found {
@@ -198,6 +202,9 @@ func testExpressionToken(src string, e syntax.ParseError) (string, int) {
 // Complete the failed condition for a recovery parse only. This
 // keeps its surrounding function and substitution nodes reachable.
 func testDiagnosticPrefix(prefix string, e syntax.ParseError) string {
+	if isTestOperatorError(e) {
+		return prefix + " ]]"
+	}
 	if isTestExpressionError(e) {
 		return prefix + " arg ]]"
 	}
@@ -656,4 +663,81 @@ func heredocDiagnostic(src string, e syntax.ParseError, last, base int) (string,
 		line++
 	}
 	return "parse error", last
+}
+
+func isTestOperatorError(e syntax.ParseError) bool {
+	return strings.HasPrefix(e.Text, "not a valid test operator: ") ||
+		e.Text == "expected &&, || or ]] after complex expr" ||
+		e.Text == "reached ) without matching [[ with ]]"
+}
+
+// The parser flags the unexpected operator. Zsh instead names the
+// subject of a two-word condition or the middle word of a triple.
+// Recover only the prefix to keep substitutions and quotes intact.
+func invalidTestOperator(src string, e syntax.ParseError) (string, int) {
+	at := int(e.Pos.Offset())
+	if at >= len(src) {
+		return "", 0
+	}
+	if e.Text == "reached ) without matching [[ with ]]" {
+		return nearToken(")"), int(e.Pos.Line())
+	}
+	if !isTestOperatorError(e) {
+		return "", 0
+	}
+	tail := src[at:]
+	if strings.ContainsAny(tail[:1], ";&|()") {
+		token := diagnosticWord(tail)
+		if strings.HasPrefix(tail, "|&") {
+			token = "|&"
+		}
+		return nearToken(token), int(e.Pos.Line())
+	}
+	token := diagnosticWord(tail)
+	if token == "" {
+		return "", 0
+	}
+	f, _ := syntax.NewParser(syntax.RecoverErrors(64)).Parse(strings.NewReader(src[:at]+" ]]"), "")
+	var term syntax.TestExpr
+	syntax.Walk(f, func(n syntax.Node) bool {
+		if t, ok := n.(*syntax.TestClause); ok && (t.Right.IsRecovered() || int(t.Right.Offset()) == at+1) {
+			term = t.X
+		}
+		return true
+	})
+	for {
+		switch x := term.(type) {
+		case *syntax.ParenTest:
+			term = x.X
+		case *syntax.UnaryTest:
+			if x.Op != syntax.TsNot {
+				return "", 0
+			}
+			term = x.X
+		case *syntax.BinaryTest:
+			if x.Op == syntax.AndTest || x.Op == syntax.OrTest {
+				term = x.Y
+				continue
+			}
+			term = x.X
+			if term != nil && term.Pos().Offset() < term.End().Offset() && term.End().Offset() <= uint(at) {
+				return "condition expected: " + src[term.Pos().Offset():term.End().Offset()], int(e.Pos.Line())
+			}
+			return "", 0
+		case *syntax.Word:
+			start, end := int(x.Pos().Offset()), int(x.End().Offset())
+			if start >= end || end > at {
+				return "", 0
+			}
+			next := skipListSpace(src, at+len(token))
+			line := 1 + strings.Count(src[:next], "\n")
+			rest := src[next:]
+			if rest == "" || testEnd(rest) || strings.ContainsAny(rest[:1], ";&|()") {
+				return "parse error: condition expected: " + src[start:end], line
+			}
+			return "condition expected: " + token, line
+		default:
+			return "", 0
+		}
+	}
 }
