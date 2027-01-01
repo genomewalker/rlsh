@@ -35,6 +35,11 @@ func (m *machine) commandParseError(command string, err error) error {
 	lastLine := m.sourceBase + 1 + strings.Count(command, "\n")
 	var msg string
 	if pe, ok := e.error.(syntax.ParseError); ok {
+		if strings.HasPrefix(pe.Text, missingComparisonPrefix) {
+			m.sourceLine = m.sourceBase + e.base + int(pe.Pos.Line())
+			m.reportCommandError("", errors.New(strings.TrimPrefix(pe.Text, missingComparisonPrefix)))
+			return exitStatus(1)
+		}
 		if msg, line := heredocDiagnostic(e.src, pe, lastLine, m.sourceBase+e.base); msg != "" {
 			m.sourceLine = line
 			m.reportCommandError("", errors.New(msg))

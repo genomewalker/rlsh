@@ -29,17 +29,25 @@ var errBareBackground = errors.New("parse error near `&'")
 // Feed exactly one physical line per read. The parser requests more only
 // for unfinished syntax. Keep the original text for jobs and the journal.
 type commandInput struct {
-	rest        string
-	source      strings.Builder
-	next        func() (string, error)
-	apostrophes map[int]bool
-	disabled    map[string]bool
-	reserved    map[int]string
-	multiNames  map[int]string
+	rest           string
+	source         strings.Builder
+	next           func() (string, error)
+	apostrophes    map[int]bool
+	disabled       map[string]bool
+	reserved       map[int]string
+	multiNames     map[int]string
+	comparisonScan int
+	comparisonCost int
+	comparisonErr  error
 }
 
 func (in *commandInput) Read(p []byte) (int, error) {
 	if in.rest == "" {
+		// A bare ]] cannot supply a missing comparison operand. Do not
+		// ask an interactive reader for another line after this error.
+		if err := in.missingComparison(); err != nil {
+			return 0, err
+		}
 		line, err := in.next()
 		if err != nil {
 			return 0, err
@@ -781,6 +789,15 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			empty[pos] = true
 		}
 	}
+	if !probe && strings.Contains(in.source.String(), "]]") && !in.disabled["[["] {
+		if err != nil {
+			if invalid := in.missingComparison(); invalid != nil {
+				return nil, in.source.String(), invalid
+			}
+		} else if invalid := comparisonCloser(in.source.String(), result); invalid != nil {
+			return nil, in.source.String(), invalid
+		}
+	}
 	if err == nil && len(conditional) > 0 {
 		for _, st := range result {
 			conditional.restore(st)
@@ -1463,4 +1480,82 @@ func prefixIndex(src string) string {
 		}
 	}
 	return ""
+}
+
+// The Bash parser accepts a closing ]] as the right word in a binary
+// test and can consume a *second* ]] as the terminator. Check the actual
+// operand node and its raw spelling so quoted and escaped words stay data.
+const missingComparisonPrefix = "missing comparison: "
+
+func comparisonCloser(src string, list []*syntax.Stmt) error {
+	var err error
+	syntax.Walk(&syntax.File{Stmts: list}, func(n syntax.Node) bool {
+		b, ok := n.(*syntax.BinaryTest)
+		if !ok || err != nil {
+			return err == nil
+		}
+		w, ok := b.Y.(*syntax.Word)
+		if !ok || w.Lit() != "]]" {
+			return true
+		}
+		at, end := int(w.Pos().Offset()), int(w.End().Offset())
+		if end > len(src) || end != at+2 || src[at:end] != "]]" {
+			return true
+		}
+		left, right := int(b.X.Pos().Offset()), int(b.X.End().Offset())
+		if left >= right || right > at {
+			return true
+		}
+		msg := "parse error: condition expected: " + src[left:right]
+		if b.Op.String() == "<" || b.Op.String() == ">" {
+			msg = "parse error near `]]'"
+		}
+		err = syntax.ParseError{Pos: w.Pos(), Text: missingComparisonPrefix + msg}
+		return false
+	})
+	return err
+}
+
+// When parsing stops before returning a statement, probe the suspicious
+// prefix with a synthetic terminator. Only accept an actual test operand.
+var comparisonEnd = regexp.MustCompile(`(?:[=~<>]|-eq|-ne|-le|-lt|-ge|-gt|-nt|-ot|-ef)[ \t]+\]\](?:[ \t\n;&|()<>]|$)`)
+
+func (in *commandInput) missingComparison() error {
+	if in.disabled["[["] || in.comparisonErr != nil {
+		return in.comparisonErr
+	}
+	// Replays reuse the same source. Only scan newly appended lines,
+	// and bound total prefix parsing even in a long here-document.
+	src := in.source.String()
+	start := in.comparisonScan
+	in.comparisonScan = len(src)
+	if !strings.Contains(src[start:], "]]") {
+		return nil
+	}
+	for start < len(src) {
+		loc := comparisonEnd.FindStringIndex(src[start:])
+		if loc == nil {
+			break
+		}
+		end := start + loc[1]
+		if src[end-1] != ']' {
+			end--
+		}
+		if in.comparisonCost+end > 8*len(src)+4096 {
+			break
+		}
+		in.comparisonCost += end
+		if !strings.Contains(src, "[[") {
+			break
+		}
+		f, _ := syntax.NewParser(syntax.RecoverErrors(64)).Parse(strings.NewReader(src[:end]+" ]]"), "")
+		if f != nil {
+			if err := comparisonCloser(src[:end], f.Stmts); err != nil {
+				in.comparisonErr = err
+				return err
+			}
+		}
+		start = end
+	}
+	return nil
 }
