@@ -12,7 +12,7 @@ import (
 // or arithmetic addition. Only reinterpret dollar tokens the lexer saw,
 // never dollar signs inside escapes, comments or single quotes. Restrict
 // subscripts to names and simple variable references.
-var shortPresence = regexp.MustCompile(`^\$\+[a-zA-Z_][a-zA-Z_0-9]*(\[(\$[a-zA-Z_][a-zA-Z_0-9]*|[a-zA-Z_0-9./-]+)\])?`)
+var shortPresence = regexp.MustCompile(`^\$\+[a-zA-Z_][a-zA-Z_0-9]*(\[(\$[a-zA-Z_][a-zA-Z_0-9]*(\[-?[0-9]+\])?|[a-zA-Z_0-9./-]+)\])?`)
 
 func bracePresence(src string, list []*syntax.Stmt) string {
 	if !strings.Contains(src, "$+") {

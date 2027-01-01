@@ -13,6 +13,11 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
+// Fold a chain of simple subscripts into nested parameters. Only hide
+// complete source indices, never quoted words or command substitutions.
+// The final index stays in the normal arithmetic parser.
+var chainIndex = regexp.MustCompile(`^\[(?:[@*]|(?:[+-]?[0-9]+|\$?[a-zA-Z_][a-zA-Z_0-9]*)(?:,(?:[+-]?[0-9]+|\$?[a-zA-Z_][a-zA-Z_0-9]*))?)\]$`)
+
 var errBareBackground = errors.New("parse error near `&'")
 
 // Feed exactly one physical line per read. The parser requests more only
@@ -116,6 +121,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	arrayAppends := map[int]bool{}
 	arraySlices := map[int]int{}
 	modifierMasks := map[int]bool{}
+	chains := map[int]int{}
 	replay := func(lang syntax.LangVariant) error {
 		buf := []byte(in.source.String())
 		in.maskReserved(buf)
@@ -336,6 +342,13 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 			mask = src[at:end]
 			arrayPrefixes[at] = mask
+		} else if e.Text == "not a valid parameter expansion operator: [" && at > 0 && src[at-1] == ']' {
+			start := strings.LastIndexByte(src[:at], '[')
+			if start < 0 || masks[start] != "" || !chainIndex.MatchString(src[start:at]) {
+				break
+			}
+			chains[at] = start
+			mask, at = src[start:at], start
 		} else if pos, sub := modifierMask(src, at); sub != "" && masks[pos] == "" {
 			at, mask = pos, sub
 			modifierMasks[pos] = true
@@ -681,6 +694,36 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 					}
 				}
 				end := int(b.Param.End().Offset())
+				if _, ok := chains[end]; ok {
+					src := in.source.String()
+					start := end
+					var indexes []string
+					for {
+						i, ok := chains[start]
+						if !ok {
+							break
+						}
+						indexes = append(indexes, src[i:start])
+						delete(chains, start)
+						start = i
+					}
+					n := len(b.Param.Value) - (end - start)
+					if b.Short || b.Index == nil || n <= 0 || len(indexes) > 16 {
+						err = errors.New("invalid subscript chain")
+						return false
+					}
+					base := b.Param.Value[:n]
+					prefix := flagPrefix(base)
+					name := base[len(prefix):]
+					if !namePattern.MatchString(name) {
+						err = errors.New("invalid subscript chain")
+						return false
+					}
+					for i := len(indexes) - 1; i >= 0; i-- {
+						name = "$" + "{(@)" + name + indexes[i] + "}"
+					}
+					b.Param.Value = prefix + name
+				}
 				if op := filters[end]; op != "" && len(b.Param.Value) > len(op) && strings.HasSuffix(b.Param.Value, strings.Repeat("_", len(op))) {
 					b.Param.Value = b.Param.Value[:len(b.Param.Value)-len(op)] + op
 					delete(filters, end)
@@ -705,6 +748,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	}
 	if (len(suffix) > 0 || len(separators) > 0) && err == nil {
 		err = errors.New("invalid background operator")
+	}
+	if len(chains) > 0 && err == nil {
+		err = errors.New("invalid subscript chain")
 	}
 	if len(modifierMasks) > 0 && err == nil {
 		err = errors.New("invalid parameter modifier")
