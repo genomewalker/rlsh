@@ -6,6 +6,22 @@ if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 cases = [
+('compound redirects 0', 'for x in a b; do print $x; y=$x; done >out; print end:$y; cat out'),
+('compound redirects 2', 'exec {fd}>out; for x in a b; do print $x; y=$x; done >& $fd; exec {fd}>&-; print end:$y; cat out'),
+('compound redirects 3', 'for x in a b; do print $x; y=$x; done >out & wait; print end:$y; cat out'),
+('compound redirects 5', 'for x in a b; do print $x; y=$x; done >out >out2; print end:$y; cat out out2'),
+('compound redirects 8', 'case a in a) y=b; print ok;; esac >out; print end:$y; cat out'),
+('compound redirects 10', 'exec {fd}>out; case a in a) y=b; print ok;; esac >& $fd; exec {fd}>&-; print end:$y; cat out'),
+('compound redirects 11', 'case a in a) y=b; print ok;; esac >out & wait; print end:$y; cat out'),
+('compound redirects 13', 'case a in a) y=b; print ok;; esac >out >out2; print end:$y; cat out out2'),
+('compound redirects 16', "for x in a b; do read line; print $x-$line; done <<< $'A\\nB'"),
+('compound redirects 17', 'for x in a b; do print $x; break; done >out; cat out'),
+('compound redirects 18', 'case yes in yes) false;; esac >out; print $?'),
+('compound redirects 19', 'for x in a; do false; done >out; print $?'),
+('compound redirects 20', 'for x in a; do print $x; done >missing/out 2>/dev/null; print $?'),
+('compound redirects 21', 'f() { for x in a; do return 4; done >out; print wrong; }; f; print $?'),
+('compound redirects 22', 'for x in a; do print $x; done >&2; print ok'),
+('compound redirects 23', 'for i in 1 2; do case $i in 1) continue;; *) print $i;; esac >>out; done; cat out'),
 ('chained index 0', 'a=(abcde fgh \'i j\'); n=1; print -r -- "<${a[1][2]}>"'),
 ('chained index 1', 'a=(abcde fgh \'i j\'); n=1; print -r -- "<${a[1][2,-2]}>"'),
 ('chained index 2', 'a=(abcde fgh \'i j\'); n=1; print -r -- "<${a[1][2][1]}>"'),

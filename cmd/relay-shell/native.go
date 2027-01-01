@@ -1374,11 +1374,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		m.repeatLoop(count, body, cfg, src)
 		return
 	}
-	if loop, ok := s.Cmd.(*syntax.ForClause); ok {
+	if loop, ok := s.Cmd.(*syntax.ForClause); ok && len(s.Redirs) == 0 && !s.Background {
 		m.forWords(loop, cfg, src)
 		return
 	}
-	if c, ok := s.Cmd.(*syntax.CaseClause); ok {
+	if c, ok := s.Cmd.(*syntax.CaseClause); ok && len(s.Redirs) == 0 && !s.Background {
 		m.caseClause(c, cfg, src)
 		return
 	}
