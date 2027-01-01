@@ -116,8 +116,8 @@ func braceWord(s string) string {
 // for more input, never a delimiter that authorizes execution.
 func ifBlock(src string, next func() (string, error), grammar parseGrammar) (string, string, bool, error) {
 	for {
-		s := compactGroups("", src)
-		list, err := probeGroups(s)
+		s := grammar.compactGroups("", src)
+		list, err := probeGroups(grammar.probeText(s))
 		if len(list) > 0 {
 			st := list[0]
 			for {

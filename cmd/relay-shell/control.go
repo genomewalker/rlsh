@@ -78,7 +78,7 @@ func (in *commandInput) readLine() error {
 	}
 	if strings.ContainsAny(line, "{}") {
 		line = prepareAnonymous(in.source.String()+"\n", line, in.disabled)
-		line = compactGroups(in.source.String()+"\n", line)
+		line = in.compactGroups(in.source.String()+"\n", line)
 	}
 	in.source.WriteByte('\n')
 	in.source.WriteString(line)
@@ -166,7 +166,7 @@ func parseInput(first string, next func() (string, error), short bool, grammar p
 func parsePrepared(first string, next func() (string, error), short bool, grammar parseGrammar) ([]*syntax.Stmt, string, error) {
 	if strings.ContainsAny(first, "{}") {
 		first = prepareAnonymous("", first, grammar.disabled)
-		first = compactGroups("", first)
+		first = grammar.compactGroups("", first)
 	}
 	in := &commandInput{next: next, parseGrammar: grammar}
 	in.source.WriteString(first)

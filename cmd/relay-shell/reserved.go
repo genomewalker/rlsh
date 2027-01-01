@@ -11,6 +11,17 @@ import (
 // untouched. Keep offsets stable for the parser and its recovery passes.
 var reservedToken = regexp.MustCompile("[^ \t\r\n;|&()<>]+")
 
+// Recovery probes need the same command positions as the execution
+// parser. Only inspect the masked text, and edit the original source.
+func (g parseGrammar) probeText(src string) string {
+	if len(g.disabled) == 0 {
+		return src
+	}
+	in := &commandInput{parseGrammar: g}
+	in.source.WriteString(src)
+	return in.parserLine(src)
+}
+
 func (in *commandInput) parserLine(line string) string {
 	raw := in.prepareFunctionNames(in.defaultQuotes(line))
 	if len(in.disabled) == 0 {

@@ -11,12 +11,12 @@ import (
 // an argument. Ask the parser where those words are, including inside
 // functions and pipelines. A recovered tree is for locating tokens only.
 // The execution parser must still accept the entire rewritten group.
-func compactGroups(prefix, line string) string {
+func (grammar parseGrammar) compactGroups(prefix, line string) string {
 	if !strings.ContainsAny(line, "{}") {
 		return line
 	}
 	src := prefix + line
-	list, err := probeGroups(src)
+	list, err := probeGroups(grammar.probeText(src))
 	// An unfinished heredoc or an array assignment read as a function
 	// header can hide the entire command from the partial tree. Check
 	// command position before the troublesome suffix in that case.
@@ -29,7 +29,7 @@ func compactGroups(prefix, line string) string {
 			if groupStart(src[:len(prefix)+at]) {
 				line = line[:at+1] + " " + line[at+1:]
 				src = prefix + line
-				list, err = probeGroups(src)
+				list, err = probeGroups(grammar.probeText(src))
 				if err == nil {
 					break
 				}
@@ -50,7 +50,7 @@ func compactGroups(prefix, line string) string {
 		}
 		src = src[:at] + "; " + src[at:]
 		line = src[len(prefix):]
-		list, err = probeGroups(src)
+		list, err = probeGroups(grammar.probeText(src))
 	}
 	// A closing brace parsed as an argument can leave its block open
 	// until the parser rejects the enclosing loop or conditional terminator.
@@ -60,7 +60,7 @@ func compactGroups(prefix, line string) string {
 		if pos > len(prefix) && pos < len(src) && (strings.Contains(e.Text, "can only be used to end") ||
 			e.Text == `"then" can only be used in an if` ||
 			e.Text == statementSeparatorError && (listKeyword(src[pos:], "else") || listKeyword(src[pos:], "elif") || listKeyword(src[pos:], "fi"))) {
-			if partial, problem := probeGroups(src[:pos]); problem == nil {
+			if partial, problem := probeGroups(grammar.probeText(src[:pos])); problem == nil {
 				list = partial
 			}
 		}

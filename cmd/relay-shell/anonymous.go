@@ -47,7 +47,7 @@ func prepareAnonymous(prefix, line string, disabled map[string]bool) string {
 		}
 		if end >= 0 && (h == nil || end < h[0]) {
 			at += end + 1
-			candidate := compactGroups(prefix, line[:at]+" )")
+			candidate := parseGrammar{disabled: disabled}.compactGroups(prefix, line[:at]+" )")
 			src := prefix + candidate
 			list, err := probeGroups(src)
 			if err != nil {
@@ -89,6 +89,16 @@ func prepareAnonymous(prefix, line string, disabled map[string]bool) string {
 					if paren && strings.TrimLeft(before[pos+len(names):], " \t") == "" {
 						continue
 					}
+				}
+			}
+		}
+		// In "function while() { ... }" the keyword is a name,
+		// including when a child reparses a saved definition.
+		if strings.HasPrefix(line[start:], "()") && !disabled["function"] {
+			if match := anonymousKeyword.FindStringSubmatchIndex(before); match != nil {
+				prefix := strings.TrimRight(before[:match[2]], " 	")
+				if lead, ok := strings.CutSuffix(prefix, "function"); ok && groupStart(lead) {
+					continue
 				}
 			}
 		}

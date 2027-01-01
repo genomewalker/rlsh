@@ -104,18 +104,11 @@ func prepareShortCondition(src string, pe *syntax.ParseError, next func() (strin
 		if src[at] == '{' || grammar.braceBudget != nil {
 			// A temporary keyword puts the body in command position.
 			// A final argument may also abut the enclosing branch's }.
-			src = src[:at] + compactGroups(src[:at]+open, src[at:])
+			src = src[:at] + grammar.compactGroups(src[:at]+open, src[at:])
 		}
 		candidate := src[:at] + open + src[at:]
 		start := at + len(shortThen)
-		probe := candidate
-		if len(grammar.disabled) > 0 {
-			// The body is now in command position. Mask disabled
-			// keywords only on the probe, keeping byte offsets intact.
-			in := &commandInput{parseGrammar: grammar}
-			in.source.WriteString(candidate)
-			probe = in.parserLine(candidate)
-		}
+		probe := grammar.probeText(candidate)
 		list, err := probeShortBody(probe, &pending)
 		if e, ok := err.(syntax.ParseError); ok {
 			pos := int(e.Pos.Offset())

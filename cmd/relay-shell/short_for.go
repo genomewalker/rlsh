@@ -166,7 +166,8 @@ func completeLoopBody(loop *syntax.ForClause) bool {
 func wrapForBody(src string, at int, next func() (string, error), anonymous bool, problem *syntax.ParseError, newline *bool, grammar parseGrammar) (string, bool) {
 	var pending syntax.ParseError
 	for {
-		list, err := probeShortBody(src, &pending)
+		probe := grammar.probeText(src)
+		list, err := probeShortBody(probe, &pending)
 		if pe, ok := err.(syntax.ParseError); ok && int(pe.Pos.Offset()) > at {
 			switch {
 			case pe.Text == forHeaderError:
@@ -176,7 +177,7 @@ func wrapForBody(src string, at int, next func() (string, error), anonymous bool
 				// Only use the prefix to find its end, never to execute it.
 				pos := int(pe.Pos.Offset())
 				if pos < len(src) {
-					list, _ = probeGroups(src[:pos])
+					list, _ = probeGroups(probe[:pos])
 				}
 			}
 		}
