@@ -399,11 +399,13 @@ func native(home string, args []string) error {
 			args[3] = prelude
 		}
 		var childSource string
+		var childStdin bool
 		if header, ok := strings.CutPrefix(args[3], "@source-name:"); ok {
 			raw, prelude, found := strings.Cut(header, "\n")
 			if !found || json.Unmarshal([]byte(raw), &childSource) != nil {
 				return errors.New("invalid child source name")
 			}
+			childStdin = childSource == ""
 			args[3] = prelude
 		}
 		var disabledPatterns patternMask
@@ -437,7 +439,7 @@ func native(home string, args []string) error {
 		if err := m.program(args[3], false); err != nil {
 			return err
 		}
-		m.sourceName = childSource
+		m.sourceName, m.stdinScript = childSource, childStdin
 		m.extra.disabledPatterns = disabledPatterns
 		// Child setup uses builtins such as setopt even when disabled by the caller.
 		if len(disabled) > 0 {

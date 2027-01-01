@@ -206,7 +206,9 @@ func (m *machine) childWithHeader(body *bytes.Buffer, start int, zero string, ar
 		raw, _ := json.Marshal(m.extra.disabledPatterns)
 		prelude = "@disabled-patterns:" + string(raw) + "\n" + prelude
 	}
-	if m.sourceName != "" {
+	// An explicit empty source identifies unnamed stdin. A command
+	// string has no source header and still needs numbered diagnostics.
+	if m.sourceName != "" || m.stdinScript {
 		raw, _ := json.Marshal(m.sourceName)
 		prelude = "@source-name:" + string(raw) + "\n" + prelude
 	}

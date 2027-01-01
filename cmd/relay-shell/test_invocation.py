@@ -154,6 +154,16 @@ with tempfile.TemporaryDirectory() as d:
         got = run([exe, "-f"], src)
         assert not Path(d, "marker").exists(), got
         assert (got.returncode, got.stdout, got.stderr) == (1, "", "rlsh: parse error\n"), got
+    # Unnamed stdin suppresses diagnostic line numbers in child shells,
+    # while -c and named scripts keep the real source line.
+    for command in ("print $(rlsh_missing_486)", "(rlsh_missing_486)",
+                    "print $(print $(rlsh_missing_486))"):
+        src = "true\n" + command + "\n"
+        Path(d, "child-script").write_text(src)
+        for args, data, prefix in ((["-f"], src, "rlsh:"), (["-fc", src], "", "rlsh:2:"),
+                                   (["-f", "child-script"], "", "child-script:2:")):
+            got = run([exe, *args], data)
+            assert got.stderr == prefix + " command not found: rlsh_missing_486\n", (args, got)
     # Resume after a closed document with an unfinished substitution.
     # Neither the command nor the substitution may run.
     for header, body, stop in (
