@@ -7,6 +7,21 @@ exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 glob_fixture = "mkdir abc def; touch xN xy x. abcd abc- abc+; ln -s abc link; "
 cases = [
+    ('slice search 0', 'a=(ab bb bbb xx); current=3; print -r -- "${a[1,current-1][(r)b*]}" "${a[2,3][(i)b*]}" "${a[2,3][(I)b*]}" "${a[2,3][(i)z*]}" "${a[2,3][(R)b*]}" "${a[1,0][(r)*]:-nil}"'),
+    ('slice search 1', 'a=(print -aR -P abc); CURRENT=3; lo=2; pattern="-*"; print -r -- "<${a[1,CURRENT-1][(r)-*R*]:+-e[enable escapes]}>"'),
+    ('slice search 2', 'a=(print -aR -P abc); CURRENT=3; lo=2; pattern="-*"; print -r -- "<${a[1,CURRENT][(r)-*P*]:-none}>"'),
+    ('slice search 3', 'a=(print -aR -P abc); CURRENT=3; lo=2; pattern="-*"; print -r -- "<${a[-3,-1][(R)-*]}>"'),
+    ('slice search 4', 'a=(print -aR -P abc); CURRENT=3; lo=2; pattern="-*"; print -r -- "<${a[2,3][(r)$pattern]}>"'),
+    ('slice search 5', 'a=(print -aR -P abc); CURRENT=3; lo=2; pattern="-*"; print -r -- "<${a[1,2][(i)-[a-z]R]}>"'),
+    ('slice search 6', 'a=(print -aR -P abc); CURRENT=3; lo=2; pattern="-*"; print -r -- "<${a[2,1][(i)*]}>"'),
+    ('slice search 7', 'a=(print -aR -P abc); CURRENT=3; lo=2; pattern="-*"; print -r -- "<${a[1,9][(I)absent]}>"'),
+    ('slice search 8', 'a=(print -aR -P abc); CURRENT=3; lo=2; pattern="-*"; print -r -- "<${#a[2,3][(r)-*]}>"'),
+    ('slice search 9', 'a=(print -aR -P abc); CURRENT=3; lo=2; pattern="-*"; print -r -- "<${a[$lo,$CURRENT][(r)-*]}>"'),
+    ('slice search 10', 'a=(print -aR -P abc); CURRENT=3; lo=2; pattern="-*"; print -r -- "<${a[0,2][(r)*]}>"'),
+    ('slice search 11', 'a=(print -aR -P abc); CURRENT=3; lo=2; pattern="-*"; print -r -- "<${a[1,3][(r)-*]:+yes}>"'),
+    ('slice search 12', 'a=(); print -r -- "${a[1,2][(i)*]}" "${a[1,2][(r)*]:-nil}"'),
+    ('slice search 13', 'a=(one two); print -r -- \'${a[1,2][(r)*]}\'; print -r -- "${a[1,2]}"'),
+    ('slice search 14', 'a=(aa bb cc); f(){ print -r -- "${a[2,3][(R)*]}"; }; f | cat'),
     ('completion defaults 0', 'a b() { print -r -- $0 "$@"; }; a first; b second'),
     ('completion defaults 1', 'function aa bb cc { print $0; }; aa; bb; cc'),
     ('completion defaults 2', 'function a b() { print $0; }; b'),

@@ -16,7 +16,7 @@ import (
 // Fold a chain of simple subscripts into nested parameters. Only hide
 // complete source indices, never quoted words or command substitutions.
 // The final index stays in the normal arithmetic parser.
-var chainIndex = regexp.MustCompile(`^\[(?:[@*]|(?:[+-]?[0-9]+|\$?[a-zA-Z_][a-zA-Z_0-9]*)(?:,(?:[+-]?[0-9]+|\$?[a-zA-Z_][a-zA-Z_0-9]*))?)\]$`)
+var chainIndex = regexp.MustCompile(`^\[(?:[@*]|(?:[+-]?[0-9]+|\$?[a-zA-Z_][a-zA-Z_0-9]*)(?:,(?:[+-]?[0-9]+|\$?[a-zA-Z_][a-zA-Z_0-9]*(?:[-+][0-9]+)?))?)\]$`)
 
 var errBareBackground = errors.New("parse error near `&'")
 
@@ -350,6 +350,12 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				break
 			}
 			chains[at] = start
+			// The second index may be a pattern rather than arithmetic.
+			// Mask it while its original opening bracket is still known.
+			if sub := searchSubscript(src[at:]); sub != "" && masks[at+1] == "" {
+				masks[at+1] = sub
+				searches[at+1] = true
+			}
 			mask, at = src[start:at], start
 		} else if pos, sub := modifierMask(src, at); sub != "" && masks[pos] == "" {
 			at, mask = pos, sub
