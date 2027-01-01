@@ -12051,6 +12051,16 @@ with tempfile.TemporaryDirectory() as d:
                     stdout=stdout.replace(os.fsencode(Path(cwd).resolve()), b'<work>')
                 out.append((p.returncode,stdout,files))
                 if argv[0]==exe: diag=p.stderr[:100]
+                # Compare the entire diagnostic chain, including source lines.
+                # Only the name of the shell differs.
+                if k.startswith(("group diagnostic ", "empty separators ", "logical tail ",
+                                 "branch tail ", "redirect boundary ", "missing fi ",
+                                 "quoted function ", "completion defaults ", "anonymous function ",
+                                 "adjacent anonymous ", "conditional diagnostic ", "substitution diagnostic ")):
+                    if argv[0]==exe:
+                        native_stderr=p.stderr
+                    else:
+                        assert native_stderr==p.stderr.replace(b"zsh:",b"rlsh:"),(k,native_stderr,p.stderr)
                 if k.startswith(("history builtin ", "terminal builtin ", "zmodload builtin ", "limit builtin ", "ulimit builtin ", "kill builtin ", "zformat builtin ", "pattern availability ", "reserved parse ", "reserved availability ", "function availability ", "alias availability ", "builtin availability ", "ttyctl builtin ", "line stack ", "times builtin ", "completion status ", "dash precommand ", "noglob builtin ", "float builtin ", "umask ", "search assignment ", "alias parameter ", "alias tables ", "command hash ", "directory hash ", "directory reference ", "double bracket ", "test builtin ", "user tie ", "builtin tie ", "tied declaration ", "cdpath ", "exec command ", "exit trap ", "readonly variable ", "case locale ", "scalar write ", "case attribute ", "declaration argument ", "unset command ", "function table ", "append entry ", "direct index ", "rc expansion ", "parameter split ", "array glob ", "glob order ", "case glob ", "numeric glob ", "option pipeline ", "buffer stack ", "repeat loop ", "let arithmetic ", "print layout ", "brace range ", "process substitution ", "printf precision ", "pipe stderr ", "multiple inputs ", "standard streams ", "script background ")) or (k.startswith("persistent descriptors ") and "print $?; cat out" not in s) or (k.startswith("dollar quote ") and " expansion " in k):
                     if argv[0]==exe:
                         quote_stderr=p.stderr
