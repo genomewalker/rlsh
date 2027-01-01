@@ -97,6 +97,19 @@ func parseInput(first string, next func() (string, error), short bool, disabled 
 	}
 	for tries := 0; ; tries++ {
 		list, src, err := parsePrepared(first, next, short, disabled)
+		if tries < 64 && !disabled["foreach"] && strings.Contains(src, "foreach") {
+			revised, changed, problem := prepareForeach(src, next, 0, 0)
+			if problem != nil {
+				return nil, revised, problem
+			}
+			if changed {
+				first = revised
+				continue
+			}
+		}
+		if err == nil && !disabled["end"] && strings.Contains(src, "end") {
+			err = strayEnd(list, src)
+		}
 		pe, ok := err.(syntax.ParseError)
 		if !ok || disabled["for"] || tries >= 64 {
 			return list, src, err

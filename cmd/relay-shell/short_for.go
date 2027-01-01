@@ -69,6 +69,10 @@ func shortForMask(src string, e syntax.ParseError) (int, string) {
 // Words stops at the actual closing token, ignoring parentheses inside
 // quotes, parameter expansions, substitutions and escaped literals.
 func parenthesizedFor(src string, at int, next func() (string, error)) (string, bool) {
+	return parenthesizedForMode(src, at, next, false)
+}
+
+func parenthesizedForMode(src string, at int, next func() (string, error), each bool) (string, bool) {
 	pos, names, ok := scanIteratorNames(src, at, true)
 	if !ok {
 		return "", false
@@ -100,6 +104,9 @@ func parenthesizedFor(src string, at int, next func() (string, error)) (string, 
 			}
 			rest := strings.TrimLeft(src[end+1:], " \t")
 			if end == start {
+				if each {
+					return src[:head] + "; " + rest, true
+				}
 				// Adjacent parentheses introduce an anonymous function.
 				if strings.HasPrefix(rest, "{") {
 					return src[:head] + "; () " + rest, true
