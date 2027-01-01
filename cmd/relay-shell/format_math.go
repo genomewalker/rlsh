@@ -50,8 +50,11 @@ func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatV
 		if !m.writable {
 			return zero, errInteger
 		}
-		if x, ok := expr.(*syntax.BinaryArithm); ok && invalidWriteTarget(x) {
-			return zero, invalidArithmeticWrite(x, child)
+		if x, ok := expr.(*syntax.BinaryArithm); ok {
+			if invalidWriteTarget(x) {
+				return zero, invalidArithmeticWrite(x, child)
+			}
+			expr = lowerAssignedElement(x)
 		}
 		if x, ok := expr.(*syntax.UnaryArithm); ok {
 			if _, grouped := x.X.(*syntax.ParenArithm); grouped {

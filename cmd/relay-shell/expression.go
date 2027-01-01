@@ -870,6 +870,7 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 		} else if joined != nil {
 			return arithmetic(cfg, joined)
 		}
+		x = lowerAssignedElement(x)
 		copy := *x
 		eval := func(child syntax.ArithmExpr) (int, error) { return arithmetic(cfg, child) }
 		if invalidWriteTarget(x) {

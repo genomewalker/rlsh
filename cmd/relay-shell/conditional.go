@@ -88,17 +88,10 @@ func (m operatorMasks) assignedTarget(x *syntax.BinaryArithm, inner *syntax.Bina
 		return
 	}
 	at := int(x.OpPos.Offset())
-	op := assignmentValues[x.Op]
-	switch m[at].op {
-	case "^^=":
+	if m[at].op == "^^=" {
 		return // XOR returns a value without writing the destination.
-	case "&&=":
-		op = syntax.AndArit
-	case "||=":
-		op = syntax.OrArit
-	case "**=":
-		op = syntax.Pow
 	}
+	op := assignmentValueOp(x, m[at].op)
 	delete(m, at)
 	result := &syntax.BinaryArithm{Op: op, OpPos: x.OpPos, X: x.X, Y: groupedArithmetic(x.Y)}
 	x.Op, x.X, x.Y = syntax.Assgn, w, groupedArithmetic(result)
@@ -173,7 +166,10 @@ func counterWord(expr syntax.ArithmExpr) *syntax.Word {
 
 func counterAssignment(x *syntax.UnaryArithm) *syntax.Word {
 	if write, ok := ungroupCounter(x.X).(*syntax.BinaryArithm); ok && arithmeticWrite(write) {
-		return counterWord(write.X)
+		if w := counterWord(write.X); w != nil {
+			return w
+		}
+		return assignedElement(write.X)
 	}
 	return nil
 }
@@ -241,9 +237,53 @@ func (m targetMasks) restore(node syntax.Node, operators operatorMasks, src stri
 	}
 }
 
+func assignmentValueOp(x *syntax.BinaryArithm, op string) syntax.BinAritOperator {
+	switch op {
+	case "&&=":
+		return syntax.AndArit
+	case "||=":
+		return syntax.OrArit
+	case "**=":
+		return syntax.Pow
+	}
+	return assignmentValues[x.Op]
+}
+
+// A completed indexed write carries its destination through a group.
+// Resolve it again only for the final store. Keep the original subscript
+// in the tree once so explicit expansions run just once, even in children.
+func assignedElement(expr syntax.ArithmExpr) *syntax.Word {
+	for {
+		x, ok := ungroupCounter(expr).(*syntax.BinaryArithm)
+		if !ok || !arithmeticWrite(x) {
+			return nil
+		}
+		if w, ok := x.X.(*syntax.Word); ok {
+			if p := arithmeticElement(w); p != nil && p.Short && p.Dollar == p.Param.ValuePos {
+				return w
+			}
+			return nil
+		}
+		expr = x.X
+	}
+}
+
+// Lower (a[i++]=4) += n after word expansion. The addition uses 4,
+// not the old value at the second index.
+func lowerAssignedElement(x *syntax.BinaryArithm) *syntax.BinaryArithm {
+	if _, grouped := x.X.(*syntax.ParenArithm); grouped && arithmeticWrite(x) {
+		if w := assignedElement(x.X); w != nil {
+			op := assignmentValueOp(x, elementOperator(x))
+			value := &syntax.BinaryArithm{Op: op, OpPos: x.OpPos, X: x.X, Y: x.Y}
+			return &syntax.BinaryArithm{Op: syntax.Assgn, OpPos: x.OpPos, X: w, Y: value}
+		}
+	}
+	return x
+}
+
 func invalidWriteTarget(x *syntax.BinaryArithm) bool {
 	_, word := x.X.(*syntax.Word)
-	return !word && arithmeticWrite(x)
+	return !word && arithmeticWrite(x) && assignedElement(x.X) == nil
 }
 
 // Both operands are evaluated before Zsh diagnoses the invalid target.
@@ -424,6 +464,24 @@ func (m operatorMasks) restore(node syntax.Node) {
 		if !ok {
 			return true
 		}
+		// Indexed logical assignments associate to the left. Rotate
+		// a[i++] ||= w += n into (a[i++] ||= w) += n. Leave an
+		// explicitly grouped RHS alone. The walk restores each mask
+		// at the operator's original location.
+		for x.Op == syntax.Assgn {
+			op := m[int(x.OpPos.Offset())].op
+			if op != "&&=" && op != "||=" {
+				break
+			}
+			rhs, ok := x.Y.(*syntax.BinaryArithm)
+			if !ok || !arithmeticWrite(rhs) || assignedElement(x) == nil {
+				break
+			}
+			first := *x
+			first.Y = rhs.X
+			*x = *rhs
+			x.X = groupedArithmetic(&first)
+		}
 		at := int(x.OpPos.Offset())
 		mask, masked := m[at]
 		if mask.op == "^^" && x.Op == syntax.OrArit {
@@ -468,7 +526,7 @@ func (m operatorMasks) restore(node syntax.Node) {
 			delete(m, at)
 			return true
 		}
-		if p := arithmeticElement(x.X); p != nil && p.Short && p.Dollar == p.Param.ValuePos && x.Op == syntax.Assgn {
+		if x.Op == syntax.Assgn && assignedElement(x) != nil {
 			if mask.op == "^^=" {
 				lowerXOR(x)
 			} else {
