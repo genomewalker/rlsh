@@ -38,6 +38,7 @@ type machine struct {
 	contextLocals                    map[string]bool // local dynamic parameter -> export attribute
 	replaced                         bool
 	exitAfterError                   bool
+	tryDepth                         int
 	exitTrap                         *string
 	shellTrapRan                     bool
 	deferredExit                     *int
@@ -902,7 +903,7 @@ func (m *machine) failCommand(cmd string, e error) {
 	var ro readonlyError
 	var direct badDirectIndex
 	var sub invalidScalarIndex
-	if errors.As(e, &ro) || errors.As(e, &decl) || errors.As(e, &direct) || errors.As(e, &sub) || errors.As(e, &unset) || errors.As(e, &invalidQualifier) || errors.As(e, &unmatched) || errors.As(e, &unknown) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) || errors.Is(e, errSplitLimit) {
+	if (m.tryDepth > 0 && e.Error() == "division by zero") || errors.As(e, &ro) || errors.As(e, &decl) || errors.As(e, &direct) || errors.As(e, &sub) || errors.As(e, &unset) || errors.As(e, &invalidQualifier) || errors.As(e, &unmatched) || errors.As(e, &unknown) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) || errors.Is(e, errSplitLimit) {
 		m.interrupted = true
 	}
 	// An explicit error expansion requests shell exit. An implicit
@@ -1128,6 +1129,13 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 	if e.machine != nil && e.machine.loadedModules.removed("zsh/parameter", "p:"+name) && !e.machine.localParameter(name) {
 		return expand.Variable{}
 	}
+	if e.machine != nil && (name == "TRY_BLOCK_ERROR" || name == "TRY_BLOCK_INTERRUPT") {
+		value = "-1"
+		if v, ok := e.machine.vars[name]; ok {
+			value = v
+		}
+		return expand.Variable{Set: true, Kind: expand.String, Str: value}
+	}
 	if name == "HISTCMD" && e.machine != nil {
 		return expand.Variable{Set: true, Kind: expand.String, Str: strconv.Itoa(e.machine.events.last)}
 	}
@@ -1286,6 +1294,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		return
 	}
 	if count == nil && len(s.Redirs) == 0 && !s.Background {
+		if b, ok := s.Cmd.(*syntax.BinaryCmd); ok && isAlways(b) {
+			m.tryAlways(b, src)
+			return
+		}
 		switch x := s.Cmd.(type) {
 		case *syntax.IfClause, *syntax.ForClause, *syntax.WhileClause, *syntax.CaseClause, *syntax.Block, *syntax.Subshell:
 			switch block := x.(type) {
@@ -1394,7 +1406,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	last := s
 	for {
 		b, ok := last.Cmd.(*syntax.BinaryCmd)
-		if !ok || (b.Op != syntax.Pipe && b.Op != syntax.PipeAll) {
+		if !ok || isAlways(b) || (b.Op != syntax.Pipe && b.Op != syntax.PipeAll) {
 			break
 		}
 		last = b.Y
@@ -1418,7 +1430,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		if st.Negated || (st.Coprocess && !st.Background) {
 			return errors.New("unsupported stage")
 		}
-		if b, ok := st.Cmd.(*syntax.BinaryCmd); ok && (b.Op == syntax.Pipe || b.Op == syntax.PipeAll) {
+		if b, ok := st.Cmd.(*syntax.BinaryCmd); ok && !isAlways(b) && (b.Op == syntax.Pipe || b.Op == syntax.PipeAll) {
 			if e := add(b.X); e != nil {
 				// Expansion fails in the producer's process in Zsh. Keep its
 				// slot and status without retrying any evaluated substitutions.
@@ -1515,7 +1527,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 			}
 			c.argv = []string{name}
-		case *syntax.Block, *syntax.Subshell, *syntax.IfClause, *syntax.ForClause, *syntax.WhileClause, *syntax.CaseClause:
+		case *syntax.BinaryCmd, *syntax.Block, *syntax.Subshell, *syntax.IfClause, *syntax.ForClause, *syntax.WhileClause, *syntax.CaseClause:
 			bare := *st
 			bare.Redirs = nil
 			if st == last && canInline {

@@ -49,8 +49,19 @@ func printChild(buf *bytes.Buffer, node syntax.Node) error {
 		return err
 	}
 	var flags []bool
+	// Parsing the printed form can reassociate pipelines. Match operators
+	// in source order using the end of each original left operand.
+	var pipes, cleanups []int
 	needed := false
 	syntax.Walk(node, func(n syntax.Node) bool {
+		if b, ok := n.(*syntax.BinaryCmd); ok && b.Op == syntax.Pipe {
+			at := int(b.X.End().Offset())
+			pipes = append(pipes, at)
+			if isAlways(b) {
+				cleanups = append(cleanups, at)
+				needed = true
+			}
+		}
 		if s, ok := n.(*syntax.Stmt); ok && s.Background {
 			flags = append(flags, s.Coprocess)
 			needed = needed || s.Coprocess
@@ -65,8 +76,11 @@ func printChild(buf *bytes.Buffer, node syntax.Node) error {
 	if err != nil {
 		return err
 	}
-	var offsets []int
+	var offsets, operators []int
 	syntax.Walk(f, func(n syntax.Node) bool {
+		if b, ok := n.(*syntax.BinaryCmd); ok && b.Op == syntax.Pipe {
+			operators = append(operators, int(b.OpPos.Offset()))
+		}
 		if s, ok := n.(*syntax.Stmt); ok && s.Background {
 			offsets = append(offsets, int(s.Semicolon.Offset())+1)
 		}
@@ -76,6 +90,20 @@ func printChild(buf *bytes.Buffer, node syntax.Node) error {
 		return errors.New("cannot serialize disowned jobs")
 	}
 	var insert []int
+	replacements := map[int]bool{}
+	if len(cleanups) > 0 {
+		if len(operators) != len(pipes) {
+			return errors.New("cannot serialize always blocks")
+		}
+		slices.Sort(pipes)
+		slices.Sort(operators)
+		for _, at := range cleanups {
+			i, _ := slices.BinarySearch(pipes, at)
+			pos := operators[i]
+			replacements[pos] = true
+			insert = append(insert, pos)
+		}
+	}
 	for i, on := range flags {
 		if on {
 			insert = append(insert, offsets[i])
@@ -87,8 +115,13 @@ func printChild(buf *bytes.Buffer, node syntax.Node) error {
 	prev := 0
 	for _, pos := range insert {
 		buf.WriteString(src[prev:pos])
-		buf.WriteByte('!')
-		prev = pos
+		if replacements[pos] {
+			buf.WriteString("always")
+			prev = pos + 1
+		} else {
+			buf.WriteByte('!')
+			prev = pos
+		}
 	}
 	buf.WriteString(src[prev:])
 	return nil

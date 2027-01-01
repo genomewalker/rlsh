@@ -96,6 +96,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	// Only mask syntax at a parser-reported error, never a lookalike in
 	// literal data. Keep byte positions stable for jobs, functions and
 	// diagnostics. Cap the number of reparses of a single statement.
+	always := map[int]bool{}
 	suffix := map[int]bool{}
 	clobber := map[int]bool{}
 	positions := map[int]string{}
@@ -117,6 +118,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	replay := func(lang syntax.LangVariant) error {
 		buf := []byte(in.source.String())
 		in.maskReserved(buf)
+		for pos := range always {
+			copy(buf[pos:], "|     ")
+		}
 		for pos := range in.apostrophes {
 			buf[pos] = '.'
 		}
@@ -200,6 +204,11 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		src := in.source.String()
 		if at < 0 || at >= len(src) || masks[at] != "" {
 			break
+		}
+		if !always[at] && strings.HasPrefix(src[at:], "always") && e.Text == "statements must be separated by &, ; or a newline" && (len(src) == at+6 || strings.ContainsRune(" \t\n", rune(src[at+6]))) {
+			always[at] = true
+			err = replay(syntax.LangBash)
+			continue
 		}
 		// A length expansion reports conflicting operators at the colon,
 		// while a normal expansion points to the following operator.
@@ -471,6 +480,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	}
 	if err == nil && !restoreApostrophes(result, in.apostrophes, in.source.String()) {
 		return nil, in.source.String(), errors.New("invalid quote in parameter expansion")
+	}
+	if err == nil && len(always) > 0 {
+		err = restoreAlways(result, always)
 	}
 	// The parser also accepts empty conditions, which would otherwise
 	// be indistinguishable from an unconditional else during execution.

@@ -36,6 +36,16 @@ func compactGroups(prefix, line string) string {
 			}
 		}
 	}
+	// A closing brace parsed as an argument can leave its block open
+	// until the parser rejects the enclosing loop or conditional terminator.
+	// Recover just the prefix to identify real unquoted argument spans.
+	if e, ok := err.(syntax.ParseError); ok && strings.Contains(e.Text, "can only be used to end") {
+		if pos := int(e.Pos.Offset()); pos > len(prefix) && pos < len(src) {
+			if partial, problem := probeGroups(src[:pos]); problem == nil {
+				list = partial
+			}
+		}
+	}
 	edits := make(map[int]string)
 	var namedBody *syntax.Stmt
 	for _, st := range list {
@@ -76,7 +86,7 @@ func compactGroups(prefix, line string) string {
 				if open {
 					edits[start+1] = " "
 				}
-				if src[end-1] != '}' || (call && i == 0 && end == start+1) {
+				if src[end-1] != '}' || (call && i == 0 && end == start+1 && len(n.(*syntax.CallExpr).Assigns) == 0) {
 					continue
 				}
 				if groupEnd(w, open) {
