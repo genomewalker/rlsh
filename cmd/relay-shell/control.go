@@ -136,8 +136,11 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		for _, pos := range separators {
 			buf[pos] = ' '
 		}
-		for pos := range mathNames {
+		for pos, name := range mathNames {
 			buf[pos] = '_'
+			if strings.HasPrefix(name, "#") {
+				buf[pos+1] = '_'
+			}
 		}
 		for pos := range positions {
 			buf[pos] = '_'

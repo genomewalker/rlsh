@@ -27,19 +27,20 @@ func indexNumber(cfg *expand.Config, expr syntax.ArithmExpr, depth int) (int64, 
 			return 0, errIndex
 		}
 		var raw string
-		var length bool
+		var length, positional bool
 		switch p := x.Parts[0].(type) {
 		case *syntax.Lit:
 			raw = p.Value
 		case *syntax.ParamExp:
-			if p.Index != nil || p.Exp != nil || p.Repl != nil || p.Slice != nil || p.Excl || !namePattern.MatchString(p.Param.Value) {
+			positional = p.Param.Value != "" && strings.Trim(p.Param.Value, "0123456789") == ""
+			if p.Index != nil || p.Exp != nil || p.Repl != nil || p.Slice != nil || p.Excl || !positional && !namePattern.MatchString(p.Param.Value) {
 				return 0, errIndex
 			}
 			raw, length = p.Param.Value, p.Length
 		default:
 			return 0, errIndex
 		}
-		if namePattern.MatchString(raw) {
+		if positional || namePattern.MatchString(raw) {
 			v := cfg.Env.Get(raw)
 			if !v.IsSet() && cfg.NoUnset {
 				return 0, errors.New("unset array index variable")
@@ -277,6 +278,12 @@ func restoreKeyIndex(expr syntax.ArithmExpr, indexes map[int]string) {
 	}
 }
 
+// Only allow simple literal, positional and variable reads with an
+// optional constant offset. The parser still builds the real index AST.
+const simpleIndexPattern = `(-?[0-9]+|[@*]|(\$[0-9]+|\$?[a-zA-Z_][a-zA-Z_0-9]*)([-+][0-9]+)?)`
+
+var mathIndex = regexp.MustCompile("^" + simpleIndexPattern + "$")
+
 // The arithmetic parser accepts a[i] but rejects $a[i]. Give it a name
 // with the same byte length and require the complete indexed parameter
 // on the final parse. Keep ordinary index expressions in the parser.
@@ -290,7 +297,8 @@ func maskMathName(src string, at int, names, masks map[int]string, searches map[
 	}
 	pos += max(0, at-4096)
 	name := src[pos+1 : at]
-	if !namePattern.MatchString(name) || names[pos] != "" || masks[pos] != "" {
+	base := strings.TrimPrefix(name, "#")
+	if !namePattern.MatchString(base) || names[pos] != "" || masks[pos] != "" {
 		return false
 	}
 	if sub := searchSubscript(src[at:]); sub != "" {
@@ -301,8 +309,7 @@ func maskMathName(src string, at int, names, masks map[int]string, searches map[
 		searches[at+1] = true
 	} else {
 		raw, _, ok := strings.Cut(src[at+1:min(len(src), at+4097)], "]")
-		digits := strings.TrimPrefix(raw, "-")
-		if !ok || !namePattern.MatchString(strings.TrimPrefix(raw, "$")) && (digits == "" || strings.Trim(digits, "0123456789") != "") {
+		if !ok || !mathIndex.MatchString(raw) {
 			return false
 		}
 	}
@@ -313,9 +320,18 @@ func maskMathName(src string, at int, names, masks map[int]string, searches map[
 func restoreMathName(p *syntax.ParamExp, names map[int]string) {
 	start := p.Param.Pos()
 	at := int(start.Offset())
-	if name := names[at]; name != "" && p.Short && p.Index != nil && p.Param.Value == "_"+name {
-		p.Param.Value = name
-		p.Param.ValuePos = syntax.NewPos(start.Offset()+1, start.Line(), start.Col()+1)
+	name := names[at]
+	base := strings.TrimPrefix(name, "#")
+	width := 1 + len(name) - len(base)
+	if name != "" && p.Short && p.Index != nil && p.Param.Value == strings.Repeat("_", width)+base {
+		p.Param.Value = base
+		p.Param.ValuePos = syntax.NewPos(start.Offset()+uint(width), start.Line(), start.Col()+uint(width))
+		if base != name {
+			// A short indexed expression prints as a bare a[i] without
+			// the length operator. Preserve it in child commands by
+			// printing the equivalent braced form, ending at the ']'.
+			p.Length, p.Short, p.Rbrace = true, false, p.Index.End()
+		}
 		delete(names, at)
 	}
 }

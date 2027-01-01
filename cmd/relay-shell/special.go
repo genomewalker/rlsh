@@ -14,7 +14,8 @@ import (
 // subscripts to names and simple variable references.
 var shortArraySuffix = regexp.MustCompile(`^(\[([@*]|-?[0-9]+,-?[0-9]+)\])?(:[htreulaAqQ])*`)
 
-var shortParameter = regexp.MustCompile(`^\$(\+|\^+)[a-zA-Z_][a-zA-Z_0-9]*(\[(\$[a-zA-Z_][a-zA-Z_0-9]*(\[-?[0-9]+\])?|[a-zA-Z_0-9./-]+)\])?`)
+var shortParameter = regexp.MustCompile(`^\$(\+|\^+)[a-zA-Z_][a-zA-Z_0-9]*(\[(` +
+	simpleIndexPattern + `|\$[a-zA-Z_][a-zA-Z_0-9]*\[-?[0-9]+\]|[a-zA-Z_0-9./-]+)\])?`)
 
 func braceShortParameters(src string, list []*syntax.Stmt) string {
 	if !strings.Contains(src, "$+") && !strings.Contains(src, "$^") {
