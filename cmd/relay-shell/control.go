@@ -18,6 +18,12 @@ import (
 // The final index stays in the normal arithmetic parser.
 var chainIndex = regexp.MustCompile(`^\[(?:[@*]|(?:[+-]?[0-9]+|\$?[a-zA-Z_][a-zA-Z_0-9]*)(?:,(?:[+-]?[0-9]+|\$?[a-zA-Z_][a-zA-Z_0-9]*(?:[-+][0-9]+)?))?)\]$`)
 
+// A signed scalar can supply the operator after a length in arithmetic.
+// Only join a complete pair of simple expansions. The second parameter
+// remains a real parser node, and its value is checked at evaluation.
+var lengthOffset = regexp.MustCompile(`\$\(\([ \t]*\$#[a-zA-Z_][a-zA-Z_0-9]*([ \t]+)$`)
+var offsetEnd = regexp.MustCompile(`^\$[a-zA-Z_][a-zA-Z_0-9]*[ \t]*\)\)`)
+
 var errBareBackground = errors.New("parse error near `&'")
 
 // Feed exactly one physical line per read. The parser requests more only
@@ -118,6 +124,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	writeSearches := map[int]bool{}
 	keyIndexes := map[int]string{}
 	mathNames := map[int]string{}
+	offsets := map[int]int{}
 	arrayPrefixes := map[int]string{}
 	arrayAppends := map[int]bool{}
 	arraySlices := map[int]int{}
@@ -222,6 +229,14 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		src := in.source.String()
 		if at < 0 || at >= len(src) || masks[at] != "" {
 			break
+		}
+		if e.Text == "not a valid arithmetic operator: $" && offsets[at] == 0 && offsetEnd.MatchString(src[at:]) {
+			if loc := lengthOffset.FindStringSubmatchIndex(src[:at]); loc != nil {
+				masks[loc[2]] = src[loc[2]:at]
+				offsets[at] = loc[2]
+				err = replay(syntax.LangBash)
+				continue
+			}
 		}
 		// Bash only allows subscripts on identifiers. Use a same-width
 		// name for a braced positional and restore it on the parameter
@@ -591,6 +606,16 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	for _, st := range result {
 		syntax.Walk(st, func(n syntax.Node) bool {
 			switch b := n.(type) {
+			case *syntax.ArithmExp:
+				if w, ok := b.X.(*syntax.Word); ok && len(w.Parts) == 3 && len(offsets) > 0 {
+					mid, lit := w.Parts[1].(*syntax.Lit)
+					right, param := w.Parts[2].(*syntax.ParamExp)
+					at := int(w.Parts[2].Pos().Offset())
+					if start := offsets[at]; start > 0 && param && right.Short && lit && int(mid.End().Offset()) == at && int(mid.Pos().Offset()) < start {
+						mid.Value = in.source.String()[mid.Pos().Offset():at]
+						delete(offsets, at)
+					}
+				}
 			case *syntax.Assign:
 				if b.Array != nil && b.Name != nil && b.Index == nil {
 					at := int(b.Array.Lparen.Offset())
@@ -841,6 +866,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	}
 	if (len(arrayPrefixes) > 0 || len(arrayAppends) > 0 || len(arraySlices) > 0) && err == nil {
 		err = errors.New("invalid array element")
+	}
+	if len(offsets) > 0 && err == nil {
+		err = errors.New("invalid arithmetic offset")
 	}
 	if len(mathNames) > 0 && err == nil {
 		err = errors.New("invalid arithmetic subscript")

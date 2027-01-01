@@ -362,6 +362,23 @@ func skippedBases(cfg *expand.Config, expr syntax.ArithmExpr) {
 	})
 }
 
+// A scalar may supply the sign after a length expansion. Accept signed
+// decimal data only, never reparse its contents as arithmetic or shell code.
+func addSignedOffset(cfg *expand.Config, n int, offset *syntax.ParamExp) (int, error) {
+	delta := strings.TrimSpace(cfg.Env.Get(offset.Param.Value).String())
+	if delta == "" {
+		return n, nil
+	}
+	if len(delta) < 2 || (delta[0] != '+' && delta[0] != '-') || strings.Trim(delta[1:], "0123456789") != "" {
+		return 0, fmt.Errorf("bad math expression: expected signed offset")
+	}
+	d, err := strconv.Atoi(delta)
+	if err != nil {
+		return 0, err
+	}
+	return n + d, nil
+}
+
 // Preserve short-circuiting even in assignments and nested arithmetic.
 // The expansion library evaluates both operands of logical operators.
 func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
@@ -382,6 +399,22 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 			if startsWithDigit(raw) {
 				suffix := strings.TrimLeft(raw, "0123456789_")
 				return 0, fmt.Errorf("bad math expression: operator expected at `%s'", suffix)
+			}
+		}
+		if len(x.Parts) == 3 {
+			count, a := x.Parts[0].(*syntax.ParamExp)
+			mid, b := x.Parts[1].(*syntax.Lit)
+			offset, c := x.Parts[2].(*syntax.ParamExp)
+			if a && b && c && count.Short && count.Param.Value == "#" && offset.Short {
+				name := strings.TrimRight(mid.Value, " \t")
+				if name != mid.Value && namePattern.MatchString(name) && namePattern.MatchString(offset.Param.Value) {
+					length := &syntax.Word{Parts: []syntax.WordPart{count, &syntax.Lit{Value: name}}}
+					n, err := arithmetic(cfg, length)
+					if err != nil {
+						return 0, err
+					}
+					return addSignedOffset(cfg, n, offset)
+				}
 			}
 		}
 		// The parser splits $#name into the positional count and a literal.
