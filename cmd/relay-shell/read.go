@@ -142,13 +142,12 @@ func parseRead(args []string, getln bool) (readOptions, []string, error) {
 		}
 		return o, nil, fmt.Errorf("read: only one array argument allowed")
 	}
+	if o.echoOnly {
+		return o, args, nil
+	}
 	for _, name := range args {
-		if !syntax.ValidName(name) {
-			// A subscript can be a valid assignment target. Keep the
-			// recoverable error for unsupported element reads.
-			if base, _, ok := strings.Cut(name, "["); !getln && ok && syntax.ValidName(base) && strings.HasSuffix(name, "]") {
-				return o, nil, fmt.Errorf("read: not an identifier: %s", name)
-			}
+		base, sub, indexed := strings.Cut(name, "[")
+		if !syntax.ValidName(base) || indexed && (len(sub) < 2 || strings.IndexByte(sub, ']') != len(sub)-1) {
 			return o, nil, invalidReadName(name)
 		}
 	}
@@ -242,6 +241,29 @@ func ifsFields(line, ifs string, raw, byteMode bool, limit int, trimLeading bool
 	return append(fields, last)
 }
 
+func (m *machine) assignRead(cfg *expand.Config, name string, fields []string, array bool) error {
+	base, sub, indexed := strings.Cut(name, "[")
+	if !indexed {
+		if array {
+			return m.setArray(name, fields)
+		}
+		return m.assign(name, fields[0], m.types[name])
+	}
+	// The target can itself come from an expansion. Use the same
+	// bounded, side-effect-free selectors as indirect parameters.
+	index, err := indirectSubscript("["+sub, cfg.Env.Get(base).Kind == expand.Associative)
+	if err != nil {
+		return err
+	}
+	e := elementDecl{cfg: *cfg, key: name, assign: syntax.Assign{Name: &syntax.Lit{Value: base}, Index: index}}
+	if array {
+		e.setArrayValues(fields)
+	} else {
+		e.setValue(fields[0])
+	}
+	return m.declareElement("", declOptions{}, false, &e)
+}
+
 func (m *machine) readLine(cfg *expand.Config, args, assignments []string, files [descriptorLimit]*os.File) error {
 	o, names, err := parseRead(args[1:], args[0] == "getln")
 	if err != nil {
@@ -315,7 +337,7 @@ func (m *machine) readLine(cfg *expand.Config, args, assignments []string, files
 				return nil
 			}
 		}
-		return m.assign(names[0], line, m.types[names[0]])
+		return m.assignRead(cfg, names[0], []string{line}, false)
 	}
 	limit := len(names)
 	if o.array {
@@ -334,10 +356,10 @@ func (m *machine) readLine(cfg *expand.Config, args, assignments []string, files
 		}
 	}
 	if o.array {
-		return m.setArray(names[0], fields)
+		return m.assignRead(cfg, names[0], fields, true)
 	}
 	for i, name := range names {
-		if err := m.assign(name, fields[i], m.types[name]); err != nil {
+		if err := m.assignRead(cfg, name, fields[i:i+1], false); err != nil {
 			return err
 		}
 	}

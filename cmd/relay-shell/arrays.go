@@ -1680,9 +1680,6 @@ func prepareElement(cfg *expand.Config, a *syntax.Assign, src, expanded string) 
 		key += "+"
 	}
 	e := &elementDecl{cfg: *cfg, assign: *a, key: key}
-	quoted := func(v string) *syntax.Word {
-		return &syntax.Word{Parts: []syntax.WordPart{&syntax.SglQuoted{Value: v}}}
-	}
 	if a.Array != nil {
 		rhs := *a
 		rhs.Index = nil
@@ -1691,10 +1688,7 @@ func prepareElement(cfg *expand.Config, a *syntax.Assign, src, expanded string) 
 		if err != nil {
 			return declItem{}, err
 		}
-		e.assign.Array = &syntax.ArrayExpr{}
-		for _, v := range items {
-			e.assign.Array.Elems = append(e.assign.Array.Elems, &syntax.ArrayElem{Value: quoted(v)})
-		}
+		e.setArrayValues(items)
 	} else {
 		if a.Value != nil {
 			expanded, err = assignmentLiteral(cfg, a.Value)
@@ -1702,11 +1696,29 @@ func prepareElement(cfg *expand.Config, a *syntax.Assign, src, expanded string) 
 				return declItem{}, err
 			}
 		}
-		e.value = expanded
-		e.assign.Value = quoted(expanded)
+		e.setValue(expanded)
 	}
-	e.assign.Naked = false
 	return declItem{name: a.Name.Value, element: e}, nil
+}
+
+// These values are already data, whether expanded by a declaration
+// or read from a descriptor. Never parse them as shell source.
+func quotedValue(value string) *syntax.Word {
+	return &syntax.Word{Parts: []syntax.WordPart{&syntax.SglQuoted{Value: value}}}
+}
+
+func (e *elementDecl) setValue(value string) {
+	e.assign.Naked = false
+	e.value = value
+	e.assign.Value = quotedValue(value)
+}
+
+func (e *elementDecl) setArrayValues(items []string) {
+	e.assign.Naked = false
+	e.assign.Array = &syntax.ArrayExpr{}
+	for _, v := range items {
+		e.assign.Array.Elems = append(e.assign.Array.Elems, &syntax.ArrayElem{Value: quotedValue(v)})
+	}
 }
 
 func (m *machine) declareElement(variant string, opts declOptions, scoped bool, e *elementDecl) error {

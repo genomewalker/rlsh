@@ -178,6 +178,24 @@ with tempfile.TemporaryDirectory() as d:
         got = run([exe, *args], src) if args == ["-f"] else run([exe, *args, src])
         assert not Path(d, "marker").exists(), got
         assert (got.returncode, got.stderr) == (1, prefix + " not an identifier: bad-name\n"), got
+    # Element targets use the current parameter at each assignment.
+    # Both the target and the record can be untrusted data.
+    for src, output in (
+            ("read 'a[1]' 'a[2]' <<< 'one two three'; print $#a $a[2]", "2 two three\n"),
+            ("a=(a b c); read -A 'a[2]' <<< 'x y'; print $#a $a", "4 a x y c\n"),
+            ("typeset -A a; k=key; read 'a[$k]' <<< 'hi'; print $a[key]", "hi\n"),
+            ("a=abcd; read 'a[2,3]' <<< 'x'; print $a", "axd\n"),
+            ("read -k2 -u0 'a[2]' <<< 'xyz'; print $a[2]", "xy\n"),
+            ("print -z hello; getln 'a[1]'; print $a[1]", "hello\n"),
+            ("read -e bad-name <<< hey", "hey\n"),
+            ("read -r 'a[1]' <<< '$(touch marker) $HOME *'; print -r -- \"$a[1]\"",
+             "$(touch marker) $HOME *\n")):
+        got = run([exe, "-fc", src])
+        assert not Path(d, "marker").exists(), (src, got)
+        assert (got.returncode, got.stdout, got.stderr) == (0, output, ""), (src, got)
+    for target in ("a[$(touch marker)]", "a[i=1]", "a[i++]", "a[1][2]", "a[0]"):
+        got = run([exe, "-fc", 'read "$1" <<< hi; touch marker', "test", target])
+        assert got.returncode == 1 and got.stderr and not Path(d, "marker").exists(), (target, got)
     got = run([exe, "-fc", "exec 8<&-; read -u8 x; print $?"])
     assert (got.returncode, got.stdout, got.stderr) == (0, "1\n", ""), got
     # Unnamed stdin suppresses diagnostic line numbers in child shells,

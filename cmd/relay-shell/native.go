@@ -2817,10 +2817,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			c.readFiles = &files
 			c.inline = func() {
 				if err := m.readLine(cfg, a, c.env, files); err != nil {
-					if _, invalid := err.(invalidReadName); invalid {
+					switch err.(type) {
+					case invalidReadName, invalidScalarIndex:
 						m.interrupted = true
 						m.fail(err)
-					} else {
+					default:
 						m.failCommand(a[0], err)
 					}
 				}
