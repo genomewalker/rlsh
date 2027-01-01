@@ -85,6 +85,17 @@ func compareDigits(a, b string, signed bool, orderA, orderB string) int {
 		}
 		x, y := a[i:ea], b[i:eb]
 		if x != y {
+			// At the first differing byte a new negative number sorts
+			// before a continuing digit, even in a negative run. This
+			// can make Zsh's signed ordering depend on the input order.
+			if signed && i > 0 && a[i-1] == '-' {
+				if strings.HasPrefix(y, x) && startsNegative(a[ea:]) {
+					return -1
+				}
+				if strings.HasPrefix(x, y) && startsNegative(b[eb:]) {
+					return 1
+				}
+			}
 			u, v := strings.TrimLeft(x, "0"), strings.TrimLeft(y, "0")
 			order := cmp.Or(cmp.Compare(len(u), len(v)), strings.Compare(u, v))
 			if order == 0 {
@@ -98,4 +109,8 @@ func compareDigits(a, b string, signed bool, orderA, orderB string) int {
 		i = ea
 	}
 	return strings.Compare(orderA, orderB)
+}
+
+func startsNegative(s string) bool {
+	return len(s) >= 2 && s[0] == '-' && s[1] >= '0' && s[1] <= '9'
 }
