@@ -792,17 +792,27 @@ func (result *wordResult) parameterDefault(cfg *expand.Config, p *syntax.ParamEx
 					}
 				}
 				var field string
-				if !quoted && !assigning {
-					var pattern defaultPattern
+				var pattern defaultPattern
+				// Look up a literal leading '=' in each selected variant
+				// before assignment, flag conversion or outer concatenation.
+				// Quoted and substituted '=' bytes remain data.
+				if !quoted && !env.opts.noEquals && env.machine != nil && equalsWord(v) {
+					field, err = expand.Literal(cfg, v)
+					if err == nil {
+						field, err = lookupEquals(field, env)
+					}
+				} else if !quoted && !assigning {
 					field, pattern, err = defaultField(cfg, v)
+				} else {
+					field, err = expand.Literal(cfg, v)
+				}
+				if !quoted && !assigning {
 					if pattern != nil || result.patterns != nil {
 						if result.patterns == nil {
 							result.patterns = make([]defaultPattern, len(values))
 						}
 						result.patterns = append(result.patterns, pattern)
 					}
-				} else {
-					field, err = expand.Literal(cfg, v)
 				}
 				if err != nil {
 					return nil, false, err
