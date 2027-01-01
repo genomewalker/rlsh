@@ -64,12 +64,12 @@ func TestIndirectWriteRejectsPartialOrActiveIndex(t *testing.T) {
 }
 
 func TestForcedIndexSource(t *testing.T) {
-	for _, raw := range []string{"[]", "[1][2]", "[1]tail", "[i=2]", "[$(touch injected)]", "[1;exit]", "[1\n2]", "[1 2]"} {
+	for _, raw := range []string{"[]", "[1][2]", "[1]tail", "[i=2]", "[$(touch injected)]", "[1;exit]", "[1\n2]", "[1 2]", "[1,$(touch injected)]", "[1,2;exit]", "[1,]"} {
 		if forcedIndex(raw) != nil {
 			t.Errorf("accepted index %q", raw)
 		}
 	}
-	for _, raw := range []string{"[1]", "[$i]", "[i++]", "[i+1]", "[key]"} {
+	for _, raw := range []string{"[1]", "[$i]", "[i++]", "[i+1]", "[key]", "[1,2]", "[i++ + 0.5]", "[-2,-1]"} {
 		if forcedIndex(raw) == nil {
 			t.Errorf("rejected index %q", raw)
 		}

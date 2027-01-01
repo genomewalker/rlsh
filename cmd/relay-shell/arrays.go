@@ -850,7 +850,8 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		count = len(list)
 		single = false
 	}
-	if single && !assoc && strings.Contains(idx, ",") {
+	isRange := single && !assoc && strings.Contains(idx, ",")
+	if isRange {
 		left, right, _ := strings.Cut(idx, ",")
 		start, err := arrayOffset(left, count)
 		if err != nil {
@@ -1073,7 +1074,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			if arrayMode == 0 && !indirectIndex {
 				element = &elementWrite{target: p.Param.Value, kind: v.Kind, index: idx, single: single && search == "" && cut == nil}
 			}
-		} else if !flags.has("P") && p.Index != nil && single && search == "" && cut == nil && arrayMode == 0 && namePattern.MatchString(name) {
+		} else if !flags.has("P") && p.Index != nil && (single || isRange && writeIndex != nil) && search == "" && cut == nil && arrayMode == 0 && namePattern.MatchString(name) {
 			element = &elementWrite{kind: v.Kind, index: idx, single: true, expr: writeIndex}
 		}
 		var result wordResult
@@ -1861,18 +1862,27 @@ func (w *elementWrite) assign(cfg *expand.Config, name, value string) error {
 		pairs[idx] = value
 		return m.setOrderedAssoc(name, pairs, order)
 	}
-	if strings.Contains(idx, ",") {
+	left, right, pair := strings.Cut(idx, ",")
+	if !pair {
+		right = left
+	} else if w.expr == nil || w.target != "" {
 		return invalidScalarIndex(name)
 	}
 	a := &syntax.Assign{Name: &syntax.Lit{Value: name}}
 	if !v.IsSet() || v.Kind == expand.Indexed {
-		items, err := replaceArrayRange(a, slices.Clone(v.List), idx, idx, []string{value}, false)
+		items, err := replaceArrayRange(a, slices.Clone(v.List), left, right, []string{value}, false)
 		if err != nil {
 			return err
 		}
 		return m.setArray(name, items)
 	}
-	a.Index = &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: idx}}}
+	bound := func(s string) syntax.ArithmExpr {
+		return &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: s}}}
+	}
+	a.Index = bound(left)
+	if pair {
+		a.Index = &syntax.BinaryArithm{Op: syntax.Comma, X: a.Index, Y: bound(right)}
+	}
 	a.Value = &syntax.Word{Parts: []syntax.WordPart{&syntax.SglQuoted{Value: value}}}
 	next, err := scalarAssignment(cfg, a, v.Str)
 	if err != nil {

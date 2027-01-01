@@ -412,7 +412,7 @@ func forcedIndex(raw string) syntax.ArithmExpr {
 		return nil
 	}
 	sub := raw[1 : len(raw)-1]
-	if strings.Trim(sub, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$+-*/%&|^~<>() \t") != "" || strings.Contains(sub, "$(") {
+	if strings.Trim(sub, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$.,+-*/%&|^~<>() \t") != "" || strings.Contains(sub, "$(") {
 		return nil
 	}
 	expr, err := syntax.NewParser().Arithmetic(strings.NewReader(sub))
