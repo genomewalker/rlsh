@@ -89,3 +89,32 @@ func TestGlobLimitStopsTraversal(t *testing.T) {
 		t.Fatalf("got %q, %v", got, err)
 	}
 }
+
+func TestGlobSymlinkCycleIsBranchLocal(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("dir", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("dir/file", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"a": "dir", "b": "dir", "dir/up": "..", "dir/self": ".", "bad": "missing"} {
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for op, want := range map[string]string{"**": "dir/file", "***": "a/file b/file dir/file"} {
+		reads := 0
+		cfg := &expand.Config{ReadDir2: func(path string) ([]os.DirEntry, error) {
+			reads++
+			if reads > 4 {
+				t.Fatalf("%s revisited a directory via %q", op, path)
+			}
+			return os.ReadDir(path)
+		}}
+		got, err := walkGlob(cfg, []globComponent{{expr: op}, {expr: "file"}}, false, false, globModifiers{})
+		if err != nil || strings.Join(got, " ") != want {
+			t.Errorf("%s got %q, %v, want %q", op, got, err, want)
+		}
+	}
+}

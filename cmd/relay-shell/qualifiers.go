@@ -1058,7 +1058,7 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 
 // The library globstar walker enters hidden directories and follows
 // directory symlinks. Zsh **/ does neither. Keep the written prefix
-// (including ./) and only traverse links named by an ordinary component.
+// (including ./) and follow directory links for ***/ or explicit names.
 type globComponent struct {
 	pathFilter   string
 	pathSwitched bool
@@ -1082,7 +1082,7 @@ func splitGlobPath(expr string, extended bool) ([]globComponent, bool) {
 		prefix := inherited
 		inherited = current
 		switch part {
-		case "", ".", "..", "**":
+		case "", ".", "..", "**", "***":
 			return part
 		}
 		return prefix + part
@@ -1231,6 +1231,10 @@ type globStream func(yield func(string) bool) error
 // Visit each subtree before its next sibling. Preserve both the directory
 // stream order for oN and duplicate results from consecutive repetitions.
 func recursiveGlobDirs(cfg *expand.Config, roots globStream, part globComponent, dots, fold bool) (globStream, error) {
+	follow := !part.repeat && part.expr == "***"
+	if !part.repeat {
+		part.expr = "*"
+	}
 	var match, hidden func(string) bool
 	env, _ := cfg.Env.(wordEnv)
 	literal := (!fold || env.opts.casePaths) && !patternHasOperators(part.expr, true) && !strings.Contains(part.expr, "\\")
@@ -1261,11 +1265,27 @@ func recursiveGlobDirs(cfg *expand.Config, roots globStream, part globComponent,
 			skipRoot := part.requireOne && first
 			first = false
 			var links []os.FileInfo
-			pending := []string{root}
+			type visit struct {
+				path  string
+				depth int
+			}
+			var ancestors []os.FileInfo
+			pending := []visit{{path: root}}
 			for len(pending) > 0 {
 				last := len(pending) - 1
-				dir := pending[last]
+				v := pending[last]
+				dir := v.path
 				pending = pending[:last]
+				if follow {
+					// Check only this DFS branch. Sibling aliases of the
+					// same directory must each contribute their own paths.
+					info, err := os.Stat(dirName(dir))
+					ancestors = ancestors[:v.depth]
+					if err != nil || !info.IsDir() || slices.ContainsFunc(ancestors, func(a os.FileInfo) bool { return os.SameFile(a, info) }) {
+						continue
+					}
+					ancestors = append(ancestors, info)
+				}
 				if !skipRoot || dir != root {
 					if count >= maxArraySize {
 						overflow = true
@@ -1277,7 +1297,7 @@ func recursiveGlobDirs(cfg *expand.Config, roots globStream, part globComponent,
 					}
 				}
 				// A literal uses pathname lookup (including symlinks). A
-				// wildcard only descends into actual directory entries.
+				// wildcard does so only for the ***/ operator.
 				if literal {
 					if part.expr == "" || part.expr == "." || part.expr == ".." {
 						continue
@@ -1295,14 +1315,14 @@ func recursiveGlobDirs(cfg *expand.Config, roots globStream, part globComponent,
 						info, err = os.Stat(child)
 					}
 					if err == nil && info.IsDir() {
-						pending = append(pending, child+"/")
+						pending = append(pending, visit{path: child + "/"})
 					}
 					continue
 				}
 				entries, _ := cfg.ReadDir2(dirName(dir))
 				for j := len(entries) - 1; j >= 0; j-- {
 					e := entries[j]
-					if !e.IsDir() {
+					if !e.IsDir() && !(follow && e.Type()&os.ModeSymlink != 0) {
 						continue
 					}
 					if !dots && e.Name()[0] == '.' {
@@ -1316,7 +1336,7 @@ func recursiveGlobDirs(cfg *expand.Config, roots globStream, part globComponent,
 						overflow = true
 						return false
 					}
-					pending = append(pending, dir+e.Name()+"/")
+					pending = append(pending, visit{dir + e.Name() + "/", v.depth + 1})
 				}
 			}
 			return true
@@ -1336,10 +1356,7 @@ func walkGlob(cfg *expand.Config, parts []globComponent, zsh, extended bool, mod
 	for i, component := range parts {
 		part := component.expr
 		more := i+1 < len(parts)
-		if component.repeat || part == "**" && more {
-			if !component.repeat {
-				component.expr = "*"
-			}
+		if component.repeat || (part == "**" || part == "***") && more {
 			var err error
 			dirs, err = recursiveGlobDirs(cfg, dirs, component, dots, fold)
 			if err != nil {
@@ -1479,7 +1496,10 @@ func expandGlob(cfg *expand.Config, w *syntax.Word, qualifier string, mods globM
 			if err != nil {
 				return nil, err
 			}
-			if mods.limit > 0 || (dots && pattern.HasMeta(expr, 0)) || strings.Contains("/"+expr, "/**/") {
+			// Longer star runs need ordinary leading-dot handling even
+			// when they are not recursive (terminal *** or ****/).
+			if mods.limit > 0 || strings.Contains("/"+expr, "/**/") ||
+				(dots || strings.Contains(expr, "***")) && pattern.HasMeta(expr, 0) {
 				var parts []globComponent
 				for _, part := range strings.Split(expr, "/") {
 					parts = append(parts, globComponent{expr: part})
