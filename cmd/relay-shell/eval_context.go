@@ -32,9 +32,9 @@ func (m *machine) pushContext(frame string) func() {
 	return func() { m.setContext(saved) }
 }
 
-func (m *machine) substitutionEnv(frame string) []string {
+func (m *machine) substitutionEnv(frame string, env wordEnv) []string {
 	defer m.pushContext(frame)()
-	return m.shellVarsEnv()
+	return m.stageVarsWith(true, env.staged)
 }
 
 // A failed local declaration interrupts evaluation but leaves the

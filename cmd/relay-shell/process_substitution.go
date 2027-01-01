@@ -29,7 +29,7 @@ func (m *machine) processSubstitution(sub *syntax.ProcSubst, env wordEnv) (*proc
 	if sub.Op == syntax.CmdIn {
 		frame = "outsubst"
 	}
-	child.Env = append(append(os.Environ(), m.substitutionEnv(frame)...), env.assigned...)
+	child.Env = append(append(os.Environ(), m.substitutionEnv(frame, env)...), env.assigned...)
 	child.ExtraFiles = withProcessPipes(m.descriptors[:], m.functionPipes)[3:]
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
 	r, w, err := os.Pipe()

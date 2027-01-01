@@ -108,6 +108,9 @@ func assocAssignment(cfg *expand.Config, a *syntax.Assign, src string, order *as
 		maps.Copy(pairs, cfg.Env.Get(a.Name.Value).Map)
 		if env, ok := cfg.Env.(wordEnv); ok && order != nil && env.machine != nil {
 			*order = env.machine.assocOrders[a.Name.Value]
+			if prev, ok := env.staged[a.Name.Value]; ok {
+				*order = prev.order
+			}
 			order.Keys = slices.Clone(order.Keys)
 			if len(order.Keys) != len(pairs) {
 				// A synthetic table has no insertion history.

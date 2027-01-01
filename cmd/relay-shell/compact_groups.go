@@ -36,6 +36,22 @@ func compactGroups(prefix, line string) string {
 			}
 		}
 	}
+	// The Bash parser rejects an array followed by an apparent command
+	// before returning its argument spans. Confirm the brace against a
+	// block ending in that exact standalone assignment before adding ';'.
+	for attempts := 0; attempts < 16; attempts++ {
+		e, ok := err.(syntax.ParseError)
+		if !ok || e.Text != "inline variables cannot be arrays" {
+			break
+		}
+		at := arrayGroupEnd(src, int(e.Pos.Offset()), len(prefix))
+		if at < 0 {
+			break
+		}
+		src = src[:at] + "; " + src[at:]
+		line = src[len(prefix):]
+		list, err = probeGroups(src)
+	}
 	// A closing brace parsed as an argument can leave its block open
 	// until the parser rejects the enclosing loop or conditional terminator.
 	// Recover just the prefix to identify real unquoted argument spans.
@@ -117,6 +133,42 @@ func compactGroups(prefix, line string) string {
 	}
 	out.WriteString(line[last:])
 	return out.String()
+}
+
+func arrayGroupEnd(src string, start, offset int) int {
+	for at, tries := max(start, offset), 0; at < len(src) && tries < 16; at++ {
+		if src[at] != '}' {
+			continue
+		}
+		tries++
+		list, err := probeGroups(src[:at] + "; }")
+		if err != nil {
+			continue
+		}
+		found := false
+		for _, st := range list {
+			syntax.Walk(st, func(n syntax.Node) bool {
+				b, ok := n.(*syntax.Block)
+				if !ok || int(b.Rbrace.Offset()) != at+2 || len(b.Stmts) == 0 {
+					return true
+				}
+				call, ok := b.Stmts[len(b.Stmts)-1].Cmd.(*syntax.CallExpr)
+				if ok && len(call.Args) == 0 {
+					for _, a := range call.Assigns {
+						if a.Array != nil && int(a.Pos().Offset()) == start {
+							found = true
+							return false
+						}
+					}
+				}
+				return true
+			})
+			if found {
+				return at
+			}
+		}
+	}
+	return -1
 }
 
 func probeGroups(src string) ([]*syntax.Stmt, error) {

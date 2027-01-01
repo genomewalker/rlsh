@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"sort"
 	"strconv"
@@ -806,6 +807,10 @@ func (m *machine) shellVarsEnv() []string {
 }
 
 func (m *machine) stageVarsEnv(increment bool) []string {
+	return m.stageVarsWith(increment, nil)
+}
+
+func (m *machine) stageVarsWith(increment bool, staged map[string]declItem) []string {
 	if increment && m.vars[subshellLevel] != "" {
 		defer m.enterStage()()
 	}
@@ -837,13 +842,39 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		}
 	}
 	sort.Strings(integers)
-	if len(locals) == 0 && len(m.readonly) == 0 && len(m.justifications) == 0 && len(m.caseFlags) == 0 && len(m.rawExports) == 0 && len(floats) == 0 && len(integers) == 0 && len(m.hideValue) == 0 && len(m.unique) == 0 && len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 && m.functionOrder.Buckets == 0 && m.definitionFile == "" {
+	if len(staged) == 0 && len(locals) == 0 && len(m.readonly) == 0 && len(m.justifications) == 0 && len(m.caseFlags) == 0 && len(m.rawExports) == 0 && len(floats) == 0 && len(integers) == 0 && len(m.hideValue) == 0 && len(m.unique) == 0 && len(m.assoc) == 0 && len(m.arrays) == 0 && len(m.vars) == 0 && len(m.pending) == 0 && m.functionOrder.Buckets == 0 && m.definitionFile == "" {
 		return nil
 	}
 	var ties []parameterTie
 	for name, t := range m.ties {
 		if name == t.Scalar && m.ties[t.Array] == t {
 			ties = append(ties, t)
+		}
+	}
+	// Keep partially expanded lists private to the substitution.
+	arrays, assoc, orders, vars := m.arrays, m.assoc, m.assocOrders, m.vars
+	if len(staged) > 0 {
+		arrays = make(map[string][]string)
+		maps.Copy(arrays, m.arrays)
+		assoc = make(map[string]map[string]string)
+		maps.Copy(assoc, m.assoc)
+		orders = make(map[string]assocOrder)
+		maps.Copy(orders, m.assocOrders)
+		vars = make(map[string]string)
+		maps.Copy(vars, m.vars)
+		for k, w := range staged {
+			delete(arrays, k)
+			delete(assoc, k)
+			delete(orders, k)
+			delete(vars, k)
+			switch {
+			case w.assoc != nil:
+				assoc[k], orders[k] = w.assoc, w.order
+			case w.indexed:
+				arrays[k] = w.list
+			default:
+				vars[k] = w.value
+			}
 		}
 	}
 	b, err := json.Marshal(struct {
@@ -873,7 +904,7 @@ func (m *machine) stageVarsEnv(increment bool) []string {
 		Pending        []string            `json:"pending,omitempty"`
 		HideValue      []string            `json:"hideValue,omitempty"`
 		Unique         []string            `json:"unique,omitempty"`
-	}{m.trace, m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, m.assoc, m.assocOrders, m.cmdHash.snapshot(), m.detachedDirs, m.arrays, m.vars, sortedKeys(m.pending), sortedKeys(m.hideValue), sortedKeys(m.unique)})
+	}{m.trace, m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, assoc, orders, m.cmdHash.snapshot(), m.detachedDirs, arrays, vars, sortedKeys(m.pending), sortedKeys(m.hideValue), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}

@@ -1072,7 +1072,69 @@ func (m *machine) inputLine(events *terminalEvents, src string, next func() (str
 	return nil
 }
 
+// Standalone arrays are expanded in source order but committed only after
+// redirections succeed. before counts intervening scalar assignments.
+type arrayWrite struct {
+	declItem
+	before                    int
+	aliasIndexed, aliasAppend bool
+}
+
+func (m *machine) commitArray(w arrayWrite) error {
+	if w.assoc == nil {
+		return m.setArray(w.name, w.list)
+	}
+	if m.aliasParameter(w.name) {
+		if err := m.checkWritable(w.name); err != nil {
+			return err
+		}
+		m.writeAliasParameter(w.name, w.assoc, w.order, w.aliasIndexed, w.aliasAppend)
+		return nil
+	}
+	if w.name == "commands" && m.assoc[w.name] == nil {
+		if err := m.checkWritable(w.name); err != nil {
+			return err
+		}
+		h := m.hashes()
+		for k, v := range w.assoc {
+			h.Entries[k] = v
+			h.Explicit[k] = true
+		}
+		return nil
+	}
+	return m.setOrderedAssoc(w.name, w.assoc, w.order)
+}
+
+func (m *machine) commitAssignments(c *command) error {
+	writes := c.arrayWrites
+	for i := 0; ; i++ {
+		for len(writes) > 0 && writes[0].before == i {
+			if err := m.commitArray(writes[0]); err != nil {
+				return err
+			}
+			writes = writes[1:]
+		}
+		if i == len(c.env) {
+			return nil
+		}
+		k, val, _ := strings.Cut(c.env[i], "=")
+		// Integer assignments were evaluated before formatting c.env.
+		// Pass the computed result through, including MinInt.
+		if isIntegerKind(m.types[k]) {
+			n, err := integerNumber(val)
+			if err != nil {
+				return err
+			}
+			val = strconv.Itoa(n)
+		}
+		if err := m.assignBase(k, val, m.types[k], c.integerBases[k]); err != nil {
+			return err
+		}
+	}
+}
+
 type command struct {
+	arrayWrites  []arrayWrite
 	anonymous    *syntax.Stmt
 	replace      bool
 	execOpts     *execOptions
@@ -1105,6 +1167,7 @@ type redir struct {
 // Consult the live environment on demand. Only expansions that enumerate
 // variable names need to build and sort a complete environment.
 type wordEnv struct {
+	staged         map[string]declItem
 	stageWrites    map[string]savedLocal
 	machine        *machine
 	opts           optionState
@@ -1130,6 +1193,15 @@ func (e wordEnv) Get(name string) expand.Variable {
 }
 
 func (e wordEnv) rawVariable(name string) expand.Variable {
+	if w, ok := e.staged[name]; ok {
+		if w.assoc != nil {
+			return expand.Variable{Set: true, Kind: expand.Associative, Map: w.assoc}
+		}
+		if w.indexed {
+			return expand.Variable{Set: true, Kind: expand.Indexed, List: w.list}
+		}
+		return shellString(w.value)
+	}
 	var value string
 	if e.machine != nil && e.machine.loadedModules.removed("zsh/parameter", "p:"+name) && !e.machine.localParameter(name) {
 		return expand.Variable{}
@@ -1365,7 +1437,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		_, argv = m.limitStage(m.exe, argv, nil)
 		c := exec.Command(m.exe, argv[1:]...)
 		c.ExtraFiles = withProcessPipes(m.descriptors[:], m.functionPipes)[3:]
-		c.Env = append(os.Environ(), m.substitutionEnv("cmdsubst")...)
+		c.Env = append(os.Environ(), m.substitutionEnv("cmdsubst", preceding)...)
 		c.Env = append(c.Env, preceding.assigned...)
 		c.Stdin = os.Stdin
 		c.Stdout = w
@@ -1409,11 +1481,6 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	env.assigned = scratch.Env(nil)
 	cfg.Env = env
 	var cmds []command
-	var arrayName string
-	var arrayValues []string
-	var pairs map[string]string
-	var pairOrder assocOrder
-	var aliasIndexed, aliasAppend bool
 	last := s
 	for {
 		b, ok := last.Cmd.(*syntax.BinaryCmd)
@@ -1714,6 +1781,16 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		// but command arguments still expand against the original environment.
 		values := *cfg
 		local := env
+		stage := func(w declItem) {
+			if len(assignments) > 1 && len(args) == 0 && c.variant == "" {
+				if local.staged == nil {
+					local.staged = make(map[string]declItem)
+				}
+				local.staged[w.name] = w
+				values.Env = local
+				preceding = local
+			}
+		}
 		for pos, a := range assignments {
 			posIndex := -1
 			if c.variant == "" && a.Name != nil && startsWithDigit(a.Name.Value) {
@@ -1787,7 +1864,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return declarationError{"", a.Name.Value + ": attempt to set slice of associative array"}
 			}
 			if a.Name != nil && (a.Index != nil || a.Array != nil || a.Append && (values.Env.Get(a.Name.Value).Kind == expand.Indexed || values.Env.Get(a.Name.Value).Kind == expand.Associative)) {
-				if _, ok := st.Cmd.(*syntax.CallExpr); !ok || st != s || len(args) != 0 || len(assignments) != 1 || st.Background {
+				if _, ok := st.Cmd.(*syntax.CallExpr); !ok || st != s || len(args) != 0 || st.Background {
 					return errors.New("use a standalone array assignment")
 				}
 				if a.Index != nil && a.Array == nil && !isIntegerKind(m.types[a.Name.Value]) {
@@ -1797,38 +1874,40 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 							return err
 						}
 						c.env = append(c.env, a.Name.Value+"="+v)
+						stage(declItem{name: a.Name.Value, value: v})
 						continue
 					}
 				}
+				w := arrayWrite{declItem: declItem{name: a.Name.Value}, before: len(c.env)}
 				if values.Env.Get(a.Name.Value).Kind == expand.Associative || m.aliasParameter(a.Name.Value) {
 					var err error
 					if m.aliasParameter(a.Name.Value) {
-						aliasIndexed, aliasAppend = a.Index != nil, a.Append
-						pairs, err = aliasAssignment(&values, a, src, &pairOrder)
+						w.aliasIndexed, w.aliasAppend = a.Index != nil, a.Append
+						w.assoc, err = aliasAssignment(&values, a, src, &w.order)
 					} else {
-						pairs, err = assocAssignment(&values, a, src, &pairOrder)
+						w.assoc, err = assocAssignment(&values, a, src, &w.order)
 					}
 					if err != nil {
 						return err
 					}
 					if a.Name.Value == "commands" && a.Index != nil && m.assoc["commands"] == nil {
 						h := m.hashes()
-						for k := range pairs {
+						for k := range w.assoc {
 							if _, ok := h.Entries[k]; !ok {
 								h.fill()
 								break
 							}
 						}
 					}
-					arrayName = a.Name.Value
-					c.declaration = true
-					continue
+				} else {
+					list, err := arrayAssignment(&values, a, src)
+					if err != nil {
+						return err
+					}
+					w.indexed, w.list = true, list
 				}
-				list, err := arrayAssignment(&values, a, src)
-				if err != nil {
-					return err
-				}
-				arrayName, arrayValues = a.Name.Value, list
+				c.arrayWrites = append(c.arrayWrites, w)
+				stage(w.declItem)
 				c.declaration = true
 				continue
 			}
@@ -1896,6 +1975,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 			} else {
 				c.env = append(c.env, a.Name.Value+"="+v)
+				stage(declItem{name: a.Name.Value, value: v})
 			}
 			if c.variant == "" {
 				// Declaration arguments all expand before any is assigned.
@@ -2013,7 +2093,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		}
 		a := c.argv
 		single := len(cmds) == 1 && !s.Background && len(c.redirects) == 0
-		if p := c.positions; p != nil {
+		if p := c.positions; p != nil && len(c.arrayWrites) == 0 {
 			switch {
 			case len(a) == 0:
 				if !single && len(c.env) > 0 {
@@ -2072,67 +2152,25 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					}
 				}
 			}
-			if arrayName != "" {
-				// Apply only after the redirects have opened successfully.
-				c.inline = func() {
-					if pairs != nil {
-						if m.aliasParameter(arrayName) {
-							if err := m.checkWritable(arrayName); err != nil {
-								m.fail(err)
-								return
-							}
-							m.writeAliasParameter(arrayName, pairs, pairOrder, aliasIndexed, aliasAppend)
-						} else if arrayName == "commands" && m.assoc[arrayName] == nil {
-							if err := m.checkWritable(arrayName); err != nil {
-								m.fail(err)
-								return
-							}
-							h := m.hashes()
-							for k, v := range pairs {
-								h.Entries[k] = v
-								h.Explicit[k] = true
-							}
-						} else if err := m.setOrderedAssoc(arrayName, pairs, pairOrder); err != nil {
-							m.fail(err)
-							return
-						}
-					} else {
-						if err := m.setArray(arrayName, arrayValues); err != nil {
-							m.fail(err)
-							return
-						}
-					}
-					m.status = subStatus
-				}
-				if single {
-					c.inline()
-					return
-				}
-				continue
-			}
-			if !single || (len(c.env) == 0 && !c.declaration) {
+			if !single && len(c.arrayWrites) == 0 || len(c.env) == 0 && !c.declaration {
 				m.fail(errors.New("use standalone assignments"))
 				return
 			}
-			for _, v := range c.env {
-				k, val, _ := strings.Cut(v, "=")
-				// Integer assignments were evaluated before formatting c.env.
-				// Pass the computed result through, including MinInt.
-				if isIntegerKind(m.types[k]) {
-					n, err := integerNumber(val)
-					if err != nil {
-						m.fail(err)
-						return
-					}
-					val = strconv.Itoa(n)
+			c.inline = func() {
+				if len(c.arrayWrites) > 0 && c.positions != nil {
+					c.positions.apply(m)
 				}
-				if err := m.assignBase(k, val, m.types[k], c.integerBases[k]); err != nil {
+				if err := m.commitAssignments(c); err != nil {
 					m.fail(err)
 					return
 				}
+				m.status = subStatus
 			}
-			m.status = subStatus
-			return
+			if single {
+				c.inline()
+				return
+			}
+			continue
 		}
 		for _, pair := range c.env {
 			k, _, _ := strings.Cut(pair, "=")
