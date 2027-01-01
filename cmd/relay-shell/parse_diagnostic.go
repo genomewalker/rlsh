@@ -63,6 +63,11 @@ func (m *machine) commandParseError(command string, err error) error {
 				}
 			}
 		}
+		// A dangling redirect can fail before the parser reads the
+		// line following its operand. Preserve that newline for display.
+		if strings.HasSuffix(pe.Text, " must be followed by a word") && lastLine > m.sourceBase+e.base+1+strings.Count(src, "\n") {
+			src += "\n"
+		}
 		if op := unexpectedOperator(src, pe); op != "" {
 			m.sourceLine = m.sourceBase + e.base + int(pe.Pos.Line())
 			msg = fmt.Sprintf("parse error near `%s'", op)
@@ -74,6 +79,11 @@ func (m *machine) commandParseError(command string, err error) error {
 			return err
 		}
 		m.sourceLine = lastLine
+		// A misplaced closing keyword or bracket fails immediately,
+		// even if more physical lines remain in the command string.
+		if pe, ok := e.error.(syntax.ParseError); ok && strings.Contains(pe.Text, " can only be used to ") {
+			m.sourceLine = m.sourceBase + e.base + int(pe.Pos.Line())
+		}
 	}
 	var context []string
 	if pe, ok := e.error.(syntax.ParseError); ok {
@@ -320,7 +330,8 @@ func parseDiagnostic(src string, err error) string {
 		token = "("
 	case e.Text == "reached EOF without matching ( with )" && strings.HasPrefix(src[pos:], "$("):
 		token = src[pos:]
-	case e.Text == "reached EOF without matching { with }", e.Text == `if statement must end with "fi"`,
+	case e.Text == "reached EOF without matching ( with )" && src[pos] == '(',
+		e.Text == "reached EOF without matching { with }", e.Text == `if statement must end with "fi"`,
 		e.Text == `"if <cond>" must be followed by "then"`, e.Text == `"elif <cond>" must be followed by "then"`,
 		e.Text == `for statement must end with "}"`, e.Text == `for statement must end with "done"`, e.Text == `while statement must end with "done"`,
 		e.Text == `until statement must end with "done"`, e.Text == `"for foo [in words]" must be followed by "do"`:
