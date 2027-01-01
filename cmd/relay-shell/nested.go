@@ -8,41 +8,77 @@ import (
 	"strings"
 )
 
-// Mask only a nested parameter in the name position reported by the
-// parser. Keep offsets stable. Leave quoting and command syntax outside
-// this restricted grammar to avoid guessing where an operand ends.
-func nestedMask(src string, at int) string {
-	const open = "$" + "{"
-	prefix := flagPrefix(src[at:])
-	if strings.HasPrefix(src[at+len(prefix):], "#") {
-		prefix += "#"
+// A name may have flags and a length marker before its operand.
+func nameOperand(src string, at int) int {
+	start := at + len(flagPrefix(src[at:]))
+	if start < len(src) && src[start] == '#' {
+		start++
 	}
-	start := at + len(prefix)
-	if !strings.HasPrefix(src[start:], open) {
+	return start
+}
+
+// Mask only a nested parameter or command in the name position reported
+// by the parser. All commands within this name share the probe budget.
+func (in *commandInput) nestedMask(at int) string {
+	budget := in.commandBudget
+	if budget == nil {
+		remaining := 32
+		budget = &remaining
+	}
+	start := nameOperand(in.source.String(), at)
+	end := in.operandEnd(start, budget)
+	if end == 0 {
 		return ""
 	}
-	depth, flagEnd := 0, 0
+	mask := in.source.String()[at:end]
+	if n := strings.Count(mask, "\n"); n != 0 {
+		// Leave at least one identifier byte before the
+		// continuations and preserve the final line's column.
+		if strings.LastIndexByte(mask, '\n') < 2*n {
+			return ""
+		}
+		if in.commandLines == nil {
+			in.commandLines = make(map[int]int)
+		}
+		in.commandLines[at] = n
+	}
+	return mask
+}
+
+func (in *commandInput) operandEnd(start int, budget *int) int {
+	src := in.source.String()
+	if strings.HasPrefix(src[start:], "$(") {
+		return in.commandEnd(start, budget)
+	}
+	if !strings.HasPrefix(src[start:], "$"+"{") {
+		return 0
+	}
+	depth, flagEnd, operand := 0, 0, -1
 	for i := start; i < len(src) && i-start < 4096; i++ {
 		switch src[i] {
 		case '{':
 			if src[i-1] != '$' {
-				return ""
+				return 0
 			}
 			// Recognized flag arguments may contain escapes.
 			// Still inspect every byte for unsafe nested syntax.
 			flagEnd = i + 1 + len(flagPrefix(src[i+1:]))
 			// An invalid flag delimiter must not become a pattern escape.
 			if flagEnd == i+1 && strings.HasPrefix(src[i+1:], "(") {
-				return ""
+				return 0
+			}
+			operand = flagEnd
+			if operand < len(src) && src[operand] == '#' {
+				operand++
 			}
 			depth++
 			if depth > 16 {
-				return ""
+				return 0
 			}
 		case '}':
 			depth--
 			if depth == 0 {
-				return src[at : i+1]
+				return i + 1
 			}
 		case '\\':
 			if i >= flagEnd {
@@ -52,42 +88,37 @@ func nestedMask(src string, at int) string {
 					i++
 					continue
 				}
-				return ""
+				return 0
 			}
 		case '\n', '\r', '\'', '"', 96, ';', '|', '&', '<', '>':
-			return ""
+			return 0
 		case '$':
 			if strings.HasPrefix(src[i:], "$(") {
-				return ""
+				// Only skip an exact command node at the start of a
+				// name. Do not admit substitutions in flags or defaults.
+				if i != operand {
+					return 0
+				}
+				end := in.commandEnd(i, budget)
+				if end == 0 {
+					return 0
+				}
+				src = in.source.String()
+				i = end - 1
 			}
 		}
 	}
-	return ""
+	return 0
 }
 
 // A command in the name position may have its own parentheses, quotes
 // and braces. Only accept an exact command node, never an arithmetic
 // expression or the command's output. Leave the suffix to the outer
 // parser. Bound both the source size and the number of tentative parses.
-func (in *commandInput) commandNameMask(at int) string {
-	src := in.source.String()
-	start := at + len(flagPrefix(src[at:]))
-	if start < len(src) && src[start] == '#' {
-		start++
-	}
-	if !strings.HasPrefix(src[start:], "$(") {
-		return ""
-	}
-	// Each independent command gets its own allowance. Nested probes
-	// must share it, even when a tentative closing parenthesis fails.
-	budget := in.commandBudget
-	if budget == nil {
-		remaining := 32
-		budget = &remaining
-	}
+func (in *commandInput) commandEnd(start int, budget *int) int {
 	const limit = 4096
 	for i, attempts := start+2, 0; attempts < 16 && *budget > 0; {
-		src = in.source.String()
+		src := in.source.String()
 		end := min(len(src), start+limit)
 		for ; i < end && attempts < 16; i++ {
 			if src[i] != ')' {
@@ -100,21 +131,9 @@ func (in *commandInput) commandNameMask(at int) string {
 			// Once the command is complete, never consume a later
 			// line in search of a more convenient closing delimiter.
 			if i+1 == len(src) || !strings.ContainsRune("}[:#%/+-?", rune(src[i+1])) {
-				return ""
+				return 0
 			}
-			mask := src[at : i+1]
-			if n := strings.Count(mask, "\n"); n != 0 {
-				// Leave at least one identifier byte before the
-				// continuations and preserve the final line's column.
-				if strings.LastIndexByte(mask, '\n') < 2*n {
-					return ""
-				}
-				if in.commandLines == nil {
-					in.commandLines = make(map[int]int)
-				}
-				in.commandLines[at] = n
-			}
-			return mask
+			return i + 1
 		}
 		// Only a genuinely unfinished command can request more input.
 		if in.next == nil || end-start >= limit || attempts == 16 || *budget <= 1 {
@@ -124,7 +143,7 @@ func (in *commandInput) commandNameMask(at int) string {
 			break
 		}
 	}
-	return ""
+	return 0
 }
 
 // Use the native grammar for the command body as it can contain Zsh

@@ -12,12 +12,12 @@ func TestFlagSeparatorSyntax(t *testing.T) {
 			t.Fatalf("accepted unsafe separator %q", sep)
 		}
 		nested := "(C)$" + "{" + bad + "}"
-		if nestedMask(nested, 0) != "" {
+		if testNestedMask(nested, 0) != "" {
 			t.Fatalf("masked unsafe nested separator %q", sep)
 		}
 	}
 	for _, src := range []string{"(C)$" + "{x:-\\n}", "(C)$" + "{(pj:\\t:)x:-\\n}"} {
-		if nestedMask(src, 0) != "" {
+		if testNestedMask(src, 0) != "" {
 			t.Fatalf("allowed escape outside flag %q", src)
 		}
 	}
@@ -64,8 +64,36 @@ func TestFlagJoinBound(t *testing.T) {
 
 func TestNestedBackslashPair(t *testing.T) {
 	for _, suffix := range []string{"\\}", "$(touch marker)}", "`touch marker`}", "; id}", "| id}", "\n}"} {
-		if nestedMask("${x:-\\\\"+suffix, 0) != "" {
+		if testNestedMask("${x:-\\\\"+suffix, 0) != "" {
 			t.Errorf("masked unsafe nested suffix %q", suffix)
 		}
+	}
+}
+
+func testNestedMask(src string, at int) string {
+	var in commandInput
+	in.source.WriteString(src)
+	return in.nestedMask(at)
+}
+
+func TestNestedCommandBoundary(t *testing.T) {
+	for _, raw := range []string{
+		"${$(print x)tail}", "${$(print x); id}", "${$(print x}",
+		"${$(print x)$(id)}", "${(j:$(id):)v}", "${x[$(id)]}",
+		"${$(print x)/a/$(id)}", "${x:-$(id)}",
+	} {
+		if got := testNestedMask(raw, 0); got != "" {
+			t.Errorf("unexpected mask %q for %q", got, raw)
+		}
+	}
+	var in commandInput
+	in.source.WriteString("${(U)$(print '})')}[2]}")
+	budget := 1
+	in.commandBudget = &budget
+	if got := in.nestedMask(0); got != "" || budget != 0 {
+		t.Errorf("ignored probe limit, got %q with %d remaining", got, budget)
+	}
+	if got := testNestedMask(in.source.String(), 0); got != "${(U)$(print '})')}" {
+		t.Errorf("command mask ends at wrong delimiter: %q", got)
 	}
 }

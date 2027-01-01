@@ -147,7 +147,7 @@ func TestCommandParameterContinuation(t *testing.T) {
 	for _, raw := range []string{"$(print abc)bad}\"", "$((1+2))}", "$(print a)$(print b)}", "$(print a); print b)}/"} {
 		in := &commandInput{next: func() (string, error) { t.Fatalf("unexpected continuation for %q", raw); return "", nil }}
 		in.source.WriteString(raw)
-		if got := in.commandNameMask(0); got != "" {
+		if got := in.nestedMask(0); got != "" {
 			t.Errorf("accepted %q from %q", got, raw)
 		}
 	}
