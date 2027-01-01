@@ -91,13 +91,13 @@ func (in *commandInput) maskTestWords() {
 		in.testWords[start+at] = in.rest[at : at+2]
 		line[at] = '_'
 	}
-	visitTestTerms(f.Stmts, mask)
+	visitTestTerms(f.Stmts, true, mask)
 	if parseErr != nil && incomplete >= 0 {
 		// Complete only the prefix on a failed parse, retaining any
 		// later terms already identified by the full probe.
 		probe = append(probe[:incomplete+2], " = arg ]]"...)
 		prefix, _ := syntax.NewParser(syntax.RecoverErrors(64)).Parse(bytes.NewReader(probe), "")
-		visitTestTerms(prefix.Stmts, mask)
+		visitTestTerms(prefix.Stmts, true, mask)
 	}
 	if line != nil {
 		in.rest = string(line)
@@ -106,7 +106,7 @@ func (in *commandInput) maskTestWords() {
 
 // Only bare terms and comparison subjects can be ambiguous. Leave
 // unary arguments, comparison right operands and quoted data intact.
-func visitTestTerms(list []*syntax.Stmt, visit func(*syntax.Lit)) {
+func visitTestTerms(list []*syntax.Stmt, subjects bool, visit func(*syntax.Lit)) {
 	term := func(expr syntax.TestExpr) {
 		if w, ok := expr.(*syntax.Word); ok && len(w.Parts) == 1 {
 			if lit, ok := w.Parts[0].(*syntax.Lit); ok {
@@ -125,9 +125,11 @@ func visitTestTerms(list []*syntax.Stmt, visit func(*syntax.Lit)) {
 				term(x.X)
 			}
 		case *syntax.BinaryTest:
-			term(x.X)
 			if x.Op == syntax.AndTest || x.Op == syntax.OrTest {
+				term(x.X)
 				term(x.Y)
+			} else if subjects {
+				term(x.X)
 			}
 		}
 		return true
@@ -136,7 +138,7 @@ func visitTestTerms(list []*syntax.Stmt, visit func(*syntax.Lit)) {
 
 // Only restore exact words at the same positions in the final tree.
 func (in *commandInput) restoreTestWords(list []*syntax.Stmt) error {
-	visitTestTerms(list, func(lit *syntax.Lit) {
+	visitTestTerms(list, true, func(lit *syntax.Lit) {
 		at := int(lit.Pos().Offset())
 		if word := in.testWords[at]; word != "" && lit.Value == "_"+word[1:] {
 			lit.Value = word
@@ -147,4 +149,27 @@ func (in *commandInput) restoreTestWords(list []*syntax.Stmt) error {
 		return fmt.Errorf("invalid conditional operand: %s", word)
 	}
 	return nil
+}
+
+// A standalone dash is a syntax error even in a short-circuited
+// branch. As a comparison operand, unary argument or quoted word it
+// remains data. Zsh reports the line of the following token.
+func bareTestDash(src string, list []*syntax.Stmt) error {
+	var err error
+	visitTestTerms(list, false, func(lit *syntax.Lit) {
+		if err != nil || lit.Value != "-" {
+			return
+		}
+		at := int(lit.Pos().Offset())
+		if at >= len(src) || src[at] != '-' {
+			return
+		}
+		end := skipListSpace(src, at+1)
+		for strings.HasPrefix(src[end:], "\\\n") {
+			end = skipListSpace(src, end+2)
+		}
+		pos := syntax.NewPos(uint(end), 1+uint(strings.Count(src[:end], "\n")), uint(end-strings.LastIndexByte(src[:end], '\n')))
+		err = syntax.ParseError{Pos: pos, Text: missingComparisonPrefix + "condition expected: -"}
+	})
+	return err
 }

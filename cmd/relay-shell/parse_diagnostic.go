@@ -42,8 +42,20 @@ func (m *machine) commandParseError(command string, err error) error {
 		}
 		if strings.HasPrefix(pe.Text, missingComparisonPrefix) {
 			m.sourceLine = m.sourceBase + e.base + int(pe.Pos.Line())
-			m.reportCommandError("", errors.New(strings.TrimPrefix(pe.Text, missingComparisonPrefix)))
-			return exitStatus(1)
+			// Function bodies have their own line numbering. A syntax
+			// error on the declaration line has no line number in Zsh.
+			at := int(pe.Pos.Offset())
+			if at <= len(src) && strings.Contains(src[:at], "{") {
+				f, _ := syntax.NewParser(syntax.RecoverErrors(64)).Parse(strings.NewReader(testDiagnosticPrefix(src[:at], pe)), "")
+				syntax.Walk(f, func(n syntax.Node) bool {
+					if fn, ok := n.(*syntax.FuncDecl); ok && fn.Pos().Offset() < pe.Pos.Offset() && (fn.End().IsRecovered() || fn.End().Offset() >= pe.Pos.Offset()) {
+						m.sourceLine = int(pe.Pos.Line()) - int(fn.Pos().Line())
+					}
+					return true
+				})
+			}
+			msg = strings.TrimPrefix(pe.Text, missingComparisonPrefix)
+			return m.reportParseContext(src, pe, msg, lastLine)
 		}
 		if msg, line := heredocDiagnostic(e.src, pe, lastLine, m.sourceBase+e.base); msg != "" {
 			m.sourceLine = line
@@ -95,21 +107,39 @@ func (m *machine) commandParseError(command string, err error) error {
 			m.sourceLine = m.sourceBase + e.base + int(pe.Pos.Line())
 		}
 	}
-	var context []string
 	if pe, ok := e.error.(syntax.ParseError); ok {
 		// The parser may stop before reading the next physical line.
 		if lastLine > m.sourceBase+e.base+1+strings.Count(src, "\n") && strings.Contains(src, "$(") {
 			lines := strings.Split(command, "\n")
 			src = e.src + "\n" + strings.Join(lines[e.base+1+strings.Count(e.src, "\n"):], "\n")
 		}
-		msg, context = substitutionDiagnostics(src, pe, msg)
+		return m.reportParseContext(src, pe, msg, lastLine)
 	}
+	m.reportCommandError("", errors.New(msg))
+	return exitStatus(1)
+}
+
+func (m *machine) reportParseContext(src string, pe syntax.ParseError, msg string, lastLine int) error {
+	msg, context := substitutionDiagnostics(src, pe, msg)
 	m.reportCommandError("", errors.New(msg))
 	for i := len(context) - 1; i >= 0; i-- {
 		m.sourceLine = lastLine
 		m.reportCommandError("", errors.New(context[i]))
 	}
 	return exitStatus(1)
+}
+
+// Complete the failed condition for a recovery parse only. This
+// keeps its surrounding function and substitution nodes reachable.
+func testDiagnosticPrefix(prefix string, e syntax.ParseError) string {
+	if strings.HasPrefix(e.Text, missingComparisonPrefix) {
+		if e.Text == missingComparisonPrefix+"condition expected: -" {
+			prefix += " ]]"
+		} else {
+			prefix += " arg ]]"
+		}
+	}
+	return prefix
 }
 
 // Recover only the prefix preceding the error. A complete parse can drop
@@ -120,7 +150,9 @@ func substitutionDiagnostics(src string, e syntax.ParseError, msg string) (strin
 	if pos > len(src) || !strings.Contains(src[:pos], "$(") {
 		return msg, nil
 	}
-	stmts, err := probeGroups(src[:pos])
+	prefix := src[:pos]
+	prefix = testDiagnosticPrefix(prefix, e)
+	stmts, err := probeGroups(prefix)
 	if err != nil {
 		return msg, nil
 	}

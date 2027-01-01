@@ -837,6 +837,10 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 		} else if invalid := comparisonCloser(in.source.String(), result); invalid != nil {
 			return nil, in.source.String(), invalid
+		} else if strings.Contains(in.source.String(), "-") {
+			if invalid := bareTestDash(in.source.String(), result); invalid != nil {
+				return nil, in.source.String(), invalid
+			}
 		}
 	}
 	if err == nil && len(conditional) > 0 {
