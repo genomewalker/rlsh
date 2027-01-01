@@ -33,19 +33,35 @@ func shortForMask(src string, e syntax.ParseError) (int, string) {
 	if at >= len(src) {
 		return 0, ""
 	}
-	if src[at] == '(' {
-		if at >= 2 && src[at-2:at] == "$"+"{" {
-			return at, flagPrefix(src[at:])
+	if at >= 2 && src[at-2:at] == "${" {
+		if strings.HasPrefix(src[at:], ":-") || strings.HasPrefix(src[at:], ":+") {
+			return at, ":"
 		}
+		prefix := flagPrefix(src[at:])
+		tail := src[at+len(prefix):]
+		if strings.HasPrefix(tail, "${") || strings.HasPrefix(tail, `"$`) {
+			var in commandInput
+			in.source.WriteString(src)
+			if part := in.nestedMask(at); part != "" {
+				return at, part
+			}
+		}
+		if prefix != "" && len(tail) != 0 && strings.ContainsRune("@*?!#-+", rune(tail[0])) {
+			prefix += tail[:1]
+		}
+		return at, prefix
+	}
+	if pos, sub := searchAt(src, at); sub != "" {
+		return pos, sub
+	}
+	if pos, sub := modifierMask(src, at); sub != "" {
+		return pos, sub
+	}
+	if src[at] == '(' {
 		if q := qualifierAt(src, at, false); q != "" {
 			return at, q
 		}
 		return at, globGroup(src[at:], argumentGroup)
-	}
-	if i := strings.LastIndex(src[:at], "[("); i >= 0 {
-		if sub := searchSubscript(src[i:]); i+1+len(sub) > at {
-			return i + 1, sub
-		}
 	}
 	return 0, ""
 }
@@ -104,7 +120,7 @@ func parenthesizedFor(src string, at int, next func() (string, error)) (string, 
 				placeholder := strings.Repeat("_", len(part))
 				// Keep nested operands inside the braced expansion while
 				// letting Words parse their own quotes and parentheses.
-				if pos >= 2 && probe[pos-2:pos] == "$"+"{" && len(part) >= 3 && strings.HasPrefix(probe[pos+len(part):], "$") {
+				if pos >= 2 && probe[pos-2:pos] == "$"+"{" && len(part) >= 3 && strings.HasPrefix(part, "(") && part[len(part)-1] == ')' {
 					placeholder = placeholder[:len(part)-2] + ":-"
 				}
 				probe = probe[:pos] + placeholder + probe[pos+len(part):]

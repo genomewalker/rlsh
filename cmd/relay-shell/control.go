@@ -1145,11 +1145,15 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				for pos, g := range groups {
 					i := pos - int(b.Pos().Offset())
 					fill := "_"
-					if dotGroup(g) {
+					// Short search operands join groups only after parsing.
+					// Their placeholders are still underscores, as for a
+					// braced arithmetic subscript.
+					if !searches[pos] && dotGroup(g) {
 						fill = "."
 					}
 					if i >= 0 && i+len(g) <= len(b.Value) && b.Value[i:i+len(g)] == strings.Repeat(fill, len(g)) {
 						b.Value = b.Value[:i] + g + b.Value[i+len(g):]
+						delete(searches, pos)
 					}
 				}
 				// A qualifier always ends its literal. Replace only the
@@ -1180,7 +1184,6 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 					pos := int(b.Param.End().Offset()) + 1
 					if searches[pos] {
 						groups[pos] = masks[pos]
-						delete(searches, pos)
 					}
 				}
 				pos := int(b.Param.Pos().Offset())
