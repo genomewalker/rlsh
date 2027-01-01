@@ -95,7 +95,8 @@ func (m *machine) scriptParseError(err error, file string, newline bool) error {
 		return err
 	}
 	pe, ok := e.error.(syntax.ParseError)
-	if !ok || !(pe.Text == crossedHeredoc || pe.Text == `if statement must end with "fi"` || misplacedToken(pe) || strings.HasPrefix(pe.Text, loopTokenError) || strings.HasPrefix(pe.Text, emptyGroupPrefix) || isTestExpressionError(pe) || isTestOperatorError(pe) ||
+	doc, _ := heredocDiagnostic(e.src, pe, 1, 0)
+	if !ok || !(doc != "" || pe.Text == `if statement must end with "fi"` || misplacedToken(pe) || strings.HasPrefix(pe.Text, loopTokenError) || strings.HasPrefix(pe.Text, emptyGroupPrefix) || isTestExpressionError(pe) || isTestOperatorError(pe) ||
 		strings.HasPrefix(pe.Text, missingComparisonPrefix) ||
 		strings.HasPrefix(pe.Text, missingOperandEOFPref) ||
 		strings.HasPrefix(pe.Text, unfinishedInput) ||

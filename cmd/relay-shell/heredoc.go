@@ -240,13 +240,19 @@ func quotedDelimiter(r *syntax.Redirect) bool {
 	return false
 }
 
-// Zsh allows clean EOF to terminate a command-string here-document.
+// Zsh allows clean EOF to terminate a pending here-document.
 // Retry only a missing delimiter. The entire statement must parse.
-func finishInputHeredoc(e inputParseError, grammar parseGrammar, mode inputMode) ([]*syntax.Stmt, string, error) {
+func finishInputHeredoc(e inputParseError, grammar parseGrammar, mode inputMode, newline *bool) ([]*syntax.Stmt, string, error) {
 	// Command strings already repair quoted stops during preflight.
-	// Eval reads the complete string here, including any continuations.
+	// Eval and scripts can still need a stop word the lexer recognizes.
 	original := e
-	for tries := 0; mode == evalString && tries < 64; tries++ {
+	// Scanner strips the last newline. A string reader already
+	// represents it with a final empty line. Preserve the original
+	// failed unit for diagnostics if the retry does not parse.
+	if mode == scriptInput && newline != nil && *newline {
+		e.src += "\n"
+	}
+	for tries := 0; mode != commandString && tries < 64; tries++ {
 		src, ok := repairQuotedHeredoc(e.src, e, nil)
 		if !ok {
 			break

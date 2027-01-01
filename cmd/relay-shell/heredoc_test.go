@@ -51,8 +51,10 @@ func TestHeredoc(t *testing.T) {
 		{"large", "cat <<'END' | cat\n" + large + "END\n", large, false},
 		{"unread", "true <<END\n" + large + "END\nprint done\n", "done\n", false},
 		{"missing", "cat <<\nprint bad\n", "", true},
-		{"EOF", "cat <<END\nprint bad\n", "", true},
-		{"quoted EOF", "cat <<'END'\nprint bad\n", "", true},
+		// At clean EOF the final line is document data, never a command.
+		{"EOF", "cat <<END\nprint $V\n", "print two words\n", false},
+		{"quoted EOF", "cat <<'END'\nprint $V\n", "print $V\n", false},
+		{"unfinished group", "if true; then cat <<END\nprint bad\n", "", true},
 		{"stderr input", "cat 2<<END\nbody\nEND\n", "", false},
 		{"numbered input", "cat 9<<END <&9\nbody\nEND\n", "body\n", false},
 		{"unopened input", "cat 9<<END <&8\nbody\nEND\n", "", true},

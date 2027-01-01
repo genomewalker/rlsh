@@ -129,8 +129,8 @@ with tempfile.TemporaryDirectory() as d:
                          capture_output=True, timeout=5, cwd=d, env=env)
             assert not Path(d, "marker").exists(), (src, command, got)
             assert (got.returncode, got.stdout, got.stderr) == (0, b"status:1\n", diagnostic), got
-    # The end of an eval string ends a document without adding a newline. A failed
-    # read or an unfinished compound command must never run its prefix.
+    # Clean EOF ends a document without adding a newline, including
+    # when the scanner stripped a real newline from the last line.
     for src, output in (
         ("cat <<EOF\ntext", b"text"),
         ("cat <<EOF\ntext\n\n", b"text\n\n"),
@@ -139,14 +139,21 @@ with tempfile.TemporaryDirectory() as d:
         ("cat <<EOF\nhi\\\n", b"hi"),
         ("cat <<EOF\nhi\\", b"hi\\ "),
     ):
-        got = sp.run([exe, "-fc", 'eval "$1"', "test", src], input=b"",
-                     capture_output=True, timeout=5, cwd=d, env=env)
-        assert not Path(d, "marker").exists(), (src, got)
-        assert (got.returncode, got.stdout, got.stderr) == (0, output, b""), got
+        Path(d, "document").write_bytes(src.encode())
+        for args, data in ((["-fc", 'eval "$1"', "test", src], b""), (["-f"], src.encode()),
+                           (["-f", "document"], b""), (["-fc", "source ./document"], b"")):
+            got = sp.run([exe, *args], input=data, capture_output=True, timeout=5, cwd=d, env=env)
+            assert not Path(d, "marker").exists(), (src, got)
+            assert (got.returncode, got.stdout, got.stderr) == (0, output, b""), got
+    # A failed read or an unfinished compound command must never run its prefix.
     for src in ("touch marker <<EOF\n" + "x" * (1 << 20),
                 "if true; then touch marker <<EOF\ntext\n"):
         got = run([exe, "-f"], src)
         assert got.returncode != 0 and not Path(d, "marker").exists(), got
+    for src in ("cat <<A\n$(touch marker", "for i (a b) cat <<A\n$(touch marker\nA"):
+        got = run([exe, "-f"], src)
+        assert not Path(d, "marker").exists(), got
+        assert (got.returncode, got.stdout, got.stderr) == (1, "", "rlsh: parse error\n"), got
     # Report only the failed input unit. Keep previous output and never
     # expand anything in a malformed group, even when stdin stays open.
     for expr in ("[[ x -foo ( x && y ) ]]", "[[ -foo a () ]]", "[[ x = ]]",

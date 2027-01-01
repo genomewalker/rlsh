@@ -721,8 +721,9 @@ func (used lexerControls) mapping() (encode, decode *strings.Replacer, markers s
 type inputMode uint8
 
 const (
-	// Truncated scripts, interactive input and parser probes must fail closed.
+	// Profiles, interactive input and parser probes must fail closed.
 	requireDelimiter inputMode = iota
+	scriptInput
 	evalString
 	commandString
 )
@@ -798,7 +799,7 @@ func parseSource(first string, next func() (string, error), grammar parseGrammar
 		// Only the underlying reader can complete the last document.
 		// Marker replays and Unicode stop probes also signal EOF.
 		if e, ok := err.(inputParseError); ok && mode != requireDelimiter && readErr == io.EOF && strings.Contains(full, "<<") {
-			list, full, err = finishInputHeredoc(e, grammar, mode)
+			list, full, err = finishInputHeredoc(e, grammar, mode, newline)
 		}
 		if encode != nil {
 			restore := decode.Replace

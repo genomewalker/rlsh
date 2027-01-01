@@ -1474,6 +1474,8 @@ func (m *machine) runLines(read func() (string, error), profile bool, newline *b
 		mode = evalString
 	} else if m.commandText && m.textDepth == 0 {
 		mode = commandString
+	} else if stdin || (!profile && m.sourceName != "") {
+		mode = scriptInput
 	}
 	lines := 0
 	if m.preparsed && m.textDepth == 0 {
@@ -1498,7 +1500,7 @@ func (m *machine) runLines(read func() (string, error), profile bool, newline *b
 		if err = m.inputLine(nil, mode, line, newline, next); err != nil {
 			if e, ok := err.(inputParseError); ok {
 				e.base = m.sourceBase
-				if mode == requireDelimiter && newline != nil && *newline {
+				if (mode == requireDelimiter || mode == scriptInput) && newline != nil && *newline {
 					if err := e.readCaseFollower(next); err != nil {
 						return err
 					}
