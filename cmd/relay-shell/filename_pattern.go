@@ -6,6 +6,53 @@ import (
 	"unicode/utf8"
 )
 
+func leadingGlobCase(s string, fold bool) (string, globCase) {
+	mode := globExact
+	if fold {
+		mode = globFold
+	}
+	for {
+		n := globCasePrefix(s)
+		if n == 0 {
+			break
+		}
+		mode = globCase(s[n-2])
+		s = s[n:]
+	}
+	return s, mode
+}
+
+// A component consisting of literal text and exact-case flags uses a
+// direct filesystem lookup. Zsh 5.9 uses the first literal run as its
+// lookup key when a redundant (#I) separates two literal runs.
+// A wildcard or a change of mode requires matching the entire pattern.
+func exactCaseLiteral(s string, fold bool) (string, bool) {
+	if !strings.Contains(s, "(#") {
+		return "", false
+	}
+	s, mode := leadingGlobCase(s, fold)
+	if mode != globExact || strings.ContainsAny(s, "\\*?[]^~|<>") {
+		return "", false
+	}
+	name, _, _ := strings.Cut(s, "(")
+	if name == "" || strings.ContainsAny(name, "#)") {
+		return "", false
+	}
+	for s = s[len(name):]; len(s) > 0; {
+		n := globCasePrefix(s)
+		if n == 0 || globCase(s[n-2]) != globExact {
+			return "", false
+		}
+		s = s[n:]
+		i := strings.IndexAny(s, "(#)")
+		if i < 0 {
+			break
+		}
+		s = s[i:]
+	}
+	return name, true
+}
+
 // A nested exclusion tests the substring consumed by its own branch.
 // Keep ordinary patterns on the regular expression path. For grouped
 // exclusions, combine sets of possible end offsets so a later suffix
@@ -18,12 +65,11 @@ func compileFilenamePattern(s string, extended, fold bool) (func(string) bool, e
 	}
 	// NO_CASE_GLOB sets the initial matching mode after leading flags.
 	// An explicit switch inside the component can still turn it off.
-	initial := fold
-	for strings.HasPrefix(s, "(#i)") || strings.HasPrefix(s, "(#I)") {
-		initial = s[2] == 'i'
-		s = s[4:]
+	s, initial := leadingGlobCase(s, fold)
+	mode := filenameCase{requested: initial, active: initial, initial: initial}
+	if fold {
+		mode.active = globFold
 	}
-	mode := filenameCase{requested: initial, active: initial || fold, initial: initial}
 	root, err := parseFilenameExpr(s, &mode, 0)
 	if err != nil {
 		return nil, err
@@ -122,9 +168,8 @@ func nextFilenameOffset(name string, i int) int {
 // when the preceding branch ended in a different mode. Later exclusions
 // share switches made by earlier exclusions.
 type filenameCase struct {
-	requested, active   bool
-	initial, switched   bool
-	excluding, positive bool
+	requested, active, initial, positive globCase
+	switched, excluding                  bool
 }
 
 func (m *filenameCase) exclude() {
@@ -168,7 +213,7 @@ func parseFilenameExpr(s string, mode *filenameCase, level int) (*filenameExpr, 
 				return nil, fmt.Errorf("unmatched glob parenthesis")
 			}
 			depth--
-			if depth == 0 && (!strings.HasPrefix(s[open:], "(#") || s[open:i+1] == "(#i)" || s[open:i+1] == "(#I)") {
+			if depth == 0 && (!strings.HasPrefix(s[open:], "(#") || isGlobCaseFlag(s[open:i+1])) {
 				groups = append(groups, [2]int{open, i + 1})
 			}
 		case '|':
@@ -206,6 +251,7 @@ func parseFilenameExpr(s string, mode *filenameCase, level int) (*filenameExpr, 
 		start := 0
 		entry := *mode
 		var positive filenameCase
+		restore := false
 		for i, end := range append(cuts, len(s)) {
 			if n.op == '|' {
 				*mode = entry
@@ -216,7 +262,15 @@ func parseFilenameExpr(s string, mode *filenameCase, level int) (*filenameExpr, 
 			if err := add(s[start:end]); err != nil {
 				return nil, err
 			}
+			// All alternatives start in the entry mode. A case switch
+			// in any branch restores the requested mode for the suffix.
+			if n.op == '|' && mode.requested != entry.requested {
+				restore = true
+			}
 			start = end + 1
+		}
+		if restore {
+			mode.active = entry.requested
 		}
 		if n.op == '~' {
 			*mode = positive
@@ -237,7 +291,7 @@ func parseFilenameExpr(s string, mode *filenameCase, level int) (*filenameExpr, 
 		return n, add(s[1:])
 	}
 	if len(groups) == 0 {
-		m, err := compilePathPattern(s, true, mode.active)
+		m, err := compileCasePattern(s, true, mode.active, "^(?:", ")$")
 		n.atom = m
 		return n, err
 	}
@@ -251,8 +305,8 @@ func parseFilenameExpr(s string, mode *filenameCase, level int) (*filenameExpr, 
 		}
 		// A flag applies to subsequent atoms and nested groups in this
 		// branch. Returning from a group restores the enclosing setting.
-		if flag := s[span[0]:span[1]]; flag == "(#i)" || flag == "(#I)" {
-			if want := flag == "(#i)"; want != mode.requested {
+		if flag := s[span[0]:span[1]]; isGlobCaseFlag(flag) {
+			if want := globCase(flag[len(flag)-2]); want != mode.requested {
 				mode.requested, mode.active = want, want
 				mode.switched = true
 			}
@@ -269,7 +323,9 @@ func parseFilenameExpr(s string, mode *filenameCase, level int) (*filenameExpr, 
 		if !strings.HasPrefix(s[span[1]:], "#") {
 			if nested.requested != mode.requested {
 				mode.active = mode.requested
-			} else if nested.excluding && !mode.excluding {
+			} else if !nested.excluding {
+				mode.active = nested.active
+			} else if !mode.excluding {
 				mode.active = nested.positive
 			}
 		}

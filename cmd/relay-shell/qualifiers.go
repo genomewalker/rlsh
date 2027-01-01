@@ -1142,9 +1142,9 @@ func explicitDotPattern(expr string) string {
 	for i := 0; i < len(expr); i++ {
 		c := expr[i]
 		// A case flag does not consume the leading character.
-		if leading && (strings.HasPrefix(expr[i:], "(#i)") || strings.HasPrefix(expr[i:], "(#I)")) {
-			b.WriteString(expr[i : i+4])
-			i += 3
+		if n := globCasePrefix(expr[i:]); leading && n > 0 {
+			b.WriteString(expr[i : i+n])
+			i += n - 1
 			continue
 		}
 		if leading && c != '(' {
@@ -1303,6 +1303,11 @@ func walkGlob(cfg *expand.Config, parts []globComponent, zsh, extended bool, mod
 		}
 		// With CASE_PATHS, only components containing a pattern are folded.
 		literal := !fold || env.opts.casePaths || part == "" || part == "." || part == ".."
+		if zsh && extended {
+			if name, ok := exactCaseLiteral(part, fold); ok {
+				part, literal = name, true
+			}
+		}
 		if literal && !(zsh && (strings.ContainsAny(part, "(^#~|") || hasNumericPattern(part))) && !pattern.HasMeta(part, 0) && !strings.Contains(part, "\\") {
 			if more {
 				part += "/"

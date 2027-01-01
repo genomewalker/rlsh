@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"mvdan.cc/sh/v3/expand"
@@ -74,7 +75,7 @@ func scanGlobGroup(s string, context groupContext, parts *[][2]int) string {
 				if path && (i+1 < len(s) && groupChar(rune(s[i+1])) || qualifierPrefix.FindString(g) == g) {
 					continued = true
 				}
-				if alternative || nested || context != argumentGroup || continued || g == "(#i)" || g == "(#I)" {
+				if alternative || nested || context != argumentGroup || continued || isGlobCaseFlag(g) {
 					return g
 				}
 				return ""
@@ -470,17 +471,65 @@ func globClassEnd(s string) int {
 	return -1
 }
 
+// (#l) accepts an uppercase counterpart only for lowercase literals.
+// (#i) folds both ways, and (#I) restores exact matching.
+type globCase byte
+
+const (
+	globExact globCase = 'I'
+	globFold  globCase = 'i'
+	globLower globCase = 'l'
+)
+
+func globCasePrefix(s string) int {
+	if !strings.HasPrefix(s, "(#") {
+		return 0
+	}
+	for i := 2; i < len(s); i++ {
+		switch s[i] {
+		case 'I', 'i', 'l':
+		case ')':
+			if i > 2 {
+				return i + 1
+			}
+			return 0
+		default:
+			return 0
+		}
+	}
+	return 0
+}
+
+func isGlobCaseFlag(s string) bool { return s != "" && globCasePrefix(s) == len(s) }
+
 func compilePatternExpr(s string, extended, fold bool, before, after string) (zMatcher, error) {
+	initial := globExact
+	if fold {
+		initial = globFold
+	}
+	return compileCasePattern(s, extended, initial, before, after)
+}
+
+func compileCasePattern(s string, extended bool, initial globCase, before, after string) (zMatcher, error) {
 	var m zMatcher
 	flags := "(?s)"
-	if fold {
+	if initial == globFold {
 		flags = "(?is)"
 	}
+	mode := initial
 	if extended && strings.HasPrefix(s, "^") {
 		m.negate = true
 		s = s[1:]
 	}
 	var b strings.Builder
+	setMode := func(next globCase) {
+		if next == globFold && mode != globFold {
+			b.WriteString("(?i)")
+		} else if next != globFold && mode == globFold {
+			b.WriteString("(?-i)")
+		}
+		mode = next
+	}
 	finish := func() error {
 		rx, err := regexp.Compile(flags + before + b.String() + after)
 		if err != nil {
@@ -497,7 +546,10 @@ func compilePatternExpr(s string, extended, fold bool, before, after string) (zM
 	// (#b) is local to the enclosing group. Only the positive
 	// pattern produces submatches. Exclusions can veto the result.
 	capture := false
-	type groupState struct{ capture, whole bool }
+	type groupState struct {
+		capture, whole bool
+		mode           globCase
+	}
 	var stack []groupState
 	depth := 0
 	for len(s) > 0 {
@@ -528,12 +580,8 @@ func compilePatternExpr(s string, extended, fold bool, before, after string) (zM
 			}
 			for _, flag := range s[2:end] {
 				switch flag {
-				case 'i', 'I':
-					if flag == 'i' || fold {
-						b.WriteString("(?i)")
-					} else {
-						b.WriteString("(?-i)")
-					}
+				case 'i', 'I', 'l':
+					setMode(globCase(flag))
 				case 'b', 'B':
 					capture = flag == 'b'
 				case 'm', 'M':
@@ -545,7 +593,7 @@ func compilePatternExpr(s string, extended, fold bool, before, after string) (zM
 			s = s[end+1:]
 			continue
 		case s[0] == '(':
-			stack = append(stack, groupState{capture, m.whole})
+			stack = append(stack, groupState{capture, m.whole, mode})
 			depth++
 			// Zsh exposes at most nine groups. Groups in a rejected
 			// exclusion have positions -1 and no matching text.
@@ -564,12 +612,19 @@ func compilePatternExpr(s string, extended, fold bool, before, after string) (zM
 			s = s[1:]
 			continue
 		case s[0] == '|':
+			// RE2 carries inline flags across alternatives. Zsh starts
+			// each branch in the enclosing group's case mode.
 			b.WriteByte('|')
+			if depth > 0 {
+				setMode(stack[depth-1].mode)
+			} else {
+				setMode(initial)
+			}
 			s = s[1:]
-			continue
 		case s[0] == ')' && depth > 0:
 			depth--
 			capture, m.whole = stack[depth].capture, stack[depth].whole
+			mode = stack[depth].mode
 			stack = stack[:depth]
 			atom = ")"
 			s = s[1:]
@@ -586,7 +641,7 @@ func compilePatternExpr(s string, extended, fold bool, before, after string) (zM
 			}
 			atom = expr
 			// Bracket expressions match the original case even with NO_CASE_GLOB.
-			if fold || extended {
+			if initial == globFold || extended {
 				atom = "(?-i:" + expr + ")"
 			}
 			s = s[end+1:]
@@ -610,8 +665,13 @@ func compilePatternExpr(s string, extended, fold bool, before, after string) (zM
 			if s[0] == '\\' && len(s) > 1 {
 				s = s[1:]
 			}
-			_, n := utf8.DecodeRuneInString(s)
+			r, n := utf8.DecodeRuneInString(s)
 			atom = regexp.QuoteMeta(s[:n])
+			if mode == globLower && unicode.IsLower(r) {
+				if upper := unicode.ToUpper(r); upper != r {
+					atom = "[" + atom + string(upper) + "]"
+				}
+			}
 			s = s[n:]
 		}
 		if extended && strings.HasPrefix(s, "#") {
