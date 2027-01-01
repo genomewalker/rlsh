@@ -112,6 +112,41 @@ func globGroupAt(src string, at int) (int, string) {
 	return at, globGroup(src[at:], comparison)
 }
 
+// Only hide the two parentheses around a braced expansion. Use the
+// word parser to find its closing brace so quotes and command contents
+// cannot supply a false terminator. Never parse an expansion result.
+func maskParameterGroup(src string, at int, masks, groups map[int]string) bool {
+	if at <= 0 || !strings.HasPrefix(src[at:], "($"+"{") || masks[at] != "" ||
+		strings.ContainsRune("$;|&<>(\n", rune(src[at-1])) {
+		return false
+	}
+	raw := src[at+3:]
+	prefix := flagPrefix(raw)
+	name := raw[len(prefix):]
+	var end int
+	if strings.HasPrefix(name, "$(") && strings.HasPrefix(prefix, "(") {
+		// A temporary default operand keeps the nested command intact.
+		probe := "$" + "{x-" + name
+		syntax.NewParser().Words(strings.NewReader(probe), func(w *syntax.Word) bool {
+			if len(w.Parts) == 1 {
+				if p, ok := w.Parts[0].(*syntax.ParamExp); ok {
+					end = int(p.End().Offset()) - 4
+				}
+			}
+			return false
+		})
+	} else if key, _, ok := strings.Cut(name, "}"); ok && namePattern.MatchString(key) {
+		end = len(key) + 1
+	}
+	closeAt := at + 3 + len(prefix) + end
+	if end <= 0 || closeAt >= len(src) || src[closeAt] != ')' || masks[closeAt] != "" {
+		return false
+	}
+	masks[at], groups[at] = "(", "("
+	masks[closeAt], groups[closeAt] = ")", ")"
+	return true
+}
+
 // nativeFieldWords already converted expansion results to quoted data.
 // Escape the extra operators here because pattern.QuoteMeta only knows
 // about shell wildcards, not Zsh repetition, exclusion and alternation.

@@ -107,6 +107,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	// Require the corresponding parameter node before accepting the input.
 	filters := map[int]string{}
 	groups := map[int]string{}
+	commandFlags := map[int]string{}
 	searches := map[int]bool{}
 	writeSearches := map[int]bool{}
 	keyIndexes := map[int]string{}
@@ -150,6 +151,11 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				fill = "."
 			}
 			copy(buf[at:], strings.Repeat(fill, len(word)))
+		}
+		// Parse the substitution as the operand of a temporary
+		// default operator. Its command remains in the normal AST.
+		for at, flag := range commandFlags {
+			buf[at+len(flag)-1] = '-'
 		}
 		in.rest = string(buf) + "\n"
 		result = nil
@@ -360,6 +366,12 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			if mask == "" && src[at] == '(' {
 				break
 			}
+			if strings.HasPrefix(mask, "(") && strings.HasPrefix(src[at+len(mask):], "$(") {
+				commandFlags[at] = mask
+				masks[at] = mask
+				err = replay(syntax.LangBash)
+				continue
+			}
 			// A special parameter next to a masked flag would otherwise
 			// parse as an operator on the placeholder variable.
 			if pos := at + len(mask); mask != "" && !strings.HasSuffix(mask, "}") && pos < len(src) && (strings.ContainsRune("@*?$#!", rune(src[pos])) || src[pos] == '-' && mask != ":" || src[pos] == '+' && strings.HasPrefix(mask, "(")) {
@@ -452,6 +464,10 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			at, mask = numericPatternAt(src, at, e.Text)
 			if mask == "" {
 				at, mask = globGroupAt(src, at)
+				if mask == "" && maskParameterGroup(src, at, masks, groups) {
+					err = replay(syntax.LangBash)
+					continue
+				}
 			}
 			if mask == "" || masks[at] != "" {
 				break
@@ -634,7 +650,18 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 						delete(searches, pos)
 					}
 				}
-				if flag := masks[int(b.Param.Pos().Offset())]; flag != "" && len(b.Param.Value) >= len(flag) {
+				if flag := commandFlags[int(b.Param.Pos().Offset())]; flag != "" {
+					if b.Exp == nil || b.Exp.Op != syntax.DefaultUnset || b.Exp.Word == nil || len(b.Exp.Word.Parts) != 1 {
+						err = errors.New("invalid flagged command substitution")
+					} else if _, ok := b.Exp.Word.Parts[0].(*syntax.CmdSubst); !ok {
+						err = errors.New("expected a command substitution")
+					} else {
+						// Keep the verified source intact for printing to a child.
+						// The placeholder default operator must not escape.
+						b.Param.Value = in.source.String()[b.Param.Pos().Offset():b.Rbrace.Offset()]
+						b.Exp = nil
+					}
+				} else if flag := masks[int(b.Param.Pos().Offset())]; flag != "" && len(b.Param.Value) >= len(flag) {
 					b.Param.Value = flag + b.Param.Value[len(flag):]
 					if flag == "#" {
 						b.Length = true

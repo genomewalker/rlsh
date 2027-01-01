@@ -21,7 +21,8 @@ const (
 	qualifierParam  = `\$\{[a-zA-Z_][a-zA-Z0-9_]*\}`
 	qualifierID     = `[ug](?:[0-9]+|:[a-zA-Z0-9_.-]+:)`
 	qualifierTest   = `[ND./@*,^-]|[oO][nmLacN]|\[-?[0-9]{1,9}(?:,-?[0-9]{1,9})?\]|f:(?:[ug]\+[rwxs]+|o\+[rwxt]+):|` + qualifierID
-	qualifierSyntax = `\((?:#q|(?:#q)?(?:` + qualifierTest + `|` + qualifierParam + `|[ug](?:` + qualifierParam + `|:` + qualifierParam + `:))+)\)`
+	qualifierPath   = `(?::(?:[ht][0-9]*|[reulaAqQ]))+`
+	qualifierSyntax = `\((?:#q|` + qualifierPath + `|(?:#q)?(?:` + qualifierTest + `|` + qualifierParam + `|[ug](?:` + qualifierParam + `|:` + qualifierParam + `:))+(?:` + qualifierPath + `)?)\)`
 )
 
 var qualifierReference = regexp.MustCompile(qualifierParam)
@@ -123,6 +124,7 @@ type globModifiers struct {
 	clauses     [][]fileTest
 	dots, null  bool
 	order, span string
+	paths       []parameterModifier
 }
 
 func accountID(token string) (uint32, error) {
@@ -185,6 +187,14 @@ func parseGlobModifiers(q string) (globModifiers, error) {
 	var clause []fileTest
 	var negate, follow bool
 	for rest := strings.TrimPrefix(q[1:len(q)-1], "#q"); rest != ""; {
+		if rest[0] == ':' {
+			var used int
+			mods.paths, used = parseModifiers(rest, true)
+			if used != len(rest) {
+				return mods, fmt.Errorf("invalid glob modifier")
+			}
+			break
+		}
 		token := qualifierToken.FindString(rest)
 		if token == "" {
 			return mods, fmt.Errorf("invalid glob qualifier")
@@ -245,7 +255,7 @@ type globMetadata struct {
 	size, modified, accessed, changed int64
 }
 
-func orderGlob(values []string, order, span string, numeric bool) []string {
+func orderGlob(values []string, order, span string, numeric bool, names map[string]string) []string {
 	unsorted := len(order) >= 2 && order[1] == 'N'
 	if !unsorted && order != "" && len(values) > 1 {
 		var meta map[string]globMetadata
@@ -264,7 +274,14 @@ func orderGlob(values []string, order, span string, numeric bool) []string {
 				var c int
 				switch order[i+1] {
 				case 'n':
-					if numeric {
+					if names != nil {
+						aName, bName := names[a], names[b]
+						if numeric {
+							c = compareNumbered(aName, bName, false)
+						} else {
+							c = strings.Compare(aName, bName)
+						}
+					} else if numeric {
 						c = compareNumbered(a, b, false)
 					} else {
 						c = strings.Compare(a, b)
@@ -431,7 +448,32 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 			}
 		}
 		if len(kept) > 0 {
-			return orderGlob(kept, mods.order, mods.span, env.opts.numericGlobSort), nil
+			// Sort by the modified name, but keep the original path
+			// for metadata tests and preserve duplicate basenames.
+			var names map[string]string
+			if len(mods.paths) != 0 {
+				names = make(map[string]string, len(kept))
+				for _, path := range kept {
+					name := path
+					for _, mod := range mods.paths {
+						name, err = mod.apply(name, byteLocale(env))
+						if err != nil {
+							return nil, err
+						}
+					}
+					names[path] = name
+				}
+				if mods.order == "" {
+					mods.order = "on"
+				}
+			}
+			kept = orderGlob(kept, mods.order, mods.span, env.opts.numericGlobSort, names)
+			if names != nil {
+				for i, path := range kept {
+					kept[i] = names[path]
+				}
+			}
+			return kept, nil
 		}
 		values = kept
 	}

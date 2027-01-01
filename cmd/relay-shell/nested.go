@@ -99,3 +99,22 @@ func nestedValue(cfg *expand.Config, src string, quoted bool) (expand.Variable, 
 	}
 	return shellString(strings.Join(values, "")), nil
 }
+
+// Like nestedValue, accept only one expression from the original source.
+// This input never contains the output of the substitution.
+func flaggedCommand(src string) (*syntax.CmdSubst, error) {
+	invalid := errors.New("invalid flagged command substitution")
+	stmts, _, err := parseCommand("print "+src, func() (string, error) { return "", io.EOF })
+	if err != nil || len(stmts) != 1 || len(stmts[0].Redirs) != 0 {
+		return nil, invalid
+	}
+	call, ok := stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) != 2 || len(call.Args[1].Parts) != 1 {
+		return nil, invalid
+	}
+	sub, ok := call.Args[1].Parts[0].(*syntax.CmdSubst)
+	if !ok || int(sub.End().Offset()) != len("print ")+len(src) {
+		return nil, invalid
+	}
+	return sub, nil
+}

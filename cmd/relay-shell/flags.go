@@ -97,7 +97,7 @@ func flagPrefix(s string) string {
 				}
 				continue
 			default:
-				if !strings.ContainsRune("bkvVULCoOu@fFMRBENSzQtP%inacwmWp-#D", rune(c)) {
+				if !strings.ContainsRune("bkvVULCoOu@fFMRBENSzQtP%inacwmWp-#D~", rune(c)) {
 					return ""
 				}
 				continue

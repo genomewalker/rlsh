@@ -517,7 +517,11 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	if forceAssign {
 		name = strings.TrimSuffix(name, ":")
 	}
-	name, filter := splitFilter(name)
+	command := flagged && strings.HasPrefix(name, "$(")
+	filter := ""
+	if !command {
+		name, filter = splitFilter(name)
+	}
 	zip := strings.HasPrefix(filter, ":^")
 	idx := ""
 	if zip || filter == ":" && p.Repl != nil {
@@ -559,7 +563,23 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	if name == "" {
 		v = expand.Variable{}
 	}
-	if inner {
+	if command {
+		sub, err := flaggedCommand(name)
+		if err != nil || cfg.CmdSubst == nil {
+			return nil, 0, false, errors.New("invalid command substitution")
+		}
+		var output strings.Builder
+		if err := cfg.CmdSubst(&output, sub); err != nil {
+			return nil, 0, false, err
+		}
+		value := strings.TrimRight(output.String(), "\n")
+		v = shellString(value)
+		if !quoted {
+			values, _, _ := splitCommand(cfg, value)
+			v = expand.Variable{Set: true, Kind: expand.Indexed, List: values}
+		}
+		inner = true
+	} else if inner {
 		var err error
 		v, err = nestedValue(cfg, name, quoted)
 		if err != nil {
