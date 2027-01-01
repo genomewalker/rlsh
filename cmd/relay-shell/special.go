@@ -8,14 +8,16 @@ import (
 	"strings"
 )
 
-// The parser reads $+name as a standalone dollar followed by a literal
-// or arithmetic addition. Only reinterpret dollar tokens the lexer saw,
+// The parser reads $+name and $^name as a standalone dollar followed by a literal
+// or arithmetic operator. Only reinterpret dollar tokens the lexer saw,
 // never dollar signs inside escapes, comments or single quotes. Restrict
 // subscripts to names and simple variable references.
-var shortPresence = regexp.MustCompile(`^\$\+[a-zA-Z_][a-zA-Z_0-9]*(\[(\$[a-zA-Z_][a-zA-Z_0-9]*(\[-?[0-9]+\])?|[a-zA-Z_0-9./-]+)\])?`)
+var shortArraySuffix = regexp.MustCompile(`^(\[([@*]|-?[0-9]+,-?[0-9]+)\])?(:[htreulaAqQ])*`)
 
-func bracePresence(src string, list []*syntax.Stmt) string {
-	if !strings.Contains(src, "$+") {
+var shortParameter = regexp.MustCompile(`^\$(\+|\^+)[a-zA-Z_][a-zA-Z_0-9]*(\[(\$[a-zA-Z_][a-zA-Z_0-9]*(\[-?[0-9]+\])?|[a-zA-Z_0-9./-]+)\])?`)
+
+func braceShortParameters(src string, list []*syntax.Stmt) string {
+	if !strings.Contains(src, "$+") && !strings.Contains(src, "$^") {
 		return src
 	}
 	var offsets []int
@@ -27,7 +29,7 @@ func bracePresence(src string, list []*syntax.Stmt) string {
 			lit, ok := n.(*syntax.Lit)
 			if ok && lit.Value == "$" {
 				at := int(lit.Pos().Offset())
-				if at < len(src) && shortPresence.MatchString(src[at:]) {
+				if at < len(src) && shortParameter.MatchString(src[at:]) {
 					offsets = append(offsets, at)
 				}
 			}
@@ -44,7 +46,7 @@ func bracePresence(src string, list []*syntax.Stmt) string {
 		if at < pos {
 			continue
 		}
-		match := shortPresence.FindString(src[at:])
+		match := shortParameter.FindString(src[at:])
 		out.WriteString(src[pos:at])
 		out.WriteString("${")
 		// The arithmetic grammar would interpret an absolute path as division.
@@ -54,8 +56,16 @@ func bracePresence(src string, list []*syntax.Stmt) string {
 		} else {
 			out.WriteString(match[1:])
 		}
+		if match[1] == '^' {
+			// Keep path modifiers inside the added braces. Short forms
+			// leave any digits after :h and :t in the literal suffix.
+			suffix := shortArraySuffix.FindString(src[at+len(match):])
+			out.WriteString(suffix)
+			pos = at + len(match) + len(suffix)
+		} else {
+			pos = at + len(match)
+		}
 		out.WriteByte('}')
-		pos = at + len(match)
 	}
 	out.WriteString(src[pos:])
 	return out.String()

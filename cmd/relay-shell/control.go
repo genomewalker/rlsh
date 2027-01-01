@@ -771,7 +771,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		err = errors.New("invalid parameter filter")
 	}
 	if short && err == nil {
-		if revised := bracePresence(in.source.String(), result); revised != in.source.String() {
+		if revised := braceShortParameters(in.source.String(), result); revised != in.source.String() {
 			return parseInput(revised, func() (string, error) { return "", io.EOF }, false, in.disabled)
 		}
 	}
