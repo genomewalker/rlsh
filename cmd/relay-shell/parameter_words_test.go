@@ -108,3 +108,23 @@ func TestQuotedOperandBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestNestedDefaultBoundary(t *testing.T) {
+	for _, raw := range []string{
+		"${x:-$(print 'a }')}", "${x:+a$(print b)c}", "${x:-${y:-$(print a)}}",
+		"${x:=\"a } b\"}", "${x:-$((1+2))}",
+	} {
+		if got := testNestedMask(raw+"[1]}", 0); got != raw {
+			t.Errorf("default mask %q, want %q", got, raw)
+		}
+	}
+	for _, raw := range []string{
+		"${x:-$(print x)}tail}", "${x:-$(print x} }", "${x:-$(print a); id}}",
+		"${x:-\"$(print a)}}", "${x:-$(print x)}$(id)}",
+		strings.Repeat("${x:-", 17) + "$(id)" + strings.Repeat("}", 18),
+	} {
+		if got := testNestedMask(raw, 0); got != "" {
+			t.Errorf("masked unsafe default %q as %q", raw, got)
+		}
+	}
+}

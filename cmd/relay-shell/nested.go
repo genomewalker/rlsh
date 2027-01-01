@@ -100,6 +100,15 @@ func (in *commandInput) parameterEnd(start int, budget *int) int {
 			if depth > 16 {
 				return 0
 			}
+			// A default word may contain a quoted closing brace or
+			// another substitution. Let the word parser find its end.
+			if end := in.defaultEnd(i-1, operand, depth, budget); end != 0 {
+				if depth == 1 {
+					return end
+				}
+				depth--
+				i = end - 1
+			}
 		case '}':
 			depth--
 			if depth == 0 {
@@ -123,7 +132,7 @@ func (in *commandInput) parameterEnd(start int, budget *int) int {
 			}
 			if src[i] == '"' || strings.HasPrefix(src[i:], "$(") {
 				// Only skip an exact command node at the start of a
-				// name. Do not admit substitutions in flags or defaults.
+				// name. Defaults are handled separately above.
 				if i != operand {
 					return 0
 				}
@@ -134,6 +143,51 @@ func (in *commandInput) parameterEnd(start int, budget *int) int {
 				src = in.source.String()
 				i = end - 1
 			}
+		}
+	}
+	return 0
+}
+
+// Probe only the original source. Parsing never runs a default word.
+// Match the entire parameter, including its operator, before skipping
+// any bytes that could change the surrounding expression's structure.
+func (in *commandInput) defaultEnd(start, operand, depth int, budget *int) int {
+	src := in.source.String()
+	word := operand
+	for word < len(src) && word-start < 4096 && (src[word] == '_' || src[word] >= 'a' && src[word] <= 'z' || src[word] >= 'A' && src[word] <= 'Z' || src[word] >= '0' && src[word] <= '9') {
+		word++
+	}
+	if word < len(src) && src[word] == ':' {
+		word++
+	}
+	if word >= len(src) || !strings.ContainsRune("-+=?", rune(src[word])) {
+		return 0
+	}
+	for i := word + 1; i < len(src) && i-start < 4096 && *budget > 0; i++ {
+		switch src[i] {
+		case '\n', '\r':
+			return 0
+		case '}':
+			raw := src[start : i+1]
+			if strings.Count(raw, "$"+"{")+depth-1 > 16 {
+				return 0
+			}
+			stmts, err := in.probeOperand(raw, budget)
+			if err != nil {
+				continue
+			}
+			p, err := singleParameter(stmts)
+			if err != nil || !defaultOperator(p.Exp) || int(p.End().Offset()) != len("print ")+len(raw) {
+				return 0
+			}
+			if p.Exp.Word != nil {
+				for _, part := range p.Exp.Word.Parts {
+					if lit, ok := part.(*syntax.Lit); ok && strings.ContainsAny(strings.ReplaceAll(lit.Value, "\\ ", ""), "\\;|&<>") {
+						return 0
+					}
+				}
+			}
+			return i + 1
 		}
 	}
 	return 0
@@ -174,19 +228,24 @@ func (in *commandInput) commandEnd(start int, budget *int) int {
 // Use the native grammar for the command body as it can contain Zsh
 // parameters. Never pass the interactive reader to a tentative parse.
 func (in *commandInput) probeCommand(raw string, budget *int) error {
+	stmts, err := in.probeOperand(raw, budget)
+	if err != nil {
+		return err
+	}
+	_, err = singleCommand(stmts, raw)
+	return err
+}
+
+func (in *commandInput) probeOperand(raw string, budget *int) ([]*syntax.Stmt, error) {
 	if *budget <= 0 {
-		return errors.New("command nesting limit")
+		return nil, errors.New("command nesting limit")
 	}
 	*budget--
 	sub := &commandInput{commandBudget: budget, disabled: in.disabled}
 	sub.source.WriteString("print " + raw)
 	sub.rest = sub.parserLine(sub.source.String()) + "\n"
 	stmts, _, err := parseShell(sub, false, false)
-	if err != nil {
-		return err
-	}
-	_, err = singleCommand(stmts, raw)
-	return err
+	return stmts, err
 }
 
 // Parse only the original source token. Never feed an expansion result
@@ -198,18 +257,13 @@ type nestedResult struct {
 }
 
 func nestedValue(cfg *expand.Config, src string, quoted bool) (expand.Variable, error) {
-	invalid := errors.New("invalid nested parameter")
 	stmts, _, err := parseCommand("print "+src, func() (string, error) { return "", io.EOF })
-	if err != nil || len(stmts) != 1 || len(stmts[0].Redirs) != 0 {
-		return expand.Variable{}, invalid
+	if err != nil {
+		return expand.Variable{}, errors.New("invalid nested parameter")
 	}
-	call, ok := stmts[0].Cmd.(*syntax.CallExpr)
-	if !ok || len(call.Args) != 2 || len(call.Args[1].Parts) != 1 {
-		return expand.Variable{}, invalid
-	}
-	p, ok := call.Args[1].Parts[0].(*syntax.ParamExp)
-	if !ok {
-		return expand.Variable{}, invalid
+	p, err := singleParameter(stmts)
+	if err != nil {
+		return expand.Variable{}, err
 	}
 	var result nestedResult
 	values, _, handled, err := arrayParam(cfg, p, nil, quoted, true, &result)
@@ -217,7 +271,7 @@ func nestedValue(cfg *expand.Config, src string, quoted bool) (expand.Variable, 
 		return expand.Variable{}, err
 	}
 	if !handled {
-		return expand.Variable{}, invalid
+		return expand.Variable{}, errors.New("invalid nested parameter")
 	}
 	if result.assoc != nil {
 		return *result.assoc, nil
@@ -226,6 +280,22 @@ func nestedValue(cfg *expand.Config, src string, quoted bool) (expand.Variable, 
 		return expand.Variable{Set: true, Kind: expand.Indexed, List: values}, nil
 	}
 	return shellString(strings.Join(values, "")), nil
+}
+
+func singleParameter(stmts []*syntax.Stmt) (*syntax.ParamExp, error) {
+	invalid := errors.New("invalid nested parameter")
+	if len(stmts) != 1 || len(stmts[0].Redirs) != 0 {
+		return nil, invalid
+	}
+	call, ok := stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) != 2 || len(call.Args[1].Parts) != 1 {
+		return nil, invalid
+	}
+	p, ok := call.Args[1].Parts[0].(*syntax.ParamExp)
+	if !ok {
+		return nil, invalid
+	}
+	return p, nil
 }
 
 // Like nestedValue, accept only one expression from the original source.
