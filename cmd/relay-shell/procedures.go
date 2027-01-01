@@ -58,7 +58,10 @@ func (m *machine) setFunctionFile(name string, origin functionOrigin) {
 // Fold literal names into a single token of the same width. Check command
 // position before masking and require an actual declaration on restoration.
 // In particular, text in quotes and heredocs must remain data.
-var multiHeader = regexp.MustCompile(`(?:^|[;{}&|])[ \t]*(function[ \t]+)?([A-Za-z_][A-Za-z0-9_.-]*(?:[ \t]+[A-Za-z_][A-Za-z0-9_.-]*)+)[ \t]*(\([ \t]*\)|\{)`)
+const literalNamePart = `(?:[A-Za-z0-9_.-]|\\[A-Za-z0-9_.-]|'[A-Za-z0-9_.-]*'|"[A-Za-z0-9_.-]*")`
+
+var multiHeader = regexp.MustCompile(`(?:^|[;{}&|])[ \t]*(?:(?:then|else|do)[ \t]+)?(function[ \t]+)?(` + literalNamePart + `+(?:[ \t]+` + literalNamePart + `+)*)[ \t]*(\([ \t]*\)|\{)`)
+var nameQuotes = strings.NewReplacer(`'`, "", `"`, "", `\`, "")
 
 func (in *commandInput) maskFunctionNames(buf []byte) {
 	for pos, names := range in.multiNames {
@@ -83,7 +86,23 @@ func (in *commandInput) prepareFunctionNames(line string) string {
 			continue
 		}
 		names := line[idx[4]:idx[5]]
-		first := strings.Fields(names)[0]
+		// Only literal fragments can match the header. Keep the original
+		// spelling until restoration so offsets survive parser retries.
+		if !strings.ContainsAny(names, " \t'\"\\") {
+			continue
+		}
+		fields := strings.Fields(names)
+		valid := true
+		for _, field := range fields {
+			if !functionName.MatchString(nameQuotes.Replace(field)) {
+				valid = false
+				break
+			}
+		}
+		if !valid {
+			continue
+		}
+		first := fields[0]
 		switch first {
 		case "function", "for", "while", "if", "until", "then", "else", "elif", "do", "case", "select", "repeat", "time", "coproc", "done", "esac", "fi", "in":
 			continue
@@ -118,7 +137,7 @@ func (in *commandInput) restoreFunctionNames(list []*syntax.Stmt) bool {
 			if f, ok := n.(*syntax.FuncDecl); ok {
 				at := int(f.Name.Pos().Offset())
 				if names := in.multiNames[at]; names != "" && f.Name.Value == strings.Repeat("_", len(names)) {
-					f.Name.Value = names
+					f.Name.Value = nameQuotes.Replace(names)
 					delete(in.multiNames, at)
 				}
 			}
