@@ -14,7 +14,11 @@ package main
 import "C"
 
 import (
+	"encoding/binary"
+	"slices"
 	"strings"
+	"syscall"
+	"unicode/utf8"
 	"unsafe"
 )
 
@@ -47,6 +51,9 @@ func collateFields(name string, fields []sortField) {
 			n, err = C.strxfrm_l((*C.char)(unsafe.Pointer(&buf[0])), s, C.size_t(len(buf)), loc)
 		}
 		C.free(unsafe.Pointer(s))
+		if err == syscall.EINVAL && rankLocaleFields(loc, fields) {
+			return
+		}
 		if err != nil || n >= C.size_t(len(buf)) || n > C.size_t(remaining) {
 			break
 		}
@@ -59,4 +66,40 @@ func collateFields(name string, fields []sortField) {
 	for i := range fields {
 		fields[i].order = fields[i].key
 	}
+}
+
+// Darwin can reject a transform for valid text (e.g. Å in en_US.UTF-8)
+// even though strcoll_l can compare it. Assign all keys by rank so ties
+// survive and no transformed keys get mixed with direct comparisons.
+func rankLocaleFields(loc C.locale_t, fields []sortField) bool {
+	remaining := 32 << 20
+	for _, f := range fields {
+		remaining -= len(f.key) + 1
+		if remaining < 0 || !utf8.ValidString(f.key) || strings.IndexByte(f.key, 0) >= 0 {
+			return false
+		}
+	}
+	type entry struct {
+		index int
+		text  *C.char
+	}
+	items := make([]entry, len(fields))
+	for i, f := range fields {
+		items[i] = entry{i, C.CString(f.key)}
+	}
+	defer func() {
+		for _, item := range items {
+			C.free(unsafe.Pointer(item.text))
+		}
+	}()
+	compare := func(a, b entry) int { return int(C.strcoll_l(a.text, b.text, loc)) }
+	slices.SortFunc(items, compare)
+	var key string
+	for i, item := range items {
+		if i == 0 || compare(items[i-1], item) != 0 {
+			key = string(binary.BigEndian.AppendUint32(nil, uint32(i)))
+		}
+		fields[item.index].order = key
+	}
+	return true
 }
