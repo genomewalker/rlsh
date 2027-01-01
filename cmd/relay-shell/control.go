@@ -373,8 +373,17 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			arrayPrefixes[at] = mask
 		} else if e.Text == "not a valid parameter expansion operator: [" && at > 0 && src[at-1] == ']' {
 			start := strings.LastIndexByte(src[:at], '[')
-			if start < 0 || masks[start] != "" || !chainIndex.MatchString(src[start:at]) {
+			if start < 0 || masks[start] != "" {
 				break
+			}
+			if !chainIndex.MatchString(src[start:at]) {
+				// A range with a flagged endpoint is already masked as
+				// a search. The chain now owns the entire first index.
+				if !searches[start+1] || masks[start+1] != src[start+1:at-1] || searchSubscript(src[start:at]) != masks[start+1] {
+					break
+				}
+				delete(masks, start+1)
+				delete(searches, start+1)
 			}
 			chains[at] = start
 			// The second index may be a pattern rather than arithmetic.
