@@ -278,11 +278,15 @@ type declItem struct {
 // declare runs export, local, typeset, declare and readonly. In a function, local,
 // typeset and declare create a dynamic local that hides any outer value,
 // including an exported one, until the function returns.
+func (m *machine) scopedDeclaration(variant string, opts declOptions) bool {
+	return !opts.global && m.frame != nil && (variant == "local" || (variant != "export" && !opts.export))
+}
+
 func (m *machine) declare(variant string, opts declOptions, items []declItem) error {
 	export := opts.export
 	// zsh GLOBAL_EXPORT: typeset -x in a function affects the global
 	// unless the name is already local there; local -x stays local.
-	scoped := !opts.global && m.frame != nil && (variant == "local" || (variant != "export" && !export))
+	scoped := m.scopedDeclaration(variant, opts)
 	if opts.tied {
 		return m.declareTie(variant, opts, items, scoped)
 	}
@@ -340,6 +344,9 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 		if err := m.declareItem(variant, opts, it, scoped, isLocal); err != nil {
 			return err
 		}
+		if (it.indexed || it.assoc != nil) && (export || variant == "export") {
+			m.markPending(k)
+		}
 		if opts.hideValue != 0 {
 			m.markHideValue(k, opts.hideValue > 0)
 		}
@@ -358,7 +365,7 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 	// Declarations without a value have the export attribute but no
 	// environment entry until their first assignment.
 	autoPending := false
-	if it.naked && m.extra.allExport && !it.indexed && it.assoc == nil {
+	if it.naked && (m.extra.allExport || export) && !it.indexed && it.assoc == nil {
 		st := m.varState(k)
 		autoPending = scoped && !isLocal || !st.set && !st.indexed && st.assoc == nil
 		export = export || autoPending
@@ -399,7 +406,7 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 			}
 		}
 	}
-	if variant == "export" {
+	if variant == "export" && !it.indexed && it.assoc == nil && !opts.integer && opts.floatMode == 0 && !opts.unique {
 		if !it.naked {
 			if err := m.assign(k, it.value, m.types[k]); err != nil {
 				return err
@@ -451,6 +458,7 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 	if it.assoc != nil {
 		if scoped && !isLocal {
 			m.saveLocal(k)
+			delete(m.pending, k)
 		} else if m.assoc[k] != nil && it.naked {
 			return nil
 		}
@@ -471,6 +479,7 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 	if it.indexed || (it.naked && scoped && !isLocal && pathScalar(k) != "") {
 		if scoped && !isLocal {
 			m.saveLocal(k)
+			delete(m.pending, k)
 		} else if _, exists := m.arrays[k]; (exists || pathScalar(k) != "") && it.naked {
 			return nil
 		}
@@ -542,10 +551,23 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 		}
 		return nil
 	}
-	if v, set := m.lookupVar(k); it.naked && !export && set && (isLocal || !scoped) {
-		// zsh lists a name already declared in this scope.
-		fmt.Println(k + "=" + declarationQuote(v))
-		return nil
+	if it.naked && (isLocal || !scoped) {
+		st := m.declarationState(k)
+		if st.indexed || st.assoc != nil {
+			if export {
+				m.markPending(k)
+			} else if opts == (declOptions{}) {
+				_, value := m.declarationParts(k, st)
+				fmt.Println(k + "=" + value)
+			}
+			return nil
+		}
+		if !export && st.set {
+			if !opts.global {
+				fmt.Println(k + "=" + declarationQuote(st.value))
+			}
+			return nil
+		}
 	}
 	if scoped && !isLocal {
 		m.saveLocal(k)
@@ -773,7 +795,14 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 				continue
 			}
 		}
-		if variant == "export" && !strings.Contains(f, "T") || len(f) < 2 || f[0] != '-' || strings.Trim(f[1:], "aAxgUiT") != "" {
+		if variant == "export" && len(f) > 1 {
+			for _, flag := range f[1:] {
+				if strings.ContainsRune("Agx", flag) {
+					return opts, declarationOptionError{variant, "bad option: " + f[:1] + string(flag)}
+				}
+			}
+		}
+		if len(f) < 2 || f[0] != '-' || strings.Trim(f[1:], "aAxgUiT") != "" {
 			return opts, errors.New("use " + variant + " [-aAgHilruUx] NAME[=value]")
 		}
 		opts.tied = opts.tied || strings.Contains(f, "T")
@@ -792,6 +821,9 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 			opts.clearUnique = false
 		}
 		opts.export = opts.export || strings.Contains(f, "x")
+	}
+	if variant == "export" && !opts.tied {
+		opts.export = true
 	}
 	if opts.lower > 0 && opts.upper > 0 {
 		opts.lower, opts.upper = 0, 0

@@ -1858,12 +1858,19 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 			}
 			if a.Name != nil && c.variant != "" && (c.indexed || c.associative || a.Array != nil) {
-				if c.integer || a.Index != nil || a.Append || (!c.tied && (c.export || c.variant == "export")) || (!a.Naked && a.Array == nil) {
+				if c.integer || a.Index != nil || a.Append || (!a.Naked && a.Array == nil) {
 					return errors.New("use local or typeset with -a or -A and NAME or NAME=(values)")
 				}
-				if c.associative {
+				// Without an explicit type, a list updates an existing map
+				// unless a new local will shadow the outer parameter.
+				_, isLocal := m.frameLocal(a.Name.Value)
+				keepMap := !c.indexed && a.Array != nil && m.assoc[a.Name.Value] != nil && (isLocal || !m.scopedDeclaration(c.variant, c.declOptions))
+				if c.associative || keepMap {
 					var order assocOrder
 					pairs, err := assocAssignment(&values, a, src, &order)
+					if err == errMissingPair {
+						return declarationError{"", "bad set of key/value pairs for associative array"}
+					}
 					if err != nil {
 						return err
 					}
