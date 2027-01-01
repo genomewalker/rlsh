@@ -151,6 +151,16 @@ func parseInput(first string, next func() (string, error), short bool, grammar p
 		}
 		if !ok {
 			src += rest.String()
+			// Once short-form recovery has failed, an adjacent word in
+			// a then-list consumes one more token before reporting it.
+			if pe.Text == statementSeparatorError && int(pe.Pos.Offset()) < len(src) && strings.Contains(src, "then") && inThenList(src, pe) {
+				at := int(pe.Pos.Offset())
+				if word := diagnosticWord(src[at:]); word != "" {
+					if next := diagnosticWord(strings.TrimLeft(src[at+len(word):], " \t")); next != "" {
+						err = conditionNear(src, at, next)
+					}
+				}
+			}
 			if pe.Text == forBodyError {
 				if _, probeErr := probeGroups(src); probeErr != nil {
 					if e, ok := probeErr.(syntax.ParseError); ok && unexpectedOperator(src, e) != "" {
@@ -1326,10 +1336,28 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			case *syntax.IfClause:
 				if b.ThenPos.IsValid() && len(b.Cond) == 0 {
 					err = errors.New("missing if condition")
+				} else if !probe {
+					end := b.FiPos
+					if b.Else != nil {
+						end = b.Else.Position
+					}
+					err = compoundSeparator(in.source.String(), b.Cond, b.ThenPos)
+					if err == nil {
+						err = compoundSeparator(in.source.String(), b.Then, end)
+					}
 				}
 			case *syntax.WhileClause:
 				if len(b.Cond) == 0 {
 					err = errors.New("loop requires a condition")
+				} else if !probe {
+					err = compoundSeparator(in.source.String(), b.Cond, b.DoPos)
+					if err == nil {
+						err = compoundSeparator(in.source.String(), b.Do, b.DonePos)
+					}
+				}
+			case *syntax.ForClause:
+				if !probe && !b.Braces {
+					err = compoundSeparator(in.source.String(), b.Do, b.DonePos)
 				}
 			}
 			return err == nil

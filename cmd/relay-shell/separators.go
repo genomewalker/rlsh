@@ -368,3 +368,49 @@ func restoreNegations(list []*syntax.Stmt, bare map[int]bool) bool {
 	}
 	return len(bare) == 0
 }
+
+// Zsh requires a list separator after fi and done before another
+// branch or loop keyword. A closing brace or parenthesis can stand
+// alone. Check the rightmost command, including a redirected pipeline.
+func compoundSeparator(src string, list []*syntax.Stmt, boundary syntax.Pos) error {
+	if len(list) == 0 || !boundary.IsValid() || boundary.IsRecovered() {
+		return nil
+	}
+	st := list[len(list)-1]
+	end := int(st.End().Offset())
+	at := int(boundary.Offset())
+	if st.Semicolon.IsValid() || end > at || at >= len(src) || strings.Trim(src[end:at], " \t") != "" {
+		return nil
+	}
+	for {
+		bin, ok := st.Cmd.(*syntax.BinaryCmd)
+		if !ok {
+			break
+		}
+		st = bin.Y
+	}
+	switch cmd := st.Cmd.(type) {
+	case *syntax.ForClause:
+		if cmd.Braces {
+			return nil
+		}
+	case *syntax.WhileClause, *syntax.IfClause:
+	default:
+		return nil
+	}
+	token := diagnosticWord(src[at:])
+	switch token {
+	case "then":
+		token = "fi"
+	case "do":
+		token = "done"
+	case "else", "elif":
+		if next := diagnosticWord(strings.TrimLeft(src[at+len(token):], " \t")); next != "" {
+			token = next
+		}
+	case "fi", "done":
+	default:
+		return nil
+	}
+	return conditionNear(src, at, token)
+}
