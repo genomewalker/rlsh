@@ -153,7 +153,7 @@ func parseIntegerValue(env wordEnv, raw string, coerceReal bool) (int, int, erro
 	if strings.Trim(s, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_#.+-*/%&|^~<>() \t!=?:") != "" {
 		return 0, 0, errInteger
 	}
-	expr, err := parseLogicalArithmetic(s)
+	expr, err := parseZshArithmetic(s, false)
 	if err != nil || expr == nil || int(expr.End().Offset()) != len(s) {
 		return 0, 0, errInteger
 	}

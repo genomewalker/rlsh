@@ -246,19 +246,13 @@ func parseLet(s string) (syntax.ArithmExpr, error) {
 	if len(s) > 4096 || strings.Trim(s, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_#.+-*/%&|^~<>() \t!=?:,[]") != "" {
 		return nil, errInteger
 	}
-	// mvdan has ** but lacks the compound assignment operator.
-	if lhs, rhs, ok := strings.Cut(s, "**="); ok {
-		if name := strings.TrimSpace(lhs); syntax.ValidName(name) && !strings.Contains(rhs, ",") {
-			s = name + "=" + name + "**(" + rhs + ")"
-		}
-	}
-	expr, err := parseLogicalArithmetic(s)
+	expr, err := parseZshArithmetic(s, true)
 	if err != nil {
 		masks := conditionalMasks{}
 		for len(masks) < 128 && masks.mask(s, err) {
 			buf := []byte(s)
 			masks.apply(buf)
-			expr, err = parseLogicalArithmetic(string(buf))
+			expr, err = parseZshArithmetic(string(buf), true)
 		}
 		if err == nil && expr != nil {
 			masks.restore(expr)

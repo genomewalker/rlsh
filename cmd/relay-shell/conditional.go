@@ -159,72 +159,170 @@ func conditionalValue[T any](test bool, arms *syntax.BinaryArithm, eval func(syn
 	return eval(arms.Y)
 }
 
-// Zsh gives logical XOR the same precedence as ||. Let the parser
-// determine the operands, then require an arithmetic node at each
-// replacement. Literal carets and parameter operators stay untouched.
-type xorMasks map[int]syntax.ParseError
+// Use a same-width placeholder with the precedence of the original
+// operator. Only accept it on a matching arithmetic node.
+type operatorMask struct {
+	original syntax.ParseError
+	op       string
+}
+type operatorMasks map[int]operatorMask
 
-func (m xorMasks) mask(src string, err error) bool {
+func (m operatorMasks) mask(src string, err error) bool {
 	e, ok := err.(syntax.ParseError)
-	if !ok || e.Text != "^ must be followed by an expression" {
+	if !ok {
 		return false
 	}
 	at := int(e.Pos.Offset())
-	if _, found := m[at]; found || at >= len(src) || !strings.HasPrefix(src[at:], "^^") || strings.HasPrefix(src[at:], "^^=") {
+	if _, found := m[at]; found || at >= len(src) {
 		return false
 	}
-	m[at] = e
+	token, ok := strings.CutSuffix(e.Text, " must be followed by an expression")
+	if !ok {
+		return false
+	}
+	switch token {
+	case "^", "&&", "||", "**":
+	default:
+		return false
+	}
+	op := token + "="
+	if token == "^" {
+		op = "^^="
+	}
+	if !strings.HasPrefix(src[at:], op) {
+		// ^^ shares the precedence of ||.
+		if token != "^" || !strings.HasPrefix(src[at:], "^^") {
+			return false
+		}
+		op = "^^"
+	}
+	m[at] = operatorMask{e, op}
 	return true
 }
 
-func (m xorMasks) apply(buf []byte) {
-	for at := range m {
-		copy(buf[at:], "||")
+func (m operatorMasks) apply(buf []byte) {
+	for at, mask := range m {
+		if mask.op == "^^" {
+			copy(buf[at:], "||")
+		} else {
+			copy(buf[at:], "=  ")
+		}
 	}
+}
+
+func groupedArithmetic(expr syntax.ArithmExpr) *syntax.ParenArithm {
+	end := expr.End()
+	last := syntax.NewPos(end.Offset()-1, end.Line(), end.Col()-1)
+	return &syntax.ParenArithm{Lparen: expr.Pos(), Rparen: last, X: expr}
 }
 
 // Lower a ^^ b to ((a) && 1) != ((b) && 1). Both sides run once,
 // including counter updates. && uses Zsh's integer truth conversion
 // for fractions. Explicit parentheses preserve grouping in child shells.
-func xorOperand(expr syntax.ArithmExpr) syntax.ArithmExpr {
-	start, end := expr.Pos(), expr.End()
-	last := syntax.NewPos(end.Offset()-1, end.Line(), end.Col()-1)
-	inner := &syntax.ParenArithm{Lparen: start, Rparen: last, X: expr}
+func xorOperand(expr syntax.ArithmExpr) *syntax.ParenArithm {
+	inner := groupedArithmetic(expr)
+	start, last, end := inner.Lparen, inner.Rparen, expr.End()
 	one := &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{ValuePos: last, ValueEnd: end, Value: "1"}}}
 	truth := &syntax.BinaryArithm{Op: syntax.AndArit, OpPos: last, X: inner, Y: one}
 	return &syntax.ParenArithm{Lparen: start, Rparen: last, X: truth}
 }
 
-func (m xorMasks) restore(node syntax.Node) {
+func lowerXOR(x *syntax.BinaryArithm) {
+	// A bare variable is read after the right operand, as in other
+	// non-short-circuit operators. Keep the original source span.
+	a, b := xorOperand(x.X), xorOperand(x.Y)
+	x.Op = syntax.Neq
+	if deferredLeft(x) {
+		a.X, b.X = b.X, a.X
+	}
+	x.X, x.Y = a, b
+}
+
+func (m operatorMasks) restore(node syntax.Node) {
 	syntax.Walk(node, func(n syntax.Node) bool {
 		x, ok := n.(*syntax.BinaryArithm)
-		if !ok || x.Op != syntax.OrArit {
+		if !ok {
 			return true
 		}
 		at := int(x.OpPos.Offset())
-		if _, ok := m[at]; ok {
-			x.Op, x.X, x.Y = syntax.Neq, xorOperand(x.X), xorOperand(x.Y)
+		mask, masked := m[at]
+		if mask.op == "^^" && x.Op == syntax.OrArit {
+			lowerXOR(x)
 			delete(m, at)
+			return true
 		}
+		if !arithmeticWrite(x) {
+			return true
+		}
+		rhs, chain := x.Y.(*syntax.BinaryArithm)
+		chain = chain && arithmeticWrite(rhs)
+		if !masked {
+			// A nested logical assignment may become a comma expression.
+			if chain {
+				switch m[int(rhs.OpPos.Offset())].op {
+				case "&&=", "||=":
+					x.Y = groupedArithmetic(rhs)
+				}
+			}
+			return true
+		}
+		// Never duplicate evaluation of a subscript or an expansion.
+		lhs, ok := x.X.(*syntax.Word)
+		if !ok || x.Op != syntax.Assgn || !namePattern.MatchString(lhs.Lit()) {
+			return true
+		}
+		switch mask.op {
+		case "^^=":
+			// Zsh returns the logical XOR without writing it back.
+			lowerXOR(x)
+		case "&&=", "||=", "**=":
+			op := syntax.Pow
+			if mask.op == "&&=" {
+				op = syntax.AndArit
+			}
+			if mask.op == "||=" {
+				op = syntax.OrArit
+			}
+			if chain && op != syntax.Pow {
+				// In v ||= w += n, Zsh writes v ||= w first. The
+				// following += applies to v, including after a short circuit.
+				w, ok := rhs.X.(*syntax.Word)
+				if !ok || !namePattern.MatchString(w.Lit()) {
+					return true
+				}
+				first, next := *x, *rhs
+				first.Y = &syntax.BinaryArithm{Op: op, OpPos: x.OpPos, X: lhs, Y: w}
+				next.X = lhs
+				x.Op, x.X, x.Y = syntax.Comma, groupedArithmetic(&first), groupedArithmetic(&next)
+			} else {
+				x.Y = &syntax.BinaryArithm{Op: op, OpPos: x.OpPos, X: lhs, Y: groupedArithmetic(x.Y)}
+			}
+		default:
+			return true
+		}
+		delete(m, at)
 		return true
 	})
 }
 
-func parseLogicalArithmetic(src string) (syntax.ArithmExpr, error) {
+func parseZshArithmetic(src string, assignments bool) (syntax.ArithmExpr, error) {
 	expr, err := syntax.NewParser().Arithmetic(strings.NewReader(src))
-	if err == nil || !strings.Contains(src, "^^") {
+	if err == nil || !strings.Contains(src, "^^") && !strings.Contains(src, "=") {
 		return expr, err
 	}
-	masks := xorMasks{}
+	masks := operatorMasks{}
 	for len(masks) < 128 && masks.mask(src, err) {
+		if !assignments && masks[int(err.(syntax.ParseError).Pos.Offset())].op != "^^" {
+			return nil, err
+		}
 		buf := []byte(src)
 		masks.apply(buf)
 		expr, err = syntax.NewParser().Arithmetic(strings.NewReader(string(buf)))
 	}
 	if err == nil && expr != nil {
 		masks.restore(expr)
-		for _, original := range masks {
-			return nil, original
+		for _, mask := range masks {
+			return nil, mask.original
 		}
 	}
 	return expr, err

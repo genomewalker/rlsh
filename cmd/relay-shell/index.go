@@ -304,7 +304,7 @@ func parseShortIndex(cfg *expand.Config, s string, direct bool) (string, error) 
 	if len(s) > 4096 || strings.Trim(s, allowed) != "" {
 		return "", errIndex
 	}
-	expr, err := parseLogicalArithmetic(s)
+	expr, err := parseZshArithmetic(s, false)
 	if err != nil || expr == nil || int(expr.End().Offset()) != len(strings.TrimRight(s, " \t")) {
 		return "", errIndex
 	}
@@ -440,7 +440,7 @@ func forcedIndex(raw string) syntax.ArithmExpr {
 	if strings.Trim(sub, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$.,!?:=+-*/%&|^~<>() \t") != "" || strings.Contains(sub, "$(") {
 		return nil
 	}
-	expr, err := parseLogicalArithmetic(sub)
+	expr, err := parseZshArithmetic(sub, false)
 	if err != nil || expr == nil || int(expr.End().Offset()) != len(strings.TrimRight(sub, " \t")) {
 		return nil
 	}
