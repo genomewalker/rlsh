@@ -28,6 +28,7 @@ type job struct {
 	codes              []int
 	stopped, pipefail  bool
 	interruptCode      int
+	assignmentStatus   *int
 }
 
 func (m *machine) ttyControl(args []string) error {
@@ -248,7 +249,17 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 			if i == 0 {
 				return m.status
 			}
-			j.codes[i] = m.status
+			if c.bareAssignment {
+				// Without redirects, a final assignment has no process slot
+				// in Zsh's pipestatus. Its substitution can still set $?.
+				j.codes = j.codes[:i]
+				if c.hasSubstitution || m.status != 0 {
+					status := m.status
+					j.assignmentStatus = &status
+				}
+			} else {
+				j.codes[i] = m.status
+			}
 			break
 		}
 		// A standalone exec replaces the process and inherits the shell's
@@ -773,6 +784,8 @@ func (m *machine) foreground(j *job) int {
 				return j.codes[i]
 			}
 		}
+	} else if j.assignmentStatus != nil {
+		return *j.assignmentStatus
 	}
 	return j.codes[len(j.codes)-1]
 }

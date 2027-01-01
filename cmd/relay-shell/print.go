@@ -344,7 +344,10 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 			}
 			return 0
 		}
-		_, err = io.WriteString(out, text)
+		// Even a zero-byte write to a closed pipe can raise SIGPIPE.
+		if text != "" {
+			_, err = io.WriteString(out, text)
+		}
 	}
 	if err != nil {
 		if toHistory || opt.buffer || opt.match || opt.dest != nil || opt.coprocess || printDiagnostic(err.Error(), opt.explicitFD) {

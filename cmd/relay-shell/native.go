@@ -1151,6 +1151,10 @@ type command struct {
 	positions    *positionals
 	declaration  bool
 	redirects    []redir
+
+	// Assignment-only pipeline tails have distinct status rules.
+	bareAssignment, hasSubstitution bool
+
 	// Native declaration builtins: export, local, typeset and declare.
 	variant string
 	declOptions
@@ -1412,8 +1416,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		cfg.ReadDir2 = nil
 	}
 	subStatus := 0
+	hasSubstitution := false
 	preceding := env
 	cfg.CmdSubst = func(w io.Writer, sub *syntax.CmdSubst) error {
+		hasSubstitution = true
 		// A single input redirect in command substitution reads the file
 		// directly, without running a pager or looking anything up on PATH.
 		if word := substitutionFile(sub); word != nil {
@@ -1536,6 +1542,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			return add(b.Y)
 		}
 		var c command
+		subStatus, hasSubstitution = 0, false
 		// Expand each stage in order, preserving multios in the parent.
 		// Only the final foreground stage can change the caller's variables.
 		env := env
@@ -1618,6 +1625,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		case *syntax.CallExpr:
 			if st != last || s.Background {
 				defer m.enterStage()()
+			}
+			// Let the child expand its own assignments exactly once. This
+			// preserves substitution status and isolates writes in a producer.
+			if len(x.Args) == 0 && len(x.Assigns) > 0 && (st != last || s.Background) {
+				if err := childStage(); err != nil {
+					return err
+				}
+				break
 			}
 			if body := anonymousBody(x.Args); body != nil {
 				if st != last || !canInline {
@@ -1864,7 +1879,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return declarationError{"", a.Name.Value + ": attempt to set slice of associative array"}
 			}
 			if a.Name != nil && (a.Index != nil || a.Array != nil || a.Append && (values.Env.Get(a.Name.Value).Kind == expand.Indexed || values.Env.Get(a.Name.Value).Kind == expand.Associative)) {
-				if _, ok := st.Cmd.(*syntax.CallExpr); !ok || st != s || len(args) != 0 || st.Background {
+				if _, ok := st.Cmd.(*syntax.CallExpr); !ok || len(args) != 0 {
 					return errors.New("use a standalone array assignment")
 				}
 				if a.Index != nil && a.Array == nil && !isIntegerKind(m.types[a.Name.Value]) {
@@ -2093,27 +2108,8 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		}
 		a := c.argv
 		single := len(cmds) == 1 && !s.Background && len(c.redirects) == 0
-		if p := c.positions; p != nil && len(c.arrayWrites) == 0 {
+		if p := c.positions; p != nil && len(a) > 0 {
 			switch {
-			case len(a) == 0:
-				if !single && len(c.env) > 0 {
-					m.fail(errors.New("use standalone assignments"))
-					return
-				}
-				if !canInline || i != len(cmds)-1 {
-					// A non-final assignment runs in an isolated stage.
-					c.argv = []string{m.exe, "native", printStage, "print", "-rn", "--", ""}
-					continue
-				}
-				if !single {
-					c.inline = func() { p.apply(m); m.status = subStatus }
-					continue
-				}
-				p.apply(m)
-				if len(c.env) == 0 {
-					m.status = subStatus
-					return
-				}
 			case canInline && i == len(cmds)-1 && (m.hasBuiltin(a[0]) || m.hasFunction(a[0])):
 				// $0 is temporary here, changes to argv survive a builtin.
 				if p.zero != nil {
@@ -2143,7 +2139,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 				continue
 			}
-			if !single && canInline && i == len(cmds)-1 {
+			if !single {
 				for _, pair := range c.env {
 					k, _, _ := strings.Cut(pair, "=")
 					if err := m.checkWritable(k); err != nil {
@@ -2152,12 +2148,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					}
 				}
 			}
-			if !single && len(c.arrayWrites) == 0 || len(c.env) == 0 && !c.declaration {
+			if len(c.env) == 0 && !c.declaration && c.positions == nil {
 				m.fail(errors.New("use standalone assignments"))
 				return
 			}
+			c.bareAssignment = len(cmds) > 1 && len(c.redirects) == 0
+			c.hasSubstitution = hasSubstitution
 			c.inline = func() {
-				if len(c.arrayWrites) > 0 && c.positions != nil {
+				if c.positions != nil {
 					c.positions.apply(m)
 				}
 				if err := m.commitAssignments(c); err != nil {
