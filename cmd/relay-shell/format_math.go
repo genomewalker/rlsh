@@ -268,7 +268,7 @@ func numericBinary(op string, a, b formatValue) (formatValue, error) {
 	case "%":
 		v = math.Mod(l, r)
 	case "**":
-		v = math.Pow(l, r)
+		v = realPower(l, r)
 	default:
 		return zero, errInteger
 	}
