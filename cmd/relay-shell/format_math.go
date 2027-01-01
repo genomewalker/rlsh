@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -50,6 +51,28 @@ func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatV
 	switch x := expr.(type) {
 	case *syntax.Word:
 		s, display := numericName(x)
+		if p := arithmeticElement(x); p != nil {
+			if !m.writable {
+				return zero, errInteger
+			}
+			env := m.elementEnv()
+			cfg := &expand.Config{Env: env, NoUnset: m.nounset}
+			if env.Get(p.Param.Value).Kind == expand.Associative {
+				if w, ok := p.Index.(*syntax.Word); !ok || w.Lit() == "" || wholeArrayIndex(w) {
+					return zero, errIndex
+				}
+			} else if _, err := indexNumber(cfg, p.Index, 0); err != nil {
+				return zero, err
+			}
+			vals, _, _, err := arrayParam(cfg, p, nil, false, false, nil)
+			if err != nil || len(vals) == 0 {
+				return zero, err
+			}
+			s = vals[0]
+			if s == "" {
+				return zero, nil
+			}
+		}
 		if namePattern.MatchString(s) {
 			v, ok := m.lookupVar(s)
 			if !ok {

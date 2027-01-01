@@ -187,6 +187,12 @@ func (e numericEvaluator) numericWrite(expr syntax.ArithmExpr, depth int) (forma
 	case *syntax.BinaryArithm:
 		lhs, rhs, op = x.X, x.Y, x.Op.String()
 	}
+	if p := arithmeticElement(lhs); p != nil {
+		env := e.elementEnv()
+		return env.updateElement(p, op, post, func(child syntax.ArithmExpr) (formatValue, error) {
+			return e.formatNode(child, depth+1)
+		}, rhs)
+	}
 	w, ok := lhs.(*syntax.Word)
 	if !ok || !syntax.ValidName(w.Lit()) {
 		return zero, errInteger
@@ -360,6 +366,41 @@ func numericName(w *syntax.Word) (string, bool) {
 	return w.Lit(), false
 }
 
+func (e numericEvaluator) elementEnv() arithmeticEnv {
+	env := wordEnv{machine: e.machine, shell: e.vars, arrays: e.arrays, assoc: e.assoc, opts: e.options()}
+	if e.stage != nil {
+		env = *e.stage
+	}
+	return arithmeticEnv{env, e.machine, nil}
+}
+
+// Float dispatch also sees skipped branches. Inspect ordinary stored data
+// only, without expanding keys, evaluating shell code or loading parameters.
+func (m *machine) storedElement(p *syntax.ParamExp) string {
+	name := p.Param.Value
+	if pairs := m.assoc[name]; pairs != nil {
+		if w, ok := p.Index.(*syntax.Word); ok && w.Lit() != "" {
+			return pairs[w.Lit()]
+		}
+		return ""
+	}
+	list := m.arrays[name]
+	if len(list) == 0 {
+		return ""
+	}
+	n, err := indexNumber(&expand.Config{Env: expand.FuncEnviron(func(name string) string { return m.vars[name] })}, p.Index, 0)
+	if err != nil || n == 0 {
+		return ""
+	}
+	if n < 0 {
+		n += int64(len(list)) + 1
+	}
+	if n < 1 || n > int64(len(list)) {
+		return ""
+	}
+	return list[n-1]
+}
+
 func (m *machine) usesFloat(expr syntax.ArithmExpr, depth int) bool {
 	if depth > 64 {
 		return false
@@ -367,6 +408,9 @@ func (m *machine) usesFloat(expr syntax.ArithmExpr, depth int) bool {
 	switch x := expr.(type) {
 	case *syntax.Word:
 		s, _ := numericName(x)
+		if p := arithmeticElement(x); p != nil {
+			s = m.storedElement(p)
+		}
 		if syntax.ValidName(s) {
 			if isFloatKind(m.types[s]) {
 				return true
