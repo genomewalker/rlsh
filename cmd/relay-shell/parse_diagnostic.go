@@ -18,6 +18,32 @@ type inputParseError struct {
 
 func (e inputParseError) Unwrap() error { return e.error }
 
+// Use only the failed input unit for [[ diagnostics. A stream can still
+// be open, and subsequent file commands do not belong to this parse.
+func (m *machine) scriptParseError(err error, file string, newline bool) error {
+	var e inputParseError
+	if !errors.As(err, &e) {
+		return err
+	}
+	pe, ok := e.error.(syntax.ParseError)
+	if !ok || !(isTestExpressionError(pe) || isTestOperatorError(pe) ||
+		strings.HasPrefix(pe.Text, missingComparisonPrefix) ||
+		strings.HasPrefix(pe.Text, missingOperandEOFPref) ||
+		strings.HasPrefix(pe.Text, unfinishedTest) ||
+		strings.HasPrefix(pe.Text, substitutionCloser)) {
+		return err
+	}
+	// A scanner strips the delimiter. File input may also have an
+	// empty final line already consumed as part of the expression.
+	src := e.src
+	if newline || strings.Count(file, "\n") > e.base+strings.Count(src, "\n") {
+		src += "\n"
+	}
+	diag := machine{sourceName: m.sourceName, sourceBase: e.base, stdinScript: m.stdinScript}
+	e.base = 0
+	return diag.commandParseError(src, e)
+}
+
 func (m *machine) commandParseError(command string, err error) error {
 	var e inputParseError
 	if !errors.As(err, &e) {

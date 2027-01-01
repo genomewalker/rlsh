@@ -147,6 +147,30 @@ with tempfile.TemporaryDirectory() as d:
                 "if true; then touch marker <<EOF\ntext\n"):
         got = run([exe, "-f"], src)
         assert got.returncode != 0 and not Path(d, "marker").exists(), got
+    # Report only the failed input unit. Keep previous output and never
+    # expand anything in a malformed group, even when stdin stays open.
+    for expr in ("[[ x -foo ( x && y ) ]]", "[[ -foo a () ]]", "[[ x = ]]",
+                 "[[ x -bad $(touch marker) ]]", "[[ x &&\n ]]", "[[ ]]", "[[ x"):
+        for suffix in ("", "\n"):
+            src = "print before\n" + expr + suffix
+            script.write_text(src)
+            for args, data in ((["-fs"], src), (["-f", str(script)], "")):
+                ref = run([shutil.which("zsh") or "zsh", *args], data)
+                got = run([exe, *args], data)
+                assert got.returncode == ref.returncode != 0 and got.stdout == ref.stdout == "before\n", got
+                assert got.stderr.replace("rlsh:", "zsh:") == ref.stderr, (ref, got)
+                assert not Path(d, "marker").exists(), got
+    with sp.Popen([exe, "-fs"], stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE,
+                  cwd=d, env=env) as shell:
+        try:
+            shell.stdin.write(b"[[ x -foo ( x && y ) ]]; touch marker\n")
+            shell.stdin.flush()
+            assert shell.wait(timeout=5) == 1
+            assert shell.stderr.read() == b"rlsh: parse error near `)'\n"
+            assert not shell.stdout.read() and not Path(d, "marker").exists()
+        finally:
+            if shell.poll() is None:
+                shell.kill()
     # A complete redirect must run before another input line or EOF.
     with sp.Popen([exe, "-f"], stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE,
                   cwd=d, env=env) as shell:

@@ -241,11 +241,19 @@ func conditionBoundary(tail string) bool {
 	return testEnd(tail) || strings.HasPrefix(tail, ")") || strings.HasPrefix(tail, "&&") || strings.HasPrefix(tail, "||")
 }
 
+func conditionPos(src string, at int) syntax.Pos {
+	return syntax.NewPos(uint(at), uint(1+strings.Count(src[:at], "\n")), uint(at-strings.LastIndexByte(src[:at], '\n')))
+}
+
+func conditionNear(src string, at int, token string) error {
+	return syntax.ParseError{Pos: conditionPos(src, at), Text: missingComparisonPrefix + nearToken(token)}
+}
+
 // A parenthesized pattern is one argument after a prefix condition's
 // first operand, or on the right of an infix condition. Let Words handle
 // quoted delimiters and substitutions. Only consume unquoted parentheses
 // and pattern alternatives between complete words.
-func conditionGroup(in *commandInput, start int) int {
+func conditionGroup(in *commandInput, start int) (int, error) {
 	depth := 1
 	for at := start + 1; ; {
 		src := in.source.String()
@@ -253,7 +261,7 @@ func conditionGroup(in *commandInput, start int) int {
 		at = len(src) - len(tail)
 		if tail == "" {
 			if in.next == nil || in.readLine() != nil {
-				return 0
+				return 0, conditionNear(src, len(src), src[start:])
 			}
 			continue
 		}
@@ -266,10 +274,19 @@ func conditionGroup(in *commandInput, start int) int {
 			at++
 			if depth == 0 {
 				if at == start+2 {
-					return 0
+					return 0, nil
 				}
-				return at
+				return at, nil
 			}
+		case '&':
+			// A pipe is a pattern alternative, but && ends the
+			// operand even before a closing parenthesis.
+			if strings.HasPrefix(tail, "&&") {
+				return at, nil
+			}
+			return 0, conditionNear(src, at, "&")
+		case ';', '<', '>':
+			return 0, conditionNear(src, at, diagnosticWord(tail))
 		case '|':
 			at++
 		default:
@@ -280,7 +297,7 @@ func conditionGroup(in *commandInput, start int) int {
 				return true
 			})
 			if at <= base || at > in.source.Len() {
-				return 0
+				return 0, nil
 			}
 		}
 	}
@@ -394,26 +411,44 @@ func (m unknownTests) mask(in *commandInput, e syntax.ParseError) (bool, error) 
 	// A delimiter on the next line may have arrived after the
 	// last word callback, including when Words stops on an operator.
 	src = in.source.String()
-	if tail := conditionTail(src, end); count >= 2 && strings.HasPrefix(tail, "(") {
+	prefixOp := conditionName.MatchString(first)
+	infixOp := len(second) > 2 && conditionName.MatchString(second)
+	if tail := conditionTail(src, end); (prefixOp || infixOp) && strings.HasPrefix(tail, "(") {
 		open := len(src) - len(tail)
 		if open == end || (src[open-1] != ' ' && src[open-1] != '\t' && src[open-1] != '\n') {
 			return false, nil
 		}
-		end = conditionGroup(in, open)
-		if end == 0 {
-			return false, nil
+		if (prefixOp || count > 2) && strings.HasPrefix(tail, "()") {
+			return false, conditionNear(src, open, "()")
 		}
-		src = in.source.String()
+		if count < 2 || count > 2 && !prefixOp {
+			return false, conditionNear(src, open, "(")
+		}
 		count++
-		// A suffix belongs to the same pattern. A separate word is
-		// another argument, which rules out an infix condition.
-		if !conditionBoundary(conditionTail(src, end)) {
-			if invalid := scan(end); invalid != nil {
+		// Adjacent pattern groups are part of the same word. A
+		// space before another group instead starts an invalid token.
+		for {
+			var invalid error
+			end, invalid = conditionGroup(in, open)
+			if invalid != nil || end == 0 {
 				return false, invalid
 			}
 			src = in.source.String()
+			if !conditionBoundary(conditionTail(src, end)) {
+				if invalid := scan(end); invalid != nil {
+					return false, invalid
+				}
+				src = in.source.String()
+			}
+			tail = conditionTail(src, end)
+			if !strings.HasPrefix(tail, "(") {
+				break
+			}
+			open = len(src) - len(tail)
+			if open != end {
+				return false, conditionNear(src, open, "(")
+			}
 		}
-
 	}
 	if !conditionBoundary(conditionTail(src, end)) {
 		return false, nil
@@ -424,13 +459,13 @@ func (m unknownTests) mask(in *commandInput, e syntax.ParseError) (bool, error) 
 	// A user-defined infix operator takes exactly two operands.
 	// Report extra arguments at the delimiter after reading complete
 	// words, including any substitutions that span physical lines.
-	if count > 3 && !conditionName.MatchString(first) && len(second) > 2 && conditionName.MatchString(second) && testEnd(conditionTail(src, end)) {
+	if count > 3 && !prefixOp && infixOp && testEnd(conditionTail(src, end)) {
 		closeAt := len(src) - len(conditionTail(src, end))
-		pos := syntax.NewPos(uint(closeAt), uint(1+strings.Count(src[:closeAt], "\n")), uint(closeAt-strings.LastIndexByte(src[:closeAt], '\n')))
+		pos := conditionPos(src, closeAt)
 		return false, syntax.ParseError{Pos: pos, Text: missingComparisonPrefix + "condition expected: " + first}
 	}
 	op, name := start, first
-	if count == 3 && len(second) > 2 && conditionName.MatchString(second) {
+	if count == 3 && infixOp {
 		op, name = mid, second
 	} else if !conditionName.MatchString(first) || (count >= 3 && len(second) <= 2 && strings.HasPrefix(second, "-")) {
 		return false, nil
@@ -559,7 +594,7 @@ func substitutionCloserError(src string, root syntax.Node, base int, groups map[
 					context = nearToken(src[start:])
 				}
 			}
-			pos := syntax.NewPos(uint(at), uint(1+strings.Count(src[:at], "\n")), uint(at-strings.LastIndexByte(src[:at], '\n')))
+			pos := conditionPos(src, at)
 			issue = syntax.ParseError{Pos: pos, Text: substitutionCloser + context}
 		}
 		return true

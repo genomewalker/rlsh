@@ -590,7 +590,7 @@ func native(home string, args []string) error {
 		m.sourceName = args[1]
 		m.definitionFile = args[1]
 		if err := m.program(string(b), false); err != nil {
-			return err
+			return m.scriptParseError(err, string(b), false)
 		}
 	case len(args) == 0 && readline.IsTerminal(int(os.Stdin.Fd())):
 		if err := m.interactive(stateDir(home)); err != nil {
@@ -599,7 +599,14 @@ func native(home string, args []string) error {
 	case len(args) == 0 || args[0] == "-s":
 		m.stdinScript = true
 		s := bufio.NewScanner(os.Stdin)
-		s.Split(scanShellLine)
+		newline := false
+		s.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+			n, token, err := scanShellLine(data, atEOF)
+			if token != nil {
+				newline = n > len(token)
+			}
+			return n, token, err
+		})
 		s.Buffer(nil, 1<<20)
 		if err := m.runLines(func() (string, error) {
 			if s.Scan() {
@@ -610,7 +617,7 @@ func native(home string, args []string) error {
 			}
 			return "", io.EOF
 		}, false); err != nil {
-			return err
+			return m.scriptParseError(err, "", newline)
 		}
 	default:
 		return errors.New("use rlsh native, rlsh -c 'program' or rlsh run FILE")
@@ -1212,7 +1219,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
 	}
-	if m.sourceLine > 0 && !m.tty {
+	if m.sourceLine > 0 && !m.tty && !(m.stdinScript && m.sourceName == "") {
 		prefix += strconv.Itoa(m.sourceLine) + ":"
 	}
 	if diagnostic, ok := e.(executionDiagnostic); ok {

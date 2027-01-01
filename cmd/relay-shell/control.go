@@ -1293,6 +1293,10 @@ func (m *machine) runLines(read func() (string, error), profile bool) error {
 			return err
 		}
 		if err = m.inputLine(nil, mode, line, next); err != nil {
+			if e, ok := err.(inputParseError); ok {
+				e.base = m.sourceBase
+				return e
+			}
 			return err
 		}
 		if profile && (m.done || m.status != 0) {
