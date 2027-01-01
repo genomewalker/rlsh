@@ -82,6 +82,14 @@ func compactGroups(prefix, line string) string {
 				return true
 			case *syntax.CallExpr:
 				args = c.Args
+			case *syntax.DeclClause:
+				// Naked declaration arguments follow ordinary word rules.
+				// A closing brace inside an assignment stays in its value.
+				for _, assign := range c.Args {
+					if assign.Naked && assign.Value != nil {
+						args = append(args, assign.Value)
+					}
+				}
 			case *syntax.Redirect:
 				if c.Word != nil && c.Hdoc == nil {
 					args = []*syntax.Word{c.Word}
