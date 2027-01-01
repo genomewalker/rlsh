@@ -634,7 +634,7 @@ func trailingQuery(s string) string {
 // reading continuations: even unmatched quotes in a query are literal.
 // Require the parser to confirm the exact separator, so comments, escaped
 // semicolons and nested lists do not introduce a query.
-func parseInputLine(line string, next func() (string, error), disabled map[string]bool) ([]*syntax.Stmt, string, string, error) {
+func parseInputLine(line string, next func() (string, error), disabled map[string]bool, command bool) ([]*syntax.Stmt, string, string, error) {
 	if strings.Contains(line, ",") {
 		budget := 64 * len(line)
 		for start := 0; start < len(line); {
@@ -684,7 +684,21 @@ func parseInputLine(line string, next func() (string, error), disabled map[strin
 			}
 		}
 	}
-	list, full, err := parseInput(line, next, true, disabled)
+	eof := false
+	read := next
+	if command && next != nil {
+		read = func() (string, error) {
+			line, err := next()
+			eof = err == io.EOF
+			return line, err
+		}
+	}
+	list, full, err := parseInput(line, read, true, disabled)
+	if pe, ok := err.(syntax.ParseError); ok && eof && strings.Contains(full, "<<") {
+		if stmts, src, ok := finishCommandHeredoc(full, pe, disabled); ok {
+			return stmts, src, "", nil
+		}
+	}
 	switch err.(type) {
 	case syntax.ParseError, syntax.LangError:
 		err = inputParseError{error: err, src: full}
@@ -744,7 +758,7 @@ func checkCommandString(src string, disabled map[string]bool) error {
 			continue
 		}
 		base := n - 1
-		if _, _, _, err := parseInputLine(line, next, disabled); err != nil {
+		if _, _, _, err := parseInputLine(line, next, disabled, true); err != nil {
 			if e, ok := err.(inputParseError); ok {
 				e.base = base
 				err = e
@@ -1023,7 +1037,7 @@ func (m *machine) inputLine(events *terminalEvents, src string, next func() (str
 		if m.fixedGrammar {
 			disabled = m.parseDisabled
 		}
-		stmts, full, query, err := parseInputLine(src, next, disabled)
+		stmts, full, query, err := parseInputLine(src, next, disabled, m.commandText && m.textDepth == 0)
 		if err != nil {
 			return err
 		}

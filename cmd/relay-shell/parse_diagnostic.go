@@ -30,6 +30,11 @@ func (m *machine) commandParseError(command string, err error) error {
 	lastLine := m.sourceBase + 1 + strings.Count(command, "\n")
 	var msg string
 	if pe, ok := e.error.(syntax.ParseError); ok {
+		if msg, line := heredocDiagnostic(e.src, pe, lastLine, m.sourceBase+e.base); msg != "" {
+			m.sourceLine = line
+			m.reportCommandError("", errors.New(msg))
+			return exitStatus(1)
+		}
 		if pe.Text == forHeaderError && int(pe.Pos.Offset())+3 <= len(src) {
 			tail := strings.TrimLeft(src[int(pe.Pos.Offset())+3:], " \t")
 			if i := strings.IndexByte(tail, '('); i > 0 {
@@ -466,4 +471,47 @@ func missingStatementToken(src string, i int, op string) string {
 		}
 		i, op = next+1, ";"
 	}
+}
+
+// In a here-document an unfinished substitution is diagnosed in the
+// context of the redirect. Probe only the prefix up to the expansion,
+// so an earlier, complete document cannot change a later diagnostic.
+func heredocDiagnostic(src string, e syntax.ParseError, last, base int) (string, int) {
+	if !strings.Contains(src, "<<") {
+		return "", 0
+	}
+	if strings.HasPrefix(e.Text, "unclosed here-document '") {
+		return "parse error near `\\n'", last
+	}
+	pos := int(e.Pos.Offset())
+	if pos > len(src) {
+		return "", 0
+	}
+	parameter := e.Text == "not a valid parameter expansion operator: Newl"
+	if parameter {
+		pos = strings.LastIndex(src[:pos], "${")
+		if pos < 0 {
+			return "", 0
+		}
+	} else if (e.Text != "reached EOF without matching ( with )" && e.Text != "reached EOF without matching $(( with ))") || !strings.HasPrefix(src[pos:], "$(") {
+		return "", 0
+	}
+	_, err := probeGroups(src[:pos])
+	doc, ok := err.(syntax.ParseError)
+	if !ok || !strings.HasPrefix(doc.Text, "unclosed here-document '") {
+		return "", 0
+	}
+	if parameter {
+		return "bad substitution", base + int(doc.Pos.Line())
+	}
+	stop := strings.TrimSuffix(strings.TrimPrefix(doc.Text, "unclosed here-document '"), "'")
+	line := base + int(e.Pos.Line())
+	for text := range strings.SplitSeq(src[pos:], "\n") {
+		if text == stop {
+			last = min(last, line+1)
+			break
+		}
+		line++
+	}
+	return "parse error", last
 }
