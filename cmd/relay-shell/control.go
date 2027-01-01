@@ -1656,20 +1656,6 @@ func (m *machine) jumpCount(env wordEnv, expr string) (int, error) {
 		}
 		return int(n), nil
 	}
-	// An illegal character ends the expression. Evaluate only the
-	// arithmetic prefix, never the rejected suffix as shell input.
-	if i := strings.IndexAny(expr, ";@\\"); i >= 0 && len(expr) <= 4096 {
-		prefix := strings.TrimSpace(expr[:i])
-		if prefix != "" && strings.ContainsAny(prefix[len(prefix)-1:], "+-*/%!&|^~") {
-			return 0, fmt.Errorf("bad math expression: operand expected at %c%s'", 96, expr[i:])
-		}
-		n, err := m.letArgument(env, prefix)
-		if err != nil {
-			return 0, err
-		}
-		m.reportCommandError("", fmt.Errorf("bad math expression: illegal character: %c", expr[i]))
-		return n.integer(), errLetCharacter
-	}
 	n, err := m.letArgument(env, expr)
 	return n.integer(), err
 }
