@@ -158,6 +158,9 @@ with tempfile.TemporaryDirectory() as d:
     # Neither the command nor the substitution may run.
     for header, body, stop in (
         ("touch marker <<END", "$(touch marker", "END"),
+        ("touch marker <<猫 # note", "$(touch marker", "猫"),
+        ("cat <<123 | touch marker", "$((1+", "123"),
+        ("cat <<END!; touch marker", "$(touch marker", "END!"),
         ("cat <<-END", "$((1+", "\tEND"),
         ("if ((0)) cat <<END", "$(touch marker", "END"),
         ("for i (a b) cat <<END", "`touch marker", "END"),

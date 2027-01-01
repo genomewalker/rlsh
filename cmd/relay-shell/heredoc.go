@@ -529,21 +529,26 @@ func (h *streamHeredoc) close(first string, lines []string, err error, encode, d
 
 // A failed substitution can swallow the delimiter and keep reading stdin.
 // Only stop at an unescaped delimiter of a single unquoted document
-// whose enclosing command parses completely with an empty body.
+// whose enclosing command parses completely with a blank body line.
 func simpleDocStop(first string) (string, bool) {
 	if strings.Count(first, "<<") != 1 {
 		return "", false
 	}
 	_, tail, _ := strings.Cut(first, "<<")
 	tail, tabs := strings.CutPrefix(tail, "-")
-	stop := strings.Trim(tail, " \t")
-	if !namePattern.MatchString(stop) {
+	// This is only a candidate. The parsed redirect below must
+	// confirm both its literal spelling and the tab-stripping mode.
+	stop := strings.TrimLeft(tail, " \t")
+	if end := strings.IndexAny(stop, " \t;&|<>()"); end >= 0 {
+		stop = stop[:end]
+	}
+	if strings.ContainsAny(stop, "'\"\\") {
 		return "", false
 	}
 	return stop, tabs
 }
 
-func failedDocument(first, stop string, lines []string, grammar parseGrammar) bool {
+func failedDocument(first, stop string, tabs bool, lines []string, grammar parseGrammar) bool {
 	if len(lines) < 2 {
 		return false
 	}
@@ -558,13 +563,18 @@ func failedDocument(first, stop string, lines []string, grammar parseGrammar) bo
 	if _, err := syntax.NewParser().Document(strings.NewReader(body)); !syntax.IsIncomplete(err) {
 		return false
 	}
-	list, _, err := parseInput(first+"\n"+stop, func() (string, error) { return "", io.EOF }, true, grammar, nil)
+	// mvdan can miss a multibyte stop on the very first body line.
+	list, _, err := parseInput(first+"\n\n"+stop, func() (string, error) { return "", io.EOF }, true, grammar, nil)
 	if err != nil {
 		return false
 	}
 	found := false
 	syntax.Walk(&syntax.File{Stmts: list}, func(n syntax.Node) bool {
-		if r, ok := n.(*syntax.Redirect); ok && (r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc) && !quotedDelimiter(r) && r.Word.Lit() == stop {
+		r, ok := n.(*syntax.Redirect)
+		if !ok || (r.Op != syntax.Hdoc && r.Op != syntax.DashHdoc) {
+			return true
+		}
+		if (r.Op == syntax.DashHdoc) == tabs && !quotedDelimiter(r) && r.Word.Lit() == stop {
 			found = true
 		}
 		return true

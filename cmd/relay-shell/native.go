@@ -779,7 +779,7 @@ func parseSource(first string, next func() (string, error), grammar parseGrammar
 							value = strings.TrimLeft(value, "\t")
 						}
 						if value == stop {
-							failed = failedDocument(first, stop, lines, grammar)
+							failed = failedDocument(first, stop, tabs, lines, grammar)
 							stop = ""
 						}
 					}
