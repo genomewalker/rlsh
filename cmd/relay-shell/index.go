@@ -16,15 +16,29 @@ var errIndex = errors.New("invalid or oversized array index")
 // then fit in int64. Reads never execute code or interpret a variable as an
 // expression, and writes still enforce maxArraySize before allocating.
 func indexNumber(cfg *expand.Config, expr syntax.ArithmExpr, depth int) (int64, error) {
-	if depth > 64 {
-		return 0, errIndex
+	value, err := indexValue(cfg, expr, depth)
+	return int64(value.integer()), err
+}
+
+// Keep mixed arithmetic fractional until the final subscript conversion.
+// Bound each node before it becomes an operand, including non-finite results.
+func checkedIndex(n formatValue) (formatValue, error) {
+	if v := n.number(); v >= -1<<31 && v <= 1<<31-1 {
+		return n, nil
 	}
-	eval := func(child syntax.ArithmExpr) (int64, error) { return indexNumber(cfg, child, depth+1) }
-	var n int64
+	return formatValue{}, errIndex
+}
+
+func indexValue(cfg *expand.Config, expr syntax.ArithmExpr, depth int) (formatValue, error) {
+	var zero formatValue
+	if depth > 64 {
+		return zero, errIndex
+	}
+	eval := func(child syntax.ArithmExpr) (formatValue, error) { return indexValue(cfg, child, depth+1) }
 	switch x := expr.(type) {
 	case *syntax.Word:
 		if len(x.Parts) != 1 {
-			return 0, errIndex
+			return zero, errIndex
 		}
 		var raw string
 		var length, positional bool
@@ -34,123 +48,110 @@ func indexNumber(cfg *expand.Config, expr syntax.ArithmExpr, depth int) (int64, 
 		case *syntax.ParamExp:
 			positional = p.Param.Value != "" && strings.Trim(p.Param.Value, "0123456789") == ""
 			if p.Index != nil || p.Exp != nil || p.Repl != nil || p.Slice != nil || p.Excl || !positional && !namePattern.MatchString(p.Param.Value) {
-				return 0, errIndex
+				return zero, errIndex
 			}
 			raw, length = p.Param.Value, p.Length
 		default:
-			return 0, errIndex
+			return zero, errIndex
 		}
 		if positional || namePattern.MatchString(raw) {
-			v := cfg.Env.Get(raw)
+			// A bare name uses the stored number. An explicit $name
+			// undergoes parameter expansion, including display precision.
+			var v expand.Variable
+			_, bare := x.Parts[0].(*syntax.Lit)
+			if env, ok := cfg.Env.(interface{ rawVariable(string) expand.Variable }); bare && ok {
+				v = env.rawVariable(raw)
+			} else {
+				v = cfg.Env.Get(raw)
+			}
 			if !v.IsSet() && cfg.NoUnset {
-				return 0, errors.New("unset array index variable")
+				return zero, errors.New("unset array index variable")
 			}
 			if length {
 				switch v.Kind {
 				case expand.Indexed:
-					return int64(len(v.List)), nil
+					return checkedIndex(formatValue{i: len(v.List)})
 				case expand.Associative:
-					return int64(len(v.Map)), nil
+					return checkedIndex(formatValue{i: len(v.Map)})
 				default:
-					return int64(utf8.RuneCountInString(v.Str)), nil
+					return checkedIndex(formatValue{i: utf8.RuneCountInString(v.Str)})
 				}
 			}
 			if v.Kind == expand.Indexed || v.Kind == expand.Associative {
-				return 0, errIndex
+				return zero, errIndex
 			}
 			raw = v.Str
 			if raw == "" {
-				return 0, nil
+				return zero, nil
 			}
 		}
-		n, err := integerNumber(raw)
-		v := int64(n)
-		if err != nil || v < -1<<31 || v > 1<<31-1 {
-			return 0, errIndex
+		if n, err := integerNumber(raw); err == nil {
+			return checkedIndex(formatValue{i: n})
 		}
-		return v, nil
+		if strings.ContainsAny(raw, ".eE") {
+			if f, err := strconv.ParseFloat(raw, 64); err == nil {
+				return checkedIndex(formatValue{f: f, real: true})
+			}
+		}
+		return zero, errIndex
 	case *syntax.ParenArithm:
 		return eval(x.X)
 	case *syntax.UnaryArithm:
 		a, err := eval(x.X)
 		if err != nil {
-			return 0, err
+			return zero, err
 		}
 		switch x.Op.String() {
 		case "+":
-			n = a
+			return a, nil
 		case "-":
-			n = -a
+			a.i, a.f = -a.i, -a.f
+			return checkedIndex(a)
 		case "~":
-			n = ^a
+			return checkedIndex(formatValue{i: ^a.integer()})
 		case "!":
-			if a == 0 {
-				n = 1
-			}
-		default:
-			return 0, errIndex
+			return numericTruth(a.number() == 0), nil
 		}
 	case *syntax.BinaryArithm:
+		if f, ok := signedExponent(x); ok {
+			return eval(f)
+		}
 		a, err := eval(x.X)
 		if err != nil {
-			return 0, err
+			return zero, err
 		}
 		b, err := eval(x.Y)
 		if err != nil {
-			return 0, err
+			return zero, err
 		}
-		switch x.Op.String() {
-		case "+":
-			n = a + b
-		case "-":
-			n = a - b
-		case "*":
-			n = a * b
-		case "/", "%":
-			if b == 0 {
-				return 0, errIndex
+		op := x.Op.String()
+		switch op {
+		case "+", "-", "*", "/", "%", "&", "|", "^":
+		case "<<", ">>", "**":
+			if b.number() < 0 || b.number() > 31 {
+				return zero, errIndex
 			}
-			if x.Op.String() == "/" {
-				n = a / b
-			} else {
-				n = a % b
-			}
-		case "**":
-			if b < 0 || b > 31 {
-				return 0, errIndex
-			}
-			n = 1
-			for ; b > 0; b-- {
-				n *= a
-				if n < -1<<31 || n >= 1<<31 {
-					return 0, errIndex
+			// The general integer power operator can wrap before checking.
+			if op == "**" && !a.real && !b.real {
+				n := 1
+				for i := 0; i < b.i; i++ {
+					n *= a.i
+					if n < -1<<31 || n >= 1<<31 {
+						return zero, errIndex
+					}
 				}
+				return formatValue{i: n}, nil
 			}
-		case "<<", ">>":
-			if b < 0 || b > 31 {
-				return 0, errIndex
-			}
-			if x.Op.String() == "<<" {
-				n = a << b
-			} else {
-				n = a >> b
-			}
-		case "&":
-			n = a & b
-		case "|":
-			n = a | b
-		case "^":
-			n = a ^ b
 		default:
-			return 0, errIndex
+			return zero, errIndex
 		}
-	default:
-		return 0, errIndex
+		n, err := numericBinary(op, a, b)
+		if err != nil {
+			return zero, errIndex
+		}
+		return checkedIndex(n)
 	}
-	if n < -1<<31 || n >= 1<<31 {
-		return 0, errIndex
-	}
-	return n, nil
+	return zero, errIndex
 }
 
 func arrayIndexText(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
@@ -195,11 +196,11 @@ func shortIndex(cfg *expand.Config, parts []syntax.WordPart) (*syntax.Lit, int, 
 		case *syntax.Lit:
 			s.WriteString(x.Value)
 		case *syntax.ArithmExp:
-			n, err := expandArithmetic(cfg, x.X)
+			n, err := indexExpansion(cfg, x.X)
 			if err != nil {
 				return nil, 0, err
 			}
-			s.WriteString(strconv.Itoa(n))
+			s.WriteString(n)
 		case *syntax.ParamExp:
 			s.WriteByte('$')
 			s.WriteString(x.Param.Value)
@@ -208,8 +209,21 @@ func shortIndex(cfg *expand.Config, parts []syntax.WordPart) (*syntax.Lit, int, 
 	return &syntax.Lit{Value: s.String()}, end, nil
 }
 
+// Only reinsert finite decimal text into a short subscript. Inf and NaN
+// would otherwise be interpreted as variable names.
+func indexExpansion(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
+	s, err := arithmeticText(cfg, expr)
+	if err != nil {
+		return "", err
+	}
+	if strings.Trim(s, "0123456789+-.eE") != "" {
+		return "", errIndex
+	}
+	return s, nil
+}
+
 func shortIndexText(cfg *expand.Config, s string) (string, error) {
-	if len(s) > 4096 || strings.Trim(s, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$+-*/%&|^~<>,() \t") != "" {
+	if len(s) > 4096 || strings.Trim(s, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$.+-*/%&|^~<>,() \t") != "" {
 		return "", errIndex
 	}
 	expr, err := syntax.NewParser().Arithmetic(strings.NewReader(s))
@@ -282,7 +296,9 @@ func restoreKeyIndex(expr syntax.ArithmExpr, indexes map[int]string) {
 // optional constant offset. The parser still builds the real index AST.
 const simpleIndexPattern = `(-?[0-9]+|[@*]|(\$[0-9]+|\$?[a-zA-Z_][a-zA-Z_0-9]*)([-+][0-9]+)?)`
 
-var mathIndex = regexp.MustCompile("^" + simpleIndexPattern + "$")
+const indexDecimal = `([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][-+]?[0-9]+)?`
+
+var mathIndex = regexp.MustCompile(`^([@*]|(-?` + indexDecimal + `|\$[0-9]+|\$?[a-zA-Z_][a-zA-Z_0-9]*)([-+]` + indexDecimal + `)?)$`)
 
 // The arithmetic parser accepts a[i] but rejects $a[i]. Give it a name
 // with the same byte length and require the complete indexed parameter

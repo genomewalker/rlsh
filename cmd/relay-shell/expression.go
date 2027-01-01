@@ -685,35 +685,41 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 // Zsh expands explicit nested $((...)) before looking up bare names in
 // the enclosing expression. Copy nodes so a loop can reuse the parsed tree.
 func nestedArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (syntax.ArithmExpr, error) {
+	return nestedArithmeticText(cfg, func(cfg *expand.Config, sub syntax.ArithmExpr) (string, error) {
+		n, err := expandArithmetic(cfg, sub)
+		return strconv.Itoa(n), err
+	}, expr)
+}
+func nestedArithmeticText(cfg *expand.Config, expandText func(*expand.Config, syntax.ArithmExpr) (string, error), expr syntax.ArithmExpr) (syntax.ArithmExpr, error) {
 	var err error
 	switch x := expr.(type) {
 	case *syntax.BinaryArithm:
 		v := *x
-		v.X, err = nestedArithmetic(cfg, x.X)
+		v.X, err = nestedArithmeticText(cfg, expandText, x.X)
 		if err == nil {
-			v.Y, err = nestedArithmetic(cfg, x.Y)
+			v.Y, err = nestedArithmeticText(cfg, expandText, x.Y)
 		}
 		return &v, err
 	case *syntax.UnaryArithm:
 		v := *x
-		v.X, err = nestedArithmetic(cfg, x.X)
+		v.X, err = nestedArithmeticText(cfg, expandText, x.X)
 		return &v, err
 	case *syntax.ParenArithm:
 		v := *x
-		v.X, err = nestedArithmetic(cfg, x.X)
+		v.X, err = nestedArithmeticText(cfg, expandText, x.X)
 		return &v, err
 	case *syntax.Word:
 		var parts []syntax.WordPart
 		for i, part := range x.Parts {
 			if sub, ok := part.(*syntax.ArithmExp); ok {
-				n, err := expandArithmetic(cfg, sub.X)
+				n, err := expandText(cfg, sub.X)
 				if err != nil {
 					return nil, err
 				}
 				if parts == nil {
 					parts = append([]syntax.WordPart(nil), x.Parts...)
 				}
-				parts[i] = &syntax.Lit{Value: strconv.Itoa(n)}
+				parts[i] = &syntax.Lit{Value: n}
 			}
 		}
 		if parts != nil {

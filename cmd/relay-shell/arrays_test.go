@@ -49,7 +49,7 @@ func TestNativeArrayFields(t *testing.T) {
 }
 
 func TestInvalidIndexArithmeticPreservesArray(t *testing.T) {
-	for _, idx := range []string{"1/0", "1%0", "1<<33", "65536+1", "2**999", "i++", "1,2,3", "1,65537", "1,v", "1,i++", "(65536*65536)+1", "i=2", "v"} {
+	for _, idx := range []string{"1/0", "1%0", "1.0/0", "0.0/0", "2.5%0", "1.0e300", "1.2e999", "1.5**32", "(65536.0*65536)+1", "65537.1", "1.9+i++", "1<<33", "65536+1", "2**999", "i++", "1,2,3", "1,65537", "1,v", "1,i++", "(65536*65536)+1", "i=2", "v"} {
 		src := "i=1; v='1+1'; a=(a b); a[" + idx + "]=x || print rejected; print $a $i"
 		out, status, err := runCaseProgram(t, src)
 		if err != nil || status != 0 || out != "rejected\na b 1\n" {

@@ -697,7 +697,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			// Evaluate explicit arithmetic in the parsed source once.
 			// Never parse an expanded parameter value as shell input.
 			var expr syntax.ArithmExpr
-			expr, err = nestedArithmetic(cfg, p.Index)
+			expr, err = nestedArithmeticText(cfg, indexExpansion, p.Index)
 			if err == nil {
 				idx, err = readIndex(cfg, expr)
 			}
