@@ -1160,8 +1160,10 @@ func (m *machine) self(in string, args ...string) (string, error) {
 	b, e := c.Output()
 	return strings.TrimSuffix(string(b), "\n"), e
 }
-func (m *machine) fail(e error) { m.failCommand("", e) }
-func (m *machine) failCommand(cmd string, e error) {
+
+// These errors interrupt evaluation of the shell that expanded the word.
+// A failed producer or background command occupies just its own status slot.
+func expansionFailure(e error) bool {
 	var unset expand.UnsetParameterError
 	var missing missingCommand
 	var unknown unknownDirectory
@@ -1172,18 +1174,36 @@ func (m *machine) failCommand(cmd string, e error) {
 	var direct badDirectIndex
 	var sub invalidScalarIndex
 	var quote unquoteError
-	if errors.As(e, &quote) || e == errBadFloatConstant || conditionalError(e) || errors.Is(e, errExpansionDivision) || (m.tryDepth > 0 && e.Error() == "division by zero") || errors.As(e, &ro) || errors.As(e, &decl) || errors.As(e, &direct) || errors.As(e, &sub) || errors.As(e, &unset) || errors.As(e, &invalidQualifier) || errors.As(e, &unmatched) || errors.As(e, &unknown) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) || errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) || errors.Is(e, errSplitLimit) {
-		m.interrupted = true
-	}
-	// An explicit error expansion requests shell exit. An implicit
-	// nounset failure aborts evaluation without running EXIT.
+	return errors.As(e, &quote) || e == errBadFloatConstant || conditionalError(e) || errors.Is(e, errExpansionDivision) || errors.As(e, &ro) ||
+		errors.As(e, &decl) || errors.As(e, &direct) || errors.As(e, &sub) || errors.As(e, &unset) || errors.As(e, &invalidQualifier) || errors.As(e, &unmatched) ||
+		errors.As(e, &unknown) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) ||
+		errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) || errors.Is(e, errSplitLimit)
+}
+
+// Only an explicit error expansion requests shell exit. An implicit
+// nounset failure aborts evaluation without running EXIT.
+func expansionDiagnostic(e error) (error, bool) {
+	var unset expand.UnsetParameterError
 	if errors.As(e, &unset) && unset.Node != nil {
 		if exp := unset.Node.Exp; exp != nil && (exp.Op == syntax.ErrorUnset || exp.Op == syntax.ErrorUnsetOrNull) {
-			m.exitAfterError = true
-		} else if unset.Message == "unbound variable" {
-			unset.Message = "parameter not set"
-			e = unset
+			return e, true
 		}
+		if unset.Message == "unbound variable" {
+			unset.Message = "parameter not set"
+			return unset, false
+		}
+	}
+	return e, false
+}
+
+func (m *machine) fail(e error) { m.failCommand("", e) }
+func (m *machine) failCommand(cmd string, e error) {
+	if expansionFailure(e) || (m.tryDepth > 0 && e.Error() == "division by zero") {
+		m.interrupted = true
+	}
+	e, exit := expansionDiagnostic(e)
+	if exit {
+		m.exitAfterError = true
 	}
 	m.pipe = nil
 	m.reportCommandError(cmd, e)
@@ -1503,6 +1523,7 @@ type wordEnv struct {
 	assigned       []string
 	zero           string
 	args           []string
+	liveArgs       *[]string // argv defaults are visible to later words
 	shell          map[string]string
 }
 
@@ -1515,6 +1536,9 @@ func (e wordEnv) Get(name string) expand.Variable {
 }
 
 func (e wordEnv) rawVariable(name string) expand.Variable {
+	if e.liveArgs != nil {
+		e.args = *e.liveArgs
+	}
 	if w, ok := e.staged[name]; ok {
 		if w.assoc != nil {
 			return expand.Variable{Set: true, Kind: expand.Associative, Map: w.assoc}
@@ -1768,7 +1792,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	}
 	env := wordEnv{machine: m, opts: m.options(), assignDefault: func(name, value string) error {
 		return m.assign(name, value, m.types[name])
-	}, pid: m.shellPID, allowUnmatched: m.allowUnmatched, arrays: m.arrays, assoc: m.assoc, status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args, shell: m.vars}
+	}, pid: m.shellPID, allowUnmatched: m.allowUnmatched, arrays: m.arrays, assoc: m.assoc, status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args, liveArgs: &m.args, shell: m.vars}
 	m.pipe = nil
 	cfg := &expand.Config{ProcSubst: unsupportedProcessSubstitution, Env: env, ReadDir2: os.ReadDir, GlobStar: true, NullGlob: m.nullGlob, NoUnset: m.nounset}
 	if m.noGlob {
@@ -1878,22 +1902,13 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		}
 	}()
 	var add func(*syntax.Stmt) error
-	add = func(st *syntax.Stmt) error {
+	add = func(st *syntax.Stmt) (err error) {
 		if st.Negated || (st.Coprocess && !st.Background) {
 			return errors.New("unsupported stage")
 		}
 		if b, ok := st.Cmd.(*syntax.BinaryCmd); ok && !isAlways(b) && (b.Op == syntax.Pipe || b.Op == syntax.PipeAll) {
 			if e := add(b.X); e != nil {
-				// Expansion fails in the producer's process in Zsh. Keep its
-				// slot and status without retrying any evaluated substitutions.
-				var invalidQualifier qualifierError
-				var unmatched noMatch
-				var unknown unknownDirectory
-				if !errors.Is(e, errCharacterRange) && !errors.As(e, &invalidQualifier) && !errors.As(e, &unmatched) && !errors.As(e, &unknown) && !errors.Is(e, errStackIndex) {
-					return e
-				}
-				m.reportCommandError("", e)
-				cmds = append(cmds, command{argv: []string{m.exe, "native", "-fc", "false"}})
+				return e
 			}
 			if s.Background || m.tty {
 				suffix := " | "
@@ -1925,14 +1940,32 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			c.processPipes = append(c.processPipes, p)
 			return p.end.Name(), nil
 		}
+		var savedArgs []string
 		isolate := func() {
+			savedArgs = m.args
 			env.stageWrites = make(map[string]savedLocal)
 			cfg.Env = env
 		}
 		if st != last || s.Background {
 			isolate()
+			defer func() {
+				if err != nil {
+					if expansionFailure(err) {
+						diagnostic, _ := expansionDiagnostic(err)
+						m.reportCommandError("", diagnostic)
+						cmds = append(cmds, command{argv: []string{m.exe, "native", "-fc", "false"}})
+						err = nil
+					}
+				}
+			}()
 		}
-		defer func() { m.restoreLocals(env.stageWrites) }()
+		defer func() {
+			m.restoreLocals(env.stageWrites)
+			// argv is stored separately from ordinary arrays.
+			if _, changed := env.stageWrites["argv"]; changed {
+				m.args = savedArgs
+			}
+		}()
 		var args []*syntax.Word
 		var assignments []*syntax.Assign
 		var expanded map[*syntax.Assign]string

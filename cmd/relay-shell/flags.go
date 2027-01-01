@@ -677,6 +677,14 @@ func (pat defaultPattern) converted(value string, flags paramFlags) defaultPatte
 	return out
 }
 
+// A producer, background command or external redirect expands in a
+// temporary scope. Later words there see writes until the stage is built.
+func (env wordEnv) rememberDefault(name string) {
+	if env.stageWrites != nil {
+		env.machine.rememberVariable(env.stageWrites, name)
+	}
+}
+
 // Assign the selected operand before applying display flags. An explicit
 // split acts on the entire operand, even when (@) preserves output fields.
 func (f paramFlags) assignArrayDefault(cfg *expand.Config, name, sep string, fields []string, associative, bytes bool) ([]string, error) {
@@ -709,6 +717,7 @@ func (f paramFlags) assignArrayDefault(cfg *expand.Config, name, sep string, fie
 	if len(fields) > maxArraySize {
 		return nil, errSplitLimit
 	}
+	env.rememberDefault(name)
 	if associative || m.assoc[name] != nil {
 		if len(fields)%2 != 0 {
 			return nil, declarationError{message: "bad set of key/value pairs for associative array"}
@@ -843,6 +852,7 @@ func (result *wordResult) parameterDefault(cfg *expand.Config, p *syntax.ParamEx
 		if !ok || env.assignDefault == nil {
 			return nil, false, errors.New("read-only environment")
 		}
+		env.rememberDefault(name)
 		assign := env.assignDefault
 		if element != nil {
 			assign = func(name, value string) error { return element.assign(cfg, name, value) }

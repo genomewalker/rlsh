@@ -113,6 +113,7 @@ func (p *positionals) update(e *wordEnv, n int, items []string, insert bool) err
 	copy(next[:offset], e.args)
 	copy(next[offset:], items)
 	copy(next[offset+len(items):], e.args[tail:])
+	e.liveArgs = nil // staged assignments override the caller’s argv
 	e.args = next
 	p.args = next
 	p.changed = true
