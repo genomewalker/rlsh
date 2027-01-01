@@ -68,8 +68,8 @@ func scanGlobGroup(s string, context groupContext, parts *[][2]int) string {
 					return ""
 				}
 				continued := i+1 < len(s) && strings.ContainsRune("#(.?*", rune(s[i+1]))
-				if exclusion && !(path && strings.HasSuffix(g, "/)") && strings.HasPrefix(s[i+1:], "#")) {
-					return ""
+				if exclusion && (!path || strings.HasSuffix(g, "/)") && strings.HasPrefix(s[i+1:], "#")) {
+					continued = true
 				}
 				if path && (i+1 < len(s) && groupChar(rune(s[i+1])) || qualifierPrefix.FindString(g) == g) {
 					continued = true

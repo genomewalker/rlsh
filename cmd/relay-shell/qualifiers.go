@@ -85,7 +85,7 @@ func qualifierAt(src string, at int, afterRange bool) string {
 	q := qualifierPrefix.FindString(src[at:])
 	// Keep an otherwise invalid attribute as syntax until expansion:
 	// with NO_BARE_GLOB_QUAL, x(y) is a pattern matching xy.
-	if q == "" && len(src) > at+1 && strings.ContainsRune(unknownAttributes, rune(src[at+1])) {
+	if q == "" && len(src) > at+1 && (strings.ContainsRune(unknownAttributes, rune(src[at+1])) || strings.HasPrefix(src[at:], "(#q")) {
 		group := globGroup(src[at:], patternGroup)
 		if !strings.ContainsAny(group, "|") && strings.Count(group, "(") == 1 {
 			q = group
@@ -814,7 +814,7 @@ clauses:
 // its first attribute is invalid. Groups with alternation or nested
 // parentheses are patterns. Leave valid, unsupported tests to their
 // existing handling rather than misidentifying them as unknown.
-func unknownGlobAttribute(w *syntax.Word) error {
+func unknownGlobAttribute(w *syntax.Word, opts optionState) error {
 	if len(w.Parts) == 0 {
 		return nil
 	}
@@ -827,11 +827,18 @@ func unknownGlobAttribute(w *syntax.Word) error {
 		return nil
 	}
 	body := lit.Value[i+1 : len(lit.Value)-1]
-	if strings.ContainsAny(body, "|)\\") {
+	if strings.ContainsAny(body, "|)~\\") {
 		return nil
 	}
 	// A leading # can introduce an extended pattern flag. A # after
 	// a qualifier has already been consumed is always out of place.
+	if strings.HasPrefix(body, "#q") && opts.extendedGlob {
+		body = body[2:]
+	} else if opts.noBareGlobQual {
+		return nil
+	} else if strings.HasPrefix(body, "#q") {
+		return qualifierError{fmt.Errorf("unknown file attribute: #")}
+	}
 	initial := len(body)
 	for body != "" {
 		if strings.ContainsRune(unknownAttributes, rune(body[0])) || body[0] == '#' && len(body) < initial {
@@ -904,8 +911,9 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 			pattern, q = w, ""
 		}
 		pattern = groupedGlob(pattern)
-	} else if cfg.ReadDir2 != nil && q == "" && !env.opts.shGlob {
-		if err := unknownGlobAttribute(groupedGlob(w)); err != nil {
+	}
+	if cfg.ReadDir2 != nil && q == "" && !env.opts.shGlob {
+		if err := unknownGlobAttribute(groupedGlob(w), env.opts); err != nil {
 			return nil, err
 		}
 	}
@@ -1083,6 +1091,16 @@ func splitGlobPath(expr string, extended bool) ([]globComponent, bool) {
 			if depth > 0 {
 				depth--
 			}
+		case '*':
+			if extended && strings.HasPrefix(expr[i:], "*#") {
+				return nil, false
+			}
+		case '#':
+			// A third repetition marker is invalid except immediately
+			// after a directory repetition, handled in the slash case.
+			if extended && strings.HasPrefix(expr[i:], "###") {
+				return nil, false
+			}
 		case '~':
 			if depth == 1 && i > start+1 {
 				exclusion = true
@@ -1123,6 +1141,12 @@ func explicitDotPattern(expr string) string {
 	depth := 0
 	for i := 0; i < len(expr); i++ {
 		c := expr[i]
+		// A case flag does not consume the leading character.
+		if leading && (strings.HasPrefix(expr[i:], "(#i)") || strings.HasPrefix(expr[i:], "(#I)")) {
+			b.WriteString(expr[i : i+4])
+			i += 3
+			continue
+		}
 		if leading && c != '(' {
 			if c != '.' {
 				b.WriteByte(0)
@@ -1168,17 +1192,17 @@ func recursiveGlobDirs(cfg *expand.Config, roots globStream, part globComponent,
 	env, _ := cfg.Env.(wordEnv)
 	literal := (!fold || env.opts.casePaths) && !patternHasOperators(part.expr, true) && !strings.Contains(part.expr, "\\")
 	if !literal && part.expr != "*" {
-		m, err := compilePathPattern(part.expr, true, fold)
+		m, err := compileFilenamePattern(part.expr, true, fold)
 		if err != nil {
 			return nil, err
 		}
-		match = m.matches
+		match = m
 		if !dots && strings.Contains(part.expr, ".") {
-			dot, err := compilePathPattern(explicitDotPattern(part.expr), true, fold)
+			dot, err := compileFilenamePattern(explicitDotPattern(part.expr), true, fold)
 			if err != nil {
 				return nil, err
 			}
-			hidden = dot.matches
+			hidden = dot
 		}
 	}
 	return func(yield func(string) bool) error {
@@ -1289,13 +1313,19 @@ func walkGlob(cfg *expand.Config, parts []globComponent, zsh, extended bool, mod
 			}
 			continue
 		}
-		var matches func(string) bool
+		var matches, hidden func(string) bool
 		if zsh {
-			m, err := compilePathPattern(part, extended, fold)
+			m, err := compileFilenamePattern(part, extended, fold)
 			if err != nil {
 				return nil, err
 			}
-			matches = m.matches
+			matches = m
+			if !dots && strings.HasPrefix(part, "(") && strings.Contains(part, ".") {
+				hidden, err = compileFilenamePattern(explicitDotPattern(part), extended, fold)
+				if err != nil {
+					return nil, err
+				}
+			}
 		} else {
 			re, err := pattern.Regexp(part, pattern.EntireString|pattern.NoGlobStar)
 			if err != nil {
@@ -1312,10 +1342,11 @@ func walkGlob(cfg *expand.Config, parts []globComponent, zsh, extended bool, mod
 			return parents(func(dir string) bool {
 				entries, _ := cfg.ReadDir2(dirName(dir))
 				for _, e := range entries {
+					match := matches
 					if !dots && e.Name()[0] == '.' && !strings.HasPrefix(part, ".") {
-						continue
+						match = hidden
 					}
-					if !matches(e.Name()) {
+					if match == nil || !match(e.Name()) {
 						continue
 					}
 					name := dir + e.Name()
