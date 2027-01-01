@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -231,6 +232,15 @@ func native(home string, args []string) error {
 		// Subshells retain the parent's previous directory.
 		if err := os.Setenv("OLDPWD", dir); err != nil {
 			return err
+		}
+		// Populate the login name only at shell startup. An explicit
+		// empty value or an unset in a parent shell must survive.
+		if _, ok := os.LookupEnv("LOGNAME"); !ok {
+			if account, err := user.Current(); err == nil && account.Username != "" {
+				if err := os.Setenv("LOGNAME", account.Username); err != nil {
+					return err
+				}
+			}
 		}
 		// The system Zsh 5.9 on macOS resets MODULE_PATH even if it
 		// was exported by the caller. This is parameter compatibility

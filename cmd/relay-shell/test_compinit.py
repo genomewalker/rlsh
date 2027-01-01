@@ -34,7 +34,7 @@ _demo.sh
 """
 
 
-def register(shell):
+def register(shell, with_login=True):
     with tempfile.TemporaryDirectory() as wd:
         root = Path(wd).resolve()
         functions = root / "fn"
@@ -51,6 +51,8 @@ def register(shell):
         env = dict(LOGNAME=pwd.getpwuid(os.getuid()).pw_name,
                    PATH="/usr/bin:/bin:/usr/sbin:/sbin", LC_ALL="C", PWD=str(root),
                    HOME=str(root), ZDOTDIR=str(root), RLSH_NO_PROFILE="1")
+        if not with_login:
+            env.pop("LOGNAME")
         proc = subprocess.run([shell, "-fc", script], cwd=root, env=env, timeout=15,
                               stdin=subprocess.DEVNULL, capture_output=True, text=True)
         assert proc.returncode == 0 and not proc.stderr, proc
@@ -63,4 +65,6 @@ assert expected == ["1 _demo.sh _demo.sh 1", "0 0 0 0",
                     "completion:.complete-word:_main_complete", "invoked"], expected
 actual = register(binary)
 assert actual == expected, (actual, expected)
+assert register(zsh, False) == expected
+assert register(binary, False) == expected
 print("compinit registration, insecure directory exclusion and widget binding passed")

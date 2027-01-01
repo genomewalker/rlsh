@@ -28,7 +28,7 @@ func nestedMask(src string, at int) string {
 			if src[i-1] != '$' {
 				return ""
 			}
-			// Only allow backslashes in recognized flag arguments.
+			// Recognized flag arguments may contain escapes.
 			// Still inspect every byte for unsafe nested syntax.
 			flagEnd = i + 1 + len(flagPrefix(src[i+1:]))
 			depth++
@@ -42,6 +42,12 @@ func nestedMask(src string, at int) string {
 			}
 		case '\\':
 			if i >= flagEnd {
+				// A literal backslash pair cannot quote the closing brace
+				// or hide a command substitution in a nested pattern.
+				if i+1 < len(src) && src[i+1] == '\\' {
+					i++
+					continue
+				}
 				return ""
 			}
 		case '\n', '\r', '\'', '"', 96, ';', '|', '&', '<', '>':

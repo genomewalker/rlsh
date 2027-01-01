@@ -61,3 +61,11 @@ func TestFlagJoinBound(t *testing.T) {
 		t.Fatal("accepted oversized repeated separator")
 	}
 }
+
+func TestNestedBackslashPair(t *testing.T) {
+	for _, suffix := range []string{"\\}", "$(touch marker)}", "`touch marker`}", "; id}", "| id}", "\n}"} {
+		if nestedMask("${x:-\\\\"+suffix, 0) != "" {
+			t.Errorf("masked unsafe nested suffix %q", suffix)
+		}
+	}
+}
