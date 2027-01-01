@@ -13,8 +13,9 @@ import (
 // consumed complete lines, and the parser normalizes compact groups.
 type inputParseError struct {
 	error
-	src  string
-	base int
+	src            string
+	base           int
+	closedDocument bool
 }
 
 func (e inputParseError) Unwrap() error { return e.error }
@@ -35,6 +36,9 @@ func misplacedToken(pe syntax.ParseError) bool {
 // compound command. For a stray token the prefix must parse on its own.
 // These probes have no continuation reader and cannot consume stdin.
 func (e inputParseError) canResumeStdin(noShortLoops bool) bool {
+	if e.closedDocument {
+		return true
+	}
 	pe, ok := e.error.(syntax.ParseError)
 	if !ok || strings.Contains(e.src, "<<") {
 		return false

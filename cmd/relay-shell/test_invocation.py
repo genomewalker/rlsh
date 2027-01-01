@@ -154,6 +154,25 @@ with tempfile.TemporaryDirectory() as d:
         got = run([exe, "-f"], src)
         assert not Path(d, "marker").exists(), got
         assert (got.returncode, got.stdout, got.stderr) == (1, "", "rlsh: parse error\n"), got
+    # Resume after a closed document with an unfinished substitution.
+    # Neither the command nor the substitution may run.
+    for header, body, stop in (
+        ("touch marker <<END", "$(touch marker", "END"),
+        ("cat <<-END", "$((1+", "\tEND"),
+        ("if ((0)) cat <<END", "$(touch marker", "END"),
+        ("for i (a b) cat <<END", "`touch marker", "END"),
+    ):
+        src = f"{header}\n{body}\n{stop}\nprint next:$?:$LINENO\n"
+        got = run([exe, "-f"], src)
+        assert not Path(d, "marker").exists(), (src, got)
+        assert (got.returncode, got.stdout, got.stderr) == (0, "next:1:4\n", "rlsh: parse error\n"), got
+    # An escaped newline, a pending second document or an unfinished
+    # enclosing block makes it unsafe to execute the following line.
+    for src in ("cat <<END\n$(true\\\nEND\ntouch marker\n",
+                "cat <<END <<MORE\n$(true\nEND\ntouch marker\n",
+                "if true; then cat <<END\n$(true\nEND\ntouch marker\n"):
+        got = run([exe, "-f"], src)
+        assert got.returncode != 0 and not Path(d, "marker").exists(), (src, got)
     # Report only the failed input unit. Keep previous output and never
     # expand anything in a malformed group, even when stdin stays open.
     for expr in ("[[ x -foo ( x && y ) ]]", "[[ -foo a () ]]", "[[ x = ]]",

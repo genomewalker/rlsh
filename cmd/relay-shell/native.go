@@ -724,6 +724,7 @@ const (
 	// Profiles, interactive input and parser probes must fail closed.
 	requireDelimiter inputMode = iota
 	scriptInput
+	stdinInput
 	evalString
 	commandString
 )
@@ -733,6 +734,11 @@ func parseSource(first string, next func() (string, error), grammar parseGrammar
 	used.observe(first)
 	var lines []string
 	var doc streamHeredoc
+	var stop string
+	var tabs, failed bool
+	if mode == stdinInput {
+		stop, tabs = simpleDocStop(first)
+	}
 	if mode != commandString {
 		doc.observe(first)
 	}
@@ -754,6 +760,9 @@ func parseSource(first string, next func() (string, error), grammar parseGrammar
 					return "", io.EOF
 				}
 				if at == len(lines) {
+					if failed {
+						return "", io.EOF
+					}
 					if doc.candidate {
 						probe = true
 						return "", io.EOF
@@ -764,6 +773,16 @@ func parseSource(first string, next func() (string, error), grammar parseGrammar
 						return "", err
 					}
 					lines = append(lines, s)
+					if stop != "" {
+						value := s
+						if tabs {
+							value = strings.TrimLeft(value, "\t")
+						}
+						if value == stop {
+							failed = failedDocument(first, stop, lines, grammar)
+							stop = ""
+						}
+					}
 					if mode != commandString {
 						doc.observe(s)
 					}
@@ -786,6 +805,11 @@ func parseSource(first string, next func() (string, error), grammar parseGrammar
 			}
 		}
 		list, full, query, err := parseMaskedLine(line, read, grammar, queries, newline)
+		if failed {
+			src := first + "\n" + strings.Join(lines, "\n")
+			pe := syntax.ParseError{Pos: conditionPos(src, strings.LastIndexByte(src, '\n')+1), Text: crossedHeredoc}
+			return nil, src, "", inputParseError{error: pe, src: src, closedDocument: true}
+		}
 		if readErr != nil && readErr != io.EOF {
 			return nil, "", "", readErr
 		}

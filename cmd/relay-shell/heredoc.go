@@ -249,7 +249,7 @@ func finishInputHeredoc(e inputParseError, grammar parseGrammar, mode inputMode,
 	// Scanner strips the last newline. A string reader already
 	// represents it with a final empty line. Preserve the original
 	// failed unit for diagnostics if the retry does not parse.
-	if mode == scriptInput && newline != nil && *newline {
+	if mode == stdinInput && newline != nil && *newline {
 		e.src += "\n"
 	}
 	for tries := 0; mode != commandString && tries < 64; tries++ {
@@ -525,4 +525,49 @@ func (h *streamHeredoc) close(first string, lines []string, err error, encode, d
 	}
 	parts := strings.Split(revised, "\n")
 	return parts[0], parts[1:]
+}
+
+// A failed substitution can swallow the delimiter and keep reading stdin.
+// Only stop at an unescaped delimiter of a single unquoted document
+// whose enclosing command parses completely with an empty body.
+func simpleDocStop(first string) (string, bool) {
+	if strings.Count(first, "<<") != 1 {
+		return "", false
+	}
+	_, tail, _ := strings.Cut(first, "<<")
+	tail, tabs := strings.CutPrefix(tail, "-")
+	stop := strings.Trim(tail, " \t")
+	if !namePattern.MatchString(stop) {
+		return "", false
+	}
+	return stop, tabs
+}
+
+func failedDocument(first, stop string, lines []string, grammar parseGrammar) bool {
+	if len(lines) < 2 {
+		return false
+	}
+	prev := lines[len(lines)-2]
+	if (len(prev)-len(strings.TrimRight(prev, "\\")))%2 != 0 {
+		return false
+	}
+	body := strings.Join(lines[:len(lines)-1], "\n") + "\n"
+	if !strings.Contains(body, "$(") && !strings.Contains(body, "`") {
+		return false
+	}
+	if _, err := syntax.NewParser().Document(strings.NewReader(body)); !syntax.IsIncomplete(err) {
+		return false
+	}
+	list, _, err := parseInput(first+"\n"+stop, func() (string, error) { return "", io.EOF }, true, grammar, nil)
+	if err != nil {
+		return false
+	}
+	found := false
+	syntax.Walk(&syntax.File{Stmts: list}, func(n syntax.Node) bool {
+		if r, ok := n.(*syntax.Redirect); ok && (r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc) && !quotedDelimiter(r) && r.Word.Lit() == stop {
+			found = true
+		}
+		return true
+	})
+	return found
 }
