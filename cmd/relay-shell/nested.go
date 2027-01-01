@@ -176,7 +176,7 @@ func (in *commandInput) defaultEnd(start, operand, depth int, budget *int) int {
 			if err != nil {
 				continue
 			}
-			p, err := singleParameter(stmts)
+			p, err := singleParameter(stmts, false)
 			if err != nil || !defaultOperator(p.Exp) || int(p.End().Offset()) != len("print ")+len(raw) {
 				return 0
 			}
@@ -257,11 +257,17 @@ type nestedResult struct {
 }
 
 func nestedValue(cfg *expand.Config, src string, quoted bool) (expand.Variable, error) {
+	// Restore the surrounding double quotes when parsing the original
+	// token. Apostrophes in a quoted default are literal, while quotes
+	// inside its command substitutions keep their own meaning.
+	if quoted {
+		src = `"` + src + `"`
+	}
 	stmts, _, err := parseCommand("print "+src, func() (string, error) { return "", io.EOF })
 	if err != nil {
 		return expand.Variable{}, errors.New("invalid nested parameter")
 	}
-	p, err := singleParameter(stmts)
+	p, err := singleParameter(stmts, quoted)
 	if err != nil {
 		return expand.Variable{}, err
 	}
@@ -282,7 +288,7 @@ func nestedValue(cfg *expand.Config, src string, quoted bool) (expand.Variable, 
 	return shellString(strings.Join(values, "")), nil
 }
 
-func singleParameter(stmts []*syntax.Stmt) (*syntax.ParamExp, error) {
+func singleParameter(stmts []*syntax.Stmt, quoted bool) (*syntax.ParamExp, error) {
 	invalid := errors.New("invalid nested parameter")
 	if len(stmts) != 1 || len(stmts[0].Redirs) != 0 {
 		return nil, invalid
@@ -291,7 +297,15 @@ func singleParameter(stmts []*syntax.Stmt) (*syntax.ParamExp, error) {
 	if !ok || len(call.Args) != 2 || len(call.Args[1].Parts) != 1 {
 		return nil, invalid
 	}
-	p, ok := call.Args[1].Parts[0].(*syntax.ParamExp)
+	part := call.Args[1].Parts[0]
+	if quoted {
+		q, ok := part.(*syntax.DblQuoted)
+		if !ok || q.Dollar || len(q.Parts) != 1 {
+			return nil, invalid
+		}
+		part = q.Parts[0]
+	}
+	p, ok := part.(*syntax.ParamExp)
 	if !ok {
 		return nil, invalid
 	}
