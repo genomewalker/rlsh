@@ -466,7 +466,25 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 					if err != nil || len(vals) == 0 {
 						return 0, err
 					}
-					return integerNumber(vals[0])
+					// A bare array element may name a scalar. Follow only
+					// identifiers, never expressions or shell substitutions.
+					value := vals[0]
+					if p.Index != nil {
+						for depth := 0; depth < 32 && syntax.ValidName(value); depth++ {
+							v := cfg.Env.Get(value)
+							if !v.IsSet() && !cfg.NoUnset {
+								return 0, nil
+							}
+							if v.Kind != expand.String {
+								return 0, errInteger
+							}
+							value = v.Str
+						}
+						if value == "" {
+							return 0, nil
+						}
+					}
+					return integerNumber(value)
 				}
 			}
 		}

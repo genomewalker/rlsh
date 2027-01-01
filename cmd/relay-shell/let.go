@@ -78,7 +78,7 @@ func letNumber(m *machine, env wordEnv, s string) (formatValue, error) {
 	if s == "" {
 		return formatValue{}, nil
 	}
-	if len(s) > 4096 || strings.Trim(s, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_#.+-*/%&|^~<>() \t!=?:,") != "" {
+	if len(s) > 4096 || strings.Trim(s, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_#.+-*/%&|^~<>() \t!=?:,[]") != "" {
 		return formatValue{}, errInteger
 	}
 	// mvdan has ** but lacks the compound assignment operator.

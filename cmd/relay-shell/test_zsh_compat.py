@@ -7,6 +7,23 @@ exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 glob_fixture = "mkdir abc def; touch xN xy x. abcd abc- abc+; ln -s abc link; "
 cases = [
+    ('let array read 0', "a=(foo bar); let 'n=a[1]'; print $? $n"),
+    ('let array read 1', "a=(23 7); let 'n=a[1]+a[2]'; print $? $n"),
+    ('let array read 2', 'a=(23 7); (( n=a[1]+a[2] )); print $? $n'),
+    ('let array read 3', 'a=(23 7); print $(( a[1]+a[2] ))'),
+    ('let array read 4', "a=(23 7); let 'n=a[-1]'; print $? $n"),
+    ('let array read 5', "a=(23 7); i=1; let 'n=a[i+1]'; print $? $n"),
+    ('let array read 6', "a=(23 7); let 'n=a[5]'; print $? $n"),
+    ('let array read 7', "typeset -A a=(xx 4); let 'n=a[xx]'; print $? $n"),
+    ('let array read 8', "a=(23 7); let 'n=a[0]'; print $? $n"),
+    ('let array read 9', "a=(23 7); let 'n=a[1]*2'; print $? $n"),
+    ('let array read 10', "foo=11; a=(foo bar); let 'n=a[1]'; print $? $n"),
+    ('let array read 11', "a=(old); a=(foo bar) let 'n=a[1]'; print $? $n $a"),
+    ('let array read 12', "a=(old); a=(7 10) let 'n=a[1]+a[2]'; print $? $n $a"),
+    ('let array read 13', "a=(3 4); let 'n=0 && a[1/0]'; print $? $n"),
+    ('let array read 14', "a=(3 4); let 'n=1 ? a[2] : a[1/0]'; print $? $n"),
+    ('let array read 15', "a=(foo); foo=bar; bar=9; let 'n=a[1]'; print $? $n"),
+    ('let array read 16', "a=(3 4); let 'n=a[1],n+=a[2]'; print $? $n"),
     ('array stage prefix 0', 'v=one a=(two) print -r -- ok | cat'),
     ('array stage prefix 1', 'v=one a=(two) pwd >output; print $?'),
     ('array stage prefix 2', 'v=one a=(two) dirs >output; print $?'),
