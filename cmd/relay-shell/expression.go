@@ -69,10 +69,6 @@ func bareExpression(s *syntax.Stmt) bool {
 }
 
 func (m *machine) expression(s *syntax.Stmt, cfg *expand.Config) {
-	if s.Background || len(s.Redirs) != 0 {
-		m.fail(fmt.Errorf("run expressions alone in the foreground"))
-		return
-	}
 	var ok bool
 	var err error
 	switch x := s.Cmd.(type) {

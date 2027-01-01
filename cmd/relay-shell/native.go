@@ -1481,6 +1481,7 @@ type command struct {
 	processPipes []*processPipe
 	jobText      string
 	printBuiltin bool
+	printStdout  bool
 	persist      bool
 	bindFD       bool
 	inline       func()
@@ -1867,8 +1868,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		}
 		return
 	case *syntax.TestClause, *syntax.ArithmCmd:
-		m.expression(s, cfg)
-		return
+		if !s.Background && len(s.Redirs) == 0 {
+			m.expression(s, cfg)
+			return
+		}
 	}
 	scratch, err := newScratch(m.stateHome, "rlsh", m.goal, m.runRef)
 	if err != nil {
@@ -2013,6 +2016,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 			}
 			c.argv = []string{name}
+		case *syntax.TestClause, *syntax.ArithmCmd:
+			// Evaluate the tail under its redirects with the incoming status
+			// and pipeline. Earlier stages and background writes stay local.
+			if st == last && canInline {
+				c.inline = func() { m.expression(st, cfg) }
+			} else if err := childStage(); err != nil {
+				return err
+			}
 		case *syntax.BinaryCmd, *syntax.Block, *syntax.Subshell, *syntax.IfClause, *syntax.ForClause, *syntax.WhileClause, *syntax.CaseClause:
 			bare := *st
 			bare.Redirs = nil
@@ -3004,7 +3015,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "export", "local", "readonly", "typeset", "declare", "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
+		case "let", "export", "local", "readonly", "typeset", "declare", "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
 			if !canInline || i != len(cmds)-1 {
 				var program bytes.Buffer
 				if err := m.childOptions(&program); err != nil {
@@ -3035,7 +3046,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return
 			}
 			continue
-		case "path-unique", "let", "bind", "goal", "resume", "again", "fg", "bg":
+		case "path-unique", "bind", "goal", "resume", "again", "fg", "bg":
 			if !single || len(c.env) > 0 {
 				m.fail(errors.New("stateful command must run alone in foreground"))
 				return
@@ -3058,13 +3069,16 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			c.argv = append([]string{m.exe, a[0], m.goal}, a[1:]...)
 		case "print", "echo", "printf":
 			c.printBuiltin = true
+			c.printStdout = a[0] != "print"
 			c.argv = []string{m.exe, "native", printStage, a[0]}
 			context := m.printContext(a)
 			var words []string
 			if a[0] == "printf" {
 				words = a[1:]
 			} else if a[0] == "print" {
-				if opt, w, _ := parsePrint(a[1:]); opt.format != nil {
+				opt, w, err := parsePrint(a[1:])
+				c.printStdout = err == nil && opt.fd == 1 && !opt.coprocess
+				if opt.format != nil {
 					words = w
 				}
 			}

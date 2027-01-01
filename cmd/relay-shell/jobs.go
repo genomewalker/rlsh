@@ -347,17 +347,27 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 			j.stages = append(j.stages, jobStage{p.Pid, cmds[i].jobText})
 		}
 		p.Release()
-		// Zsh starts a builtin before the next stage opens its redirects.
-		// When that stage failed, allow a finite print to put its first
-		// bytes into the pipe before dropping the reader. Never drain it:
-		// a large write must still get SIGPIPE. Close our writer first so
-		// an empty print also wakes the poll at EOF.
-		if c.printBuiltin && len(c.redirects) == 0 && i+1 < len(cmds) && j.codes[i+1] != 0 && len(cmds[i+1].redirects) > 0 {
+		// An inline tail may finish before a short print even starts.
+		// Give the producer its first write before closing the reader,
+		// including when the consumer failed to open a redirect. Never
+		// drain the pipe: oversized writes must still get SIGPIPE.
+		if c.printBuiltin && len(c.redirects) == 0 && i+1 < len(cmds) {
+			next := cmds[i+1]
+			failedOpen := j.codes[i+1] != 0 && len(next.redirects) > 0
+			timeout := -1
+			if !failedOpen {
+				if next.inline == nil || len(next.redirects) != 0 || !c.printStdout {
+					continue
+				}
+				// Do not hold up the consumer if the producer stalls.
+				timeout = 100
+			}
+			// Close our writer first so an empty print wakes the poll at EOF.
 			if reader := pipeReaders[i+1]; reader != nil {
 				files[i][1].Close()
 				poll := []unix.PollFd{{Fd: int32(reader.Fd()), Events: unix.POLLIN}}
 				for {
-					if _, err := unix.Poll(poll, -1); err != syscall.EINTR {
+					if _, err := unix.Poll(poll, timeout); err != syscall.EINTR {
 						break
 					}
 				}

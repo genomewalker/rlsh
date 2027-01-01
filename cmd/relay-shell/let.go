@@ -21,6 +21,12 @@ func maskLet(src string, stmts []*syntax.Stmt, err error, masks, groups map[int]
 	}
 	if e, ok := err.(syntax.ParseError); ok {
 		at := int(e.Pos.Offset())
+		// The arithmetic lexer splits |& before returning the let
+		// clause. Recover command positions from the prefix only.
+		if e.Text == "| must be followed by a statement" && at < len(src) && strings.HasPrefix(src[at:], "|&") {
+			f, _ := syntax.NewParser(syntax.RecoverErrors(64)).Parse(strings.NewReader(src[:at]), "")
+			stmts = f.Stmts
+		}
 		if e.Text == "\"let\" must be followed by an expression" {
 			mark(at)
 		}
