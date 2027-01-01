@@ -13,7 +13,7 @@ func TestGlobWordRecovery(t *testing.T) {
 		}
 	}
 	for _, body := range []string{"$(touch BAD)", "`touch BAD`", "$name", "a;b", "a|b", "a&b", "a>b", "a<b", "a\nb", "a\\b", "'a'", "\"a\""} {
-		for _, q := range []string{"(P[" + body + "])", "(n:s/" + body + "/x/)"} {
+		for _, q := range []string{"(P[" + body + "])", "(Nf[" + body + "])", "(f:" + body + ":)", "(n:s/" + body + "/x/)"} {
 			if qualifierAt("x"+q, 1, false) != "" || qualifierSuffix.MatchString("x"+q) {
 				t.Errorf("accepted shell syntax in %q", q)
 			}

@@ -24,12 +24,15 @@ const (
 	// Include incomplete numbers so the parser can diagnose a missing
 	// operand before a later unknown attribute.
 	qualifierCount = `(?:L[pPkKmMgGtT]?|l|[amc][smhdwM]?)[+-]?[0-9]*|d[0-9]*`
-	qualifierTest  = qualifierCount + "|" + `[NDMn./@*,^prwxAIERWXsSt=UGF-]|%[bc]?|[oO][nmLacN]|\[-?[0-9]{1,9}(?:,-?[0-9]{1,9})?\]|f:(?:[ug]\+[rwxs]+|o\+[rwxt]+):|` + qualifierID
-	qualifierItem  = `(?:` + qualifierTest + `|` + qualifierParam + `|[ug](?:` + qualifierParam + `|:` + qualifierParam + `:))`
+	qualifierTest  = qualifierCount + "|" + `[NDMn./@*,^prwxAIERWXsSt=UGF-]|%[bc]?|[oO][nmLacN]|\[-?[0-9]{1,9}(?:,-?[0-9]{1,9})?\]|` + qualifierID
+	// Recognize a complete mode before ownership substitutions. The
+	// broader qualifierWord below also admits incomplete modes for diagnostics.
+	qualifierMode = `f(?:[+=-]?[0-7?]+|:[a-zA-Z0-9+,=?-]+:|\[[a-zA-Z0-9+,=?-]+\]|/[a-zA-Z0-9+,=?-]+/)`
+	qualifierItem = `(?:` + qualifierMode + "|" + qualifierTest + `|` + qualifierParam + `|[ug](?:` + qualifierParam + `|:` + qualifierParam + `:))`
 	// Leave quotes, expansions and shell control operators to the parser.
-	// After P, exact word boundaries depend on the chosen delimiter.
-	qualifierWord   = `P[a-zA-Z0-9_ .,+:!#=/@%{}\[\]^*-]*`
-	qualifierPath   = `:[a-zA-Z0-9:^_./\[\],-]*`
+	// After P or f, exact word boundaries depend on the chosen delimiter.
+	qualifierWord   = `(?:f[a-zA-Z0-9_.,+:!#=/@%{}\[\]^*?-]*|P[a-zA-Z0-9_ .,+:!#=/@%{}\[\]^*-]*)`
+	qualifierPath   = `:[a-zA-Z0-9:^_./\[\],=-]*`
 	qualifierSyntax = `\((?:#q|` + qualifierPath + `|(?:#q)?(?:` + qualifierItem + `*(?:` + qualifierWord + `)|` + qualifierItem + `+(?:` + qualifierPath + `)?))\)`
 )
 
@@ -135,7 +138,7 @@ type fileTest struct {
 	kind           byte
 	follow, negate bool
 	id             uint32
-	mask           os.FileMode
+	permissions    globPermissions
 	count          globCount
 	device         byte
 }
@@ -243,34 +246,131 @@ func accountID(token string) (uint32, error) {
 	return uint32(n), err
 }
 
-func permissionMask(token string) os.FileMode {
-	var bits os.FileMode
-	for _, r := range token[4 : len(token)-1] {
-		switch r {
-		case 'r':
-			bits |= 4
-		case 'w':
-			bits |= 2
-		case 'x':
-			bits |= 1
+// Use Unix mode bits here so a fourth octal digit can select setuid,
+// setgid and sticky along with the ordinary permissions.
+type globPermissions struct {
+	required, forbidden uint16
+}
+
+func (p *globPermissions) add(op byte, mask, bits uint16) {
+	switch op {
+	case '+':
+		p.required |= bits
+	case '-':
+		p.forbidden |= bits
+	default:
+		p.required |= bits
+		p.forbidden |= mask &^ bits
+	}
+}
+
+func globOctalDigit(c byte) bool {
+	return c >= '0' && c <= '7' || c == '?'
+}
+
+func parseGlobPermissions(s string) (globPermissions, string, error) {
+	var p globPermissions
+	invalid := fmt.Errorf("invalid mode specification")
+	if len(s) < 2 {
+		return p, "", invalid
+	}
+	var spec, tail string
+	if globOctalDigit(s[1]) || strings.IndexByte("+-=", s[1]) >= 0 {
+		end := 1
+		if !globOctalDigit(s[end]) {
+			end++
+		}
+		for end < len(s) && globOctalDigit(s[end]) {
+			end++
+		}
+		spec, tail = s[1:end], s[end:]
+	} else {
+		var err error
+		spec, tail, err = globWordArgument(s)
+		if err != nil {
+			return p, "", invalid
 		}
 	}
-	switch token[2] {
-	case 'u':
-		bits <<= 6
-		if strings.Contains(token, "s") {
-			bits |= os.ModeSetuid
+	for {
+		var classes uint16
+		for len(spec) > 0 {
+			switch spec[0] {
+			case 'u':
+				classes |= 04700
+			case 'g':
+				classes |= 02070
+			case 'o':
+				classes |= 01007
+			case 'a':
+				classes |= 07777
+			default:
+				goto operator
+			}
+			spec = spec[1:]
 		}
-	case 'g':
-		bits <<= 3
-		if strings.Contains(token, "s") {
-			bits |= os.ModeSetgid
+	operator:
+		op := byte('=')
+		explicit := len(spec) > 0 && strings.IndexByte("+-=", spec[0]) >= 0
+		if explicit {
+			op, spec = spec[0], spec[1:]
 		}
+		var bits uint16
+		if classes == 0 {
+			// Each supplied digit selects a triplet. Omitted leading
+			// digits and ? positions impose no constraint.
+			if spec == "" && !explicit {
+				return p, "", invalid
+			}
+			var mask uint16
+			for i := 0; i < len(spec); i++ {
+				bits, mask = bits<<3, mask<<3
+				if spec[i] == '?' {
+					continue
+				}
+				if !globOctalDigit(spec[i]) {
+					return p, "", invalid
+				}
+				bits |= uint16(spec[i] - '0')
+				mask |= 7
+			}
+			mask &= 07777
+			p.add(op, mask, bits&mask)
+			// An exact numeric suffix limits comparison to its selected
+			// triplets. Preserve any contradiction with earlier clauses.
+			if op == '=' && p.required&p.forbidden == 0 {
+				p.required &= mask
+				p.forbidden &= mask
+			}
+			return p, tail, nil
+		}
+		// Symbolic clauses are simultaneous requirements, not chmod
+		// operations. Contradictions must never match.
+		word, rest, more := strings.Cut(spec, ",")
+		for _, c := range word {
+			switch c {
+			case 'r':
+				bits |= 0444
+			case 'w':
+				bits |= 0222
+			case 'x':
+				bits |= 0111
+			case 's':
+				bits |= 06000
+			case 't':
+				bits |= 01000
+			default:
+				if c < '0' || c > '7' {
+					return p, "", invalid
+				}
+				bits |= uint16(c-'0') * 0111
+			}
+		}
+		p.add(op, classes, bits&classes)
+		if !more {
+			return p, tail, nil
+		}
+		spec = rest
 	}
-	if strings.Contains(token, "t") {
-		bits |= os.ModeSticky
-	}
-	return bits
 }
 
 // P adds one literal argument per match. Brackets close with their
@@ -328,8 +428,20 @@ func parseGlobModifiers(q string, mods globModifiers) (globModifiers, error) {
 			rest = tail
 			continue
 		}
+		if rest[0] == 'f' {
+			permissions, tail, err := parseGlobPermissions(rest)
+			if err != nil {
+				return mods, err
+			}
+			clause = append(clause, fileTest{kind: 'f', negate: negate, follow: follow, permissions: permissions})
+			rest = tail
+			continue
+		}
 		token := qualifierToken.FindString(rest)
 		if token == "" {
+			if rest[0] == 'u' || rest[0] == 'g' {
+				return mods, fmt.Errorf("missing delimiter for '%c' glob qualifier", rest[0])
+			}
 			if strings.ContainsRune(unknownAttributes, rune(rest[0])) {
 				return mods, fmt.Errorf("unknown file attribute: %c", rest[0])
 			}
@@ -399,14 +511,16 @@ func parseGlobModifiers(q string, mods globModifiers) (globModifiers, error) {
 					return mods, err
 				}
 				t.id = id
-			case 'f':
-				t.mask = permissionMask(token)
 			}
 			clause = append(clause, t)
 		}
 	}
 	if len(clause) > 0 {
 		mods.clauses = append(mods.clauses, clause)
+	} else {
+		// A trailing alternative with only modifiers leaves the glob
+		// unfiltered. Empty alternatives before a test are ignored.
+		mods.clauses = nil
 	}
 	mods.order = keys.String()
 	return mods, nil
@@ -567,7 +681,9 @@ func (t fileTest) matches(path string, info os.FileInfo) bool {
 		// Truncate even future ages toward zero, unlike size units.
 		return t.count.compare((t.count.reference - stamp) / t.count.unit)
 	case 'f':
-		return mode&t.mask == t.mask
+		bits := uint16(info.Sys().(*syscall.Stat_t).Mode)
+		p := t.permissions
+		return bits&p.required == p.required && bits&p.forbidden == 0
 	case 'u':
 		return info.Sys().(*syscall.Stat_t).Uid == t.id
 	case 'g':
