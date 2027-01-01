@@ -158,7 +158,8 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		}
 		for at, word := range masks {
 			fill := "_"
-			if qualifiers[at+len(word)] != "" || strings.HasPrefix(groups[at], "<") {
+			// A placeholder next to $name must not extend its identifier.
+			if arrayPrefixes[at] != "" || qualifiers[at+len(word)] != "" || strings.HasPrefix(groups[at], "<") {
 				fill = "."
 			}
 			copy(buf[at:], strings.Repeat(fill, len(word)))
@@ -668,11 +669,22 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				if b.Index != nil {
 					delete(arrayAppends, int(b.Index.End().Offset()))
 				}
-				if b.Value != nil && len(b.Value.Parts) > 0 {
-					pos := int(b.Value.Pos().Offset())
-					if lit, ok := b.Value.Parts[0].(*syntax.Lit); ok && arrayPrefixes[pos] != "" && strings.HasPrefix(lit.Value, strings.Repeat("_", len(arrayPrefixes[pos]))) {
-						lit.Value = arrayPrefixes[pos] + lit.Value[len(arrayPrefixes[pos]):]
-						delete(arrayPrefixes, pos)
+				if b.Value != nil && len(arrayPrefixes) != 0 {
+					// A subscript can follow a short parameter anywhere in
+					// the word. Restore only direct literal parts of this element.
+					for _, part := range b.Value.Parts {
+						lit, ok := part.(*syntax.Lit)
+						if !ok {
+							continue
+						}
+						start := int(lit.Pos().Offset())
+						for pos, mask := range arrayPrefixes {
+							i := pos - start
+							if i >= 0 && i+len(mask) <= len(lit.Value) && lit.Value[i:i+len(mask)] == strings.Repeat(".", len(mask)) {
+								lit.Value = lit.Value[:i] + mask + lit.Value[i+len(mask):]
+								delete(arrayPrefixes, pos)
+							}
+						}
 					}
 				}
 			case *syntax.Lit:
