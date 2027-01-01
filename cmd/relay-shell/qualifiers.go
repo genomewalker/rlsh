@@ -521,7 +521,6 @@ func parseGlobModifiers(q string, mods globModifiers) (globModifiers, error) {
 				t.kind, t.id = 'u', uint32(os.Geteuid())
 			case 'G':
 				t.kind, t.id = 'g', uint32(os.Getegid())
-
 			}
 			clause = append(clause, t)
 		}
@@ -944,7 +943,9 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 	if len(values) > 0 || cfg.NullGlob || mods.null {
 		return values, nil
 	}
-	literal, err := expand.Literal(&opts, original)
+	// The matcher already validated any *(...) or ?(...) group. Keep
+	// its original spelling for a non-match or a literal fallback.
+	literal, err := expand.Literal(&opts, groupedGlob(original))
 	if err != nil {
 		return nil, err
 	}

@@ -41,7 +41,7 @@ func scanGlobGroup(s string, context groupContext, parts *[][2]int) string {
 		return ""
 	}
 	depth := 0
-	alternative := false
+	alternative, nested := false, false
 	for i := 0; i < len(s); i++ {
 		c := rune(s[i])
 		switch {
@@ -53,8 +53,14 @@ func scanGlobGroup(s string, context groupContext, parts *[][2]int) string {
 			*parts = append(*parts, [2]int{i, i + len(part)})
 			i += len(part) - 1
 		case c == '(':
+			// A nested group forces pattern interpretation even without
+			// an explicit alternative. A simple suffix may be a qualifier.
+			nested = nested || depth > 0
 			depth++
 		case c == ')':
+			if context == argumentGroup && s[i-1] == '(' {
+				return ""
+			}
 			depth--
 			if depth == 0 {
 				g := s[:i+1]
@@ -62,7 +68,7 @@ func scanGlobGroup(s string, context groupContext, parts *[][2]int) string {
 					return ""
 				}
 				continued := i+1 < len(s) && strings.ContainsRune("#(.?*", rune(s[i+1]))
-				if alternative || context != argumentGroup || continued || g == "(#i)" || g == "(#I)" {
+				if alternative || nested || context != argumentGroup || continued || g == "(#i)" || g == "(#I)" {
 					return g
 				}
 				return ""
@@ -83,6 +89,7 @@ func scanGlobGroup(s string, context groupContext, parts *[][2]int) string {
 		case context == testGroup && strings.ContainsRune(" \t=/,+", c):
 		case context == testGroup && c == '\\' && i+1 < len(s) && strings.ContainsRune("$`()|~*?#\\", rune(s[i+1])):
 			i++
+		case c == '+' && depth > 1:
 		case groupChar(c):
 		default:
 			return ""

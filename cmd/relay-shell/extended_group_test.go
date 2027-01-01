@@ -23,3 +23,16 @@ func TestMixedGroupKeepsShellSyntaxOut(t *testing.T) {
 		}
 	}
 }
+
+func TestNestedArgumentGroup(t *testing.T) {
+	for _, raw := range []string{"(a(b))", "(a(b(c)))", "(Nf(u+r))"} {
+		if globGroup(raw, argumentGroup) != raw {
+			t.Errorf("lost nested pattern %q", raw)
+		}
+	}
+	for _, raw := range []string{"(N)", "(a())", "(a(b)", "(a($(cmd)))", "(a(b;cmd))", "(a(b>out))", "(a(b&cmd))", "(a(`cmd`))"} {
+		if globGroup(raw, argumentGroup) != "" {
+			t.Errorf("accepted non-pattern %q", raw)
+		}
+	}
+}
