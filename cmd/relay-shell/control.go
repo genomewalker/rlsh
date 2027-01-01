@@ -90,6 +90,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	var result []*syntax.Stmt
 	empty := map[int]bool{}
 	tails := map[int]bool{}
+	bodies := map[int]bool{}
 	consume := func(stmts []*syntax.Stmt) bool {
 		if parser.Incomplete() {
 			return true
@@ -158,6 +159,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		}
 		for pos := range in.apostrophes {
 			buf[pos] = '.'
+		}
+		for pos := range bodies {
+			buf[pos] = ';'
 		}
 		for pos := range tails {
 			copy(buf[pos:], "; ")
@@ -282,6 +286,18 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			if len(clobber) != count {
 				err = replay(syntax.LangBash)
 				continue
+			}
+		}
+		if !in.disabled["else"] && strings.Contains(in.source.String(), "else") {
+			src := replayed
+			src += in.source.String()[len(src):]
+			if pos, at := misplacedElse(src, result, err); pos.IsValid() {
+				if at >= 0 && !bodies[at] {
+					bodies[at] = true
+					err = replay(syntax.LangBash)
+					continue
+				}
+				err = syntax.ParseError{Pos: pos, Text: `"else" can only be used in an if`}
 			}
 		}
 		if maskDisown(in.source.String(), result, err, suffix) {
@@ -425,6 +441,11 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		if len(current) < len(src) {
 			// A replay may have requested further physical lines.
 			current += src[len(current):]
+		}
+		if pos := emptyBody(current, e); pos >= 0 && !bodies[pos] {
+			bodies[pos] = true
+			err = replay(syntax.LangBash)
+			continue
 		}
 		if pos := logicalTail(current, e); pos >= 0 && !tails[pos] {
 			if strings.HasPrefix(current[skipListSpace(current, pos+2):], ";;") {

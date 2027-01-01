@@ -100,7 +100,9 @@ func parseDiagnostic(src string, err error) string {
 	switch {
 	case e.Text == `"}" can only be used to close a block`, e.Text == ") can only be used to close a subshell":
 		token = src[pos : pos+1]
-	case e.Text == `"then" can only be used in an if`, e.Text == `"fi" can only be used to end an if`, e.Text == `"done" can only be used to end a loop`:
+	case e.Text == `"else" can only be used in an if`, e.Text == `"elif" can only be used in an if`,
+		e.Text == `"do" can only be used in a loop`, e.Text == `"esac" can only be used to end a case`,
+		e.Text == `"then" can only be used in an if`, e.Text == `"fi" can only be used to end an if`, e.Text == `"done" can only be used to end a loop`:
 		token, _, _ = strings.Cut(e.Text[1:], `"`)
 	case strings.HasPrefix(e.Text, quote):
 		return "unmatched " + strings.TrimPrefix(e.Text, quote)

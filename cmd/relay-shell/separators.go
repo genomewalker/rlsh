@@ -48,7 +48,7 @@ func emptySeparator(src string, e syntax.ParseError) int {
 				// Preserve the last separator in an otherwise empty branch.
 				tail := src[skipListSpace(src, sep+1):]
 				for _, end := range []string{"fi", "else", "elif", "done"} {
-					if strings.HasPrefix(tail, end) && (len(tail) == len(end) || strings.ContainsRune(" \t\n;&|)", rune(tail[len(end)]))) {
+					if listKeyword(tail, end) {
 						return -1
 					}
 				}
@@ -119,7 +119,9 @@ func logicalTail(src string, e syntax.ParseError) int {
 	}
 	if !isLogical(e) {
 		switch e.Text {
-		case `"}" can only be used to close a block`, `"then" can only be used in an if`, `"fi" can only be used to end an if`, `"done" can only be used to end a loop`:
+		case `"}" can only be used to close a block`, `"then" can only be used in an if`,
+			`"else" can only be used in an if`, `"elif" can only be used in an if`, `"fi" can only be used to end an if`,
+			`"do" can only be used in a loop`, `"done" can only be used to end a loop`, `"esac" can only be used to end a case`:
 			// Bash reports the closing keyword, not the operator. Require
 			// a matching parser error on the prefix to exclude quoted text.
 			if !strings.Contains(src[:at], "&&") && !strings.Contains(src[:at], "||") {
@@ -154,4 +156,99 @@ func logicalTail(src string, e syntax.ParseError) int {
 		return -1
 	}
 	return at
+}
+
+// Bash also accepts "else" as a command after a list operator. In Zsh
+// it is a reserved word, even if the command would be short-circuited.
+func misplacedElse(src string, stmts []*syntax.Stmt, err error) (syntax.Pos, int) {
+	sep := -1
+	var found syntax.Pos
+	if err != nil {
+		// A compound else body can fail before the parser returns a
+		// statement. Verify the operator on the prefix, never by spelling
+		// alone (comments, quotes and here-documents can contain both).
+		for off, probes := 0, 0; off < len(src) && probes < 128; {
+			at := strings.IndexAny(src[off:], "&|")
+			if at < 0 {
+				break
+			}
+			at += off
+			off = at + 1
+			if off < len(src) && (src[off] == src[at] || src[at] == '|' && src[off] == '&') {
+				off++
+			}
+			i := skipListSpace(src, off)
+			if !listKeyword(src[i:], "else") {
+				continue
+			}
+			probes++
+			_, e := syntax.NewParser().Parse(strings.NewReader(src[:i]), "")
+			pe, ok := e.(syntax.ParseError)
+			if ok && int(pe.Pos.Offset()) == at && pe.Text == src[at:off]+" must be followed by a statement" {
+				return syntax.NewPos(uint(i), uint(1+strings.Count(src[:i], "\n")), uint(i-strings.LastIndexByte(src[:i], '\n'))), -1
+			}
+		}
+		return found, sep
+	}
+	for _, st := range stmts {
+		syntax.Walk(st, func(n syntax.Node) bool {
+			if found.IsValid() {
+				return false
+			}
+			switch x := n.(type) {
+			case *syntax.Stmt:
+				c, ok := x.Cmd.(*syntax.CallExpr)
+				if !ok || len(c.Args) == 0 || c.Args[0].Lit() != "else" {
+					break
+				}
+				found = c.Args[0].Pos()
+				// A leading assignment or redirect is itself a command.
+				// Separate it from the branch only at an actual blank.
+				at := int(found.Offset())
+				if at > 0 && at <= len(src) && (src[at-1] == ' ' || src[at-1] == '\t') && (len(c.Assigns) > 0 || len(x.Redirs) > 0 && x.Redirs[0].Pos().Offset() < found.Offset()) {
+					sep = at - 1
+				}
+			case *syntax.FuncDecl:
+				if !x.RsrvWord && x.Name != nil && x.Name.Value == "else" {
+					found = x.Name.Pos()
+				}
+			}
+			if found.IsValid() && (int(found.Offset()) >= len(src) || !listKeyword(src[found.Offset():], "else")) {
+				found = syntax.Pos{}
+				sep = -1
+			}
+			return true
+		})
+	}
+	return found, sep
+}
+
+func listKeyword(tail, word string) bool {
+	return strings.HasPrefix(tail, word) && (len(tail) == len(word) || strings.ContainsRune(" \t\n;&|()<>", rune(tail[len(word)])))
+}
+
+// Bash requires a separator in an otherwise empty body. Only substitute
+// a blank directly after the reported keyword, never a condition or code.
+func emptyBody(src string, e syntax.ParseError) int {
+	var word string
+	switch e.Text {
+	case `"then" must be followed by a statement list`:
+		word = "then"
+	case `"else" must be followed by a statement list`:
+		word = "else"
+	case `"do" must be followed by a statement list`:
+		word = "do"
+	default:
+		return -1
+	}
+	at := int(e.Pos.Offset())
+	end := at + len(word)
+	if end >= len(src) || src[at:end] != word || (src[end] != ' ' && src[end] != '\t') {
+		return -1
+	}
+	tail := src[skipListSpace(src, end):]
+	if word == "do" && listKeyword(tail, "done") || word != "do" && listKeyword(tail, "fi") || word == "then" && (listKeyword(tail, "else") || listKeyword(tail, "elif")) {
+		return end
+	}
+	return -1
 }
