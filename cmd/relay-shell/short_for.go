@@ -1,0 +1,218 @@
+package main
+
+import (
+	"io"
+	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
+)
+
+const forBodyError = `"for foo [in words]" must be followed by "do"`
+
+// Rewrite only at a rejected for keyword. Reparse the complete source
+// before execution, including the enclosing command and any continuations.
+func prepareShortFor(src string, pe syntax.ParseError, next func() (string, error)) (string, bool) {
+	at := int(pe.Pos.Offset())
+	if at >= len(src) || !listKeyword(src[at:], "for") {
+		return "", false
+	}
+	switch pe.Text {
+	case forHeaderError:
+		return parenthesizedFor(src, at, next)
+	case forBodyError:
+		return wrapForBody(src, at, next, false)
+	}
+	return "", false
+}
+
+// Words stops at the actual closing token, ignoring parentheses inside
+// quotes, parameter expansions, substitutions and escaped literals.
+func parenthesizedFor(src string, at int, next func() (string, error)) (string, bool) {
+	pos, names, ok := scanIteratorNames(src, at, true)
+	if !ok {
+		return "", false
+	}
+	head := pos + len(names)
+	tail := strings.TrimLeft(src[head:], " \t")
+	if !strings.HasPrefix(tail, "(") {
+		return "", false
+	}
+	start := len(src) - len(tail) + 1
+	for {
+		// Retain the source of each word. Copying raw newlines between
+		// items into an "in" list would start a command at the next item.
+		var items []string
+		err := syntax.NewParser().Words(strings.NewReader(src[start:]), func(w *syntax.Word) bool {
+			lo, hi := start+int(w.Pos().Offset()), start+int(w.End().Offset())
+			if hi > len(src) || lo >= hi {
+				return false
+			}
+			items = append(items, src[lo:hi])
+			return true
+		})
+		if e, ok := err.(syntax.ParseError); ok && e.Text == ") is not a valid word" {
+			end := start + int(e.Pos.Offset())
+			if end >= len(src) || src[end] != ')' {
+				return "", false
+			}
+			rest := strings.TrimLeft(src[end+1:], " \t")
+			if end == start {
+				// Adjacent parentheses introduce an anonymous function.
+				if strings.HasPrefix(rest, "{") {
+					return src[:head] + "; () " + rest, true
+				}
+				if listKeyword(rest, "do") {
+					return "", false
+				}
+				return wrapForBody(src[:head]+"; "+rest, at, next, true)
+			}
+			sep := "; "
+			if strings.HasPrefix(rest, ";") {
+				sep = ""
+			}
+			return src[:head] + " in " + strings.Join(items, " ") + sep + rest, true
+		}
+		if err != nil && !syntax.IsIncomplete(err) || next == nil {
+			return "", false
+		}
+		line, err := next()
+		if err != nil {
+			return "", false
+		}
+		src += "\n" + line
+	}
+}
+
+// A short body consists of one sublist. Use the recovered loop only
+// to locate that sublist, preserving its pipelines and logical tails.
+// Leave the terminator outside the loop, along with any later commands.
+func wrapForBody(src string, at int, next func() (string, error), anonymous bool) (string, bool) {
+	for {
+		list, err := probeGroups(src)
+		if pe, ok := err.(syntax.ParseError); ok && pe.Text == forHeaderError && int(pe.Pos.Offset()) > at {
+			return parenthesizedFor(src, int(pe.Pos.Offset()), next)
+		}
+		// Finish reading here-documents before locating the end of the
+		// command. Never inspect a here-document as loop syntax.
+		if pe, ok := err.(syntax.ParseError); ok && strings.HasPrefix(pe.Text, "unclosed here-document") && next != nil {
+			line, err := next()
+			if err != nil {
+				return "", false
+			}
+			src += "\n" + line
+			continue
+		}
+		// An operator immediately after the list belongs to the whole
+		// loop. Verify the inserted body begins at precisely this offset.
+		if pe, ok := err.(syntax.ParseError); ok && !anonymous {
+			pos := int(pe.Pos.Offset())
+			if pos > at && pos < len(src) && strings.ContainsAny(src[pos:pos+1], "&|") {
+				candidate := src[:pos] + "do :; done " + src[pos:]
+				probe, _ := probeGroups(candidate)
+				found := false
+				for _, st := range probe {
+					syntax.Walk(st, func(n syntax.Node) bool {
+						if f, ok := n.(*syntax.ForClause); ok && int(f.ForPos.Offset()) == at && int(f.DoPos.Offset()) == pos {
+							found = true
+						}
+						return !found
+					})
+				}
+				if found {
+					return candidate, true
+				}
+			}
+		}
+		var loop *syntax.ForClause
+		for _, st := range list {
+			syntax.Walk(st, func(n syntax.Node) bool {
+				if f, ok := n.(*syntax.ForClause); ok && int(f.ForPos.Offset()) == at && f.DoPos.IsRecovered() {
+					loop = f
+				}
+				return loop == nil
+			})
+		}
+		if loop == nil {
+			return "", false
+		}
+		headerEnd := int(loop.Loop.End().Offset())
+		if headerEnd > len(src) {
+			return "", false
+		}
+		tail := strings.TrimLeft(src[headerEnd:], " \t")
+		separated := strings.HasPrefix(tail, ";") || strings.HasPrefix(tail, "\n")
+		if len(loop.Do) == 0 {
+			if separated {
+				pos := skipListSpace(src, len(src)-len(tail)+1)
+				if pos < len(src) && src[pos] == ';' && !strings.HasPrefix(src[pos:], ";;") {
+					src = src[:pos] + " " + src[pos+1:]
+					continue
+				}
+			}
+			return "", false
+		}
+		body := loop.Do[0]
+		// Close nested short forms from the inside out.
+		if !anonymous {
+			for {
+				inner, ok := body.Cmd.(*syntax.ForClause)
+				if !ok || !inner.DoPos.IsRecovered() || len(inner.Do) == 0 {
+					break
+				}
+				body = inner.Do[0]
+			}
+		}
+		if body.Pos().IsValid() && !body.Pos().IsRecovered() && body.End().IsValid() && !body.End().IsRecovered() {
+			start, end := int(body.Pos().Offset()), int(body.End().Offset())
+			if body.Semicolon.IsValid() {
+				end = int(body.Semicolon.Offset())
+			}
+			if start <= at || end <= start || end > len(src) {
+				return "", false
+			}
+			// A backslash outside the final word continues the command.
+			if next != nil && strings.TrimLeft(src[end:], " \t") == "\\" {
+				line, err := next()
+				if err == nil {
+					src += "\n" + line
+					continue
+				}
+			}
+			command := src[start:end]
+			closeBody := "; done"
+			// A here-document delimiter must occupy its own line.
+			syntax.Walk(body, func(n syntax.Node) bool {
+				if r, ok := n.(*syntax.Redirect); ok && r.Hdoc != nil && int(r.End().Offset()) == end {
+					closeBody = "\ndone"
+				}
+				return true
+			})
+			if anonymous {
+				command = anonymousOpen + command + "; } )"
+			}
+			return src[:start] + "do " + command + closeBody + src[end:], true
+		}
+		if next == nil {
+			return "", false
+		}
+		line, err := next()
+		if err != nil {
+			if err != io.EOF {
+				return "", false
+			}
+			if b, ok := body.Cmd.(*syntax.BinaryCmd); ok && (b.Op == syntax.AndStmt || b.Op == syntax.OrStmt) && b.Y.Pos().IsRecovered() {
+				pos := int(b.OpPos.Offset())
+				if pos > at && pos+2 <= len(src) && skipListSpace(src, pos+2) == len(src) {
+					return src[:pos], true
+				}
+			}
+			// An unterminated word list is a syntax error. Only an
+			// explicit separator can introduce an empty short body.
+			if !anonymous && body.Pos().IsRecovered() && separated {
+				return src + "\ndo :; done", true
+			}
+			return "", false
+		}
+		src += "\n" + line
+	}
+}

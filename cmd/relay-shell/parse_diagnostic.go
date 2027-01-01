@@ -30,6 +30,29 @@ func (m *machine) commandParseError(command string, err error) error {
 	lastLine := m.sourceBase + 1 + strings.Count(command, "\n")
 	var msg string
 	if pe, ok := e.error.(syntax.ParseError); ok {
+		if pe.Text == forHeaderError && int(pe.Pos.Offset())+3 <= len(src) {
+			tail := strings.TrimLeft(src[int(pe.Pos.Offset())+3:], " \t")
+			if i := strings.IndexByte(tail, '('); i > 0 {
+				head, rest := tail[:i], tail[i:]
+				switch {
+				case strings.HasPrefix(rest, "()") && listKeyword(strings.TrimLeft(rest[2:], " \t;"), "do"):
+					m.sourceLine = 0
+					msg = "parse error near `do'"
+				case strings.HasPrefix(rest, "(("):
+					if _, end, ok := strings.Cut(rest, "))"); ok {
+						if tok := diagnosticWord(strings.TrimLeft(end, " \t")); tok != "" {
+							m.sourceLine = lastLine
+							msg = fmt.Sprintf("parse error near `%s'", tok)
+						}
+					}
+				case namePattern.MatchString(head):
+					if word, _, ok := strings.Cut(tail, ")"); ok {
+						m.sourceLine = lastLine
+						msg = fmt.Sprintf("parse error near `%s)'", word)
+					}
+				}
+			}
+		}
 		if op := unexpectedOperator(src, pe); op != "" {
 			m.sourceLine = m.sourceBase + e.base + int(pe.Pos.Line())
 			msg = fmt.Sprintf("parse error near `%s'", op)

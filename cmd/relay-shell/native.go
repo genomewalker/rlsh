@@ -702,22 +702,33 @@ func (m *machine) runQuery(src string) {
 	m.checkFailure()
 }
 
+// A final newline terminates a word list even when the last line
+// is empty. Preserve that distinction for continuation reads in both
+// the preflight parser and execution.
+func commandLines(src string, n *int) func() (string, error) {
+	more := src != ""
+	return func() (string, error) {
+		if !more {
+			return "", io.EOF
+		}
+		var line string
+		line, src, more = strings.Cut(src, "\n")
+		(*n)++
+		return strings.TrimSuffix(line, "\r"), nil
+	}
+}
+
 // Zsh parses -c as a unit. Check multiline strings before running any
 // command, including an early exit. Files, stdin and interactive input
 // still execute incrementally. Never expand or execute during this pass.
 func checkCommandString(src string, disabled map[string]bool) error {
 	n := 0
-	next := func() (string, error) {
-		if src == "" {
-			return "", io.EOF
+	next := commandLines(src, &n)
+	for {
+		line, err := next()
+		if err != nil {
+			break
 		}
-		var line string
-		line, src, _ = strings.Cut(src, "\n")
-		n++
-		return strings.TrimSuffix(line, "\r"), nil
-	}
-	for src != "" {
-		line, _ := next()
 		line = strings.TrimLeft(line, " \t\r")
 		if line == "" || line[0] == '#' || strings.HasPrefix(line, "fn ") {
 			continue
@@ -746,15 +757,7 @@ func checkCommandString(src string, disabled map[string]bool) error {
 
 func (m *machine) program(src string, profile bool) error {
 	n := 0
-	err := m.runLines(func() (string, error) {
-		if src == "" {
-			return "", io.EOF
-		}
-		var line string
-		line, src, _ = strings.Cut(src, "\n")
-		n++
-		return strings.TrimSuffix(line, "\r"), nil
-	}, profile)
+	err := m.runLines(commandLines(src, &n), profile)
 	if err != nil {
 		return fmt.Errorf("line %d: %w", n, err)
 	}

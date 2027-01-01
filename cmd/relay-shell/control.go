@@ -60,10 +60,6 @@ func (in *commandInput) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// Restrict this alternate header to simple literal words. Leave quoting,
-// substitutions and the loop body to the shell parser.
-var shortFor = regexp.MustCompile("^for[ \\t]+([a-zA-Z_][a-zA-Z_0-9]*)[ \\t]+\\(([a-zA-Z_0-9. /-]+)\\)[ \\t]*\\{")
-
 func parseCommand(first string, next func() (string, error)) ([]*syntax.Stmt, string, error) {
 	return parseInput(first, next, true, nil)
 }
@@ -72,9 +68,39 @@ func parseInput(first string, next func() (string, error), short bool, disabled 
 	if !disabled["repeat"] {
 		first = prepareRepeat("", first, next)
 	}
-	if h := shortFor.FindStringSubmatch(first); !disabled["for"] && h != nil {
-		first = "for " + h[1] + " in " + h[2] + "; {" + first[len(h[0]):]
+	for tries := 0; ; tries++ {
+		list, src, err := parsePrepared(first, next, short, disabled)
+		pe, ok := err.(syntax.ParseError)
+		if !ok || disabled["for"] || tries >= 64 {
+			return list, src, err
+		}
+		// Retain consumed continuations even when a short form fails,
+		// so diagnostics point to the last word actually read.
+		var rest strings.Builder
+		revised, ok := prepareShortFor(src, pe, func() (string, error) {
+			line, err := next()
+			if err == nil {
+				rest.WriteByte('\n')
+				rest.WriteString(line)
+			}
+			return line, err
+		})
+		if !ok {
+			src += rest.String()
+			if pe.Text == forBodyError {
+				if _, probeErr := probeGroups(src); probeErr != nil {
+					if e, ok := probeErr.(syntax.ParseError); ok && unexpectedOperator(src, e) != "" {
+						err = e
+					}
+				}
+			}
+			return list, src, err
+		}
+		first = revised
 	}
+}
+
+func parsePrepared(first string, next func() (string, error), short bool, disabled map[string]bool) ([]*syntax.Stmt, string, error) {
 	if strings.ContainsAny(first, "{}") {
 		first = prepareAnonymous("", first, disabled)
 		first = compactGroups("", first)
@@ -1175,6 +1201,10 @@ const forHeaderError = `"for foo" must be followed by "in", "do", ;, or a newlin
 // Fold only a parser-reported for header. Leave the list and body to the
 // normal parser, and restore the exact spelling on the matching WordIter.
 func iteratorNames(src string, at int) (int, string, bool) {
+	return scanIteratorNames(src, at, false)
+}
+
+func scanIteratorNames(src string, at int, parens bool) (int, string, bool) {
 	if !listKeyword(src[at:], "for") {
 		return 0, "", false
 	}
@@ -1184,6 +1214,9 @@ func iteratorNames(src string, at int) (int, string, bool) {
 	for count := 0; ; count++ {
 		// A brace body without an explicit list needs a separator
 		// in the Bash grammar. Reuse the blank after the last name.
+		if parens && count > 0 && strings.HasPrefix(rest, "(") {
+			return start, src[start:end], true
+		}
 		block := listKeyword(rest, "{")
 		if count > 0 && (block || rest == "" || rest[0] == ';' || rest[0] == '\n' || listKeyword(rest, "in") || listKeyword(rest, "do")) {
 			if count > 1 || block {

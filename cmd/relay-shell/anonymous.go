@@ -80,6 +80,18 @@ func prepareAnonymous(prefix, line string, disabled map[string]bool) string {
 		// keeping named functions, quoted data and comments intact.
 		before := prefix + line[:start]
 		space := ""
+		// The for header must acquire its separator before a positional
+		// loop's anonymous body can be recognized as a command.
+		if !disabled["for"] && strings.HasPrefix(line[start:], "()") && strings.Contains(before, "for") {
+			if _, err := probeGroups(before + "()"); err != nil {
+				if e, ok := err.(syntax.ParseError); ok && e.Text == forHeaderError {
+					pos, names, paren := scanIteratorNames(before+"()", int(e.Pos.Offset()), true)
+					if paren && strings.TrimLeft(before[pos+len(names):], " \t") == "" {
+						continue
+					}
+				}
+			}
+		}
 		if !groupStart(before) {
 			keyword := anonymousKeyword.FindStringSubmatch(before)
 			if keyword == nil || disabled[keyword[1]] || !strings.HasPrefix(line[start:], "()") || !groupStart(before+" ") {
