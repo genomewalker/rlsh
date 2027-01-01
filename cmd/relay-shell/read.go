@@ -144,10 +144,12 @@ func parseRead(args []string, getln bool) (readOptions, []string, error) {
 	}
 	for _, name := range args {
 		if !syntax.ValidName(name) {
-			if getln {
-				return o, nil, invalidReadName(name)
+			// A subscript can be a valid assignment target. Keep the
+			// recoverable error for unsupported element reads.
+			if base, _, ok := strings.Cut(name, "["); !getln && ok && syntax.ValidName(base) && strings.HasSuffix(name, "]") {
+				return o, nil, fmt.Errorf("read: not an identifier: %s", name)
 			}
-			return o, nil, fmt.Errorf("read: not an identifier: %s", name)
+			return o, nil, invalidReadName(name)
 		}
 	}
 	return o, args, nil
@@ -248,12 +250,9 @@ func (m *machine) readLine(cfg *expand.Config, args, assignments []string, files
 	var input *os.File
 	fromStack := o.buffer && !o.keys
 	if !fromStack {
-		if o.fd == 0 && files[0] == nil {
+		if o.fd >= len(files) || files[o.fd] == nil {
 			m.status = 1
 			return nil
-		}
-		if o.fd >= len(files) || files[o.fd] == nil {
-			return fmt.Errorf("read: bad file descriptor: %d", o.fd)
 		}
 		input = files[o.fd]
 	}

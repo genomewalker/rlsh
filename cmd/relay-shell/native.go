@@ -1252,11 +1252,7 @@ func (m *machine) reportCommandError(cmd string, e error) {
 }
 
 func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
-	name := m.sourceName
-	if name == "" {
-		name = "rlsh"
-	}
-	prefix := clean(name) + ":"
+	builtin := ""
 	message := e.Error()
 	var decl declarationError
 	var ro readonlyError
@@ -1264,19 +1260,31 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 	if errors.As(e, &ro) {
 		message = ro.Error()
 	} else if errors.As(e, &option) {
-		prefix += option.variant + ":"
+		builtin = option.variant
 	} else if errors.As(e, &decl) {
-		if decl.variant != "" {
-			prefix += decl.variant + ":"
-		}
+		builtin = decl.variant
 	} else {
 		switch cmd {
-		case "break", "continue", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zmodload", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "ulimit", "limit", "unlimit", "setopt", "unsetopt":
-			prefix += cmd + ":"
+		case "read", "break", "continue", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zmodload", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "ulimit", "limit", "unlimit", "setopt", "unsetopt":
+			builtin = cmd
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
 	}
-	if m.sourceLine > 0 && !m.tty && !(m.stdinScript && m.sourceName == "") {
+	// Unnamed stdin has no source or line prefix for builtin errors.
+	// Shell errors (such as command lookup) still name the shell.
+	unnamed := m.stdinScript && m.sourceName == ""
+	name := m.sourceName
+	if name == "" {
+		name = "rlsh"
+	}
+	prefix := clean(name) + ":"
+	if builtin != "" {
+		if unnamed {
+			prefix = ""
+		}
+		prefix += builtin + ":"
+	}
+	if m.sourceLine > 0 && !m.tty && !unnamed {
 		prefix += strconv.Itoa(m.sourceLine) + ":"
 	}
 	if diagnostic, ok := e.(executionDiagnostic); ok {
@@ -2812,10 +2820,8 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					if _, invalid := err.(invalidReadName); invalid {
 						m.interrupted = true
 						m.fail(err)
-					} else if a[0] == "getln" {
-						m.failCommand("getln", err)
 					} else {
-						m.fail(err)
+						m.failCommand(a[0], err)
 					}
 				}
 			}

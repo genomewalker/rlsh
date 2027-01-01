@@ -164,6 +164,22 @@ with tempfile.TemporaryDirectory() as d:
         got = run([exe, "-fs"], command + "\ntouch marker\nprint after\n")
         assert not Path(d, "marker").exists(), (command, got)
         assert (got.returncode, got.stdout, got.stderr) == (0, output, ""), (command, got)
+    # Builtins own their unnumbered diagnostics on stdin. The shell
+    # itself reports invalid assignment targets and stops execution.
+    for command, message in (("cd no_dir_488", "cd: no such file or directory: no_dir_488"),
+                             ("(cd no_dir_488)", "cd: no such file or directory: no_dir_488"),
+                             ("print $(cd no_dir_488)", "cd: no such file or directory: no_dir_488"),
+                             ("setopt nope488", "setopt: no such option: nope488"),
+                             ("read -Q", "read: bad option: -Q")):
+        got = run([exe, "-f"], "true\n" + command + "\n")
+        assert got.stderr == message + "\n", (command, got)
+    for args, prefix in ((["-f"], "rlsh:"), (["-fc"], "rlsh:2:")):
+        src = "true\nread 'bad-name' </dev/null || touch marker\ntouch marker\n"
+        got = run([exe, *args], src) if args == ["-f"] else run([exe, *args, src])
+        assert not Path(d, "marker").exists(), got
+        assert (got.returncode, got.stderr) == (1, prefix + " not an identifier: bad-name\n"), got
+    got = run([exe, "-fc", "exec 8<&-; read -u8 x; print $?"])
+    assert (got.returncode, got.stdout, got.stderr) == (0, "1\n", ""), got
     # Unnamed stdin suppresses diagnostic line numbers in child shells,
     # while -c and named scripts keep the real source line.
     for command in ("print $(rlsh_missing_486)", "(rlsh_missing_486)",
