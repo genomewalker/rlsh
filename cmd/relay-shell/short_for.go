@@ -167,10 +167,10 @@ func wrapForBody(src string, at int, next func() (string, error), anonymous bool
 	for {
 		list, err := probeGroups(src)
 		if pe, ok := err.(syntax.ParseError); ok && int(pe.Pos.Offset()) > at {
-			switch pe.Text {
-			case forHeaderError:
+			switch {
+			case pe.Text == forHeaderError:
 				return parenthesizedFor(src, int(pe.Pos.Offset()), next)
-			case statementSeparatorError:
+			case pe.Text == statementSeparatorError, strings.Contains(pe.Text, "can only be used"):
 				// A later syntax error can hide a complete short body.
 				// Only use the prefix to find its end, never to execute it.
 				pos := int(pe.Pos.Offset())
@@ -284,6 +284,12 @@ func wrapForBody(src string, at int, next func() (string, error), anonymous bool
 		if err != nil {
 			if err != io.EOF {
 				return "", false
+			}
+			if problem != nil && !body.Pos().IsRecovered() {
+				if e, ok := shortQuoteError(src, int(body.Pos().Offset())); ok {
+					*problem = e
+					return "", false
+				}
 			}
 			if b, ok := body.Cmd.(*syntax.BinaryCmd); ok && (b.Op == syntax.AndStmt || b.Op == syntax.OrStmt) && b.Y.Pos().IsRecovered() {
 				pos := int(b.OpPos.Offset())

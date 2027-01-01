@@ -28,9 +28,34 @@ func prepareShortIf(src string, pe *syntax.ParseError, next func() (string, erro
 		}
 		return s, true
 	}
+	// Remove temporary keywords from diagnostic positions too. A
+	// keyword on an earlier line changes the offset but not the column.
+	fail := func(e syntax.ParseError, candidate bool) (string, bool) {
+		if candidate {
+			outer = append(outer, at)
+		}
+		offset, col := e.Pos.Offset(), e.Pos.Col()
+		width := uint(len(open))
+		for i := len(outer) - 1; i >= 0; i-- {
+			pos := uint(outer[i])
+			if offset < pos+width {
+				continue
+			}
+			if offset-pos < col {
+				col -= width
+			}
+			offset -= width
+		}
+		e.Pos = syntax.NewPos(offset, e.Pos.Line(), col)
+		*pe = e
+		return "", false
+	}
 	for len(outer) < 64 {
 		if src[at] == '{' {
-			revised, ok, _ := prepareBraceIf(src, at, next, newline)
+			revised, ok, problem := prepareBraceIf(src, at, next, newline)
+			if e, ok := problem.(syntax.ParseError); ok {
+				return fail(e, false)
+			}
 			if !ok {
 				return "", false
 			}
@@ -72,10 +97,7 @@ func prepareShortIf(src string, pe *syntax.ParseError, next func() (string, erro
 					// Keep the redirect error on the original input. Only
 					// command strings and eval can finish a document at EOF.
 					if problem == io.EOF {
-						offset := pos - (len(outer)+1)*len(open)
-						original, _ := restore(src)
-						e.Pos = conditionPos(original, offset)
-						*pe = e
+						return fail(e, true)
 					}
 					return "", false
 				}
@@ -96,7 +118,11 @@ func prepareShortIf(src string, pe *syntax.ParseError, next func() (string, erro
 			return "", false
 		}
 		if loop, ok := body.Cmd.(*syntax.ForClause); ok && loop.DoPos.IsRecovered() {
-			revised, ok := wrapForBody(candidate, start, next, false, nil, newline)
+			var nested syntax.ParseError
+			revised, ok := wrapForBody(candidate, start, next, false, &nested, newline)
+			if nested.Text != "" {
+				return fail(nested, true)
+			}
 			if !ok {
 				return "", false
 			}
@@ -112,14 +138,8 @@ func prepareShortIf(src string, pe *syntax.ParseError, next func() (string, erro
 		line, problem := next()
 		if problem != nil {
 			if problem == io.EOF {
-				_, _, err := parsePrepared(candidate[start:], func() (string, error) { return "", io.EOF }, true, nil)
-				if e, ok := err.(syntax.ParseError); ok && strings.HasPrefix(e.Text, "reached EOF without closing quote ") {
-					original, _ := restore(src)
-					offset := at - len(outer)*len(open) + int(e.Pos.Offset())
-					if offset >= 0 && offset < len(original) {
-						e.Pos = conditionPos(original, offset)
-						*pe = e
-					}
+				if e, ok := shortQuoteError(candidate, start); ok {
+					return fail(e, true)
 				}
 			}
 			if bin, ok := body.Cmd.(*syntax.BinaryCmd); ok && problem == io.EOF && (bin.Op == syntax.AndStmt || bin.Op == syntax.OrStmt) && bin.Y.Pos().IsRecovered() {
@@ -149,4 +169,23 @@ func shortIfBody(list []*syntax.Stmt, at, start int) *syntax.Stmt {
 		return body
 	}
 	return nil
+}
+
+// A recovery parse can synthesize a quote at EOF. Reparse only the
+// incomplete body, without recovery or any further reads, to check it.
+func shortQuoteError(src string, start int) (syntax.ParseError, bool) {
+	if start >= len(src) {
+		return syntax.ParseError{}, false
+	}
+	_, _, err := parsePrepared(src[start:], func() (string, error) { return "", io.EOF }, true, nil)
+	e, ok := err.(syntax.ParseError)
+	if !ok || !strings.HasPrefix(e.Text, "reached EOF without closing quote ") {
+		return syntax.ParseError{}, false
+	}
+	offset := start + int(e.Pos.Offset())
+	if offset >= len(src) {
+		return syntax.ParseError{}, false
+	}
+	e.Pos = conditionPos(src, offset)
+	return e, true
 }
