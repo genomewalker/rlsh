@@ -31,6 +31,10 @@ func nestedMask(src string, at int) string {
 			// Recognized flag arguments may contain escapes.
 			// Still inspect every byte for unsafe nested syntax.
 			flagEnd = i + 1 + len(flagPrefix(src[i+1:]))
+			// An invalid flag delimiter must not become a pattern escape.
+			if flagEnd == i+1 && strings.HasPrefix(src[i+1:], "(") {
+				return ""
+			}
 			depth++
 			if depth > 16 {
 				return ""
@@ -42,9 +46,9 @@ func nestedMask(src string, at int) string {
 			}
 		case '\\':
 			if i >= flagEnd {
-				// A literal backslash pair cannot quote the closing brace
-				// or hide a command substitution in a nested pattern.
-				if i+1 < len(src) && src[i+1] == '\\' {
+				// Only consume escapes that cannot change the nesting
+				// depth or conceal quotes, operators or a substitution.
+				if i+1 < len(src) && strings.ContainsRune("\\\\[]*?.:%#", rune(src[i+1])) {
 					i++
 					continue
 				}

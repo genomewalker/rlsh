@@ -954,6 +954,25 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 				mode = wholeElements
 			}
 		}
+		// Replacement words inherit the outer quotes. Keep the original
+		// tree intact across repeated calls and capture expansion.
+		if quoted && p.Repl != nil && p.Repl.With != nil {
+			param, repl := *p, *p.Repl
+			word := *repl.With
+			word.Parts = slices.Clone(word.Parts)
+			// Single quotes inside the surrounding double quotes are
+			// literal. Never reinterpret their contents as program text.
+			for i, part := range word.Parts {
+				if q, ok := part.(*syntax.SglQuoted); ok && !q.Dollar {
+					literal := *q
+					literal.Value = "'" + q.Value + "'"
+					word.Parts[i] = &literal
+				}
+			}
+			repl.With = defaultWord(&word, true)
+			param.Repl = &repl
+			p = &param
+		}
 		list, err = transformElements(cfg, p, flags, list, mode)
 		if err != nil {
 			return nil, 0, false, err
