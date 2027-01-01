@@ -64,8 +64,8 @@ func globGroup(s string, context groupContext) string {
 			i += len(g) - 1
 		// In [[ ... ]] these characters are pattern data. Keep argument
 		// boundaries and case syntax unchanged in other contexts.
-		case context == testGroup && strings.ContainsRune(" \t=/", c):
-		case context == testGroup && c == '\\' && i+1 < len(s) && strings.ContainsRune("()|~*?#", rune(s[i+1])):
+		case context == testGroup && strings.ContainsRune(" \t=/,", c):
+		case context == testGroup && c == '\\' && i+1 < len(s) && strings.ContainsRune("()|~*?#\\", rune(s[i+1])):
 			i++
 		case groupChar(c):
 		default:
@@ -268,6 +268,38 @@ func compilePathPattern(s string, extended, fold bool) (zMatcher, error) {
 	return compilePatternExpr(s, extended, fold, "^(?:", ")$")
 }
 
+// Find the closing bracket of a glob class starting at s[0]. A POSIX
+// class such as [:blank:] has its own brackets inside the outer pair.
+func globClassEnd(s string) int {
+	i := 1
+	if i < len(s) && (s[i] == '!' || s[i] == '^') {
+		i++
+	}
+	if i < len(s) && s[i] == ']' {
+		i++
+	}
+	for ; i < len(s); i++ {
+		switch s[i] {
+		case ']':
+			return i
+		case '\\':
+			i++
+		case '[':
+			if strings.HasPrefix(s[i:], "[:") {
+				i += 2
+				for i < len(s) && s[i] >= 'a' && s[i] <= 'z' {
+					i++
+				}
+				if !strings.HasPrefix(s[i:], ":]") {
+					return -1
+				}
+				i++
+			}
+		}
+	}
+	return -1
+}
+
 func compilePatternExpr(s string, extended, fold bool, before, after string) (zMatcher, error) {
 	var m zMatcher
 	flags := "(?s)"
@@ -372,16 +404,15 @@ func compilePatternExpr(s string, extended, fold bool, before, after string) (zM
 			atom = ")"
 			s = s[1:]
 		case s[0] == '[':
-			end := strings.IndexByte(s, ']')
-			if end < 1 {
+			end := globClassEnd(s)
+			if end < 0 {
 				return m, fmt.Errorf("invalid glob class")
 			}
-			if strings.HasPrefix(s, "[[:") && len(s) > end+1 && s[end+1] == ']' {
-				end++
-			}
-			expr, err := pattern.Regexp(s[:end+1], pattern.NoGlobStar)
-			if err != nil {
-				return m, err
+			// RE2 accepts POSIX classes mixed with literals, and treats
+			// an initial ] as literal too. Normalize shell negation.
+			expr := s[:end+1]
+			if expr[1] == '!' {
+				expr = "[^" + expr[2:]
 			}
 			atom = expr
 			// Bracket expressions match the original case even with NO_CASE_GLOB.
