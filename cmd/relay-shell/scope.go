@@ -799,6 +799,33 @@ type declOptions struct {
 	global, unique, clearUnique, export, indexed, associative, integer, clearInteger bool
 }
 
+// Recognize the first unknown option within a cluster. Known but
+// unsupported combinations still go through attribute validation.
+func invalidDeclOption(variant, flag string) error {
+	if len(flag) < 2 || flag[0] != '-' && flag[0] != '+' {
+		return nil
+	}
+	allowed := "afghiklmprtuxzAEFHLRTUZ"
+	switch variant {
+	case "local":
+		allowed = "ahilprtuxAEFHLRTUZ"
+	case "readonly":
+		allowed = "afghilptuxAEFHLRTUZ"
+	case "export":
+		allowed = "afhilprtuEFHLRTUZ"
+	case "integer":
+		allowed = "ghilprtuxHLRZ"
+	case "float":
+		allowed = "ghlprtuxEFHLRZ"
+	}
+	for _, c := range flag[1:] {
+		if !strings.ContainsRune(allowed, c) {
+			return declarationOptionError{variant, "bad option: " + flag[:1] + string(c)}
+		}
+	}
+	return nil
+}
+
 func declFlags(variant string, flags []string) (declOptions, error) {
 	var opts declOptions
 	if variant == "readonly" {
@@ -885,12 +912,8 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 				continue
 			}
 		}
-		if variant == "export" && len(f) > 1 {
-			for _, flag := range f[1:] {
-				if strings.ContainsRune("Agx", flag) {
-					return opts, declarationOptionError{variant, "bad option: " + f[:1] + string(flag)}
-				}
-			}
+		if err := invalidDeclOption(variant, f); err != nil {
+			return opts, err
 		}
 		if len(f) < 2 || f[0] != '-' || strings.Trim(f[1:], "aAxgUiT") != "" {
 			return opts, errors.New("use " + variant + " [-aAgHilruUx] NAME[=value]")

@@ -350,11 +350,7 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 		}
 	}
 	if err != nil {
-		if toHistory || opt.buffer || opt.match || opt.dest != nil || opt.coprocess || printDiagnostic(err.Error(), opt.explicitFD) {
-			m.reportCommandError(name, err)
-		} else {
-			fmt.Fprintf(os.Stderr, "%s: %s\n", name, err)
-		}
+		m.reportCommandError(name, err)
 		return 1
 	}
 	return 0

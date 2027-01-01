@@ -14,6 +14,7 @@ import (
 const promptStage = "--prompt-print-stage"
 
 type promptContext struct {
+	Unnamed                                             bool     `json:",omitempty"`
 	Operands                                            []string `json:",omitempty"`
 	Percent, Bang, ByteMode                             bool
 	Status, Line, FileLine, Depth, Jobs, Level, Columns int

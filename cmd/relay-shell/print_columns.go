@@ -94,18 +94,6 @@ func printColumns(args []string, opt printOptions, screen int, bytes bool) (stri
 	return out.String(), nil
 }
 
-func printDiagnostic(message string, fd bool) bool {
-	if fd && (strings.HasPrefix(message, "bad file number:") || strings.HasPrefix(message, "number expected after -u:")) {
-		return true
-	}
-	for _, prefix := range []string{"argument expected: -C", "argument expected: -v", "number expected after -C:", "invalid number of columns:"} {
-		if strings.HasPrefix(message, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
 // Count visible cells, ignoring terminal controls and ANSI color sequences.
 func columnWidth(s string, bytes bool) int {
 	width := 0

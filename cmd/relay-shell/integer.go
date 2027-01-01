@@ -234,7 +234,11 @@ func (m *machine) declareNumeric(variant string, args []string, words []*syntax.
 		return nil
 	}
 	var flags []string
-	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+	for len(args) > 0 && len(args[0]) > 1 && (args[0][0] == '-' || args[0][0] == '+') {
+		if args[0] == "--" {
+			args = args[1:]
+			break
+		}
 		if (strings.HasSuffix(args[0], "i") || floatFlag(args[0])) && len(args) > 1 && startsWithDigit(args[1]) {
 			flags = append(flags, args[0]+args[1])
 			args = args[2:]

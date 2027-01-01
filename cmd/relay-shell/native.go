@@ -143,8 +143,9 @@ func (m *machine) runPrintStage(args []string) error {
 		args = append(args[:2], args[3:]...)
 	}
 	if context != nil {
-		if len(context.Operands) > 0 {
-			m.sourceName, m.sourceLine = context.Source, context.Line
+		m.sourceName, m.sourceLine = context.Source, context.Line
+		if context.Unnamed {
+			m.stdinScript, m.sourceName = true, ""
 		}
 		for _, pair := range context.Operands {
 			k, v, _ := strings.Cut(pair, "=")
@@ -2250,6 +2251,12 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			var e error
 			if c.declOptions, e = declFlags(c.variant, flags); e != nil {
+				// Option diagnostics belong to the builtin, after redirection
+				// and before any declaration is applied.
+				if option, ok := e.(declarationOptionError); ok {
+					c.inline = func() { m.failCommand(c.variant, option) }
+					break
+				}
 				return e
 			}
 			if len(assignments) == 0 && (c.declOptions.floatMode != 0 || c.declOptions.clearFloat != 0) {
@@ -3130,13 +3137,18 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					words = w
 				}
 			}
-			if words != nil {
-				if context == nil {
-					context = &promptContext{Source: m.sourceName}
-					if !m.tty {
-						context.Line = m.sourceLine
-					}
+			// A redirected print or pipeline stage reports its own errors.
+			// Keep the caller's location even without format operands.
+			if context == nil && (words != nil || a[0] == "printf" || a[0] == "print" && len(a) > 1 && strings.HasPrefix(a[1], "-")) {
+				context = &promptContext{Source: m.sourceName}
+				if !m.tty {
+					context.Line = m.sourceLine
 				}
+			}
+			if context != nil {
+				context.Unnamed = m.stdinScript && m.sourceName == ""
+			}
+			if words != nil {
 				context.Operands = m.formatOperands(words, c.env...)
 				for _, key := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
 					v, _ := m.lookupVar(key)

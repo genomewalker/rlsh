@@ -178,6 +178,21 @@ with tempfile.TemporaryDirectory() as d:
         got = run([exe, *args], src) if args == ["-f"] else run([exe, *args, src])
         assert not Path(d, "marker").exists(), got
         assert (got.returncode, got.stderr) == (1, prefix + " not an identifier: bad-name\n"), got
+    # Invalid options identify the first bad flag and respect the caller's
+    # diagnostic location and redirects, including in child print stages.
+    for command, name, detail in (("print -nQ", "print", "bad option: -Q"),
+                                  ("print -u", "print", "argument expected: -u"),
+                                  ("typeset -iabc", "typeset", "bad option: -b"),
+                                  ("export -Qx", "export", "bad option: -Q"),
+                                  ("float +Q", "float", "bad option: +Q")):
+        src = "true\n" + command + " 2>&1\nprint status:$?\n"
+        Path(d, "bad-option").write_text(src)
+        for args, data, prefix in ((["-f"], src, name + ":"),
+                                   (["-fc", src], "", "rlsh:" + name + ":2:"),
+                                   (["-f", "bad-option"], "", "bad-option:" + name + ":2:")):
+            got = run([exe, *args], data)
+            assert (got.returncode, got.stdout, got.stderr) == (
+                0, prefix + " " + detail + "\nstatus:1\n", ""), (command, args, got)
     # Element targets use the current parameter at each assignment.
     # Both the target and the record can be untrusted data.
     for src, output in (
