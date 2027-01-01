@@ -964,6 +964,11 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			empty[pos] = true
 		}
 	}
+	if err == nil && !probe && strings.Contains(in.source.String(), "<<") {
+		if invalid := checkHeredocStops(result, in.source.String()); invalid != nil {
+			return nil, in.source.String(), invalid
+		}
+	}
 	if err == nil && len(brokenDocs) > 0 {
 		if invalid := restoreDocParams(result, brokenDocs); invalid != nil {
 			return nil, in.source.String(), invalid

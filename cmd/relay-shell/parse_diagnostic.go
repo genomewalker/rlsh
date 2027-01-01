@@ -83,7 +83,7 @@ func (m *machine) scriptParseError(err error, file string, newline bool) error {
 		return err
 	}
 	pe, ok := e.error.(syntax.ParseError)
-	if !ok || !(misplacedToken(pe) || strings.HasPrefix(pe.Text, loopTokenError) || strings.HasPrefix(pe.Text, emptyGroupPrefix) || isTestExpressionError(pe) || isTestOperatorError(pe) ||
+	if !ok || !(pe.Text == crossedHeredoc || misplacedToken(pe) || strings.HasPrefix(pe.Text, loopTokenError) || strings.HasPrefix(pe.Text, emptyGroupPrefix) || isTestExpressionError(pe) || isTestOperatorError(pe) ||
 		strings.HasPrefix(pe.Text, missingComparisonPrefix) ||
 		strings.HasPrefix(pe.Text, missingOperandEOFPref) ||
 		strings.HasPrefix(pe.Text, unfinishedInput) ||
@@ -955,6 +955,9 @@ func missingStatementToken(src string, i int, op string) string {
 // context of the redirect. Probe only the prefix up to the expansion,
 // so an earlier, complete document cannot change a later diagnostic.
 func heredocDiagnostic(src string, e syntax.ParseError, last, base int) (string, int) {
+	if e.Text == crossedHeredoc {
+		return "parse error", min(last, base+int(e.Pos.Line())+1)
+	}
 	if !strings.Contains(src, "<<") {
 		return "", 0
 	}

@@ -798,9 +798,7 @@ func parseSource(first string, next func() (string, error), disabled map[string]
 		// Only the underlying reader can complete the last document.
 		// Marker replays and Unicode stop probes also signal EOF.
 		if e, ok := err.(inputParseError); ok && mode != requireDelimiter && readErr == io.EOF && strings.Contains(full, "<<") {
-			if stmts, src, ok := finishInputHeredoc(e, disabled, mode); ok {
-				list, full, err = stmts, src, nil
-			}
+			list, full, err = finishInputHeredoc(e, disabled, mode)
 		}
 		if encode != nil {
 			restore := decode.Replace

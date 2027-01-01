@@ -16,6 +16,56 @@ const heredocParamError = "not a valid parameter expansion operator: Newl"
 
 var errDocSubstitution = errors.New("bad substitution")
 
+const crossedHeredoc = "substitution crosses here-document delimiter"
+
+// Zsh collects the body before parsing its substitutions. The Bash
+// parser can instead consume the stop line as part of a substitution
+// and find a closing parenthesis in a subsequent command. Reject that
+// tree before any part of the command runs, including skipped branches.
+func checkHeredocStops(list []*syntax.Stmt, src string) error {
+	var problem error
+	syntax.Walk(&syntax.File{Stmts: list}, func(n syntax.Node) bool {
+		r, ok := n.(*syntax.Redirect)
+		if !ok || r.Hdoc == nil || quotedDelimiter(r) {
+			return problem == nil
+		}
+		stop := r.Word.Lit()
+		for _, part := range r.Hdoc.Parts {
+			if _, literal := part.(*syntax.Lit); literal || part.Pos().Line() == part.End().Line() {
+				continue
+			}
+			start, end := int(part.Pos().Offset()), int(part.End().Offset())
+			if start >= end || end > len(src) {
+				continue
+			}
+			for start < end {
+				i := strings.IndexByte(src[start:end], '\n')
+				if i < 0 {
+					break
+				}
+				line := start + i + 1
+				// A backslash-newline joins the following physical
+				// line to this one before stop words are compared.
+				raw := src[start : line-1]
+				start = line
+				if (len(raw)-len(strings.TrimRight(raw, "\\")))%2 != 0 {
+					continue
+				}
+				value, _, _ := strings.Cut(src[line:], "\n")
+				if r.Op == syntax.DashHdoc {
+					value = strings.TrimLeft(value, "\t")
+				}
+				if value == stop {
+					problem = syntax.ParseError{Pos: conditionPos(src, line), Text: crossedHeredoc}
+					return false
+				}
+			}
+		}
+		return problem == nil
+	})
+	return problem
+}
+
 // Zsh expands an unfinished ${name in a here-document only when
 // the redirect runs. Probe the parser's prefix for a pending document
 // before temporarily parsing it as a short parameter of the same width.
@@ -170,9 +220,10 @@ func quotedDelimiter(r *syntax.Redirect) bool {
 
 // Zsh allows clean EOF to terminate a command-string here-document.
 // Retry only a missing delimiter. The entire statement must parse.
-func finishInputHeredoc(e inputParseError, disabled map[string]bool, mode inputMode) ([]*syntax.Stmt, string, bool) {
+func finishInputHeredoc(e inputParseError, disabled map[string]bool, mode inputMode) ([]*syntax.Stmt, string, error) {
 	// Command strings already repair quoted stops during preflight.
 	// Eval reads the complete string here, including any continuations.
+	original := e
 	for tries := 0; mode == evalString && tries < 64; tries++ {
 		src, ok := repairQuotedHeredoc(e.src, e, nil)
 		if !ok {
@@ -180,24 +231,24 @@ func finishInputHeredoc(e inputParseError, disabled map[string]bool, mode inputM
 		}
 		list, full, err := parseInput(src, func() (string, error) { return "", io.EOF }, true, disabled, nil)
 		if err == nil {
-			return list, full, true
+			return list, full, nil
 		}
 		e = inputParseError{error: err, src: full}
 	}
 	pe, ok := e.error.(syntax.ParseError)
 	if !ok {
-		return nil, "", false
+		return nil, original.src, original
 	}
-	return finishCommandHeredoc(e.src, pe, disabled)
+	return finishCommandHeredoc(e.src, pe, disabled, original)
 }
 
-func finishCommandHeredoc(src string, pe syntax.ParseError, disabled map[string]bool) ([]*syntax.Stmt, string, bool) {
+func finishCommandHeredoc(src string, pe syntax.ParseError, disabled map[string]bool, original inputParseError) ([]*syntax.Stmt, string, error) {
 	if pe.Text == forBodyError {
 		// A short for reports the missing "do" before its redirect.
 		_, err := probeGroups(src)
 		var ok bool
 		if pe, ok = err.(syntax.ParseError); !ok {
-			return nil, "", false
+			return nil, original.src, original
 		}
 	}
 	// Add a blank line so even an empty body has an AST source span.
@@ -216,17 +267,22 @@ func finishCommandHeredoc(src string, pe syntax.ParseError, disabled map[string]
 		list, full, err := parseInput(src+suffix, func() (string, error) { return "", io.EOF }, true, disabled, nil)
 		if err == nil {
 			if trimCommandHeredocs(list, full, suffix, stops, src) {
-				return list, full, true
+				return list, full, nil
 			}
 			break
 		}
 		next, ok := err.(syntax.ParseError)
+		// A later closing parenthesis may have hidden the real
+		// delimiter until this retry supplied a synthetic one.
+		if ok && next.Text == crossedHeredoc && int(next.Pos.Line()) <= 1+strings.Count(src, "\n") {
+			return nil, src, inputParseError{error: next, src: src}
+		}
 		if !ok || next.Pos.Offset() <= pe.Pos.Offset() || int(next.Pos.Offset()) >= len(src) {
 			break
 		}
 		pe = next
 	}
-	return nil, "", false
+	return nil, original.src, original
 }
 
 // Each appended delimiter must belong to a real redirect. Check the
