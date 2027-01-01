@@ -106,9 +106,29 @@ func quotedDelimiter(r *syntax.Redirect) bool {
 	return false
 }
 
-// Zsh lets the end of a complete -c string terminate a here-document.
-// Only retry an actual missing delimiter after the reader reached EOF.
-// Stdin and script input must still reject truncated documents.
+// Zsh allows clean EOF to terminate a command-string here-document.
+// Retry only a missing delimiter. The entire statement must parse.
+func finishInputHeredoc(e inputParseError, disabled map[string]bool, mode inputMode) ([]*syntax.Stmt, string, bool) {
+	// Command strings already repair quoted stops during preflight.
+	// Eval reads the complete string here, including any continuations.
+	for tries := 0; mode == evalString && tries < 64; tries++ {
+		src, ok := repairQuotedHeredoc(e.src, e, nil)
+		if !ok {
+			break
+		}
+		list, full, err := parseInput(src, func() (string, error) { return "", io.EOF }, true, disabled)
+		if err == nil {
+			return list, full, true
+		}
+		e = inputParseError{error: err, src: full}
+	}
+	pe, ok := e.error.(syntax.ParseError)
+	if !ok {
+		return nil, "", false
+	}
+	return finishCommandHeredoc(e.src, pe, disabled)
+}
+
 func finishCommandHeredoc(src string, pe syntax.ParseError, disabled map[string]bool) ([]*syntax.Stmt, string, bool) {
 	if pe.Text == forBodyError {
 		// A short for reports the missing "do" before its redirect.
@@ -300,7 +320,7 @@ func repairQuotedHeredoc(src string, err error, stream *streamHeredoc) (string, 
 		rest = rest[:pos] + marker + rest[pos+len(stop):]
 		return src[:len(src)-len(word)] + header + rest, true
 	}
-	// Only -c may synthesize a stop at EOF.
+	// A temporary stream probe must never synthesize a stop.
 	if stream != nil {
 		return "", false
 	}

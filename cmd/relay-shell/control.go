@@ -61,7 +61,7 @@ func (in *commandInput) Read(p []byte) (int, error) {
 }
 
 func parseCommand(first string, next func() (string, error)) ([]*syntax.Stmt, string, error) {
-	list, full, _, err := parseSource(first, next, nil, false, false)
+	list, full, _, err := parseSource(first, next, nil, requireDelimiter, false)
 	return list, full, err
 }
 
@@ -1134,6 +1134,12 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 func (m *machine) runLines(read func() (string, error), profile bool) error {
 	saved := m.sourceBase
 	defer func() { m.sourceBase = saved }()
+	mode := requireDelimiter
+	if m.fixedGrammar && m.textDepth > 0 {
+		mode = evalString
+	} else if m.commandText && m.textDepth == 0 {
+		mode = commandString
+	}
 	lines := 0
 	if m.preparsed && m.textDepth == 0 {
 		lines = m.sourceBase
@@ -1154,7 +1160,7 @@ func (m *machine) runLines(read func() (string, error), profile bool) error {
 		if err != nil {
 			return err
 		}
-		if err = m.line(line, next); err != nil {
+		if err = m.inputLine(nil, mode, line, next); err != nil {
 			return err
 		}
 		if profile && (m.done || m.status != 0) {

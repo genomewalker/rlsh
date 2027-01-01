@@ -108,6 +108,24 @@ with tempfile.TemporaryDirectory() as d:
                          capture_output=True, timeout=5, cwd=d, env=env)
             assert not Path(d, "marker").exists(), (src, args, got)
             assert (got.returncode, got.stdout) == (status, output), (src, args, got)
+    # The end of an eval string ends a document without adding a newline. A failed
+    # read or an unfinished compound command must never run its prefix.
+    for src, output in (
+        ("cat <<EOF\ntext", b"text"),
+        ("cat <<EOF\ntext\n\n", b"text\n\n"),
+        ("cat <<'猫'\n$(touch marker)\n", b"$(touch marker)\n"),
+        ("cat <<A <<'ß'\nfirst\nA\nsecond", b"first\nsecond"),
+        ("cat <<EOF\nhi\\\n", b"hi"),
+        ("cat <<EOF\nhi\\", b"hi\\ "),
+    ):
+        got = sp.run([exe, "-fc", 'eval "$1"', "test", src], input=b"",
+                     capture_output=True, timeout=5, cwd=d, env=env)
+        assert not Path(d, "marker").exists(), (src, got)
+        assert (got.returncode, got.stdout, got.stderr) == (0, output, b""), got
+    for src in ("touch marker <<EOF\n" + "x" * (1 << 20),
+                "if true; then touch marker <<EOF\ntext\n"):
+        got = run([exe, "-f"], src)
+        assert got.returncode != 0 and not Path(d, "marker").exists(), got
     # A complete redirect must run before another input line or EOF.
     with sp.Popen([exe, "-f"], stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE,
                   cwd=d, env=env) as shell:

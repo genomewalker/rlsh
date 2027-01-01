@@ -681,12 +681,21 @@ func (used lexerControls) mapping(cr string) (encode, decode *strings.Replacer, 
 	return strings.NewReplacer(mask...), strings.NewReplacer(unmask...), markers, nil
 }
 
-func parseSource(first string, next func() (string, error), disabled map[string]bool, command, queries bool) ([]*syntax.Stmt, string, string, error) {
+type inputMode uint8
+
+const (
+	// Truncated scripts, interactive input and parser probes must fail closed.
+	requireDelimiter inputMode = iota
+	evalString
+	commandString
+)
+
+func parseSource(first string, next func() (string, error), disabled map[string]bool, mode inputMode, queries bool) ([]*syntax.Stmt, string, string, error) {
 	var used lexerControls
 	used.observe(first)
 	var lines []string
 	var doc streamHeredoc
-	if !command {
+	if mode != commandString {
 		doc.observe(first)
 	}
 	for {
@@ -699,6 +708,7 @@ func parseSource(first string, next func() (string, error), disabled map[string]
 			line = encode.Replace(first)
 		}
 		at, retry, probe := 0, false, false
+		var readErr error
 		read := next
 		if next != nil {
 			read = func() (string, error) {
@@ -712,10 +722,11 @@ func parseSource(first string, next func() (string, error), disabled map[string]
 					}
 					s, err := next()
 					if err != nil {
+						readErr = err
 						return "", err
 					}
 					lines = append(lines, s)
-					if !command {
+					if mode != commandString {
 						doc.observe(s)
 					}
 					before := used
@@ -736,13 +747,23 @@ func parseSource(first string, next func() (string, error), disabled map[string]
 				return s, nil
 			}
 		}
-		list, full, query, err := parseMaskedLine(line, read, disabled, command, queries)
+		list, full, query, err := parseMaskedLine(line, read, disabled, queries)
+		if readErr != nil && readErr != io.EOF {
+			return nil, "", "", readErr
+		}
 		if retry {
 			continue
 		}
 		if probe {
 			first, lines = doc.close(first, lines, err, encode, decode)
 			continue
+		}
+		// Only the underlying reader can complete the last document.
+		// Marker replays and Unicode stop probes also signal EOF.
+		if e, ok := err.(inputParseError); ok && mode != requireDelimiter && readErr == io.EOF && strings.Contains(full, "<<") {
+			if stmts, src, ok := finishInputHeredoc(e, disabled, mode); ok {
+				list, full, err = stmts, src, nil
+			}
 		}
 		if encode != nil {
 			restore := decode.Replace
@@ -775,8 +796,8 @@ func restoreLiterals(list []*syntax.Stmt, restore func(string) string) {
 	})
 }
 
-func parseInputLine(line string, next func() (string, error), disabled map[string]bool, command bool) ([]*syntax.Stmt, string, string, error) {
-	return parseSource(line, next, disabled, command, true)
+func parseInputLine(line string, next func() (string, error), disabled map[string]bool, mode inputMode) ([]*syntax.Stmt, string, string, error) {
+	return parseSource(line, next, disabled, mode, true)
 }
 
 // A standalone comma after a top-level semicolon consumes the remainder
@@ -784,7 +805,7 @@ func parseInputLine(line string, next func() (string, error), disabled map[strin
 // reading continuations: even unmatched quotes in a query are literal.
 // Require the parser to confirm the exact separator, so comments, escaped
 // semicolons and nested lists do not introduce a query.
-func parseMaskedLine(line string, next func() (string, error), disabled map[string]bool, command, queries bool) ([]*syntax.Stmt, string, string, error) {
+func parseMaskedLine(line string, next func() (string, error), disabled map[string]bool, queries bool) ([]*syntax.Stmt, string, string, error) {
 	if queries && strings.Contains(line, ",") {
 		budget := 64 * len(line)
 		for start := 0; start < len(line); {
@@ -834,21 +855,7 @@ func parseMaskedLine(line string, next func() (string, error), disabled map[stri
 			}
 		}
 	}
-	eof := false
-	read := next
-	if command && next != nil {
-		read = func() (string, error) {
-			line, err := next()
-			eof = err == io.EOF
-			return line, err
-		}
-	}
-	list, full, err := parseInput(line, read, true, disabled)
-	if pe, ok := err.(syntax.ParseError); ok && eof && strings.Contains(full, "<<") {
-		if stmts, src, ok := finishCommandHeredoc(full, pe, disabled); ok {
-			return stmts, src, "", nil
-		}
-	}
+	list, full, err := parseInput(line, next, true, disabled)
 	switch err.(type) {
 	case syntax.ParseError, syntax.LangError:
 		err = inputParseError{error: err, src: full}
@@ -962,7 +969,7 @@ func checkCommandString(src string, disabled map[string]bool) error {
 			continue
 		}
 		base := n - 1
-		if _, _, _, err := parseInputLine(line, next, disabled, true); err != nil {
+		if _, _, _, err := parseInputLine(line, next, disabled, commandString); err != nil {
 			if e, ok := err.(inputParseError); ok {
 				e.base = base
 				err = e
@@ -1074,7 +1081,7 @@ func (m *machine) interactive(root string) error {
 		before, attrErr := unix.IoctlGetTermios(0, getTTYAttrs)
 		multi := false
 		bridge.current = line
-		err = m.inputLine(events, line, func() (string, error) {
+		err = m.inputLine(events, requireDelimiter, line, func() (string, error) {
 			multi = true
 			bridge.current = ""
 			ed.SetPrompt(m.editorPrompt("PS2", "... > "))
@@ -1198,11 +1205,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 	fmt.Fprintln(out, prefix, message)
 
 }
-func (m *machine) line(src string, next func() (string, error)) error {
-	return m.inputLine(nil, src, next)
-}
-
-func (m *machine) inputLine(events *terminalEvents, src string, next func() (string, error)) error {
+func (m *machine) inputLine(events *terminalEvents, mode inputMode, src string, next func() (string, error)) error {
 	m.exitAfterError = false
 	m.interrupted = false
 	src = strings.TrimLeft(src, " \t\r")
@@ -1246,7 +1249,7 @@ func (m *machine) inputLine(events *terminalEvents, src string, next func() (str
 		if m.fixedGrammar {
 			disabled = m.parseDisabled
 		}
-		stmts, full, query, err := parseInputLine(src, next, disabled, m.commandText && m.textDepth == 0)
+		stmts, full, query, err := parseInputLine(src, next, disabled, mode)
 		if err != nil {
 			return err
 		}
