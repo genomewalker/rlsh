@@ -182,6 +182,15 @@ func bracedSearchName(s string) (name, flag string, used int) {
 	used = len(body) + 3
 	if strings.HasPrefix(body, "(q)") || strings.HasPrefix(body, "(b)") {
 		flag, body = body[1:2], body[3:]
+	} else if i := strings.IndexByte(body, '%'); i > 0 {
+		// Only literal patterns belong here. Keep substitutions,
+		// quoting and range delimiters out of the search operand.
+		flag, body = body[i:], body[:i]
+		for _, c := range flag {
+			if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_%:.-*?[]^#!", c) {
+				return "", "", 0
+			}
+		}
 	}
 	if !namePattern.MatchString(body) {
 		return "", "", 0
@@ -339,6 +348,20 @@ func searchPattern(cfg *expand.Config, p *syntax.ParamExp, raw string) (string, 
 		case "q":
 			value = quoteParameterLocale(value, 1, byteLocale(cfg.Env))
 			value = searchQuoteEscapes.Replace(value)
+		default:
+			if strings.HasPrefix(flag, "%") {
+				op, pat := syntax.RemSmallSuffix, flag[1:]
+				if strings.HasPrefix(pat, "%") {
+					op, pat = syntax.RemLargeSuffix, pat[1:]
+				}
+				trim := &syntax.ParamExp{Param: p.Param, Exp: &syntax.Expansion{Op: op}}
+				env, _ := cfg.Env.(wordEnv)
+				out, err := transformGlob(cfg, env, trim, paramFlags{}, pat, []string{value}, partialMatch)
+				if err != nil {
+					return "", err
+				}
+				value = out[0]
+			}
 		}
 		if b.Len()+len(value) > 1<<20 {
 			return "", errIndex
