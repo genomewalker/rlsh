@@ -164,8 +164,9 @@ func completeLoopBody(loop *syntax.ForClause) bool {
 // to locate that sublist, preserving its pipelines and logical tails.
 // Leave the terminator outside the loop, along with any later commands.
 func wrapForBody(src string, at int, next func() (string, error), anonymous bool, problem *syntax.ParseError, newline *bool) (string, bool) {
+	var pending syntax.ParseError
 	for {
-		list, err := probeGroups(src)
+		list, err := probeShortBody(src, &pending)
 		if pe, ok := err.(syntax.ParseError); ok && int(pe.Pos.Offset()) > at {
 			switch {
 			case pe.Text == forHeaderError:

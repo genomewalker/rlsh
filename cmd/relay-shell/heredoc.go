@@ -18,6 +18,28 @@ var errDocSubstitution = errors.New("bad substitution")
 
 const crossedHeredoc = "substitution crosses here-document delimiter"
 
+// Short bodies are probed one physical line at a time. An arithmetic
+// operator at the end of a line can hide a still-pending redirect.
+// Only continue a document the parser requested on the preceding line.
+// The full input must still parse before the body can run.
+func probeShortBody(src string, pending *syntax.ParseError) ([]*syntax.Stmt, error) {
+	list, err := probeGroups(src)
+	e, ok := err.(syntax.ParseError)
+	if ok && strings.HasPrefix(e.Text, "unclosed here-document '") {
+		*pending = e
+		return list, err
+	}
+	if ok && pending.Text != "" {
+		op, missing := strings.CutSuffix(e.Text, " must be followed by an expression")
+		pos := int(e.Pos.Offset())
+		if missing && pos < len(src) && strings.TrimRight(src[pos:], " \t") == op {
+			return nil, *pending
+		}
+	}
+	*pending = syntax.ParseError{}
+	return list, err
+}
+
 // Zsh collects the body before parsing its substitutions. The Bash
 // parser can instead consume the stop line as part of a substitution
 // and find a closing parenthesis in a subsequent command. Reject that

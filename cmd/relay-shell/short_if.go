@@ -50,6 +50,7 @@ func prepareShortIf(src string, pe *syntax.ParseError, next func() (string, erro
 		*pe = e
 		return "", false
 	}
+	var pending syntax.ParseError
 	for len(outer) < 64 {
 		if src[at] == '{' {
 			revised, ok, problem := prepareBraceIf(src, at, next, newline)
@@ -63,7 +64,7 @@ func prepareShortIf(src string, pe *syntax.ParseError, next func() (string, erro
 		}
 		candidate := src[:at] + open + src[at:]
 		start := at + len(open)
-		list, err := probeGroups(candidate)
+		list, err := probeShortBody(candidate, &pending)
 		if e, ok := err.(syntax.ParseError); ok {
 			pos := int(e.Pos.Offset())
 			if pos < start || pos >= len(candidate) {
