@@ -7,6 +7,11 @@ exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 glob_fixture = "mkdir abc def; touch xN xy x. abcd abc- abc+; ln -s abc link; "
 cases = [
+    ('numeric assoc test 0', 'typeset -A a=(name 5); [[ 5 -eq a[name] ]]; print $?'),
+    ('numeric assoc test 1', 'typeset -A a=(k -3); k=other; [[ a[k] -lt 0 ]]; print $?'),
+    ('numeric assoc test 2', 'typeset -A a=(n 1); [[ a[n] -ne a[miss] ]]; print $?'),
+    ('numeric assoc test 3', 'typeset -A a=(n 9007199254740993); [[ a[n] -gt 9007199254740992 ]]; print $?'),
+    ('numeric assoc test 4', 'typeset -A a=(n 0x10); [[ a[n] -eq 16 ]]; print $?'),
     ('short glob substitution 0', "mkdir apple; touch app.txt; setopt nullglob; a=( 'app*(-/)' 'none*' ); b=( $~a ); print -r -- $#b $b"),
     ('short glob substitution 1', 'touch fruit-apple; a=\'fruit-*\'; print -r -- $~a "$~a" \'$~a\' \\$~a'),
     ('short glob substitution 2', "touch a1 a2 b1; a=('a*' 'b*'); print -r -- $~a[1] $~a[2]"),

@@ -277,12 +277,35 @@ func interruptedLiteral(parts []syntax.WordPart) (string, bool) {
 	return b.String(), true
 }
 
+var testAssocOperand = regexp.MustCompile(`^([a-zA-Z_][a-zA-Z0-9_]*)\[([a-zA-Z0-9_]+)\]$`)
+
 // Keep integer comparisons exact. The bounded printf evaluator also
 // handles real operands without evaluating expressions stored in variables.
 func testNumber(env wordEnv, raw string) (formatValue, error) {
 	m := env.machine
 	if m.interrupted {
 		return formatValue{}, nil
+	}
+	// Numeric tests can refer to an associative element without a dollar
+	// sign. Only read literal keys and never evaluate the value as code.
+	if len(raw) <= 4096 && strings.Contains(raw, "[") {
+		if parts := testAssocOperand.FindStringSubmatch(strings.Trim(raw, " \t")); parts != nil {
+			if v := env.Get(parts[1]); v.Kind == expand.Associative {
+				value, set := v.Map[parts[2]]
+				if !set && m.nounset {
+					return formatValue{}, errInteger
+				}
+				value = strings.Trim(value, " \t")
+				if value == "" {
+					return formatValue{}, nil
+				}
+				if len(value) > 4096 {
+					return formatValue{}, errInteger
+				}
+				n, err := integerNumber(value)
+				return formatValue{i: n}, err
+			}
+		}
 	}
 	n, _, err := integerValue(env, raw)
 	if err == nil {
