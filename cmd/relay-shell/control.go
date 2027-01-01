@@ -174,7 +174,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		for at, word := range masks {
 			fill := "_"
 			// A placeholder next to $name must not extend its identifier.
-			if arrayPrefixes[at] != "" || qualifiers[at+len(word)] != "" || strings.HasPrefix(groups[at], "<") {
+			if arrayPrefixes[at] != "" || qualifiers[at+len(word)] != "" || dotGroup(groups[at]) {
 				fill = "."
 			}
 			copy(buf[at:], strings.Repeat(fill, len(word)))
@@ -190,6 +190,10 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	}
 
 	for attempts := 0; attempts < 128; attempts++ {
+		if src := in.source.String(); err == nil && (strings.Contains(src, "*(") || strings.Contains(src, "?(")) && maskMixedExtGlobs(result, src, masks, groups) {
+			err = replay(syntax.LangBash)
+			continue
+		}
 		if err == nil && strings.Contains(in.source.String(), "<") && maskNumericRedirects(result, in.source.String(), masks, groups) {
 			err = replay(syntax.LangBash)
 			continue
@@ -554,6 +558,10 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				if e.Text == "not a valid test operator: (" {
 					context = testGroup
 				}
+				if maskMixedGroup(src, at, context, masks, groups) {
+					err = replay(syntax.LangBash)
+					continue
+				}
 				mask = globGroup(src[at:], context)
 				if mask != "" {
 					groups[at] = mask
@@ -567,7 +575,13 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 		}
 		if mask == "" {
+			operand := at
 			at, mask = patternOperandAt(src, at, e.Text)
+			// Only a missing test operand advances past an operator.
+			if mask == "" && at > operand && maskMixedGroup(src, at, testGroup, masks, groups) {
+				err = replay(syntax.LangBash)
+				continue
+			}
 			if mask == "" {
 				at, mask = globGroupAt(src, at)
 				if mask == "" && maskParameterGroup(src, at, masks, groups) {
@@ -741,8 +755,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				for pos, g := range groups {
 					i := pos - int(b.Pos().Offset())
 					fill := "_"
-					if strings.HasPrefix(g, "<") {
-						// An underscore would extend a preceding $name.
+					if dotGroup(g) {
 						fill = "."
 					}
 					if i >= 0 && i+len(g) <= len(b.Value) && b.Value[i:i+len(g)] == strings.Repeat(fill, len(g)) {

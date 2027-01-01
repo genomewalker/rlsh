@@ -7,6 +7,12 @@ exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 glob_fixture = "mkdir abc def; touch xN xy x. abcd abc- abc+; ln -s abc link; "
 cases = [
+    ('mixed pattern group 0', 'setopt extendedglob; what=insert; for s in insert=42 always=2 all=2 yes=3 AinsertB=3; do case $s in (*($what|all|true|1|yes)*=<->) print "$s";; esac; done'),
+    ('mixed pattern group 1', 'setopt extendedglob; what=list; for s in list files insert list=3 yes alistb; do case $s in ([^=]#($what|all|true|1|yes)[^=]#) print "$s";; esac; done'),
+    ('mixed pattern group 2', 'what=\'a|b*\'; for s in a bbb \'a|b*\' all; do case $s in (*($what|all)) print "$s";; esac; done'),
+    ('mixed pattern group 3', 'setopt extendedglob; v=\'foo(#q/\'; [[ $v = (#b)(foo"(#q")([^\\)]#) ]]; print $? $match'),
+    ('mixed pattern group 4', 'setopt extendedglob; var=x; [[ ax = (a|b)($var|c) ]]; print $?; [[ ax = ($var|ax) ]]; print $?'),
+    ('mixed pattern group 5', "what='$(touch BAD)'; case '$(touch BAD)' in (*($what|other)) print ok;; esac; [[ ! -e BAD ]]; print $?"),
     ('numeric assoc test 0', 'typeset -A a=(name 5); [[ 5 -eq a[name] ]]; print $?'),
     ('numeric assoc test 1', 'typeset -A a=(k -3); k=other; [[ a[k] -lt 0 ]]; print $?'),
     ('numeric assoc test 2', 'typeset -A a=(n 1); [[ a[n] -ne a[miss] ]]; print $?'),

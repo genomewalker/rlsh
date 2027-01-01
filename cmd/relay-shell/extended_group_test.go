@@ -14,3 +14,12 @@ func TestGroupLiteralEscapes(t *testing.T) {
 		}
 	}
 }
+
+func TestMixedGroupKeepsShellSyntaxOut(t *testing.T) {
+	for _, raw := range []string{"($var|$(cmd))", "($a|\x60cmd\x60)", "($a;cmd)", "($a|\"$(cmd)\")", "($a|\"unclosed)", "($a|\ncmd)"} {
+		masks := map[int]string{}
+		if maskMixedGroup(raw, 0, testGroup, masks, map[int]string{}) || len(masks) != 0 {
+			t.Errorf("masked shell syntax %q", raw)
+		}
+	}
+}

@@ -28,6 +28,15 @@ const (
 // parser alone is responsible for those. Leave bare trailing qualifiers
 // and empty function parameter lists to their own grammars.
 func globGroup(s string, context groupContext) string {
+	return scanGlobGroup(s, context, nil)
+}
+
+// For a mixed pattern, record the spans the word parser must still see.
+// Only simple names and literal quotes are accepted here. Never infer
+// the boundaries of commands, nested expansions or escaped quotes.
+var groupPart = regexp.MustCompile(`^(?:\$[a-zA-Z_][a-zA-Z_0-9]*|"[^"$\x60\\\r\n]*"|'[^'\r\n]*')`)
+
+func scanGlobGroup(s string, context groupContext, parts *[][2]int) string {
 	if !strings.HasPrefix(s, "(") {
 		return ""
 	}
@@ -36,6 +45,13 @@ func globGroup(s string, context groupContext) string {
 	for i := 0; i < len(s); i++ {
 		c := rune(s[i])
 		switch {
+		case parts != nil && (c == '$' || c == '"' || c == '\''):
+			part := groupPart.FindString(s[i:])
+			if part == "" {
+				return ""
+			}
+			*parts = append(*parts, [2]int{i, i + len(part)})
+			i += len(part) - 1
 		case c == '(':
 			depth++
 		case c == ')':
@@ -73,6 +89,67 @@ func globGroup(s string, context groupContext) string {
 		}
 	}
 	return ""
+}
+
+// Keep expansions and quoted text in the AST so patternText escapes
+// their values exactly once. Only the intervening glob syntax is masked.
+func maskMixedGroup(src string, at int, ctx groupContext, masks, groups map[int]string) bool {
+	if at < 0 || at >= len(src) || at > 0 && src[at-1] == '$' {
+		return false
+	}
+	var parts [][2]int
+	g := scanGlobGroup(src[at:], ctx, &parts)
+	if g == "" || len(parts) == 0 {
+		return false
+	}
+	for i := range len(g) {
+		if masks[at+i] != "" {
+			return false
+		}
+	}
+	start := 0
+	for _, part := range append(parts, [2]int{len(g), len(g)}) {
+		if start < part[0] {
+			lit := g[start:part[0]]
+			masks[at+start], groups[at+start] = lit, lit
+		}
+		start = part[1]
+	}
+	return true
+}
+
+// Bash accepts *(...) and ?(...) as opaque ExtGlob nodes, so these
+// parts need the same treatment even when the initial parse succeeds.
+func maskMixedExtGlobs(stmts []*syntax.Stmt, src string, masks, groups map[int]string) bool {
+	changed := false
+	check := func(w *syntax.Word, ctx groupContext) {
+		for _, part := range w.Parts {
+			g, ok := part.(*syntax.ExtGlob)
+			if ok && (g.Op == syntax.GlobZeroOrMore || g.Op == syntax.GlobZeroOrOne) &&
+				maskMixedGroup(src, int(g.Pos().Offset())+1, ctx, masks, groups) {
+				changed = true
+			}
+		}
+	}
+	for _, st := range stmts {
+		syntax.Walk(st, func(n syntax.Node) bool {
+			switch v := n.(type) {
+			case *syntax.CaseItem:
+				for _, w := range v.Patterns {
+					check(w, patternGroup)
+				}
+			case *syntax.BinaryTest:
+				if w, ok := v.Y.(*syntax.Word); ok {
+					switch v.Op.String() {
+					case "=", "==", "!=":
+						check(w, testGroup)
+					}
+				}
+			}
+			return true
+		})
+	}
+	return changed
 }
 
 // In "case x in (a|b).go)" the Bash grammar treats the first ')'
@@ -461,4 +538,9 @@ func compilePatternExpr(s string, extended, fold bool, before, after string) (zM
 	}
 	err := finish()
 	return m, err
+}
+
+// An underscore could extend the preceding $name.
+func dotGroup(g string) bool {
+	return g != "" && g != "let"
 }
