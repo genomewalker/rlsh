@@ -204,6 +204,20 @@ func (m parameterModifier) apply(s string, bytes bool) (string, error) {
 	return modifyPath(s, rune(m.kind), m.count), nil
 }
 
+func nestedModifier(src string, start int) (int, string) {
+	if start >= len(src) || src[start] != ':' {
+		return 0, ""
+	}
+	tail, _, ok := strings.Cut(src[start:min(len(src), start+16385)], "}")
+	if !ok || strings.ContainsAny(tail, "\r\n{") || strings.Contains(tail, "$(") || strings.ContainsRune(tail, 96) {
+		return 0, ""
+	}
+	if mods, _ := parseModifiers(tail, true); len(mods) > 0 {
+		return start + 1, tail[1:]
+	}
+	return 0, ""
+}
+
 // Only mask complete modifier chains inside a braced name. Check
 // the parser offset and require an exact AST match during restoration.
 func modifierMask(src string, at int) (int, string) {

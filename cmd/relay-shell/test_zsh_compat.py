@@ -4387,6 +4387,14 @@ cases = [
 ('literal group escapes 3', 'setopt extendedglob; for pre in \'$\' \'`\' abc \'$var\' \'`name`\' \'`foo`x\' \'$y\' \'`dir`/file\' \'abc$/file\' file; do [[ $pre = [^][*?#^\\|\\<\\>\\\\]#(\\`[^\\`]#\\`|\\$)*/* ]] && print -r -- "$pre"; done; :'),
 ('literal group escapes 4', 'setopt extendedglob; for pre in \'$\' \'`\' abc \'$var\' \'`name`\' \'`foo`x\' \'$y\' \'`dir`/file\' \'abc$/file\' file; do [[ $pre = (\\$var|\\`name\\`) ]] && print -r -- "$pre"; done; :'),
 ('literal group escapes 5', 'setopt extendedglob; for pre in \'$\' \'`\' abc \'$var\' \'`name`\' \'`foo`x\' \'$y\' \'`dir`/file\' \'abc$/file\' file; do [[ $pre = (\\`foo\\`|\\$)(x|y) ]] && print -r -- "$pre"; done; :'),
+('nested modifier 0', 'v=/tmp/foo; match=(\'abc\\:def\' \'hi:lo\' \'abc\' \'foo\\:bar\\:baz\'); print -rl -- "${${v}:s/foo/bar/}"'),
+('nested modifier 1', 'v=/tmp/foo; match=(\'abc\\:def\' \'hi:lo\' \'abc\' \'foo\\:bar\\:baz\'); print -rl -- "${(U)${v}:s/foo/abc/}"'),
+('nested modifier 2', 'v=/tmp/foo; match=(\'abc\\:def\' \'hi:lo\' \'abc\' \'foo\\:bar\\:baz\'); print -rl -- "${${v:t}:gs/o/u/}"'),
+('nested modifier 3', 'v=/tmp/foo; match=(\'abc\\:def\' \'hi:lo\' \'abc\' \'foo\\:bar\\:baz\'); print -rl -- "${${${v:t}}:s/foo/xxx/:u}"'),
+('nested modifier 4', 'v=/tmp/foo; match=(\'abc\\:def\' \'hi:lo\' \'abc\' \'foo\\:bar\\:baz\'); print -rl -- "${(@)${(@)match:#*[^\\\\]:*}:s/\\\\:/:/}"'),
+('nested modifier 5', 'v=/tmp/foo; match=(\'abc\\:def\' \'hi:lo\' \'abc\' \'foo\\:bar\\:baz\'); print -rl -- "${(@)${(@)match}:s/abc/XYZ/}"'),
+('nested modifier 6', 'v=/tmp/foo; match=(\'abc\\:def\' \'hi:lo\' \'abc\' \'foo\\:bar\\:baz\'); print -rl -- "${${v}:s/foo/[&]/}"'),
+('nested modifier 7', 'v=foo; print -r -- "${(U)v:s/foo/bar/}" "${(U)${v}:l}"'),
 ("compact group 0", "f(){print ok}; f"),
 ("compact group 1", "{read x; print -r -- \"$x\"} <<< yes"),
 ("compact group 2", "print x | {read a; print $a}"),
@@ -10171,6 +10179,13 @@ for i, script in enumerate((
 
 with tempfile.TemporaryDirectory() as d:
     env=dict(os.environ, HOME=d,LC_ALL="C",PWD=d,GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',RLSH_NO_PROFILE="1")
+    # A nested replacement containing command syntax fails without
+    # executing the operand. The parsers use different diagnostics.
+    for shell in ['/bin/zsh', exe]:
+        with tempfile.TemporaryDirectory(dir=d) as cwd:
+            script='v=foo; print -r -- "${${v}:s/foo/$(touch BAD)/}"'
+            p=sp.run([shell,'-fc',script],env=env,cwd=cwd,timeout=10,capture_output=True)
+            assert p.returncode != 0 and not p.stdout and not Path(cwd,'BAD').exists(),p
     # Replacement operands must never run as separate commands. Check
     # filesystem effects even when a shell reports a parse error.
     for expr in ["$v:s/foo/$(touch BAD)/","${v:s/foo/$(touch BAD)/}","$a[$i]:s/foo/$(touch BAD)/","$a[$((i++))]:s/foo/$(touch BAD)/","$v:s/foo/bar/:gs//$(touch BAD)/","$v:s//$(touch BAD)/","${v:s/foo/$(touch BAD)/g}"]:

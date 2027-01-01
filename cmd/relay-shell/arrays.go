@@ -1057,6 +1057,34 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			return nil, 0, false, err
 		}
 	}
+	// Apply colon modifiers before the outer parameter flags.
+	if len(mods) > 0 {
+		context, _ := cfg.Env.(wordEnv)
+		if err := resolveSubstitutions(mods, context.machine); err != nil {
+			return nil, 0, false, err
+		}
+		// In quotes, apply modifiers to the joined value except when
+		// the subscript or flags explicitly preserve separate fields.
+		if quoted && !length && !preserveFields && name != "@" && idx != "@" && !flags.has("@") && !flags.splits() {
+			list = []string{strings.Join(list, sep)}
+		} else {
+			// Do not modify the array shared with the caller.
+			list = append([]string(nil), list...)
+		}
+		for i, s := range list {
+			for _, mod := range mods {
+				var err error
+				s, err = mod.apply(s, bytes)
+				if err != nil {
+					return nil, 0, false, err
+				}
+			}
+			list[i] = s
+		}
+		if (single || scalar) && len(list) > 0 {
+			count = padLength(list[0], bytes)
+		}
+	}
 	// Display width affects the selected scalar, never its indices or
 	// the element count of an array. Measure before the outer flags.
 	if length && countMode == 0 && flags.has("m") && (scalar || single) && len(list) == 1 {
@@ -1100,33 +1128,6 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		list, err = flags.apply(list)
 		if err != nil {
 			return nil, 0, false, err
-		}
-	}
-	if len(mods) > 0 {
-		context, _ := cfg.Env.(wordEnv)
-		if err := resolveSubstitutions(mods, context.machine); err != nil {
-			return nil, 0, false, err
-		}
-		// In quotes, apply modifiers to the joined value except when
-		// the subscript or flags explicitly preserve separate fields.
-		if quoted && !length && !preserveFields && name != "@" && idx != "@" && !flags.has("@") && !flags.splits() {
-			list = []string{strings.Join(list, sep)}
-		} else {
-			// Do not modify the array shared with the caller.
-			list = append([]string(nil), list...)
-		}
-		for i, s := range list {
-			for _, mod := range mods {
-				var err error
-				s, err = mod.apply(s, bytes)
-				if err != nil {
-					return nil, 0, false, err
-				}
-			}
-			list[i] = s
-		}
-		if (single || scalar) && len(list) > 0 {
-			count = padLength(list[0], bytes)
 		}
 	}
 	if flags.has("D") && countMode == 0 {

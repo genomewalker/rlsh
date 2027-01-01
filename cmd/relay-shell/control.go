@@ -415,6 +415,14 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			searches[at] = true
 		} else if at >= 2 && src[at-2:at] == "$"+"{" {
 			mask = nestedMask(src, at)
+			// An inner parameter can contain both colons and braces.
+			// Use its validated boundary to find the outer modifier.
+			if mask != "" {
+				if pos, tail := nestedModifier(src, at+len(mask)); tail != "" {
+					masks[pos] = tail
+					modifierMasks[pos] = true
+				}
+			}
 			// A nameless default is an unset parameter. Mask the colon
 			// as its name and leave the operand to the normal word parser.
 			if strings.HasPrefix(src[at:], ":-") || strings.HasPrefix(src[at:], ":+") {
