@@ -71,6 +71,53 @@ func unexpectedOperator(src string, e syntax.ParseError) string {
 	return ""
 }
 
+// A misplaced keyword in the then-list is read as a possible
+// branch boundary. An else-list only accepts its closing fi.
+func inThenList(src string, e syntax.ParseError) bool {
+	prefix := src[:e.Pos.Offset()]
+	_, err := syntax.NewParser().Parse(strings.NewReader(prefix), "")
+	pe, ok := err.(syntax.ParseError)
+	if !ok {
+		return false
+	}
+	switch pe.Text {
+	case `if statement must end with "fi"`, `"then" must be followed by a statement list`:
+	case "&& must be followed by a statement", "|| must be followed by a statement":
+		if skipListSpace(src, int(pe.Pos.Offset())+2) != len(prefix) {
+			return false
+		}
+	default:
+		return false
+	}
+	f, _ := syntax.NewParser(syntax.RecoverErrors(64)).Parse(strings.NewReader(prefix), "")
+	found := false
+	syntax.Walk(f, func(n syntax.Node) bool {
+		if x, ok := n.(*syntax.IfClause); ok && x.FiPos.IsRecovered() {
+			found = x.ThenPos.IsValid() && x.Else == nil
+		}
+		return true
+	})
+	return found
+}
+
+// Read the word at a parser-reported boundary without expanding it.
+// The raw spelling, including quotes, is what appears in Zsh's diagnostic.
+func diagnosticWord(tail string) string {
+	for _, op := range []string{">>", "<<", ">", "<", "&&", "||", ";;", ";", "|", "&", "(", ")"} {
+		if strings.HasPrefix(tail, op) {
+			return op
+		}
+	}
+	var token string
+	syntax.NewParser().Words(strings.NewReader(tail), func(w *syntax.Word) bool {
+		if end := int(w.End().Offset()); w.Pos().Offset() == 0 && end <= len(tail) {
+			token = tail[:end]
+		}
+		return false
+	})
+	return token
+}
+
 func parseDiagnostic(src string, err error) string {
 	if lang, ok := err.(syntax.LangError); ok {
 		if lang.Feature == `"${ stmts;}"` && strings.HasSuffix(strings.TrimSpace(src), "${") {
@@ -104,6 +151,20 @@ func parseDiagnostic(src string, err error) string {
 		e.Text == `"do" can only be used in a loop`, e.Text == `"esac" can only be used to end a case`,
 		e.Text == `"then" can only be used in an if`, e.Text == `"fi" can only be used to end an if`, e.Text == `"done" can only be used to end a loop`:
 		token, _, _ = strings.Cut(e.Text[1:], `"`)
+		// After an unfinished if body Zsh reads one word past
+		// a misplaced keyword. A dangling pipeline instead needs
+		// the keyword itself as its missing command.
+		if token != "else" && token != "elif" && token != "fi" && pos+len(token) <= len(src) && inThenList(src, e) {
+			tail := strings.TrimLeft(src[pos+len(token):], " \t")
+			if strings.HasPrefix(tail, ";") && !strings.HasPrefix(tail, ";;") {
+				tail = strings.TrimLeft(tail[1:], " \t")
+			}
+			if next := diagnosticWord(tail); next != "" {
+				token = next
+			}
+		}
+	case e.Text == "statements must be separated by &, ; or a newline":
+		token = diagnosticWord(src[pos:])
 	case strings.HasPrefix(e.Text, quote):
 		return "unmatched " + strings.TrimPrefix(e.Text, quote)
 	case e.Text == "reached EOF without matching ${ with }", e.Text == "not a valid parameter expansion operator: Newl":
@@ -150,6 +211,10 @@ func groupErrorToken(src string) (string, bool) {
 	for _, st := range list {
 		syntax.Walk(st, func(n syntax.Node) bool {
 			switch x := n.(type) {
+			case *syntax.IfClause:
+				if x.FiPos.IsValid() && !x.FiPos.IsRecovered() && int(x.FiPos.Offset())+2 == len(line) {
+					token = "fi"
+				}
 			case *syntax.ParamExp:
 				if !x.Short && x.Rbrace.IsRecovered() {
 					missing = true
