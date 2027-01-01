@@ -635,6 +635,51 @@ func unexpectedOperator(src string, e syntax.ParseError) string {
 	return ""
 }
 
+func misplacedBranchWord(e syntax.ParseError) string {
+	switch e.Text {
+	case ") can only be used to close a subshell", "a command can only contain words and redirects; encountered )":
+		return ")"
+	case `"}" can only be used to close a block`, `"else" can only be used in an if`, `"elif" can only be used in an if`,
+		`"do" can only be used in a loop`, `"esac" can only be used to end a case`,
+		`"then" can only be used in an if`, `"fi" can only be used to end an if`, `"done" can only be used to end a loop`:
+		token, _, _ := strings.Cut(e.Text[1:], `"`)
+		return token
+	}
+	return ""
+}
+
+// Use the parser's view of the prefix for context, but show the next
+// token exactly as spelled by the user. Never consume a continuation.
+func (in *commandInput) branchError(src, original string, e syntax.ParseError) error {
+	token := misplacedBranchWord(e)
+	pos := int(e.Pos.Offset())
+	if token == "" || token == "else" || token == "elif" || token == "fi" || pos+len(token) > len(src) {
+		return e
+	}
+	tail := strings.TrimLeft(src[pos+len(token):], " \t")
+	if strings.HasPrefix(tail, ";") && !strings.HasPrefix(tail, ";;") {
+		tail = strings.TrimLeft(tail[1:], " \t")
+	}
+	// The short form inserts a closing fi. It is not a token the
+	// user supplied after a stray final brace or parenthesis.
+	if (token == "}" || token == ")") && strings.TrimSpace(tail) == "fi" && strings.HasSuffix(strings.TrimSpace(original), token) {
+		return e
+	}
+	if tail == "" || !strings.Contains(src[:pos], "then") {
+		return e
+	}
+	buf := []byte(src)
+	in.maskReserved(buf)
+	in.maskFunctionNames(buf)
+	copy(buf, in.replayed)
+	if inThenList(string(buf), e) {
+		if next := diagnosticWord(tail); next != "" {
+			return conditionNear(src, pos, next)
+		}
+	}
+	return e
+}
+
 // A misplaced keyword in the then-list is read as a possible
 // branch boundary. An else-list only accepts its closing fi.
 func inThenList(src string, e syntax.ParseError) bool {
@@ -756,24 +801,8 @@ func parseDiagnostic(src string, err error) string {
 	const quote = "reached EOF without closing quote "
 	var token string
 	switch {
-	case e.Text == `"}" can only be used to close a block`, e.Text == ") can only be used to close a subshell", e.Text == "a command can only contain words and redirects; encountered )":
-		token = src[pos : pos+1]
-	case e.Text == `"else" can only be used in an if`, e.Text == `"elif" can only be used in an if`,
-		e.Text == `"do" can only be used in a loop`, e.Text == `"esac" can only be used to end a case`,
-		e.Text == `"then" can only be used in an if`, e.Text == `"fi" can only be used to end an if`, e.Text == `"done" can only be used to end a loop`:
-		token, _, _ = strings.Cut(e.Text[1:], `"`)
-		// After an unfinished if body Zsh reads one word past
-		// a misplaced keyword. A dangling pipeline instead needs
-		// the keyword itself as its missing command.
-		if token != "else" && token != "elif" && token != "fi" && pos+len(token) <= len(src) && inThenList(src, e) {
-			tail := strings.TrimLeft(src[pos+len(token):], " \t")
-			if strings.HasPrefix(tail, ";") && !strings.HasPrefix(tail, ";;") {
-				tail = strings.TrimLeft(tail[1:], " \t")
-			}
-			if next := diagnosticWord(tail); next != "" {
-				token = next
-			}
-		}
+	case misplacedBranchWord(e) != "":
+		token = misplacedBranchWord(e)
 	case e.Text == "statements must be separated by &, ; or a newline":
 		token = diagnosticWord(src[pos:])
 	case strings.HasPrefix(e.Text, quote):

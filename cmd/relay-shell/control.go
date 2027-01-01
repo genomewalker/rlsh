@@ -96,8 +96,9 @@ func parseInput(first string, next func() (string, error), short bool, grammar p
 	if !disabled["repeat"] {
 		first = prepareRepeat("", first, next)
 	}
+	original := first
 	for tries := 0; ; tries++ {
-		list, src, err := parsePrepared(first, next, short, grammar)
+		list, src, err := parsePreparedInput(first, next, short, grammar, original)
 		if tries < 64 && !disabled["foreach"] && strings.Contains(src, "foreach") {
 			revised, changed, problem := prepareForeach(src, next, 0, 0)
 			if problem != nil {
@@ -164,6 +165,10 @@ func parseInput(first string, next func() (string, error), short bool, grammar p
 }
 
 func parsePrepared(first string, next func() (string, error), short bool, grammar parseGrammar) ([]*syntax.Stmt, string, error) {
+	return parsePreparedInput(first, next, short, grammar, first)
+}
+
+func parsePreparedInput(first string, next func() (string, error), short bool, grammar parseGrammar, original string) ([]*syntax.Stmt, string, error) {
 	if strings.ContainsAny(first, "{}") {
 		first = prepareAnonymous("", first, grammar.disabled)
 		first = grammar.compactGroups("", first)
@@ -171,7 +176,11 @@ func parsePrepared(first string, next func() (string, error), short bool, gramma
 	in := &commandInput{next: next, parseGrammar: grammar}
 	in.source.WriteString(first)
 	in.rest = in.parserLine(first) + "\n"
-	return parseShell(in, short, false)
+	list, src, err := parseShell(in, short, false)
+	if e, ok := err.(syntax.ParseError); ok {
+		err = in.branchError(src, original, e)
+	}
+	return list, src, err
 }
 
 func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, error) {

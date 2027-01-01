@@ -39,7 +39,7 @@ func prepareBraceIf(src string, at int, next func() (string, error), newline *bo
 	if !valid {
 		return "", false, nil
 	}
-	block, tail, ok, problem := ifBlock(src[at:], next, grammar)
+	block, tail, ok, problem := ifBlock(src[:at], src[at:], next, grammar)
 	if !ok {
 		return "", false, problem
 	}
@@ -68,7 +68,7 @@ func prepareBraceIf(src string, at int, next func() (string, error), newline *bo
 		if !strings.HasPrefix(body, "{") {
 			return head + rest, true, nil
 		}
-		alt, suffix, ok, problem := ifBlock(body, next, grammar)
+		alt, suffix, ok, problem := ifBlock(head+rest[:start], body, next, grammar)
 		if !ok {
 			return "", false, problem
 		}
@@ -114,7 +114,7 @@ func braceWord(s string) string {
 
 // Locate only the first group. A recovered closing brace is a request
 // for more input, never a delimiter that authorizes execution.
-func ifBlock(src string, next func() (string, error), grammar parseGrammar) (string, string, bool, error) {
+func ifBlock(prefix, src string, next func() (string, error), grammar parseGrammar) (string, string, bool, error) {
 	for {
 		s := grammar.compactGroups("", src)
 		list, err := probeGroups(grammar.probeText(s))
@@ -156,6 +156,9 @@ func ifBlock(src string, next func() (string, error), grammar parseGrammar) (str
 			if block.Rbrace.IsValid() && !block.Rbrace.IsRecovered() {
 				end := int(block.Rbrace.Offset()) + 1
 				if end <= len(s) && s[end-1] == '}' {
+					if e, ok := err.(syntax.ParseError); ok && int(e.Pos.Offset()) < end && misplacedBranchWord(e) != "" {
+						return "", "", false, conditionNear(prefix+s, len(prefix)+int(e.Pos.Offset()), misplacedBranchWord(e))
+					}
 					return s[:end], s[end:], true, nil
 				}
 			}
@@ -190,6 +193,11 @@ func ifBlock(src string, next func() (string, error), grammar parseGrammar) (str
 			if changed {
 				src = revised
 				continue
+			}
+			// A misplaced keyword inside a branch belongs to the
+			// block, even if recovery could not produce a block node.
+			if word := misplacedBranchWord(e); word != "" && at < len(s) {
+				return "", "", false, conditionNear(prefix+s, len(prefix)+at, word)
 			}
 		}
 		if next == nil || err != nil && !syntax.IsIncomplete(err) {
