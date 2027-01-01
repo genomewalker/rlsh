@@ -2,11 +2,11 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -1633,21 +1633,87 @@ type loopJump struct {
 	resume bool
 }
 
-func (m *machine) jumpLoop(args []string) error {
-	levels := 1
-	if len(args) == 2 {
-		n, err := strconv.Atoi(args[1])
-		if err != nil || n < 1 {
-			return errors.New(args[0] + " expects a positive loop count")
+func (m *machine) jumpCount(env wordEnv, expr string) (int, error) {
+	// Zsh reads a decimal magnitude before applying the unary sign.
+	// Keep the last prefix before an unsigned wrap, or a signed
+	// overflow on the last digit, and diagnose the original magnitude.
+	digits := expr
+	if strings.HasPrefix(expr, "-") || strings.HasPrefix(expr, "+") {
+		digits = expr[1:]
+	}
+	if len(digits) >= 19 && len(expr) <= 4096 && strings.Trim(digits, "0123456789") == "" {
+		var n uint64
+		for i := 0; i < len(digits); i++ {
+			next := n*10 + uint64(digits[i]-'0')
+			if next < n || (i == len(digits)-1 && next > 1<<63-1) {
+				m.reportCommandError("", fmt.Errorf("number truncated after %d digits: %s", i, digits))
+				break
+			}
+			n = next
 		}
-		levels = n
-	} else if len(args) > 2 {
-		return errors.New("use " + args[0] + " [count]")
+		if expr[0] == '-' {
+			return -int(n), nil
+		}
+		return int(n), nil
 	}
-	if levels > m.loopDepth {
-		return errors.New(args[0] + " exceeds active loop depth")
+	// An illegal character ends the expression. Evaluate only the
+	// arithmetic prefix, never the rejected suffix as shell input.
+	if i := strings.IndexAny(expr, ";@\\"); i >= 0 && len(expr) <= 4096 {
+		prefix := strings.TrimSpace(expr[:i])
+		if prefix != "" && strings.ContainsAny(prefix[len(prefix)-1:], "+-*/%!&|^~") {
+			return 0, fmt.Errorf("bad math expression: operand expected at %c%s'", 96, expr[i:])
+		}
+		n, err := m.letArgument(env, prefix)
+		if err != nil {
+			return 0, err
+		}
+		m.reportCommandError("", fmt.Errorf("bad math expression: illegal character: %c", expr[i]))
+		return n.integer(), errLetCharacter
 	}
-	m.jump = loopJump{target: m.loopDepth - levels + 1, resume: args[0] == "continue"}
+	n, err := m.letArgument(env, expr)
+	return n.integer(), err
+}
+
+func (m *machine) jumpLoop(args []string) error {
+	cmd, args := args[0], args[1:]
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
+	}
+	if len(args) > 1 {
+		return errors.New("too many arguments")
+	}
+	levels := 1
+	if len(args) == 1 {
+		env := wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc, opts: m.options()}
+		n, err := m.jumpCount(env, strings.TrimSpace(args[0]))
+		if err == errLetCharacter {
+			m.interrupted, m.textFailure = true, jumpFailure
+			// Only a break escaping all active loops leaves success.
+			m.status = 1
+			if cmd == "break" && m.loopDepth > 0 && int(int32(n)) >= m.loopDepth {
+				m.status = 0
+			}
+			return nil
+		}
+		if err != nil {
+			m.interrupted, m.textFailure = true, jumpFailure
+			m.fail(err)
+			return nil
+		}
+		// Zsh evaluates the expression before converting to a C int.
+		levels = int(int32(n))
+		if levels < 1 {
+			m.interrupted, m.textFailure = true, jumpFailure
+			return fmt.Errorf("argument is not positive: %d", levels)
+		}
+	}
+	if m.loopDepth == 0 {
+		m.interrupted, m.textFailure = true, jumpFailure
+		return errors.New("not in while, until, select, or repeat loop")
+	}
+	// A count beyond the active nesting addresses the outermost loop.
+	levels = min(levels, m.loopDepth)
+	m.jump = loopJump{target: m.loopDepth - levels + 1, resume: cmd == "continue"}
 	return nil
 }
 

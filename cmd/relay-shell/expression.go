@@ -77,7 +77,7 @@ func (m *machine) expression(s *syntax.Stmt, cfg *expand.Config) {
 		if _, unknown := err.(unknownCondition); unknown {
 			m.reportCommandError("", err)
 			m.interrupted = true
-			m.conditionFailed = true
+			m.textFailure = conditionFailure
 			m.status = 2
 			return
 		}
