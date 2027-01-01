@@ -6,7 +6,7 @@ import (
 )
 
 type optionState struct {
-	noBareGlobQual, markDirs                                                            bool
+	noBareGlobQual, markDirs, ignoreBraces                                              bool
 	disabledPatterns                                                                    patternMask
 	bashRematch, noCaseMatch                                                            bool
 	allExport, noFunctionArgZero, noHashCmds                                            bool
@@ -30,7 +30,7 @@ func (m *machine) applyOptions(o optionState) {
 	m.extra = o
 }
 
-var optionNames = strings.Fields("aliases allexport autopushd bareglobqual bashrematch caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots hashcmds hashdirs kshautoload localoptions localpatterns localtraps login markdirs multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shglob shwordsplit unset")
+var optionNames = strings.Fields("aliases allexport autopushd bareglobqual bashrematch caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots hashcmds hashdirs ignorebraces kshautoload localoptions localpatterns localtraps login markdirs multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shglob shwordsplit unset")
 
 func optionKey(name string) string {
 	return strings.ReplaceAll(strings.ToLower(name), "_", "")
@@ -61,6 +61,8 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 		return &o.pushdToHome, neg
 	case "bareglobqual":
 		return &o.noBareGlobQual, !neg
+	case "ignorebraces":
+		return &o.ignoreBraces, neg
 	case "markdirs":
 		return &o.markDirs, neg
 	case "bashrematch":
@@ -139,7 +141,7 @@ var fixedOptionLetters = map[byte]string{
 	'd': "noglobalrcs", 'g': "histignorespace", 'h': "histignoredups",
 	'i': "interactive", 'k': "interactivecomments", 'm': "monitor", 'n': "noexec",
 	'p': "privileged", 'r': "restricted", 's': "shinstdin", 't': "singlecommand",
-	'v': "verbose", 'x': "xtrace", 'B': "nobeep", 'H': "rmstarsilent", 'I': "ignorebraces",
+	'v': "verbose", 'x': "xtrace", 'B': "nobeep", 'H': "rmstarsilent",
 	'J': "autocd", 'K': "nobanghist", 'L': "sunkeyboardhack", 'M': "singlelinezle",
 	'O': "correctall", 'Q': "pathdirs", 'R': "longlistjobs", 'S': "recexact", 'T': "cdablevars",
 	'U': "mailwarning", 'V': "nopromptcr", 'W': "autoresume", 'X': "listtypes", 'Y': "menucomplete",

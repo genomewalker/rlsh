@@ -102,7 +102,21 @@ func nativeFieldWords(cfg *expand.Config, word *syntax.Word) ([]*syntax.Word, er
 		case *syntax.Lit:
 			// Keep escaped metacharacters quoted through pathname expansion.
 			lit := p.Value
-			for i := 0; i+1 < len(lit); i++ {
+			for i := 0; i < len(lit); i++ {
+				// Quote just the opener so expand.Fields cannot re-expand
+				// ignored braces, while adjacent glob operators stay active.
+				if env.opts.ignoreBraces && lit[i] == '{' {
+					if i > 0 {
+						current = append(current, &syntax.Lit{Value: lit[:i]})
+					}
+					add([]string{"{"}, true)
+					lit = lit[i+1:]
+					i = -1
+					continue
+				}
+				if i+1 == len(lit) {
+					break
+				}
 				if lit[i] != '\\' {
 					continue
 				}

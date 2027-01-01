@@ -7,6 +7,19 @@ exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 glob_fixture = "mkdir abc def; touch xN xy x. abcd abc- abc+; ln -s abc link; "
 cases = [
+    (f"ignore braces {i}", script) for i, script in enumerate((
+        "touch '{a,b}x' '{a,b}y'; setopt ignorebraces; print -r -- {a,b}* {a,b}*(N[2])",
+        "setopt ignorebraces; print -r -- x{ pre{{a,b},c} {1..999999999}",
+        "setopt ignore_braces; print -r -- {a,b} {1..3} x{y,z}",
+        "set -I; print -r -- $- $options[ignorebraces] {a,b}; set +I; print -r -- $- {a,b}",
+        "setopt -I; a=({1..2} x{a,b}); print -rl -- $#a $a; unsetopt -I; print -r -- {b..e}",
+        "setopt ignorebraces; x=foo; print -r -- ${x} ${missing:-bar} a{$x,y}",
+        "setopt ignorebraces; (print -r -- {a,b}); print $(print {1..2})",
+        "f(){ setopt localoptions ignorebraces; print {a,b}; }; f; print {a,b}",
+        "setopt ignorebraces; setopt NO_ignorebraces; print {a,b}{1,2}",
+        "setopt ignorebraces; [[ -o I ]] && print on; emulate -R zsh; print {a,b}",
+    ))
+] + [
     (f"glob settings {i}", glob_fixture + script) for i, script in enumerate((
         "setopt markdirs; print -r -- * */ ./a* abc abc/ ./ ./abc",
         "set -8; print -r -- $- $options[markdirs] *(N) *(^M) *(-/) *(-/M)",
