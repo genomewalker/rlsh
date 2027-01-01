@@ -92,6 +92,10 @@ func (m *machine) commandParseError(command string, err error) error {
 		}
 		if op := unexpectedOperator(src, pe); op != "" {
 			m.sourceLine = m.sourceBase + e.base + int(pe.Pos.Line())
+			if (pe.Text == loneNegation || pe.Text == "cannot negate a command multiple times") && int(pe.Pos.Offset()) < len(src) {
+				tail := src[pe.Pos.Offset()+1:]
+				m.sourceLine += strings.Count(tail[:len(tail)-len(negationTail(tail))], "\n")
+			}
 			msg = fmt.Sprintf("parse error near `%s'", op)
 		}
 	}
@@ -242,6 +246,9 @@ func substitutionDiagnostics(src string, e syntax.ParseError, msg string) (strin
 }
 
 func unexpectedOperator(src string, e syntax.ParseError) string {
+	if op := invalidNegation(src, e); op != "" {
+		return op
+	}
 	op, why, _ := strings.Cut(e.Text, " ")
 	pos := int(e.Pos.Offset())
 	if pos >= len(src) || !strings.HasPrefix(src[pos:], op) {
@@ -344,7 +351,7 @@ func parseDiagnostic(src string, err error) string {
 	const quote = "reached EOF without closing quote "
 	var token string
 	switch {
-	case e.Text == `"}" can only be used to close a block`, e.Text == ") can only be used to close a subshell":
+	case e.Text == `"}" can only be used to close a block`, e.Text == ") can only be used to close a subshell", e.Text == "a command can only contain words and redirects; encountered )":
 		token = src[pos : pos+1]
 	case e.Text == `"else" can only be used in an if`, e.Text == `"elif" can only be used in an if`,
 		e.Text == `"do" can only be used in a loop`, e.Text == `"esac" can only be used to end a case`,

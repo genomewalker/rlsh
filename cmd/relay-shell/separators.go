@@ -310,3 +310,61 @@ func emptyBody(src string, e syntax.ParseError) int {
 	}
 	return -1
 }
+
+func negationTail(s string) string {
+	tail := strings.TrimLeft(s, " \t")
+	for strings.HasPrefix(tail, "\\\n") {
+		tail = strings.TrimLeft(tail[2:], " \t")
+	}
+	return tail
+}
+
+const loneNegation = `"!" cannot form a statement alone`
+
+// A lone ! can end a list or precede && or ||, but cannot supply
+// the missing stage of a pipe or a command to run in the background.
+func invalidNegation(src string, e syntax.ParseError) string {
+	switch e.Text {
+	case "cannot negate a command multiple times", `"!" can only be used in full statements`:
+		return "!"
+	case loneNegation:
+		at := int(e.Pos.Offset())
+		if at >= len(src) || src[at] != '!' {
+			return ""
+		}
+		tail := negationTail(src[at+1:])
+		switch {
+		case strings.HasPrefix(tail, "&&"), strings.HasPrefix(tail, "||"):
+			return ""
+		case strings.HasPrefix(tail, "&!"), strings.HasPrefix(tail, "&|"):
+			return "&|"
+		case strings.HasPrefix(tail, "|&"):
+			return "|&"
+		case len(tail) > 0 && (tail[0] == '|' || tail[0] == '&'):
+			return tail[:1]
+		}
+	}
+	return ""
+}
+
+// Replace the one-byte placeholder only at a parser-confirmed command.
+// A containing binary statement may begin at the very same offset.
+func restoreNegations(list []*syntax.Stmt, bare map[int]bool) bool {
+	for _, st := range list {
+		syntax.Walk(st, func(n syntax.Node) bool {
+			s, ok := n.(*syntax.Stmt)
+			if !ok || !bare[int(s.Pos().Offset())] {
+				return true
+			}
+			c, ok := s.Cmd.(*syntax.CallExpr)
+			if !ok || len(c.Assigns) != 0 || len(c.Args) != 1 || c.Args[0].Lit() != ":" || len(s.Redirs) != 0 || s.Background {
+				return true
+			}
+			delete(bare, int(s.Pos().Offset()))
+			s.Cmd = nil
+			s.Negated = true
+			return true
+		})
+	}
+	return len(bare) == 0
+}

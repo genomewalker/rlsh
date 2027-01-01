@@ -138,6 +138,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	var result []*syntax.Stmt
 	empty := map[int]bool{}
 	tails := map[int]bool{}
+	bare := map[int]bool{}
 	bodies := map[int]bool{}
 	consume := func(stmts []*syntax.Stmt) bool {
 		if parser.Incomplete() {
@@ -216,6 +217,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		}
 		for pos := range bodies {
 			buf[pos] = ';'
+		}
+		for pos := range bare {
+			buf[pos] = ':'
 		}
 		for pos := range tails {
 			copy(buf[pos:], "; ")
@@ -377,6 +381,25 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		src := in.source.String()
 		if at < 0 || at >= len(src) || masks[at] != "" {
 			break
+		}
+		// A closing reserved word can directly follow a bare !.
+		// Confirm that the prefix really ends in a negation, not an
+		// argument, quoted text or a disabled reserved word.
+		if at > 1 && strings.Contains(e.Text, "can only be used") && (src[at-1] == ' ' || src[at-1] == '\t') && !bodies[at-1] {
+			prefix := (in.replayed + src[len(in.replayed):])[:at]
+			if strings.HasSuffix(strings.TrimRight(prefix, " \t"), "!") && !in.disabled["!"] {
+				_, problem := syntax.NewParser().Parse(strings.NewReader(prefix), "")
+				if pe, ok := problem.(syntax.ParseError); ok && pe.Text == loneNegation && int(pe.Pos.Offset()) == len(strings.TrimRight(prefix, " \t"))-1 {
+					bodies[at-1] = true
+					err = replay(syntax.LangBash)
+					continue
+				}
+			}
+		}
+		if e.Text == loneNegation && src[at] == '!' && !bare[at] && invalidNegation(src, e) == "" {
+			bare[at] = true
+			err = replay(syntax.LangBash)
+			continue
 		}
 		if e.Text == forHeaderError && !in.disabled["for"] {
 			if pos, names, block := iteratorNames(src, at); names != "" && iterators[pos] == "" {
@@ -821,6 +844,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 			empty[pos] = true
 		}
+	}
+	if err == nil && len(bare) > 0 && !restoreNegations(result, bare) {
+		return nil, in.source.String(), errors.New("invalid empty negation")
 	}
 	if err == nil && len(in.testWords) > 0 {
 		err = in.restoreTestWords(result)

@@ -1640,6 +1640,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	m.sourceLine = m.sourceBase + m.stmtLine(s)
 	defer func() { m.sourceLine = previous }()
 	if s.Negated {
+		// A bare ! fails without executing a pipeline or triggering errexit.
+		if s.Cmd == nil && len(s.Redirs) == 0 {
+			m.status = 1
+			return
+		}
 		positive := *s
 		if line, ok := m.childLines[s]; ok {
 			m.childLines[&positive] = line
