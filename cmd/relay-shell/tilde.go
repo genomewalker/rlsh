@@ -16,17 +16,50 @@ func (e unknownDirectory) Error() string {
 	return fmt.Sprintf("no such user or named directory: %s", string(e))
 }
 
+// MAGIC_EQUAL_SUBST applies assignment expansion after the first
+// unquoted '=' in an argument. Keep the prefix and any pattern suffix
+// as word parts so a wildcard still matches against the whole argument.
+func magicArgument(cfg *expand.Config, w *syntax.Word) (*syntax.Word, error) {
+	parts := literalEscapes(w).Parts
+	for i, part := range parts {
+		lit, ok := part.(*syntax.Lit)
+		if !ok {
+			continue
+		}
+		before, after, found := strings.Cut(lit.Value, "=")
+		if !found {
+			continue
+		}
+		var rhs []syntax.WordPart
+		if after != "" {
+			rhs = append(rhs, &syntax.Lit{Value: after})
+		}
+		rhs = append(rhs, parts[i+1:]...)
+		value, err := pathWord(cfg, &syntax.Word{Parts: rhs}, true, true)
+		if err != nil {
+			return nil, err
+		}
+		out := append(parts[:i:i], &syntax.Lit{Value: before + "="})
+		return &syntax.Word{Parts: append(out, value.Parts...)}, nil
+	}
+	return directoryWord(cfg, w, false)
+}
+
 // Only an unquoted tilde starts a directory reference. Its name can
 // include quoted text and expansion results. Keep the directory quoted
 // and preserve the original pattern syntax of the suffix.
 func directoryWord(cfg *expand.Config, w *syntax.Word, assignment bool) (*syntax.Word, error) {
+	return pathWord(cfg, w, assignment, false)
+}
+
+func pathWord(cfg *expand.Config, w *syntax.Word, assignment, commands bool) (*syntax.Word, error) {
 	env, ok := cfg.Env.(wordEnv)
 	if !ok || env.machine == nil || w == nil {
 		return w, nil
 	}
 	candidate := false
 	for i, p := range w.Parts {
-		if lit, ok := p.(*syntax.Lit); ok && (i == 0 && strings.HasPrefix(lit.Value, "~") || assignment && strings.Contains(lit.Value, "~")) {
+		if lit, ok := p.(*syntax.Lit); ok && (i == 0 && strings.HasPrefix(lit.Value, "~") || assignment && strings.Contains(lit.Value, "~") || commands && !env.opts.noEquals && strings.Contains(lit.Value, "=")) {
 			candidate = true
 			break
 		}
@@ -36,6 +69,19 @@ func directoryWord(cfg *expand.Config, w *syntax.Word, assignment bool) (*syntax
 	}
 	var result, component []syntax.WordPart
 	flush := func() error {
+		if commands && !env.opts.noEquals && equalsWord(&syntax.Word{Parts: component}) {
+			value, err := expand.Literal(cfg, &syntax.Word{Parts: component})
+			if err != nil {
+				return err
+			}
+			path, err := lookupEquals(value, env)
+			if err != nil {
+				return err
+			}
+			result = append(result, directoryPart(path, true))
+			component = nil
+			return nil
+		}
 		parts, err := env.directoryComponent(component)
 		if err != nil {
 			return err

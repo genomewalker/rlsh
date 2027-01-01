@@ -218,7 +218,7 @@ Use `emulate -L zsh` inside a function to reset the supported options and
 restore the caller's settings on return. `setopt localoptions` keeps the
 incoming settings until you change them. Test options with
 `[[ -o pipefail ]]` or read `$options[pipefail]`. Native mode also supports
-GLOB_DOTS, SH_WORD_SPLIT, EQUALS and ALIASES. The option list covers the
+GLOB_DOTS, SH_WORD_SPLIT, EQUALS, MAGIC_EQUAL_SUBST and ALIASES. The option list covers the
 native subset. LOCAL_TRAPS and LOCAL_PATTERNS record option state only.
 
 Use `zformat -f` to substitute fields and test arithmetic values.
@@ -1477,6 +1477,11 @@ to store two paths separated by a colon. Arrays also accept executable
 paths, as in `tools=(=cat =ls)`. Quote the leading equals sign
 or run `unsetopt equals` to keep it literal. By default a missing program
 stops the command list. With `unsetopt nomatch` the word stays literal.
+
+With `setopt MAGIC_EQUAL_SUBST`, ordinary command arguments also expand
+paths after the first unquoted equals sign. For example, `print -r -- tool==cat`
+prints `tool=` followed by the path to `cat`. In `dirs=~:~/bin`, both tildes
+expand. Quote the value to keep the argument literal.
 
 Plugins can check for names before defining a command.
 

@@ -33,7 +33,11 @@ func expandFieldWords(cfg *expand.Config, assignment bool, words ...*syntax.Word
 				}
 			}
 			for _, v := range variants {
-				v, err = directoryWord(cfg, v, assignment)
+				if !assignment && env.opts.magicEqualSubst && !equalsWord(v) {
+					v, err = magicArgument(cfg, v)
+				} else {
+					v, err = directoryWord(cfg, v, assignment)
+				}
 				if err != nil {
 					return nil, err
 				}

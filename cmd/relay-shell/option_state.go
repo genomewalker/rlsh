@@ -6,16 +6,16 @@ import (
 )
 
 type optionState struct {
-	noBareGlobQual, markDirs, ignoreBraces, globStarShort, noBadPattern                 bool
-	disabledPatterns                                                                    patternMask
-	bashRematch, noCaseMatch                                                            bool
-	allExport, noFunctionArgZero, noHashCmds                                            bool
-	rcExpandParam, kshAutoload, shGlob                                                  bool
-	autoPushd, pushdMinus, pushdIgnoreDups, pushdSilent, pushdToHome                    bool
-	noCaseGlob, casePaths, numericGlobSort, noClobber, chaseDots, chaseLinks            bool
-	login, extendedGlob, noPromptPercent, promptBang, noMultios                         bool
-	allowUnmatched, nullGlob, noGlob, errexit, nounset, pipefail                        bool
-	localOptions, localTraps, localPatterns, globDots, noEquals, shWordSplit, noAliases bool
+	noBareGlobQual, markDirs, ignoreBraces, globStarShort, noBadPattern                                  bool
+	disabledPatterns                                                                                     patternMask
+	bashRematch, noCaseMatch                                                                             bool
+	allExport, noFunctionArgZero, noHashCmds                                                             bool
+	rcExpandParam, kshAutoload, shGlob                                                                   bool
+	autoPushd, pushdMinus, pushdIgnoreDups, pushdSilent, pushdToHome                                     bool
+	noCaseGlob, casePaths, numericGlobSort, noClobber, chaseDots, chaseLinks                             bool
+	login, extendedGlob, noPromptPercent, promptBang, noMultios                                          bool
+	allowUnmatched, nullGlob, noGlob, errexit, nounset, pipefail                                         bool
+	localOptions, localTraps, localPatterns, globDots, noEquals, magicEqualSubst, shWordSplit, noAliases bool
 }
 
 func (m *machine) options() optionState {
@@ -30,7 +30,7 @@ func (m *machine) applyOptions(o optionState) {
 	m.extra = o
 }
 
-var optionNames = strings.Fields("aliases allexport autopushd badpattern bareglobqual bashrematch caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots globstarshort hashcmds hashdirs ignorebraces kshautoload localoptions localpatterns localtraps login markdirs multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shglob shwordsplit unset")
+var optionNames = strings.Fields("aliases allexport autopushd badpattern bareglobqual bashrematch caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots globstarshort hashcmds hashdirs ignorebraces kshautoload localoptions localpatterns localtraps login magicequalsubst markdirs multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shglob shwordsplit unset")
 
 func optionKey(name string) string {
 	return strings.ReplaceAll(strings.ToLower(name), "_", "")
@@ -81,6 +81,8 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 		return &o.chaseLinks, neg
 	case "clobber":
 		return &o.noClobber, !neg
+	case "magicequalsubst":
+		return &o.magicEqualSubst, neg
 	case "equals":
 		return &o.noEquals, !neg
 	case "errexit":
