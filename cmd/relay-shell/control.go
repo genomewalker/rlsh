@@ -123,6 +123,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	// Only mask syntax at a parser-reported error, never a lookalike in
 	// literal data. Keep byte positions stable for jobs, functions and
 	// diagnostics. Cap the number of reparses of a single statement.
+	iterators := map[int]string{}
 	always := map[int]bool{}
 	suffix := map[int]bool{}
 	clobber := map[int]bool{}
@@ -154,6 +155,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		buf := []byte(in.source.String())
 		in.maskReserved(buf)
 		in.maskFunctionNames(buf)
+		for pos, names := range iterators {
+			copy(buf[pos:], strings.Repeat("_", len(names)))
+		}
 		for pos := range always {
 			copy(buf[pos:], "|     ")
 		}
@@ -315,6 +319,16 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		src := in.source.String()
 		if at < 0 || at >= len(src) || masks[at] != "" {
 			break
+		}
+		if e.Text == forHeaderError && !in.disabled["for"] {
+			if pos, names, block := iteratorNames(src, at); names != "" && iterators[pos] == "" {
+				iterators[pos] = names
+				if block {
+					bodies[pos+len(names)] = true
+				}
+				err = replay(syntax.LangBash)
+				continue
+			}
 		}
 		if conditional.mask(src, err) {
 			err = replay(syntax.LangBash)
@@ -1020,6 +1034,12 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 					b.Param.Value = b.Param.Value[:len(b.Param.Value)-len(op)] + op
 					delete(filters, end)
 				}
+			case *syntax.WordIter:
+				pos := int(b.Name.Pos().Offset())
+				if names := iterators[pos]; names != "" && b.Name.Value == strings.Repeat("_", len(names)) {
+					b.Name.Value = names
+					delete(iterators, pos)
+				}
 			case *syntax.IfClause:
 				if b.ThenPos.IsValid() && len(b.Cond) == 0 {
 					err = errors.New("missing if condition")
@@ -1031,6 +1051,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 			return err == nil
 		})
+	}
+	if len(iterators) != 0 && err == nil {
+		err = errors.New("invalid loop variables")
 	}
 	if (len(inlineArrays) != 0 || len(inlineIndexes) != 0) && err == nil {
 		err = errors.New("invalid array prefix")
@@ -1147,6 +1170,40 @@ func (m *machine) conditional(branch *syntax.IfClause, src string) {
 	m.status, m.pipe = 0, nil
 }
 
+const forHeaderError = `"for foo" must be followed by "in", "do", ;, or a newline`
+
+// Fold only a parser-reported for header. Leave the list and body to the
+// normal parser, and restore the exact spelling on the matching WordIter.
+func iteratorNames(src string, at int) (int, string, bool) {
+	if !listKeyword(src[at:], "for") {
+		return 0, "", false
+	}
+	rest := strings.TrimLeft(src[at+3:], " \t")
+	start := len(src) - len(rest)
+	end := start
+	for count := 0; ; count++ {
+		// A brace body without an explicit list needs a separator
+		// in the Bash grammar. Reuse the blank after the last name.
+		block := listKeyword(rest, "{")
+		if count > 0 && (block || rest == "" || rest[0] == ';' || rest[0] == '\n' || listKeyword(rest, "in") || listKeyword(rest, "do")) {
+			if count > 1 || block {
+				return start, src[start:end], block
+			}
+			break
+		}
+		word := rest
+		if i := strings.IndexAny(word, " \t\n;"); i >= 0 {
+			word = word[:i]
+		}
+		if !namePattern.MatchString(word) || count > 0 && listed(reservedWords, word) {
+			break
+		}
+		end = len(src) - len(rest) + len(word)
+		rest = strings.TrimLeft(src[end:], " \t")
+	}
+	return 0, "", false
+}
+
 func (m *machine) forWords(loop *syntax.ForClause, cfg *expand.Config, src string) {
 	if c, ok := loop.Loop.(*syntax.CStyleLoop); ok && !loop.Select {
 		m.arithmeticLoop(c, loop.Do, cfg, src)
@@ -1172,11 +1229,21 @@ func (m *machine) forWords(loop *syntax.ForClause, cfg *expand.Config, src strin
 	}
 	m.loopDepth++
 	defer func() { m.loopDepth-- }()
-	name := words.Name.Value
-	for _, item := range items {
-		if err := m.assign(name, item, m.types[name]); err != nil {
-			m.fail(err)
-			return
+	names := []string{words.Name.Value}
+	if strings.ContainsAny(words.Name.Value, " \t") {
+		names = strings.Fields(words.Name.Value)
+	}
+	for len(items) > 0 {
+		for _, name := range names {
+			// A final incomplete tuple clears the remaining variables.
+			item := ""
+			if len(items) > 0 {
+				item, items = items[0], items[1:]
+			}
+			if err := m.assign(name, item, m.types[name]); err != nil {
+				m.fail(err)
+				return
+			}
 		}
 		m.runBody(loop.Do, src)
 		if !m.nextIteration() {

@@ -283,9 +283,13 @@ func parseDiagnostic(src string, err error) string {
 		return "unmatched " + strings.TrimPrefix(e.Text, quote)
 	case e.Text == "reached EOF without matching ${ with }", e.Text == "not a valid parameter expansion operator: Newl":
 		return "closing brace expected"
+	case e.Text == "reached EOF without matching ( with )" && strings.TrimRight(src[pos:], " \t") == "(":
+		token = "("
 	case e.Text == "reached EOF without matching ( with )" && strings.HasPrefix(src[pos:], "$("):
 		token = src[pos:]
-	case e.Text == "reached EOF without matching { with }", e.Text == `if statement must end with "fi"`:
+	case e.Text == "reached EOF without matching { with }", e.Text == `if statement must end with "fi"`,
+		e.Text == `for statement must end with "}"`, e.Text == `for statement must end with "done"`, e.Text == `while statement must end with "done"`,
+		e.Text == `until statement must end with "done"`, e.Text == `"for foo [in words]" must be followed by "do"`:
 		var missing bool
 		token, missing = groupErrorToken(src)
 		if missing {
@@ -319,6 +323,16 @@ func nearToken(token string) string {
 	return fmt.Sprintf("parse error near `%s'", token)
 }
 
+func loopEndToken(line string, do, done syntax.Pos) string {
+	if done.IsValid() && !done.IsRecovered() && int(done.Offset())+4 == len(line) && strings.HasSuffix(line, "done") {
+		return "done"
+	}
+	if do.IsValid() && !do.IsRecovered() && int(do.Offset())+2 == len(line) && strings.HasSuffix(line, "do") {
+		return "do"
+	}
+	return ""
+}
+
 // Use recovered spans only for display. In particular, keep quoted words
 // and nested substitutions intact, without expanding or executing them.
 func groupErrorToken(src string) (string, bool) {
@@ -329,6 +343,14 @@ func groupErrorToken(src string) (string, bool) {
 	for _, st := range list {
 		syntax.Walk(st, func(n syntax.Node) bool {
 			switch x := n.(type) {
+			case *syntax.ForClause:
+				if word := loopEndToken(line, x.DoPos, x.DonePos); word != "" {
+					token = word
+				}
+			case *syntax.WhileClause:
+				if word := loopEndToken(line, x.DoPos, x.DonePos); word != "" {
+					token = word
+				}
 			case *syntax.IfClause:
 				if x.FiPos.IsValid() && !x.FiPos.IsRecovered() && int(x.FiPos.Offset())+2 == len(line) {
 					token = "fi"
