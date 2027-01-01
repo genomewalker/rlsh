@@ -134,6 +134,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	writeSearches := map[int]bool{}
 	keyIndexes := map[int]string{}
 	mathNames := map[int]string{}
+	conditional := conditionalMasks{}
 	offsets := map[int]int{}
 	arrayPrefixes := map[int]string{}
 	arrayAppends := map[int]bool{}
@@ -197,6 +198,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				}
 			}
 		}
+		conditional.apply(buf)
 		in.rest = string(buf) + "\n"
 		result = nil
 		return parse(lang)
@@ -254,6 +256,10 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		src := in.source.String()
 		if at < 0 || at >= len(src) || masks[at] != "" {
 			break
+		}
+		if conditional.mask(src, err) {
+			err = replay(syntax.LangBash)
+			continue
 		}
 		if e.Text == "not a valid arithmetic operator: $" && offsets[at] == 0 && offsetEnd.MatchString(src[at:]) {
 			if loc := lengthOffset.FindStringSubmatchIndex(src[:at]); loc != nil {
@@ -639,6 +645,14 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	// buffered input only on a parse error, without editing quoted text.
 	if err != nil && strings.Contains(in.source.String(), ";|") {
 		err = replay(syntax.LangMirBSDKorn)
+	}
+	if err == nil && len(conditional) > 0 {
+		for _, st := range result {
+			conditional.restore(st)
+		}
+		for _, original := range conditional {
+			return nil, in.source.String(), original
+		}
 	}
 	if probe {
 		if !probe && err == nil && strings.Contains(in.source.String(), "repeat") {

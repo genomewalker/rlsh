@@ -50,6 +50,9 @@ func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatV
 		if !m.writable {
 			return zero, errInteger
 		}
+		if x, ok := expr.(*syntax.BinaryArithm); ok && conditionalTarget(x) {
+			return zero, invalidConditionalWrite(x, child)
+		}
 		return m.numericWrite(expr, depth)
 	}
 	switch x := expr.(type) {
@@ -153,21 +156,18 @@ func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatV
 		switch op {
 		case "&&":
 			if int(a.number()) == 0 {
-				return zero, nil
+				return zero, skippedConditional(x.Y)
 			}
 		case "||":
 			if int(a.number()) != 0 {
-				return formatValue{i: 1}, nil
+				return formatValue{i: 1}, skippedConditional(x.Y)
 			}
 		case "?":
 			arms, ok := x.Y.(*syntax.BinaryArithm)
 			if !ok {
 				return zero, errInteger
 			}
-			if a.number() != 0 {
-				return child(arms.X)
-			}
-			return child(arms.Y)
+			return conditionalValue(a.number() != 0, arms, child, skippedConditional)
 		case ",":
 			return child(x.Y)
 		}

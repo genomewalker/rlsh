@@ -72,7 +72,7 @@ func (m *machine) expression(s *syntax.Stmt, cfg *expand.Config) {
 		ok = n.number() != 0
 		// Arithmetic commands report math errors as status 2. Unlike
 		// failed word expansion, they do not abandon the enclosing block.
-		if err != nil && (err.Error() == "division by zero" || err == errBadFloatConstant) {
+		if err != nil && (err.Error() == "division by zero" || err == errBadFloatConstant || conditionalError(err)) {
 			m.reportCommandError("", err)
 			m.status = 2
 			m.checkFailure()
@@ -733,6 +733,10 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 			return arithmetic(cfg, joined)
 		}
 		copy := *x
+		eval := func(child syntax.ArithmExpr) (int, error) { return arithmetic(cfg, child) }
+		if conditionalTarget(x) {
+			return 0, invalidConditionalWrite(x, eval)
+		}
 		if arithmeticWrite(x) {
 			if p := arithmeticElement(x.X); p != nil {
 				return updateIntegerElement(cfg, p, x.Op.String(), false, x.Y)
@@ -757,25 +761,22 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 			case "&&":
 				if a == 0 {
 					skippedBases(cfg, x.Y)
-					return 0, nil
+					return 0, skippedConditional(x.Y)
 				}
 			case "||":
 				if a != 0 {
 					skippedBases(cfg, x.Y)
-					return 1, nil
+					return 1, skippedConditional(x.Y)
 				}
 			case "?":
 				branches, ok := x.Y.(*syntax.BinaryArithm)
 				if !ok {
 					return 0, fmt.Errorf("expected conditional branches")
 				}
-				if a != 0 {
-					n, err := arithmetic(cfg, branches.X)
-					skippedBases(cfg, branches.Y)
-					return n, err
-				}
-				skippedBases(cfg, branches.X)
-				return arithmetic(cfg, branches.Y)
+				return conditionalValue(a != 0, branches, eval, func(expr syntax.ArithmExpr) error {
+					skippedBases(cfg, expr)
+					return skippedConditional(expr)
+				})
 			}
 			copy.X = literal(a)
 		}

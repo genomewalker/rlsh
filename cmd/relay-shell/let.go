@@ -65,6 +65,13 @@ func (m *machine) let(args []string) error {
 			m.status = 1
 			return nil
 		}
+		if conditionalError(err) {
+			// let reports arithmetic errors without interrupting the command list.
+			m.reportCommandError("", err)
+			m.status = 1
+			m.checkFailure()
+			return nil
+		}
 		if err != nil {
 			m.fail(err)
 			return nil
@@ -246,6 +253,20 @@ func parseLet(s string) (syntax.ArithmExpr, error) {
 		}
 	}
 	expr, err := syntax.NewParser().Arithmetic(strings.NewReader(s))
+	if err != nil {
+		masks := conditionalMasks{}
+		for len(masks) < 128 && masks.mask(s, err) {
+			buf := []byte(s)
+			masks.apply(buf)
+			expr, err = syntax.NewParser().Arithmetic(strings.NewReader(string(buf)))
+		}
+		if err == nil && expr != nil {
+			masks.restore(expr)
+			if len(masks) > 0 {
+				return nil, errInteger
+			}
+		}
+	}
 	if err != nil || expr == nil || int(expr.End().Offset()) != len(s) {
 		return nil, errors.New("bad math expression: operand expected at end of string")
 	}
