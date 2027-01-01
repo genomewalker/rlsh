@@ -102,6 +102,14 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			return err
 		}
 		parser = syntax.NewParser(syntax.Variant(lang))
+		if in.next == nil {
+			// Printed child programs may contain multiple complete commands.
+			f, err := parser.Parse(strings.NewReader(in.rest), "")
+			if err == nil {
+				result = f.Stmts
+			}
+			return err
+		}
 		return parser.Interactive(in, consume)
 	}
 	err := parse(syntax.LangBash)

@@ -74,7 +74,17 @@ func printChild(buf *bytes.Buffer, node syntax.Node) error {
 	src := buf.String()[start:]
 	f, err := syntax.NewParser().Parse(strings.NewReader(src), "")
 	if err != nil {
-		return err
+		// The printer retains Zsh expansions that the Bash parser rejects.
+		// Recover operator positions with the native grammar, without
+		// rewriting compact groups or shifting the printed byte offsets.
+		in := &commandInput{}
+		in.source.WriteString(src)
+		in.rest = in.parserLine(src) + "\n"
+		list, _, parseErr := parseShell(in, false, false)
+		if parseErr != nil {
+			return parseErr
+		}
+		f = &syntax.File{Stmts: list}
 	}
 	var offsets, operators []int
 	syntax.Walk(f, func(n syntax.Node) bool {
