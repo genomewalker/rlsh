@@ -1965,7 +1965,16 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			if a.Name != nil && m.aliasParameter(a.Name.Value) && a.Index == nil && a.Array == nil && len(args) == 0 {
 				return declarationError{"", a.Name.Value + ": attempt to set slice of associative array"}
 			}
-			if a.Name != nil && (a.Index != nil || a.Array != nil || a.Append && (values.Env.Get(a.Name.Value).Kind == expand.Indexed || values.Env.Get(a.Name.Value).Kind == expand.Associative)) {
+			// Numeric subscripts select the parameter itself. Keep the
+			// usual arithmetic conversion, base, and display precision.
+			numericIndex := a.Name != nil && a.Index != nil && m.numericParameter(a.Name.Value) && local.rawVariable(a.Name.Value).Kind == expand.String
+			if numericIndex {
+				if err := m.checkWritable(a.Name.Value); err != nil {
+					return err
+				}
+				numericIndex = a.Array == nil
+			}
+			if !numericIndex && a.Name != nil && (a.Index != nil || a.Array != nil || a.Append && (values.Env.Get(a.Name.Value).Kind == expand.Indexed || values.Env.Get(a.Name.Value).Kind == expand.Associative)) {
 				if _, ok := st.Cmd.(*syntax.CallExpr); !ok || len(args) != 0 && (m.aliasParameter(a.Name.Value) || a.Name.Value == "commands" || a.Name.Value == "argv") {
 					return errors.New("use a standalone array assignment")
 				}
@@ -2009,6 +2018,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					return e
 				}
 				v = val
+			}
+			if numericIndex {
+				if err := checkNumericIndex(&values, a); err != nil {
+					return err
+				}
 			}
 			if c.variant == "" && isFloatKind(m.types[a.Name.Value]) {
 				f, err := m.floatValue(v)
@@ -2058,8 +2072,13 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					return err
 				}
 			} else {
-				c.env = append(c.env, a.Name.Value+"="+v)
-				stage(declItem{name: a.Name.Value, value: v})
+				item := declItem{name: a.Name.Value, value: v}
+				if numericIndex && len(args) > 0 {
+					c.arrayWrites = append(c.arrayWrites, arrayWrite{declItem: item, before: len(c.env), element: true})
+				} else {
+					c.env = append(c.env, a.Name.Value+"="+v)
+				}
+				stage(item)
 			}
 			if c.variant == "" {
 				// Declaration arguments all expand before any is assigned.

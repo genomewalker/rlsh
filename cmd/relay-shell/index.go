@@ -147,6 +147,9 @@ func indexValue(cfg *expand.Config, expr syntax.ArithmExpr, depth int) (formatVa
 		}
 		n, err := numericBinary(op, a, b)
 		if err != nil {
+			if (op == "/" || op == "%") && !a.real && !b.real && b.i == 0 {
+				return zero, err
+			}
 			return zero, errIndex
 		}
 		return checkedIndex(n)

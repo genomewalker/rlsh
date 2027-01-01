@@ -370,13 +370,13 @@ func scalarAssignment(cfg *expand.Config, a *syntax.Assign, raw string) (string,
 	if pair, ok := left.(*syntax.BinaryArithm); ok && pair.Op.String() == "," {
 		left, right = pair.X, pair.Y
 	}
-	start, err := indexNumber(cfg, left, 0)
+	start, err := assignmentBound(cfg, left)
 	if err != nil {
 		return "", err
 	}
 	end := start
 	if right != nil {
-		end, err = indexNumber(cfg, right, 0)
+		end, err = assignmentBound(cfg, right)
 		if err != nil {
 			return "", err
 		}
@@ -1572,15 +1572,18 @@ func (m *machine) declareElement(variant string, opts declOptions, scoped bool, 
 	if err := m.checkWritable(k); err != nil {
 		return err
 	}
-	if a.Array == nil && (isIntegerKind(m.types[k]) || isFloatKind(m.types[k])) {
-		return m.assign(k, e.value, m.types[k])
-	}
 	env, ok := e.cfg.Env.(wordEnv)
 	if !ok {
 		return errIndex
 	}
 	env.shell, env.arrays, env.assoc, env.args = m.vars, m.arrays, m.assoc, m.args
 	e.cfg.Env = env
+	if a.Array == nil && m.numericParameter(k) {
+		if err := checkNumericIndex(&e.cfg, a); err != nil {
+			return err
+		}
+		return m.assign(k, e.value, m.types[k])
+	}
 	if old := env.rawVariable(k); old.Kind == expand.String && old.IsSet() && a.Array == nil {
 		v, err := scalarAssignment(&e.cfg, a, old.Str)
 		if err != nil {
@@ -1593,4 +1596,77 @@ func (m *machine) declareElement(variant string, opts declOptions, scoped bool, 
 		return err
 	}
 	return m.commitArray(w)
+}
+
+func (m *machine) numericParameter(k string) bool {
+	return isIntegerKind(m.types[k]) || isFloatKind(m.types[k])
+}
+
+// A numeric slice cannot be appended to, even when it spans all
+// digits. The explicit whole-parameter forms [*] and [@] can.
+func checkNumericIndex(cfg *expand.Config, a *syntax.Assign) error {
+	if wholeArrayIndex(a.Index) {
+		return nil
+	}
+	left, right := a.Index, syntax.ArithmExpr(nil)
+	if pair, ok := left.(*syntax.BinaryArithm); ok && pair.Op.String() == "," {
+		left, right = pair.X, pair.Y
+	}
+	lo, err := assignmentBound(cfg, left)
+	if err != nil {
+		return err
+	}
+	hi := lo
+	if right != nil {
+		hi, err = assignmentBound(cfg, right)
+		if err != nil {
+			return err
+		}
+	}
+	if a.Append {
+		return errors.New("attempt to add to slice of a numeric variable")
+	}
+	if lo == 0 && hi == 0 {
+		return invalidScalarIndex(a.Name.Value)
+	}
+	return nil
+}
+
+// Allow only a direct increment or decrement of a named scalar here.
+// Never reinterpret stored text as a writable arithmetic expression.
+func assignmentBound(cfg *expand.Config, expr syntax.ArithmExpr) (int64, error) {
+	u, ok := expr.(*syntax.UnaryArithm)
+	if !ok || (u.Op != syntax.Inc && u.Op != syntax.Dec) {
+		return indexNumber(cfg, expr, 0)
+	}
+	w, ok := u.X.(*syntax.Word)
+	env, live := cfg.Env.(wordEnv)
+	if !ok || !live || env.machine == nil || !namePattern.MatchString(w.Lit()) {
+		return 0, errIndex
+	}
+	prev, err := indexValue(cfg, w, 0)
+	if err != nil {
+		return 0, err
+	}
+	delta := 1
+	if u.Op == syntax.Dec {
+		delta = -1
+	}
+	next := prev
+	if next.real {
+		next.f += float64(delta)
+	} else {
+		next.i += delta
+	}
+	if _, err = checkedIndex(next); err != nil {
+		return 0, err
+	}
+	dst := arithmeticEnv{env, env.machine, nil}
+	if err = dst.Set(w.Lit(), shellString(next.arithmeticText())); err != nil {
+		return 0, err
+	}
+	if u.Post {
+		return int64(prev.integer()), nil
+	}
+	return int64(next.integer()), nil
 }
