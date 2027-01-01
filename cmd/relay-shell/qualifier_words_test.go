@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"mvdan.cc/sh/v3/expand"
 )
 
 func TestGlobWordRecovery(t *testing.T) {
@@ -56,5 +58,34 @@ func TestGlobSpecialFiles(t *testing.T) {
 				t.Errorf("%v (%s) got %t, want %t", tc.mode, q, got, want)
 			}
 		}
+	}
+}
+
+// A limit is a traversal stop, even if a recursive component could
+// descend further. Count accepted files, skipping the earlier directory.
+func TestGlobLimitStopsTraversal(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("a", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("b", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	cfg := &expand.Config{ReadDir2: func(path string) ([]os.DirEntry, error) {
+		reads++
+		if path != "." || reads > 1 {
+			t.Fatalf("unexpected directory read %q after match", path)
+		}
+		return os.ReadDir(path)
+	}}
+	mods, err := parseGlobModifiers("(.Y1)", globModifiers{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := []globComponent{{expr: "**"}, {expr: "*"}}
+	got, err := walkGlob(cfg, parts, true, true, mods)
+	if err != nil || len(got) != 1 || got[0] != "b" {
+		t.Fatalf("got %q, %v", got, err)
 	}
 }

@@ -23,7 +23,7 @@ const (
 	qualifierID    = `[ug](?:[0-9]+|:[a-zA-Z0-9_.-]+:)`
 	// Include incomplete numbers so the parser can diagnose a missing
 	// operand before a later unknown attribute.
-	qualifierCount = `(?:L[pPkKmMgGtT]?|l|[amc][smhdwM]?)[+-]?[0-9]*|d[0-9]*`
+	qualifierCount = `(?:L[pPkKmMgGtT]?|l|[amc][smhdwM]?)[+-]?[0-9]*|d[0-9]*|Y[+-]?[0-9]*`
 	qualifierTest  = qualifierCount + "|" + `[NDMn./@*,^prwxAIERWXsSt=UGF-]|%[bc]?|[oO][nmLacNdl]|\[-?[0-9]{1,9}(?:,-?[0-9]{1,9})?\]|` + qualifierID
 	// Recognize a complete mode before ownership substitutions. The
 	// broader qualifierWord below also admits incomplete modes for diagnostics.
@@ -220,6 +220,7 @@ type globModifiers struct {
 	clauses             [][]fileTest
 	dots, null, numeric bool
 	mark, markFollow    bool
+	limit               int
 	order               []globSortKey
 	span                string
 	paths               []parameterModifier
@@ -466,6 +467,22 @@ func parseGlobModifiers(q string, mods globModifiers) (globModifiers, error) {
 		}
 		rest = rest[len(token):]
 		switch token[0] {
+		case 'Y':
+			if negate {
+				mods.limit = 0
+				if len(token) > 1 {
+					return mods, fmt.Errorf("unknown file attribute: %c", token[1])
+				}
+				continue
+			}
+			if len(token) == 1 || token[1] == '+' || token[1] == '-' {
+				return mods, fmt.Errorf("number expected")
+			}
+			n, err := strconv.ParseUint(token[1:], 10, 31)
+			if err != nil {
+				return mods, fmt.Errorf("value too big: %s%s", token, rest)
+			}
+			mods.limit = int(n)
 		case 'M':
 			mods.mark, mods.markFollow = !negate, follow
 		case 'n':
@@ -527,6 +544,11 @@ func parseGlobModifiers(q string, mods globModifiers) (globModifiers, error) {
 		// A trailing alternative with only modifiers leaves the glob
 		// unfiltered. Empty alternatives before a test are ignored.
 		mods.clauses = nil
+	}
+	// Y selects from the unsorted stream. Explicit sort keys order
+	// only those selected names. Zero restores normal expansion.
+	if mods.limit > 0 && len(keys) == 0 {
+		keys = []globSortKey{{kind: 'N'}}
 	}
 	mods.order = keys
 	return mods, nil
@@ -816,6 +838,9 @@ func unknownGlobAttribute(w *syntax.Word) error {
 			return qualifierError{fmt.Errorf("unknown file attribute: %c", body[0])}
 		}
 		if token := qualifierToken.FindString(body); token != "" {
+			if token[0] == 'Y' && (len(token) == 1 || token[1] == '+' || token[1] == '-') {
+				return qualifierError{fmt.Errorf("number expected")}
+			}
 			if strings.IndexByte("Llamcd", token[0]) >= 0 {
 				if _, err := parseGlobCount(token); err != nil {
 					return qualifierError{err}
@@ -936,7 +961,7 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 			opts.ReadDir2 = readDirectoryOrder
 		}
 	}
-	values, err := expandGlob(&opts, pattern, mods.dots, q, len(mods.order) != 0)
+	values, err := expandGlob(&opts, pattern, q, mods)
 	if err != nil {
 		return nil, err
 	}
@@ -951,7 +976,7 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 		}
 		kept := values[:0]
 		for _, name := range values {
-			if q == "" || mods.qualifies(name) {
+			if q == "" || mods.limit > 0 || mods.qualifies(name) {
 				kept = append(kept, name)
 			}
 		}
@@ -1132,9 +1157,13 @@ func explicitDotPattern(expr string) string {
 	return b.String()
 }
 
+// A consumer returns false to stop the entire walk. This lets Y finish
+// without scanning later subtrees, even across nested repetitions.
+type globStream func(yield func(string) bool) error
+
 // Visit each subtree before its next sibling. Preserve both the directory
 // stream order for oN and duplicate results from consecutive repetitions.
-func recursiveGlobDirs(cfg *expand.Config, roots []string, part globComponent, dots, fold bool) ([]string, error) {
+func recursiveGlobDirs(cfg *expand.Config, roots globStream, part globComponent, dots, fold bool) (globStream, error) {
 	var match, hidden func(string) bool
 	env, _ := cfg.Env.(wordEnv)
 	literal := (!fold || env.opts.casePaths) && !patternHasOperators(part.expr, true) && !strings.Contains(part.expr, "\\")
@@ -1152,72 +1181,88 @@ func recursiveGlobDirs(cfg *expand.Config, roots []string, part globComponent, d
 			hidden = dot.matches
 		}
 	}
-	var dirs []string
-	// Zsh consumes the extra # on first use of this component.
-	// Subsequent roots encounter the ordinary zero-or-more form.
-	for index, root := range roots {
-		var links []os.FileInfo
-		pending := []string{root}
-		for len(pending) > 0 {
-			last := len(pending) - 1
-			dir := pending[last]
-			pending = pending[:last]
-			if !part.requireOne || index != 0 || dir != root {
-				if len(dirs) >= maxArraySize {
-					return nil, fmt.Errorf("too many recursive glob paths")
+	return func(yield func(string) bool) error {
+		var count int
+		var overflow bool
+		first := true
+		// Zsh consumes the extra # on first use of this component.
+		// Subsequent roots encounter the ordinary zero-or-more form.
+		err := roots(func(root string) bool {
+			skipRoot := part.requireOne && first
+			first = false
+			var links []os.FileInfo
+			pending := []string{root}
+			for len(pending) > 0 {
+				last := len(pending) - 1
+				dir := pending[last]
+				pending = pending[:last]
+				if !skipRoot || dir != root {
+					if count >= maxArraySize {
+						overflow = true
+						return false
+					}
+					count++
+					if !yield(dir) {
+						return false
+					}
 				}
-				dirs = append(dirs, dir)
-			}
-			// A literal uses pathname lookup (including symlinks). A
-			// wildcard only descends into actual directory entries.
-			if literal {
-				if part.expr == "" || part.expr == "." || part.expr == ".." {
-					continue
-				}
-				child := dir + part.expr
-				info, err := os.Lstat(child)
-				if err != nil {
-					continue
-				}
-				if info.Mode()&os.ModeSymlink != 0 {
-					if slices.ContainsFunc(links, func(prev os.FileInfo) bool { return os.SameFile(prev, info) }) {
+				// A literal uses pathname lookup (including symlinks). A
+				// wildcard only descends into actual directory entries.
+				if literal {
+					if part.expr == "" || part.expr == "." || part.expr == ".." {
 						continue
 					}
-					links = append(links, info)
-					info, err = os.Stat(child)
-				}
-				if err == nil && info.IsDir() {
-					pending = append(pending, child+"/")
-				}
-				continue
-			}
-			entries, _ := cfg.ReadDir2(dirName(dir))
-			for j := len(entries) - 1; j >= 0; j-- {
-				e := entries[j]
-				if !e.IsDir() {
-					continue
-				}
-				if !dots && e.Name()[0] == '.' {
-					if hidden == nil || !hidden(e.Name()) {
+					child := dir + part.expr
+					info, err := os.Lstat(child)
+					if err != nil {
 						continue
 					}
-				} else if match != nil && !match(e.Name()) {
+					if info.Mode()&os.ModeSymlink != 0 {
+						if slices.ContainsFunc(links, func(prev os.FileInfo) bool { return os.SameFile(prev, info) }) {
+							continue
+						}
+						links = append(links, info)
+						info, err = os.Stat(child)
+					}
+					if err == nil && info.IsDir() {
+						pending = append(pending, child+"/")
+					}
 					continue
 				}
-				if len(dirs)+len(pending) >= maxArraySize {
-					return nil, fmt.Errorf("too many recursive glob paths")
+				entries, _ := cfg.ReadDir2(dirName(dir))
+				for j := len(entries) - 1; j >= 0; j-- {
+					e := entries[j]
+					if !e.IsDir() {
+						continue
+					}
+					if !dots && e.Name()[0] == '.' {
+						if hidden == nil || !hidden(e.Name()) {
+							continue
+						}
+					} else if match != nil && !match(e.Name()) {
+						continue
+					}
+					if count+len(pending) >= maxArraySize {
+						overflow = true
+						return false
+					}
+					pending = append(pending, dir+e.Name()+"/")
 				}
-				pending = append(pending, dir+e.Name()+"/")
 			}
+			return true
+		})
+		if overflow {
+			return fmt.Errorf("too many recursive glob paths")
 		}
-	}
-	return dirs, nil
+		return err
+	}, nil
 }
 
-func walkGlob(cfg *expand.Config, parts []globComponent, dots, zsh, extended, raw bool) ([]string, error) {
+func walkGlob(cfg *expand.Config, parts []globComponent, zsh, extended bool, mods globModifiers) ([]string, error) {
+	dots := mods.dots
 	env, _ := cfg.Env.(wordEnv)
 	fold := env.opts.noCaseGlob
-	dirs := []string{""}
+	dirs := globStream(func(yield func(string) bool) error { yield(""); return nil })
 	for i, component := range parts {
 		part := component.expr
 		more := i+1 < len(parts)
@@ -1235,11 +1280,12 @@ func walkGlob(cfg *expand.Config, parts []globComponent, dots, zsh, extended, ra
 		// With CASE_PATHS, only components containing a pattern are folded.
 		literal := !fold || env.opts.casePaths || part == "" || part == "." || part == ".."
 		if literal && !(zsh && (strings.ContainsAny(part, "(^#~|") || hasNumericPattern(part))) && !pattern.HasMeta(part, 0) && !strings.Contains(part, "\\") {
-			for j := range dirs {
-				dirs[j] += part
-				if more {
-					dirs[j] += "/"
-				}
+			if more {
+				part += "/"
+			}
+			parents := dirs
+			dirs = func(yield func(string) bool) error {
+				return parents(func(dir string) bool { return yield(dir + part) })
 			}
 			continue
 		}
@@ -1261,35 +1307,49 @@ func walkGlob(cfg *expand.Config, parts []globComponent, dots, zsh, extended, ra
 			}
 			matches = rx.MatchString
 		}
-		var next []string
-		for _, dir := range dirs {
-			entries, _ := cfg.ReadDir2(dirName(dir))
-			for _, e := range entries {
-				if !dots && e.Name()[0] == '.' && !strings.HasPrefix(part, ".") {
-					continue
-				}
-				if !matches(e.Name()) {
-					continue
-				}
-				name := dir + e.Name()
-				if more {
-					if !e.IsDir() && e.Type()&os.ModeSymlink == 0 {
+		parents := dirs
+		dirs = func(yield func(string) bool) error {
+			return parents(func(dir string) bool {
+				entries, _ := cfg.ReadDir2(dirName(dir))
+				for _, e := range entries {
+					if !dots && e.Name()[0] == '.' && !strings.HasPrefix(part, ".") {
 						continue
 					}
-					name += "/"
+					if !matches(e.Name()) {
+						continue
+					}
+					name := dir + e.Name()
+					if more {
+						if !e.IsDir() && e.Type()&os.ModeSymlink == 0 {
+							continue
+						}
+						name += "/"
+					}
+					if !yield(name) {
+						return false
+					}
 				}
-				next = append(next, name)
-			}
+				return true
+			})
 		}
-		dirs = next
 	}
-	out := dirs[:0]
-	for _, name := range dirs {
+	var out []string
+	err := dirs(func(name string) bool {
+		if mods.limit > 0 {
+			if mods.qualifies(name) {
+				out = append(out, name)
+			}
+			return len(out) < mods.limit
+		}
 		if _, err := os.Lstat(name); err == nil {
 			out = append(out, name)
 		}
+		return true
+	})
+	if err != nil {
+		return nil, err
 	}
-	if !raw {
+	if len(mods.order) == 0 {
 		slices.Sort(out)
 	}
 	return out, nil
@@ -1302,7 +1362,8 @@ func dirName(prefix string) string {
 	return prefix
 }
 
-func expandGlob(cfg *expand.Config, w *syntax.Word, dots bool, qualifier string, raw bool) ([]string, error) {
+func expandGlob(cfg *expand.Config, w *syntax.Word, qualifier string, mods globModifiers) ([]string, error) {
+	dots := mods.dots
 	if cfg.ReadDir2 != nil {
 		env, _ := cfg.Env.(wordEnv)
 		if expr, active, err := zPattern(cfg, w, env.opts.extendedGlob, qualifier != ""); active {
@@ -1313,22 +1374,22 @@ func expandGlob(cfg *expand.Config, w *syntax.Word, dots bool, qualifier string,
 			if !ok {
 				return nil, fmt.Errorf("bad pattern: %s%s", expr, qualifier)
 			}
-			return walkGlob(cfg, parts, dots, true, env.opts.extendedGlob, raw)
+			return walkGlob(cfg, parts, true, env.opts.extendedGlob, mods)
 		}
-		for _, p := range w.Parts {
-			if lit, ok := p.(*syntax.Lit); ok && (dots || strings.Contains(lit.Value, "**")) {
-				expr, err := expand.Pattern(cfg, w)
-				if err != nil {
-					return nil, err
+		if mods.limit > 0 || slices.ContainsFunc(w.Parts, func(p syntax.WordPart) bool {
+			lit, ok := p.(*syntax.Lit)
+			return ok && (dots || strings.Contains(lit.Value, "**"))
+		}) {
+			expr, err := expand.Pattern(cfg, w)
+			if err != nil {
+				return nil, err
+			}
+			if mods.limit > 0 || (dots && pattern.HasMeta(expr, 0)) || strings.Contains("/"+expr, "/**/") {
+				var parts []globComponent
+				for _, part := range strings.Split(expr, "/") {
+					parts = append(parts, globComponent{expr: part})
 				}
-				if (dots && pattern.HasMeta(expr, 0)) || strings.Contains("/"+expr, "/**/") {
-					var parts []globComponent
-					for _, part := range strings.Split(expr, "/") {
-						parts = append(parts, globComponent{expr: part})
-					}
-					return walkGlob(cfg, parts, dots, false, false, raw)
-				}
-				break
+				return walkGlob(cfg, parts, false, false, mods)
 			}
 		}
 	}
