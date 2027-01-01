@@ -24,7 +24,7 @@ func TestGlobWordRecovery(t *testing.T) {
 	}
 	// A word that looks like another qualifier remains one literal argument.
 	mods, err := parseGlobModifiers("(P:OnN:^P[.])", globModifiers{})
-	if err != nil || mods.null || mods.order != "" || strings.Join(mods.before, ",") != "OnN" || strings.Join(mods.after, ",") != "." {
+	if err != nil || mods.null || len(mods.order) != 0 || strings.Join(mods.before, ",") != "OnN" || strings.Join(mods.after, ",") != "." {
 		t.Fatalf("unexpected modifiers %+v: %v", mods, err)
 	}
 }

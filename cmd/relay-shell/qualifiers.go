@@ -24,7 +24,7 @@ const (
 	// Include incomplete numbers so the parser can diagnose a missing
 	// operand before a later unknown attribute.
 	qualifierCount = `(?:L[pPkKmMgGtT]?|l|[amc][smhdwM]?)[+-]?[0-9]*|d[0-9]*`
-	qualifierTest  = qualifierCount + "|" + `[NDMn./@*,^prwxAIERWXsSt=UGF-]|%[bc]?|[oO][nmLacN]|\[-?[0-9]{1,9}(?:,-?[0-9]{1,9})?\]|` + qualifierID
+	qualifierTest  = qualifierCount + "|" + `[NDMn./@*,^prwxAIERWXsSt=UGF-]|%[bc]?|[oO][nmLacNdl]|\[-?[0-9]{1,9}(?:,-?[0-9]{1,9})?\]|` + qualifierID
 	// Recognize a complete mode before ownership substitutions. The
 	// broader qualifierWord below also admits incomplete modes for diagnostics.
 	qualifierMode = `f(?:[+=-]?[0-7?]+|:[a-zA-Z0-9+,=?-]+:|\[[a-zA-Z0-9+,=?-]+\]|/[a-zA-Z0-9+,=?-]+/)`
@@ -220,7 +220,8 @@ type globModifiers struct {
 	clauses             [][]fileTest
 	dots, null, numeric bool
 	mark, markFollow    bool
-	order, span         string
+	order               []globSortKey
+	span                string
 	paths               []parameterModifier
 }
 
@@ -406,7 +407,7 @@ func globWordArgument(s string) (string, string, error) {
 // Commas start alternative lists of tests. Negation and symlink
 // following apply to subsequent tests in the same list.
 func parseGlobModifiers(q string, mods globModifiers) (globModifiers, error) {
-	var keys strings.Builder
+	var keys []globSortKey
 	var clause []fileTest
 	var negate, follow bool
 	var reference int64
@@ -476,17 +477,12 @@ func parseGlobModifiers(q string, mods globModifiers) (globModifiers, error) {
 		case '[':
 			mods.span = token[1 : len(token)-1]
 		case 'o', 'O':
-			if negate {
-				if token[0] == 'o' {
-					token = "O" + token[1:]
-				} else {
-					token = "o" + token[1:]
+			for _, key := range keys {
+				if key.kind == token[1] {
+					return mods, fmt.Errorf("doubled sort specifier")
 				}
 			}
-			if strings.IndexByte(keys.String(), token[1]) >= 0 {
-				return mods, fmt.Errorf("doubled sort specifier")
-			}
-			keys.WriteString(token)
+			keys = append(keys, globSortKey{kind: token[1], reverse: (token[0] == 'O') != negate, follow: follow})
 		case '^':
 			negate = !negate
 		case '-':
@@ -532,7 +528,7 @@ func parseGlobModifiers(q string, mods globModifiers) (globModifiers, error) {
 		// unfiltered. Empty alternatives before a test are ignored.
 		mods.clauses = nil
 	}
-	mods.order = keys.String()
+	mods.order = keys
 	return mods, nil
 }
 
@@ -546,44 +542,98 @@ func readDirectoryOrder(path string) ([]os.DirEntry, error) {
 	return f.ReadDir(-1)
 }
 
-type globMetadata struct {
-	size, modified, accessed, changed int64
+type globSortKey struct {
+	kind            byte
+	reverse, follow bool
 }
 
-func orderGlob(values []string, order, span string, numeric bool, names map[string]string) []string {
-	unsorted := len(order) >= 2 && order[1] == 'N'
-	if !unsorted && order != "" && len(values) > 1 {
-		var meta map[string]globMetadata
-		if strings.ContainsAny(order, "macL") {
-			meta = make(map[string]globMetadata, len(values))
+// Compare nesting at the first differing path component. Different
+// subtrees tie here, leaving their order to the next key.
+func compareGlobDepth(a, b string) int {
+	// MARK_DIRS appends a slash without adding a component.
+	a, b = strings.TrimSuffix(a, "/"), strings.TrimSuffix(b, "/")
+	for {
+		ax, ar, ad := strings.Cut(a, "/")
+		bx, br, bd := strings.Cut(b, "/")
+		if ad != bd {
+			if ad {
+				return -1
+			}
+			return 1
+		}
+		if !ad || ax != bx {
+			return 0
+		}
+		a, b = ar, br
+	}
+}
+
+type globMetadata struct {
+	size, links, modified, accessed, changed int64
+}
+
+func globSortMetadata(fi os.FileInfo) globMetadata {
+	st := fi.Sys().(*syscall.Stat_t)
+	access, change := globTimes(st)
+	return globMetadata{size: fi.Size(), links: int64(st.Nlink), modified: fi.ModTime().UnixNano(), accessed: access.Nano(), changed: change.Nano()}
+}
+
+func orderGlob(values []string, order []globSortKey, span string, numeric bool, names map[string]string) []string {
+	unsorted := len(order) > 0 && order[0].kind == 'N'
+	if !unsorted && len(order) > 0 && len(values) > 1 {
+		var meta, targets map[string]globMetadata
+		for _, key := range order {
+			if strings.IndexByte("macLl", key.kind) < 0 {
+				continue
+			}
+			if meta == nil {
+				meta = make(map[string]globMetadata, len(values))
+			}
+			if key.follow && targets == nil {
+				targets = make(map[string]globMetadata)
+			}
+		}
+		if meta != nil {
 			for _, name := range values {
 				if fi, err := os.Lstat(name); err == nil {
-					access, change := globTimes(fi.Sys().(*syscall.Stat_t))
-					meta[name] = globMetadata{size: fi.Size(), modified: fi.ModTime().UnixNano(), accessed: access.Nano(), changed: change.Nano()}
+					meta[name] = globSortMetadata(fi)
+					if targets != nil && fi.Mode()&os.ModeSymlink != 0 {
+						if target, err := os.Stat(name); err == nil {
+							targets[name] = globSortMetadata(target)
+						}
+					}
 				}
 			}
 		}
-		// Zsh builds the sort input by prepending directory entries.
-		// Equal metadata keys retain that reverse traversal order.
-		slices.Reverse(values)
-		slices.SortStableFunc(values, func(a, b string) int {
-			x, y := meta[a], meta[b]
-			for i := 0; i < len(order); i += 2 {
-				var c int
-				switch order[i+1] {
-				case 'n':
-					if names != nil {
-						aName, bName := names[a], names[b]
-						if numeric {
-							c = compareNumbered(aName, bName, false)
-						} else {
-							c = strings.Compare(aName, bName)
-						}
-					} else if numeric {
-						c = compareNumbered(a, b, false)
-					} else {
-						c = strings.Compare(a, b)
+		// Zsh sorts the directory stream and emits it backwards. The
+		// direction matters when a key compares several entries equal.
+		compare := func(a, b string) int {
+			aName, bName := a, b
+			if names != nil {
+				aName, bName = names[a], names[b]
+			}
+			for _, key := range order {
+				x, y := meta[a], meta[b]
+				if key.follow {
+					if target, ok := targets[a]; ok {
+						x = target
 					}
+					if target, ok := targets[b]; ok {
+						y = target
+					}
+				}
+				var c int
+				switch key.kind {
+				case 'n':
+					if numeric {
+						c = compareNumbered(aName, bName, false)
+					} else {
+						c = strings.Compare(aName, bName)
+					}
+				case 'd':
+					c = compareGlobDepth(aName, bName)
+				case 'l':
+					c = cmp.Compare(x.links, y.links)
 				case 'L':
 					c = cmp.Compare(x.size, y.size)
 				case 'm':
@@ -594,14 +644,22 @@ func orderGlob(values []string, order, span string, numeric bool, names map[stri
 					c = cmp.Compare(y.changed, x.changed)
 				}
 				if c != 0 {
-					if order[i] == 'O' {
-						return -c
+					if key.reverse {
+						return c
 					}
-					return c
+					return -c
 				}
 			}
 			return 0
-		})
+		}
+		// An unmodified path is a unique tie breaker, so the common
+		// name sort can stay entirely in Go.
+		if names == nil && slices.ContainsFunc(order, func(k globSortKey) bool { return k.kind == 'n' }) {
+			slices.SortStableFunc(values, compare)
+		} else {
+			sortTiedGlobs(values, compare)
+		}
+		slices.Reverse(values)
 	}
 	if span == "" {
 		return values
@@ -766,6 +824,16 @@ func unknownGlobAttribute(w *syntax.Word) error {
 			body = body[len(token):]
 			continue
 		}
+		if body[0] == 'o' || body[0] == 'O' {
+			switch {
+			case len(body) == 2 && body[1] == '+':
+				return qualifierError{fmt.Errorf("missing identifier after `+'")}
+			case len(body) == 2 && body[1] == 'e':
+				return qualifierError{fmt.Errorf("missing end of string")}
+			case len(body) == 1 || body[1] != '+' && body[1] != 'e':
+				return qualifierError{fmt.Errorf("unknown sort specifier")}
+			}
+		}
 		if body[0] == 'P' {
 			_, tail, err := globWordArgument(body)
 			if err != nil {
@@ -864,17 +932,17 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 		if err != nil {
 			return nil, qualifierError{err}
 		}
-		if mods.order != "" {
+		if len(mods.order) != 0 {
 			opts.ReadDir2 = readDirectoryOrder
 		}
 	}
-	values, err := expandGlob(&opts, pattern, mods.dots, q != "", mods.order != "")
+	values, err := expandGlob(&opts, pattern, mods.dots, q != "", len(mods.order) != 0)
 	if err != nil {
 		return nil, err
 	}
 	// Sort a single expansion before applying qualifier spans and
 	// reverse order. Equal numeric runs use their original spelling.
-	if mods.order == "" && mods.numeric && len(values) > 1 {
+	if len(mods.order) == 0 && mods.numeric && len(values) > 1 {
 		slices.SortFunc(values, func(a, b string) int { return compareNumbered(a, b, false) })
 	}
 	if q != "" || mods.mark {
@@ -912,8 +980,8 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 					}
 					names[path] = name
 				}
-				if mods.order == "" {
-					mods.order = "on"
+				if len(mods.order) == 0 {
+					mods.order = []globSortKey{{kind: 'n'}}
 				}
 			}
 			kept = orderGlob(kept, mods.order, mods.span, mods.numeric, names)
@@ -966,14 +1034,24 @@ func walkGlob(cfg *expand.Config, expr string, dots, zsh, extended, raw bool) ([
 	for i, part := range parts {
 		more := i+1 < len(parts)
 		if part == "**" && more {
-			for j := 0; j < len(dirs); j++ {
-				entries, _ := cfg.ReadDir2(dirName(dirs[j]))
-				for _, e := range entries {
+			// Zsh visits each subtree before its next sibling. Use a stack
+			// so oN and equal sort keys keep that order even in deep trees.
+			pending := dirs
+			slices.Reverse(pending)
+			dirs = nil
+			for len(pending) > 0 {
+				last := len(pending) - 1
+				dir := pending[last]
+				pending = pending[:last]
+				dirs = append(dirs, dir)
+				entries, _ := cfg.ReadDir2(dirName(dir))
+				for j := len(entries) - 1; j >= 0; j-- {
+					e := entries[j]
 					if e.IsDir() && (dots || e.Name()[0] != '.') {
-						if len(dirs) >= maxArraySize {
+						if len(dirs)+len(pending) >= maxArraySize {
 							return nil, fmt.Errorf("too many recursive glob paths")
 						}
-						dirs = append(dirs, dirs[j]+e.Name()+"/")
+						pending = append(pending, dir+e.Name()+"/")
 					}
 				}
 			}
