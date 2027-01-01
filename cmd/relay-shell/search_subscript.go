@@ -295,7 +295,7 @@ func (f searchFlags) matcher(pat string, opts optionState) (func(string) bool, e
 	if f.literal {
 		return func(s string) bool { return s == pat }, nil
 	}
-	m, err := compilePatternExpr(opts.disabledPatterns.quote(pat), opts.extendedGlob, false, true, "^(?:", ")$")
+	m, err := compilePatternExpr(opts.quotePattern(pat), opts.extendedGlob, false, "^(?:", ")$")
 	if err != nil {
 		return nil, err
 	}
@@ -566,7 +566,7 @@ func findSearch(cfg *expand.Config, p *syntax.ParamExp, v expand.Variable, f sea
 func (f searchFlags) scalarOffset(subject, pat string, size int, last bool, opts optionState, end bool) (int, error) {
 	extended := opts.extendedGlob
 	if !f.literal {
-		pat = opts.disabledPatterns.quote(pat)
+		pat = opts.quotePattern(pat)
 	}
 	glob := !f.literal && strings.ContainsAny(pat, "*?[]()^~#|"+string(rune(92)))
 	// Zsh adds a trailing wildcard for a start search and a leading
@@ -594,7 +594,7 @@ func (f searchFlags) scalarOffset(subject, pat string, size int, last bool, opts
 			if last {
 				prefix = "^.*"
 			}
-			m, err := compilePatternExpr(pat, extended, false, true, prefix+"(", after)
+			m, err := compilePatternExpr(pat, extended, false, prefix+"(", after)
 			if err != nil {
 				return -1, err
 			}
@@ -631,7 +631,7 @@ func (f searchFlags) scalarOffset(subject, pat string, size int, last bool, opts
 				before = "^(?:.*"
 			}
 		}
-		m, err := compilePatternExpr(pat, extended, false, true, before, after)
+		m, err := compilePatternExpr(pat, extended, false, before, after)
 		if err != nil {
 			return -1, err
 		}

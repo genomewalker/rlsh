@@ -46,8 +46,9 @@ func (m *machine) changePatterns(cmd string, args []string) int {
 
 // Quote disabled operators for both pattern engines. Preserve escapes and
 // active character classes, where wildcard characters are ordinary data.
-func (mask patternMask) quote(s string) string {
-	if mask == 0 {
+func (o optionState) quotePattern(s string) string {
+	mask := o.disabledPatterns
+	if mask == 0 && !o.shGlob {
 		return s
 	}
 	var out strings.Builder
@@ -58,7 +59,9 @@ func (mask patternMask) quote(s string) string {
 			continue
 		}
 		index := slices.Index(patternOperators, s[i:i+1])
-		if index >= 0 && mask&(1<<index) != 0 {
+		// SH_GLOB also quotes closing delimiters. Keep this independent
+		// of disable -p so toggling the option preserves explicit masks.
+		if (o.shGlob && strings.IndexByte("()<>", s[i]) >= 0) || (index >= 0 && mask&(1<<index) != 0) {
 			out.WriteString(s[start:i])
 			out.WriteByte('\\')
 			start = i
@@ -75,8 +78,8 @@ func (mask patternMask) quote(s string) string {
 	return out.String()
 }
 
-func (mask patternMask) globWord(w *syntax.Word) *syntax.Word {
-	if mask == 0 {
+func (o optionState) globWord(w *syntax.Word) *syntax.Word {
+	if o.disabledPatterns == 0 && !o.shGlob {
 		return w
 	}
 	copyWord := *w
@@ -84,7 +87,7 @@ func (mask patternMask) globWord(w *syntax.Word) *syntax.Word {
 	for i, p := range w.Parts {
 		if lit, ok := p.(*syntax.Lit); ok {
 			c := *lit
-			c.Value = mask.quote(c.Value)
+			c.Value = o.quotePattern(c.Value)
 			copyWord.Parts[i] = &c
 		}
 	}
@@ -92,7 +95,7 @@ func (mask patternMask) globWord(w *syntax.Word) *syntax.Word {
 }
 
 func (o optionState) compilePattern(expr string) (zMatcher, error) {
-	return compileZPattern(o.disabledPatterns.quote(expr), o.extendedGlob)
+	return compileZPattern(o.quotePattern(expr), o.extendedGlob)
 }
 
 func patternHasOperators(expr string, extended bool) bool {
@@ -104,7 +107,7 @@ func patternHasOperators(expr string, extended bool) bool {
 			if numericPattern.MatchString(expr[i:]) {
 				return true
 			}
-		case '*', '?', '[', '(':
+		case '*', '?', '[', '(', '|':
 			return true
 		case '^', '#':
 			if extended {

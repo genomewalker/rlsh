@@ -1360,7 +1360,8 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 										return err
 									}
 								}
-								parts = appendPatternValue(parts, v)
+								env, _ := cfg.Env.(wordEnv)
+								parts = appendPatternValue(parts, v, env.opts.shGlob)
 							} else if !context.rc || quoted || v != "" {
 								parts = append(parts, &syntax.SglQuoted{Value: v})
 							}

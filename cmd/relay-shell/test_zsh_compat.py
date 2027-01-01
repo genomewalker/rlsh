@@ -9906,6 +9906,36 @@ for i, script in enumerate([
 ]):
     cases.append((f'zformat builtin {i}', script))
 
+# An inline group may already be tokenized when SH_GLOB changes.
+# Compare it with the same characters supplied by parameter expansion.
+for i, script in enumerate((
+    'print $options[shglob]; setopt sh_glob; [[ -o shglob ]]; print $? $options[shglob]; setopt noshglob; print $options[shglob]',
+    'setopt shglob; f() { emulate -L zsh; print $options[shglob]; }; f; print $options[shglob]',
+    'setopt shglob; (print $options[shglob]); print $options[shglob]',
+    'setopt shglob; setopt | grep shglob',
+)):
+    cases.append((f'sh glob option {i}', script))
+for mode in ('shglob', 'noshglob'):
+    for pat in ('a(b|c)', 'a<1-2>', 'a?', 'a*', 'a[bc]', 'a(b|c)*', 'a<1-2>*',
+                'a*(N)', '(a|b)', 'a|b', 'a*~ab', '[()]', 'a(???)', 'a(b)', 'a(b)*', 'a<->'):
+        setup = f"setopt extendedglob nonomatch {mode}; p='{pat}'; "
+        cases.append((f'sh glob matching {mode} {pat}', setup +
+                      'for v in ab a1 \'a(b|c)\' \'a<1-2>\' \'a(b)\' \'a|b\' \'(\'; do [[ $v = ${~p} ]]; print -r -- $? "${v#${~p}}" "${v%${~p}}" "${v/${~p}/X}"; done'))
+        cases.append((f'sh glob filenames {mode} {pat}',
+                      "touch ab ac a1 a2 'a(b|c)' 'a(b|c)bbb' 'a<1-2>bbb'; " +
+                      setup + 'print -r -- ${~p}'))
+for pat in ('a(b|c)', 'a<1-2>', 'a?', 'a*', 'a[bc]', 'a(b|c)*', 'a<1-2>*', 'a*(N)', '(a|b)'):
+    cases.append((f'sh glob inline {pat}',
+                  "touch ab ac a1 a2 'a(b|c)bbb' 'a<1-2>bbb'; setopt shglob nonomatch; print -r -- " + pat))
+for i, script in enumerate((
+    "touch a b ab bb abbb 'c)bbb' 'a(b' 'a(b)bbb' 'a(b|c)bbb' 'a|b' 'a|bbb' 'a(N)' 'a<1-2>bbb' a1bbb 'a(' 'a|' ; setopt nonomatch shglob; p='a\\(b\\)*'; print -rl -- ${~p}",
+    "touch a b ab bb abbb 'c)bbb' 'a(b' 'a(b)bbb' 'a(b|c)bbb' 'a|b' 'a|bbb' 'a(N)' 'a<1-2>bbb' a1bbb 'a(' 'a|' ; setopt nonomatch shglob; p='a\\|b*'; print -rl -- ${~p}",
+    "touch a b ab bb abbb 'c)bbb' 'a(b' 'a(b)bbb' 'a(b|c)bbb' 'a|b' 'a|bbb' 'a(N)' 'a<1-2>bbb' a1bbb 'a(' 'a|' ; setopt nonomatch shglob; p='a\\(b\\|c\\)*'; print -rl -- ${~p}",
+    "touch a b 'a(b' 'c)bbb' 'a(b|c)bbb'; setopt shglob; print -rl -- a(b|c)*",
+    "setopt shglob; for v in ab 'a(b' 'c)' 'a(b|c)'; do [[ $v = a(b|c) ]]; print $?; done",
+)):
+    cases.append((f'sh glob quoting {i}', script))
+
 with tempfile.TemporaryDirectory() as d:
     env=dict(os.environ, HOME=d,LC_ALL="C",PWD=d,GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',RLSH_NO_PROFILE="1")
     # Replacement operands must never run as separate commands. Check

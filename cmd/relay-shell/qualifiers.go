@@ -379,15 +379,47 @@ clauses:
 	return len(m.clauses) == 0
 }
 
+// A trailing simple group in a filename is a bare qualifier even if
+// its first attribute is invalid. Groups with alternation or nested
+// parentheses are patterns. Leave valid, unsupported tests to their
+// existing handling rather than misidentifying them as unknown.
+func unknownGlobAttribute(w *syntax.Word) error {
+	if len(w.Parts) == 0 {
+		return nil
+	}
+	lit, ok := w.Parts[len(w.Parts)-1].(*syntax.Lit)
+	if !ok || !strings.HasSuffix(lit.Value, ")") {
+		return nil
+	}
+	i := strings.LastIndexByte(lit.Value, '(')
+	if i < 0 || i > 0 && lit.Value[i-1] == '\\' {
+		return nil
+	}
+	body := lit.Value[i+1 : len(lit.Value)-1]
+	if strings.ContainsAny(body, "|)\\") {
+		return nil
+	}
+	body = strings.TrimLeft(body, "^-")
+	if body != "" && strings.ContainsRune("bhijkqvyzBCHJKQVZ0123456789?<> ;_", rune(body[0])) {
+		return qualifierError{fmt.Errorf("unknown file attribute: %c", body[0])}
+	}
+	return nil
+}
+
 func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 	opts := *cfg
 	env, _ := cfg.Env.(wordEnv)
 	// Without its reserved-word meaning, [[ opens an incomplete
 	// character class. The single [ test builtin remains a literal.
-	if cfg.ReadDir2 != nil && env.opts.disabledPatterns.quote(w.Lit()) == "[[" {
+	if cfg.ReadDir2 != nil && env.opts.quotePattern(w.Lit()) == "[[" {
 		return nil, fmt.Errorf("bad pattern: [[")
 	}
 	pattern, q := splitQualifier(w)
+	if cfg.ReadDir2 != nil && q == "" && !env.opts.shGlob {
+		if err := unknownGlobAttribute(w); err != nil {
+			return nil, err
+		}
+	}
 	if strings.Contains(q, "$") {
 		resolved, err := resolveQualifier(q, env)
 		if err != nil {
@@ -402,8 +434,8 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 	// Distinguish zero matches from a file literally named like the pattern.
 	opts.NullGlob = true
 	original := pattern
-	if mask := env.opts.disabledPatterns; mask != 0 && cfg.ReadDir2 != nil {
-		pattern = mask.globWord(pattern)
+	if (env.opts.disabledPatterns != 0 || env.opts.shGlob) && cfg.ReadDir2 != nil {
+		pattern = env.opts.globWord(pattern)
 		// A word with no remaining operators is data, except when an
 		// explicit qualifier requests a filesystem lookup even for a literal.
 		if q == "" {
@@ -516,7 +548,7 @@ func walkGlob(cfg *expand.Config, expr string, dots, zsh, extended, raw bool) ([
 		}
 		// With CASE_PATHS, only components containing a pattern are folded.
 		literal := !fold || env.opts.casePaths || part == "" || part == "." || part == ".."
-		if literal && !(zsh && (strings.ContainsAny(part, "(^#~") || hasNumericPattern(part))) && !pattern.HasMeta(part, 0) && !strings.Contains(part, "\\") {
+		if literal && !(zsh && (strings.ContainsAny(part, "(^#~|") || hasNumericPattern(part))) && !pattern.HasMeta(part, 0) && !strings.Contains(part, "\\") {
 			for j := range dirs {
 				dirs[j] += part
 				if more {

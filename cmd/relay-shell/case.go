@@ -96,7 +96,7 @@ func matchWord(cfg *expand.Config, w *syntax.Word, subject string) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	return caseMatch(env.opts.disabledPatterns.quote(pat), subject), nil
+	return caseMatch(env.opts.quotePattern(pat), subject), nil
 }
 
 func patternOperand(cfg *expand.Config, w *syntax.Word) (*syntax.Word, error) {
@@ -127,7 +127,7 @@ func patternOperand(cfg *expand.Config, w *syntax.Word) (*syntax.Word, error) {
 
 // Keep braces in parameter data out of brace expansion. Leave
 // pattern characters and their escapes for the glob matcher alone.
-func appendPatternValue(parts []syntax.WordPart, value string) []syntax.WordPart {
+func appendPatternValue(parts []syntax.WordPart, value string, shGlob bool) []syntax.WordPart {
 	start := 0
 	quote := func(end int) {
 		if end > start {
@@ -137,7 +137,18 @@ func appendPatternValue(parts []syntax.WordPart, value string) []syntax.WordPart
 		start = end + 1
 	}
 	for i := 0; i < len(value); i++ {
+		// SH_GLOB affects how parameter data is tokenized. In source
+		// text a pipe can already be an alternation and (N) a qualifier.
 		switch value[i] {
+		case '\\':
+			// A backslash before a disabled operator is itself data.
+			if shGlob && i+1 < len(value) && strings.ContainsRune("()|<>", rune(value[i+1])) {
+				quote(i)
+			}
+		case '(', '|':
+			if shGlob {
+				quote(i)
+			}
 		case '{', '}', '$', 96:
 			quote(i)
 		}

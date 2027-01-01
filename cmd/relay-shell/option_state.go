@@ -9,7 +9,7 @@ type optionState struct {
 	disabledPatterns                                                                    patternMask
 	bashRematch, noCaseMatch                                                            bool
 	allExport, noFunctionArgZero, noHashCmds                                            bool
-	rcExpandParam, kshAutoload                                                          bool
+	rcExpandParam, kshAutoload, shGlob                                                  bool
 	autoPushd, pushdMinus, pushdIgnoreDups, pushdSilent, pushdToHome                    bool
 	noCaseGlob, casePaths, numericGlobSort, noClobber, chaseDots, chaseLinks            bool
 	login, extendedGlob, noPromptPercent, promptBang, noMultios                         bool
@@ -29,7 +29,7 @@ func (m *machine) applyOptions(o optionState) {
 	m.extra = o
 }
 
-var optionNames = strings.Fields("aliases allexport autopushd bashrematch caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots hashcmds hashdirs kshautoload localoptions localpatterns localtraps login multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shwordsplit unset")
+var optionNames = strings.Fields("aliases allexport autopushd bashrematch caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots hashcmds hashdirs kshautoload localoptions localpatterns localtraps login multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shglob shwordsplit unset")
 
 func optionKey(name string) string {
 	return strings.ReplaceAll(strings.ToLower(name), "_", "")
@@ -110,6 +110,8 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 		return &o.promptBang, neg
 	case "rcexpandparam":
 		return &o.rcExpandParam, neg
+	case "shglob":
+		return &o.shGlob, neg
 	case "shwordsplit":
 		return &o.shWordSplit, neg
 	case "unset":

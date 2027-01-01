@@ -158,7 +158,7 @@ func zPattern(cfg *expand.Config, w *syntax.Word, extended, forced bool) (string
 			s := v.Value
 			meta = meta || pattern.HasMeta(s, 0)
 			tilde = tilde || strings.Contains(s, "~") && !strings.HasPrefix(s, "~/")
-			if strings.Contains(s, "(") || strings.Contains(s, "<") && hasNumericPattern(s) || extended && strings.ContainsAny(s, "^#") {
+			if strings.ContainsAny(s, "(|") || strings.Contains(s, "<") && hasNumericPattern(s) || extended && strings.ContainsAny(s, "^#") {
 				active = true
 			}
 		case *syntax.ExtGlob:
@@ -250,10 +250,10 @@ func compileZPattern(s string, extended bool) (zMatcher, error) {
 }
 
 func compilePathPattern(s string, extended, fold bool) (zMatcher, error) {
-	return compilePatternExpr(s, extended, fold, false, "^(?:", ")$")
+	return compilePatternExpr(s, extended, fold, "^(?:", ")$")
 }
 
-func compilePatternExpr(s string, extended, fold, search bool, before, after string) (zMatcher, error) {
+func compilePatternExpr(s string, extended, fold bool, before, after string) (zMatcher, error) {
 	var m zMatcher
 	flags := "(?s)"
 	if fold {
@@ -346,8 +346,7 @@ func compilePatternExpr(s string, extended, fold, search bool, before, after str
 			}
 			s = s[1:]
 			continue
-			// Search subscripts allow alternatives without a surrounding group.
-		case s[0] == '|' && (depth > 0 || search):
+		case s[0] == '|':
 			b.WriteByte('|')
 			s = s[1:]
 			continue

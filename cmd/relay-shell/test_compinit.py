@@ -34,7 +34,7 @@ _demo.sh
 """
 
 
-def register(shell, with_login=True):
+def register(shell, with_login=True, cache=False):
     with tempfile.TemporaryDirectory() as wd:
         root = Path(wd).resolve()
         functions = root / "fn"
@@ -53,11 +53,26 @@ def register(shell, with_login=True):
                    HOME=str(root), ZDOTDIR=str(root), RLSH_NO_PROFILE="1")
         if not with_login:
             env.pop("LOGNAME")
-        proc = subprocess.run([shell, "-fc", script], cwd=root, env=env, timeout=15,
-                              stdin=subprocess.DEVNULL, capture_output=True, text=True)
-        assert proc.returncode == 0 and not proc.stderr, proc
-        assert not (root / ".zcompdump").exists()
-        return proc.stdout.splitlines()
+        def run(command):
+            proc = subprocess.run([shell, "-fc", command], cwd=root, env=env, timeout=15,
+                                  stdin=subprocess.DEVNULL, capture_output=True, text=True)
+            assert proc.returncode == 0 and not proc.stderr, proc
+            return proc.stdout.splitlines()
+
+        dump = root / ".zcompdump"
+        if not cache:
+            result = run(script)
+            assert not dump.exists()
+            return result
+        cached = script.replace("compinit -D -i", "compinit -i")
+        result = run(cached)
+        # Rebuilding can produce identical registrations. Prove a fresh
+        # process sources the generated file, including its autoload list.
+        with dump.open("a") as out:
+            out.write("\nprint -r -- cache-loaded\n")
+        reloaded = run(cached)
+        assert reloaded == ["cache-loaded", *result], (reloaded, result)
+        return result
 
 
 expected = register(zsh)
@@ -67,4 +82,6 @@ actual = register(binary)
 assert actual == expected, (actual, expected)
 assert register(zsh, False) == expected
 assert register(binary, False) == expected
-print("compinit registration, insecure directory exclusion and widget binding passed")
+assert register(zsh, cache=True) == expected
+assert register(binary, cache=True) == expected
+print("compinit registration, insecure directory exclusion, widget binding and cache reload passed")
