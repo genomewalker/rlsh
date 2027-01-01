@@ -39,6 +39,8 @@ type commandInput struct {
 	comparisonScan int
 	comparisonCost int
 	comparisonErr  error
+	replayed       string
+	regexCost      int
 }
 
 func (in *commandInput) Read(p []byte) (int, error) {
@@ -51,6 +53,7 @@ func (in *commandInput) Read(p []byte) (int, error) {
 		if err := in.readLine(); err != nil {
 			return 0, err
 		}
+		in.maskRegexComments()
 	}
 	n := copy(p, in.rest)
 	in.rest = in.rest[n:]
@@ -150,6 +153,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			result = f.Stmts
 			return err
 		}
+		in.maskRegexComments()
 		parser = syntax.NewParser(syntax.Variant(lang))
 		if in.next == nil {
 			// Printed child programs may contain multiple complete commands.
@@ -192,7 +196,6 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	arraySlices := map[int]int{}
 	modifierMasks := map[int]bool{}
 	chains := map[int]int{}
-	var replayed string
 	var breaks []testBreak
 	replay := func(lang syntax.LangVariant) error {
 		buf := []byte(in.source.String())
@@ -270,8 +273,8 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		for _, br := range breaks {
 			br.apply(buf)
 		}
-		replayed = string(buf)
-		in.rest = replayed + "\n"
+		in.replayed = string(buf)
+		in.rest = in.replayed + "\n"
 		result = nil
 		return parse(lang)
 	}
@@ -282,7 +285,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		// delimiter locations only, then reparse the complete input.
 		candidates := result
 		if e, ok := err.(syntax.ParseError); ok && e.Text == `"}" can only be used to close a block` && strings.Contains(in.source.String(), "${") {
-			src := replayed
+			src := in.replayed
 			if src == "" {
 				src = in.source.String()
 			}
@@ -290,6 +293,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				f, _ := syntax.NewParser(syntax.RecoverErrors(64)).Parse(strings.NewReader(src[:end]), "")
 				candidates = f.Stmts
 			}
+		}
+		if err == nil && !probe && in.regexCost > 0 {
+			err = in.unmaskedRegexComment(result)
 		}
 		if at := defaultBrace(candidates, in.source.String(), braces); at >= 0 {
 			if attempts == 127 {
@@ -339,7 +345,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 		}
 		if original := in.source.String(); strings.Contains(original, "else") || strings.Contains(original, "elif") || strings.Contains(original, "fi") {
-			src := replayed + original[len(replayed):]
+			src := in.replayed + original[len(in.replayed):]
 			if strings.ContainsAny(src, "=<>") {
 				if at := branchSeparator(src, result, err, in.disabled); at >= 0 && !bodies[at] {
 					bodies[at] = true
@@ -510,7 +516,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				continue
 			}
 		}
-		current := replayed
+		current := in.replayed
 		if len(current) < len(src) {
 			// A replay may have requested further physical lines.
 			current += src[len(current):]
@@ -803,7 +809,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			if !ok || len(empty) >= 128 || e.Text != "; can only immediately follow a statement" {
 				break
 			}
-			pos := emptySeparator(replayed, e)
+			pos := emptySeparator(in.replayed, e)
 			if pos < 0 || empty[pos] {
 				break
 			}
