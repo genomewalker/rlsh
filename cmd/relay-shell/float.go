@@ -227,6 +227,10 @@ func (e numericEvaluator) numericWrite(expr syntax.ArithmExpr, depth int) (forma
 			return zero, err
 		}
 	}
+	return e.storeNumber(name, op, post, old, val)
+}
+
+func (e numericEvaluator) storeNumber(name, op string, post bool, old, val formatValue) (formatValue, error) {
 	// Compound operators yield the arithmetic result before the
 	// destination coerces it. Plain assignment yields the stored value.
 	result := val
@@ -249,8 +253,8 @@ func (e numericEvaluator) numericWrite(expr syntax.ArithmExpr, depth int) (forma
 	if e.stage != nil && e.stage.stageWrites != nil {
 		e.rememberVariable(e.stage.stageWrites, name)
 	}
-	if err = e.assign(name, text, kind); err != nil {
-		return zero, err
+	if err := e.assign(name, text, kind); err != nil {
+		return formatValue{}, err
 	}
 	if post {
 		return old, nil
@@ -409,7 +413,11 @@ func (m *machine) usesFloat(expr syntax.ArithmExpr, depth int) bool {
 	case *syntax.Word:
 		s, _ := numericName(x)
 		if p := arithmeticElement(x); p != nil {
-			s = m.storedElement(p)
+			if m.numericSubscript(p) {
+				s = p.Param.Value
+			} else {
+				s = m.storedElement(p)
+			}
 		}
 		if syntax.ValidName(s) {
 			if isFloatKind(m.types[s]) {

@@ -36,6 +36,10 @@ func (m *machine) formatExpression(s string) (float64, error) {
 	n, err := (numericEvaluator{machine: m}).formatNode(expr, 0)
 	return n.number(), err
 }
+
+var errBadFloatConstant = fmt.Errorf("bad floating point constant")
+var errDivisionByZero = fmt.Errorf("division by zero")
+
 func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatValue, error) {
 	var zero formatValue
 	if depth > 64 {
@@ -56,6 +60,12 @@ func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatV
 				return zero, errInteger
 			}
 			env := m.elementEnv()
+			if m.numericSubscript(p) {
+				if err := env.readNumericIndex(p); err != nil {
+					return zero, err
+				}
+				return child(mathLiteral(p.Param.Value))
+			}
 			cfg := &expand.Config{Env: env, NoUnset: m.nounset}
 			if env.Get(p.Param.Value).Kind == expand.Associative {
 				if w, ok := p.Index.(*syntax.Word); !ok || w.Lit() == "" || wholeArrayIndex(w) {
@@ -69,6 +79,9 @@ func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatV
 				return zero, err
 			}
 			s = vals[0]
+			if s == "." {
+				return zero, errBadFloatConstant
+			}
 			if s == "" {
 				return zero, nil
 			}
@@ -196,7 +209,7 @@ func numericBinary(op string, a, b formatValue) (formatValue, error) {
 			}
 		case "/", "%":
 			if b.i == 0 {
-				return zero, fmt.Errorf("division by zero")
+				return zero, errDivisionByZero
 			}
 			if op == "/" {
 				return formatValue{i: a.i / b.i}, nil

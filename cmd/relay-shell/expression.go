@@ -70,6 +70,14 @@ func (m *machine) expression(s *syntax.Stmt, cfg *expand.Config) {
 		var n formatValue
 		n, err = m.arithmeticNumber(cfg, x.X)
 		ok = n.number() != 0
+		// Arithmetic commands report math errors as status 2. Unlike
+		// failed word expansion, they do not abandon the enclosing block.
+		if err != nil && (err.Error() == "division by zero" || err == errBadFloatConstant) {
+			m.reportCommandError("", err)
+			m.status = 2
+			m.checkFailure()
+			return
+		}
 		switch err.(type) {
 		case readonlyError, invalidScalarIndex:
 			m.reportCommandError("", err)
@@ -415,6 +423,18 @@ func arithmeticElement(expr syntax.ArithmExpr) *syntax.ParamExp {
 	return p
 }
 
+// The parser gives a bare a[i] the same start position for the
+// parameter and its name. In $a[i] and ${a[i]} the dollar comes first.
+// Only the bare form addresses the entire stored numeric scalar.
+func (m *machine) numericSubscript(p *syntax.ParamExp) bool {
+	return m != nil && p != nil && p.Short && p.Dollar == p.Param.ValuePos && m.numericParameter(p.Param.Value)
+}
+
+func (e arithmeticEnv) readNumericIndex(p *syntax.ParamExp) error {
+	cfg := &expand.Config{Env: e.wordEnv, NoUnset: e.shell.nounset}
+	return numericBounds(cfg, &syntax.Assign{Name: p.Param, Index: p.Index}, false)
+}
+
 // Zsh evaluates the RHS first. It may change both the subscript variable
 // and the value a compound assignment will read.
 func (e arithmeticEnv) updateElement(p *syntax.ParamExp, op string, post bool, eval func(syntax.ArithmExpr) (formatValue, error), rhs syntax.ArithmExpr) (formatValue, error) {
@@ -438,7 +458,21 @@ func (e arithmeticEnv) updateElement(p *syntax.ParamExp, op string, post bool, e
 	cfg := &expand.Config{Env: e.wordEnv, NoUnset: m.nounset}
 	v := e.rawVariable(name)
 	a := &syntax.Assign{Name: p.Param, Index: p.Index}
-	if v.Kind == expand.Associative {
+	numeric := m.numericSubscript(p) && v.Kind == expand.String
+	var indexErr error
+	if numeric {
+		// A zero bound reports an error after the write. A division error
+		// still permits plain assignment and increment, but not a compound
+		// read-modify-write. Reject unsupported indices before any write.
+		indexErr = checkNumericIndex(cfg, a)
+		switch indexErr.(type) {
+		case nil, invalidScalarIndex:
+		default:
+			if indexErr != errDivisionByZero || rhs != nil && op != "=" {
+				return zero, indexErr
+			}
+		}
+	} else if v.Kind == expand.Associative {
 		// Do not turn data in a key into an executable expansion.
 		w, ok := p.Index.(*syntax.Word)
 		if !ok || w.Lit() == "" || wholeArrayIndex(w) || m.assoc[name] == nil || m.aliasParameter(name) || name == "commands" {
@@ -458,7 +492,11 @@ func (e arithmeticEnv) updateElement(p *syntax.ParamExp, op string, post bool, e
 		a.Index = mathLiteral(idx)
 	}
 	if op != "=" {
-		old, err = eval(&syntax.Word{Parts: []syntax.WordPart{p}})
+		target := &syntax.Word{Parts: []syntax.WordPart{p}}
+		if numeric {
+			target = mathLiteral(name) // the subscript has already run
+		}
+		old, err = eval(target)
 		if err != nil {
 			return zero, err
 		}
@@ -471,6 +509,13 @@ func (e arithmeticEnv) updateElement(p *syntax.ParamExp, op string, post bool, e
 		if err != nil {
 			return zero, err
 		}
+	}
+	if numeric {
+		result, err := (numericEvaluator{m, &e.wordEnv, true}).storeNumber(name, op, post, old, val)
+		if err != nil {
+			return zero, err
+		}
+		return result, indexErr
 	}
 	if e.stageWrites != nil {
 		m.rememberVariable(e.stageWrites, name)
@@ -584,6 +629,12 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 				if strings.HasPrefix(p.Param.Value, "+") {
 					return presenceNumber(cfg, p)
 				}
+				if env, ok := cfg.Env.(arithmeticEnv); ok && env.shell.numericSubscript(arithmeticElement(x)) {
+					if err := env.readNumericIndex(p); err != nil {
+						return 0, err
+					}
+					return arithmetic(cfg, mathLiteral(p.Param.Value))
+				}
 				// Resolve Zsh-specific numeric reads in the selected branch only.
 				// Keep the result as data, never parse it as arithmetic source.
 				flags, name := parseFlags(p.Param.Value)
@@ -609,6 +660,9 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 						if value == "" {
 							return 0, nil
 						}
+					}
+					if value == "." {
+						return 0, errBadFloatConstant
 					}
 					return integerNumber(value)
 				}

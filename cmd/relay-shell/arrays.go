@@ -1605,6 +1605,10 @@ func (m *machine) numericParameter(k string) bool {
 // A numeric slice cannot be appended to, even when it spans all
 // digits. The explicit whole-parameter forms [*] and [@] can.
 func checkNumericIndex(cfg *expand.Config, a *syntax.Assign) error {
+	return numericBounds(cfg, a, true)
+}
+
+func numericBounds(cfg *expand.Config, a *syntax.Assign, writing bool) error {
 	if wholeArrayIndex(a.Index) {
 		return nil
 	}
@@ -1626,7 +1630,7 @@ func checkNumericIndex(cfg *expand.Config, a *syntax.Assign) error {
 	if a.Append {
 		return errors.New("attempt to add to slice of a numeric variable")
 	}
-	if lo == 0 && hi == 0 {
+	if writing && lo == 0 && hi == 0 {
 		return invalidScalarIndex(a.Name.Value)
 	}
 	return nil

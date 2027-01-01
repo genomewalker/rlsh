@@ -7,6 +7,17 @@ exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 glob_fixture = "mkdir abc def; touch xN xy x. abcd abc- abc+; ln -s abc link; "
 cases = [
+    ('numeric arithmetic subscript 0', 'integer a=123; print -- $(( a[2] )) $(( $a[2] )) $(( ${a[2]} ))'),
+    ('numeric arithmetic subscript 1', 'integer a=123; (( a[2]++ )); print $? $a; (( ++a[-1] )); print $? $a'),
+    ('numeric arithmetic subscript 2', 'integer a=123; print $(( a[1,2]=3.5 )) $a; print $(( a[2]+=3.5 )) $a'),
+    ('numeric arithmetic subscript 3', 'typeset -F 1 a=1.234; print $(( a[2] )) $(( a[2]++ )) $a; print $(( a[1] / 2 ))'),
+    ('numeric arithmetic subscript 4', 'integer a=123; i=1; (( a[i++]+=i++ )); print $? $a $i; print $(( a[i++] )) $i'),
+    ('numeric arithmetic subscript 5', 'integer a=123; i=1; (( 0 && a[i++]++ )); print $? $a $i; (( 1 || a[1/0] )); print $? $a'),
+    ('numeric arithmetic subscript 6', 'integer a=123; { (( a[0]++ )); } always { print $? $a; }'),
+    ('numeric arithmetic subscript 7', 'integer a=123; { (( a[1/0]++ )); print $? $a; (( a[1/0]+=3 )); print $? $a; } always { print $? $a; }'),
+    ('numeric arithmetic subscript 8', "integer a=123; print $(( a[0] )) $(( a[-20] )); let 'a[1] *= 3'; print $? $a"),
+    ('numeric arithmetic subscript 9', 'float a=123; { print $(( $a[2] )); } always { print $a; }'),
+    ('numeric arithmetic subscript 10', '(( 1/0 )); print $?; (( 1%0 )); print $?'),
     ('numeric subscript 0', 'integer a=123; i=1; { a[1]=7; } always { print -- $a $i; }'),
     ('numeric subscript 1', 'integer a=123; i=1; { a[2]+=7; } always { print -- $a $i; }'),
     ('numeric subscript 2', 'integer a=123; i=1; { a[i++]=2; } always { print -- $a $i; }'),
