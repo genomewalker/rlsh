@@ -1223,6 +1223,10 @@ func shellLocale(env expand.Environ, category string) string {
 	return "C"
 }
 
+// Only division errors from an arithmetic word abort the surrounding
+// list. A failing let command or an invalid index can still be handled.
+var errExpansionDivision = errors.New("division by zero")
+
 var errCharacterRange = errors.New("character not in range")
 
 func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*syntax.Word, error) {
@@ -1291,6 +1295,9 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 				if ar, ok := part.(*syntax.ArithmExp); ok {
 					formatted, err := arithmeticText(cfg, ar.X)
 					if err != nil {
+						if err.Error() == errExpansionDivision.Error() {
+							return errExpansionDivision
+						}
 						return err
 					}
 					changed = true

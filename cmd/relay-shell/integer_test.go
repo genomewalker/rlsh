@@ -29,9 +29,14 @@ func TestArithmeticExpansionGuards(t *testing.T) {
 	if err := m.program("print $((n=2#99)) || n=9", false); err != nil || m.status != 1 || m.vars["n"] != "3" {
 		t.Fatalf("invalid base digit: status %d, n=%q, err=%v", m.status, m.vars["n"], err)
 	}
+	// A failed expansion aborts the list before || and preserves the dividend.
+	div := &machine{vars: map[string]string{"n": "3"}}
+	if err := div.program("print $((n/=0)) || n=9", false); err != nil || div.status != 1 || div.vars["n"] != "3" {
+		t.Fatalf("division by zero: status %d, n=%q, err=%v", div.status, div.vars["n"], err)
+	}
 	for _, tc := range []struct{ src, want string }{
 		{`a=(one two); print $((a++)) || print "$a"`, "one two\n"},
-		{`n=3; print $((n/=0)) || print $n`, "3\n"},
+
 		{`n=3; a='n++'; print $((a)) $n`, "0 3\n"},
 		{`n=3; print $((0 && ++n)) $((1 || n++)) $n`, "0 1 3\n"},
 	} {

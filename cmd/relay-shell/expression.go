@@ -369,10 +369,6 @@ func expandArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 	if e, ok := cfg.Env.(wordEnv); ok && e.machine != nil {
 		local.Env = arithmeticEnv{e, e.machine, new(int)}
 	}
-	expr, err := nestedArithmetic(&local, expr)
-	if err != nil {
-		return 0, err
-	}
 	return arithmetic(&local, expr)
 }
 
@@ -793,51 +789,74 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 	return expand.Arithm(cfg, expr)
 }
 
-// Zsh expands explicit nested $((...)) before looking up bare names in
-// the enclosing expression. Copy nodes so a loop can reuse the parsed tree.
-func nestedArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (syntax.ArithmExpr, error) {
-	return nestedArithmeticText(cfg, func(cfg *expand.Config, sub syntax.ArithmExpr) (string, error) {
-		n, err := expandArithmetic(cfg, sub)
-		return strconv.Itoa(n), err
-	}, expr)
-}
-func nestedArithmeticText(cfg *expand.Config, expandText func(*expand.Config, syntax.ArithmExpr) (string, error), expr syntax.ArithmExpr) (syntax.ArithmExpr, error) {
-	var err error
+// Visit operands in source order. Copy changed paths so a loop can
+// expand the same parsed expression afresh on each iteration.
+func mapArithmeticWords(expr syntax.ArithmExpr, visit func(*syntax.Word) (syntax.ArithmExpr, error)) (syntax.ArithmExpr, error) {
 	switch x := expr.(type) {
 	case *syntax.BinaryArithm:
-		v := *x
-		v.X, err = nestedArithmeticText(cfg, expandText, x.X)
-		if err == nil {
-			v.Y, err = nestedArithmeticText(cfg, expandText, x.Y)
+		a, err := mapArithmeticWords(x.X, visit)
+		if err != nil {
+			return nil, err
 		}
-		return &v, err
+		b, err := mapArithmeticWords(x.Y, visit)
+		if err != nil {
+			return nil, err
+		}
+		if a != x.X || b != x.Y {
+			v := *x
+			v.X, v.Y = a, b
+			return &v, nil
+		}
 	case *syntax.UnaryArithm:
-		v := *x
-		v.X, err = nestedArithmeticText(cfg, expandText, x.X)
-		return &v, err
+		a, err := mapArithmeticWords(x.X, visit)
+		if err != nil {
+			return nil, err
+		}
+		if a != x.X {
+			v := *x
+			v.X = a
+			return &v, nil
+		}
 	case *syntax.ParenArithm:
-		v := *x
-		v.X, err = nestedArithmeticText(cfg, expandText, x.X)
-		return &v, err
+		a, err := mapArithmeticWords(x.X, visit)
+		if err != nil {
+			return nil, err
+		}
+		if a != x.X {
+			v := *x
+			v.X = a
+			return &v, nil
+		}
 	case *syntax.Word:
-		var parts []syntax.WordPart
-		for i, part := range x.Parts {
-			if sub, ok := part.(*syntax.ArithmExp); ok {
-				n, err := expandText(cfg, sub.X)
-				if err != nil {
-					return nil, err
-				}
-				if parts == nil {
-					parts = append([]syntax.WordPart(nil), x.Parts...)
-				}
-				parts[i] = &syntax.Lit{Value: n}
-			}
-		}
-		if parts != nil {
-			return &syntax.Word{Parts: parts}, nil
-		}
+		return visit(x)
 	}
 	return expr, nil
+}
+
+func nestedArithmeticText(cfg *expand.Config, expandText func(*expand.Config, syntax.ArithmExpr) (string, error), expr syntax.ArithmExpr) (syntax.ArithmExpr, error) {
+	return mapArithmeticWords(expr, func(x *syntax.Word) (syntax.ArithmExpr, error) {
+		return nestedArithmeticWord(cfg, expandText, x)
+	})
+}
+
+func nestedArithmeticWord(cfg *expand.Config, expandText func(*expand.Config, syntax.ArithmExpr) (string, error), x *syntax.Word) (syntax.ArithmExpr, error) {
+	var parts []syntax.WordPart
+	for i, part := range x.Parts {
+		if sub, ok := part.(*syntax.ArithmExp); ok {
+			n, err := expandText(cfg, sub.X)
+			if err != nil {
+				return nil, err
+			}
+			if parts == nil {
+				parts = append([]syntax.WordPart(nil), x.Parts...)
+			}
+			parts[i] = &syntax.Lit{Value: n}
+		}
+	}
+	if parts != nil {
+		return &syntax.Word{Parts: parts}, nil
+	}
+	return x, nil
 }
 
 func testFiles(a, op, b string) bool {
