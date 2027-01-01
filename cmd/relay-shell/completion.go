@@ -295,7 +295,7 @@ func (word completionWord) quoteSuffix(rest string, candidate bool) (string, boo
 				result.WriteByte('\\')
 			}
 		default:
-			if !unicode.IsLetter(r) && !unicode.IsNumber(r) && !strings.ContainsRune("_./-", r) && !(candidate && (strings.ContainsRune(":@%+", r) || r == '~' && i > 0)) {
+			if !unicode.IsLetter(r) && !unicode.IsNumber(r) && !strings.ContainsRune("_./-", r) && !(candidate && (strings.ContainsRune(":@%+", r) || (r == '~' || r == '=') && i > 0)) {
 				result.WriteByte('\\')
 			}
 		}

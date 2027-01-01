@@ -166,6 +166,15 @@ completion = ("f(){ print -r -- $WIDGET $WIDGETFUNC $CONTEXT $CURRENT $PREFIX:$S
               "print -r -- $? $compstate[nmatches] >>trace; }; "
               "zle -C custom complete-word f; bindkey '^Xc' custom; a='%s'")
 for cmd, initial, edit in [
+    ("compset -P '*=' && compadd apple", "print a=b=app", "X"),
+    ("compset -P 1 '*=' && compadd b=apple", "print a=b=app", "X"),
+    ("compset -P -2 '*=' && compadd b=apple", "print a=b=app", "X"),
+    ("compset -P 3 '*=' || compadd a=b=apple", "print a=b=app", "X"),
+    ("compset -p 2 && compadd apple", "print α:app", "X"),
+    ("compset -p 9 || compadd apple", "print app", "X"),
+    ("SUFFIX=xy; ISUFFIX=z; compset -s 1 && compadd ax", "print a", "X"),
+    ("SUFFIX=a=b=c; compset -S 1 '=*' && compadd aa=b", "print a", "X"),
+    ("SUFFIX=a=b=c; compset -S '=*' && compadd aa", "print a", "X"),
     ("compadd alpha beta", "print al", ""),
     ("compadd alpha beta", "print x", ""),
     ("compadd alpha beta", "print ", ""),
@@ -179,6 +188,7 @@ for cmd, initial, edit in [
     ("compadd 'b*c'", "print b", ""),
     ("compadd 'c$d'", "print c", ""),
     ("compadd 'd;print'", "print d", ""),
+    ("compadd '=foo'", "print ", "X"),
     ("compadd 'f~'", "print f", ""),
     ("compadd -S: -P x -- apple", "print a", "X"),
     ('compadd -S "" -- alpha', "print al", "X"),
