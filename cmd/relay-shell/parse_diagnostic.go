@@ -961,40 +961,92 @@ func heredocDiagnostic(src string, e syntax.ParseError, last, base int) (string,
 	if !strings.Contains(src, "<<") {
 		return "", 0
 	}
-	if strings.HasPrefix(e.Text, "unclosed here-document '") {
+	// In a short for the missing "do" can hide the redirect or an
+	// incomplete arithmetic expression at the end of its body.
+	if e.Text == forBodyError {
+		_, err := probeGroups(src)
+		if pe, ok := err.(syntax.ParseError); ok {
+			e = pe
+		}
+	}
+	const prefix = "unclosed here-document '"
+	if strings.HasPrefix(e.Text, prefix) {
+		if line := unfinishedDocLine(src, e, last, base); line != 0 {
+			return "parse error", line
+		}
 		return "parse error near `\\n'", last
 	}
 	pos := int(e.Pos.Offset())
 	if pos > len(src) {
 		return "", 0
 	}
-	parameter := e.Text == heredocParamError
-	if parameter {
+	switch {
+	case e.Text == heredocParamError:
 		pos = strings.LastIndex(src[:pos], "${")
-		if pos < 0 {
-			return "", 0
-		}
-	} else if (e.Text != "reached EOF without matching ( with )" && e.Text != "reached EOF without matching $(( with ))") || !strings.HasPrefix(src[pos:], "$(") {
+	case strings.HasPrefix(e.Text, "not a valid arithmetic operator: "),
+		strings.HasSuffix(e.Text, " must be followed by an expression"):
+		pos = strings.LastIndex(src[:pos], "$((")
+	case e.Text == "reached EOF without closing quote `":
+	case (e.Text == "reached EOF without matching ( with )" || e.Text == "reached EOF without matching $(( with ))") && strings.HasPrefix(src[pos:], "$("):
+	default:
+		return "", 0
+	}
+	if pos < 0 {
 		return "", 0
 	}
 	_, err := probeGroups(src[:pos])
 	doc, ok := err.(syntax.ParseError)
-	if !ok || !strings.HasPrefix(doc.Text, "unclosed here-document '") {
+	if !ok || !strings.HasPrefix(doc.Text, prefix) {
 		return "", 0
 	}
-	if parameter {
+	if e.Text == heredocParamError {
 		return "bad substitution", base + int(doc.Pos.Line())
 	}
+	if line := unfinishedDocLine(src, doc, last, base); line != 0 {
+		return "parse error", line
+	}
+	return "", 0
+}
+
+// A recovery parse can report a missing stop even when it read past
+// one. Confirm an incomplete expansion on the body alone, without
+// parsing any subsequent command as part of the expansion.
+func unfinishedDocLine(src string, doc syntax.ParseError, last, base int) int {
+	at := int(doc.Pos.Offset())
+	if at >= len(src) {
+		return 0
+	}
+	op := strings.TrimLeft(src[at:], "0123456789")
+	if !strings.HasPrefix(op, "<<") {
+		return 0
+	}
+	head, body, found := strings.Cut(op, "\n")
+	if !found || !(strings.Contains(body, "$(") || strings.Contains(body, "`")) {
+		return 0
+	}
 	stop := strings.TrimSuffix(strings.TrimPrefix(doc.Text, "unclosed here-document '"), "'")
-	line := base + int(e.Pos.Line())
-	for text := range strings.SplitSeq(src[pos:], "\n") {
-		if text == stop {
+	dash := strings.HasPrefix(head, "<<-")
+	line := base + int(doc.Pos.Line()) + 1
+	joined := false
+	for offset := 0; offset < len(body); {
+		raw, _, _ := strings.Cut(body[offset:], "\n")
+		text := raw
+		if dash {
+			text = strings.TrimLeft(raw, "\t")
+		}
+		if !joined && text == stop {
+			body = body[:offset]
 			last = min(last, line+1)
 			break
 		}
+		joined = (len(raw)-len(strings.TrimRight(raw, "\\")))%2 != 0
+		offset += len(raw) + 1
 		line++
 	}
-	return "parse error", last
+	if _, err := syntax.NewParser().Document(strings.NewReader(body)); syntax.IsIncomplete(err) {
+		return last
+	}
+	return 0
 }
 
 const unmatchedTestClose = "reached ) without matching [[ with ]]"
