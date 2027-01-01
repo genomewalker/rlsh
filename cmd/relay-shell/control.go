@@ -1498,6 +1498,11 @@ func (m *machine) runLines(read func() (string, error), profile bool, newline *b
 		if err = m.inputLine(nil, mode, line, newline, next); err != nil {
 			if e, ok := err.(inputParseError); ok {
 				e.base = m.sourceBase
+				if mode == requireDelimiter && newline != nil && *newline {
+					if err := e.readCaseFollower(next); err != nil {
+						return err
+					}
+				}
 				// Only the outer stdin reader can resume. A file or eval
 				// executed by that reader must still stop at its error.
 				if stdin && *newline && e.canResumeStdin(m.extra.noShortLoops) {

@@ -192,6 +192,9 @@ with tempfile.TemporaryDirectory() as d:
     for broken in ("fi", "else", ")", "}", "fi\ndone", "touch marker; then; touch marker",
                    "touch marker | | touch marker", "touch marker && || touch marker",
                    "[[ x = ]]; touch marker", "if true; then fi fi",
+                   "if true; then touch marker;;\nfi",
+                   "if true; then touch marker;& # stop\n\nfi",
+                   "if true; then touch marker;| ;\n# comment\nfi",
                    "if ((0)) { :; } else\n{ touch marker; } fi; touch marker"):
         src = "false | true\n" + broken + "\nprint next:$?:$pipestatus:$LINENO\n"
         script.write_text(src)
@@ -216,6 +219,8 @@ with tempfile.TemporaryDirectory() as d:
     for broken in ("unsetopt shortloops\nfor x (a) cat <<EOF\ntouch marker\nEOF",
                    "unsetopt shortloops\nif true; then\nfor x (a) :\ntouch marker\nfi",
                    "cat <<EOF; fi\ntouch marker\nEOF", "if true; then\n[[ x = ]]\ntouch marker\nfi",
+                   "if true; then :;;\ntouch marker\nfi",
+                   "if true; then if true; then :;;\nfi\ntouch marker\nfi",
                    "print $(fi\ntouch marker\n)", "if true; then\ndone\ntouch marker\nfi"):
         got = run([exe, "-f"], broken + "\n")
         assert got.returncode == 1 and not Path(d, "marker").exists(), got

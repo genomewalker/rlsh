@@ -51,6 +51,13 @@ func (e inputParseError) canResumeStdin(noShortLoops bool) bool {
 		// default grammar, without consuming another line.
 		return complete(e.src)
 	case misplacedToken(pe):
+		if op, ok := thenTerminator(e.src, pe); ok {
+			// Only a standalone fi that closes the entire failed unit
+			// lets stdin resume. Never run possible body lines.
+			tail := e.src[at+len(op):]
+			i, word := caseFollower(tail, op)
+			return i >= 0 && word == "fi" && strings.TrimSpace(tail[i:]) == "fi" && complete(e.src[:at]+"; fi")
+		}
 		if at >= len(e.src) || parseDiagnostic(e.src, pe) == "" {
 			return false
 		}
@@ -226,7 +233,7 @@ func (m *machine) commandParseError(command string, err error) error {
 			}
 			// A then-list reads past a stray case terminator while
 			// looking for a branch. Only inspect already supplied text.
-			if (op == ";;" || op == ";&" || op == ";|") && strings.Contains(src, "then") && inThenList(src, pe) {
+			if _, branch := thenTerminator(src, pe); branch {
 				full := src
 				if lines := strings.SplitN(command, "\n", e.base+1); len(lines) > e.base {
 					if rest := strings.TrimLeft(lines[e.base], " \t"); strings.HasPrefix(rest, e.src) {
@@ -234,8 +241,12 @@ func (m *machine) commandParseError(command string, err error) error {
 					}
 				}
 				start := int(pe.Pos.Offset()) + len(op)
-				if token, lines := afterCaseTerminator(full[start:], op); token != "" {
-					m.sourceLine += lines
+				tail := full[start:]
+				if at, token := caseFollower(tail, op); token != "" {
+					if at >= 0 {
+						tail = tail[:at]
+					}
+					m.sourceLine += strings.Count(tail, "\n")
 					return m.reportParseContext(src, pe, nearToken(token), lastLine)
 				}
 			}
@@ -618,24 +629,70 @@ func substitutionDiagnostics(src string, e syntax.ParseError, msg string) (strin
 	return msg, context
 }
 
-func afterCaseTerminator(tail, last string) (string, int) {
+// A then-list treats a case terminator as a possible branch boundary.
+// Confirm the operator itself, not a redirect followed by that operator.
+func thenTerminator(src string, pe syntax.ParseError) (string, bool) {
+	at := int(pe.Pos.Offset())
+	if at+2 > len(src) || src[at] != ';' || !strings.Contains(src[:at], "then") {
+		return "", false
+	}
+	op := unexpectedOperator(src, pe)
+	if (op == ";;" || op == ";&" || op == ";|") && inThenList(src, pe) {
+		return op, true
+	}
+	return "", false
+}
+
+// A negative index means only whitespace, comments or single
+// semicolons remain. The next physical line still belongs to this error.
+func caseFollower(tail, last string) (int, string) {
 	i := 0
 	for {
 		at := skipListSpace(tail, i)
 		if at == len(tail) {
 			if strings.ContainsAny(tail[i:], "#\n") {
-				last = "\\n"
+				last = `\n`
 			}
-			return last, strings.Count(tail, "\n")
+			return -1, last
 		}
 		if tail[at] != ';' {
-			return diagnosticWord(tail[at:]), strings.Count(tail[:at], "\n")
+			return at, diagnosticWord(tail[at:])
 		}
 		if at+1 < len(tail) && strings.ContainsRune(";&|", rune(tail[at+1])) {
-			return tail[at : at+2], strings.Count(tail[:at], "\n")
+			return at, tail[at : at+2]
 		}
 		i, last = at+1, ";"
 	}
+}
+
+func (e *inputParseError) readCaseFollower(next func() (string, error)) error {
+	pe, ok := e.error.(syntax.ParseError)
+	if !ok {
+		return nil
+	}
+	op, ok := thenTerminator(e.src, pe)
+	if !ok {
+		return nil
+	}
+	var extra strings.Builder
+	tail := e.src[int(pe.Pos.Offset())+len(op):]
+	for {
+		if at, _ := caseFollower(tail, op); at >= 0 {
+			break
+		}
+		line, err := next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		extra.WriteByte('\n')
+		extra.WriteString(line)
+		tail = line
+	}
+	e.src += extra.String()
+	return nil
 }
 
 func unexpectedOperator(src string, e syntax.ParseError) string {
