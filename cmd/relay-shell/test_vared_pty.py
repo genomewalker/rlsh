@@ -3,6 +3,9 @@ import errno, os, pty, select, signal, sys, tempfile, time
 from pathlib import Path
 
 cases = [
+    # Replacing a widget does not require rebinding the default Tab key.
+    ("a='print app'; _main_complete() { compadd apple; }; zle -C expand-or-complete .expand-or-complete _main_complete", "a", "\t"),
+    ("touch apple; a='print app'; _main_complete() { return 1; }; zle -C expand-or-complete .expand-or-complete _main_complete", "a", "\t"),
     (r"a=(one 'two words' 'x\y')", "a", r" new\ word"),
     ("a=(x '' y)", "a", "   "),
     ("a=()", "a", ""),

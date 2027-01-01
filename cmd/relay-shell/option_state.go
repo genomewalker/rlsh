@@ -127,6 +127,9 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 	return nil, false
 }
 func (o optionState) enabled(name string) bool {
+	if value, ok := nativeMode(optionKey(name)); ok {
+		return value
+	}
 	switch optionKey(name) {
 	case "nohashdirs", "norcs":
 		return true
@@ -156,8 +159,31 @@ func optionBase(key string) (string, bool) {
 	return key, false
 }
 
+// These are native modes without a switch to an alternate dialect.
+// Accept explicit restoration of a default (e.g. by completion functions),
+// but report attempts to change it. This describes the mode, not the
+// coverage of individual syntax features such as Unicode identifiers.
+var nativeModes = map[string]bool{
+	"multibyte": true, "multifuncdef": true,
+	"cshjunkiequotes": false, "cshnullglob": false, "errreturn": false,
+	"globassign": false, "globsubst": false, "histsubstpattern": false,
+	"ignoreclosebraces": false, "ksharrays": false, "kshglob": false,
+	"kshtypeset": false, "octalzeroes": false, "posixbuiltins": false,
+	"posixidentifiers": false, "typesettounset": false,
+	"warncreateglobal": false, "warnnestedvar": false,
+}
+
+func nativeMode(key string) (bool, bool) {
+	base, neg := optionBase(key)
+	value, ok := nativeModes[base]
+	return value != neg, ok
+}
+
 var inspectedOptions = func() map[string]bool {
 	defaults := map[string]bool{"hashdirs": false, "rcs": false, "stdin": false}
+	for name, value := range nativeModes {
+		defaults[name] = value
+	}
 	for _, name := range fixedOptionLetters {
 		key, neg := optionBase(name)
 		defaults[key] = neg

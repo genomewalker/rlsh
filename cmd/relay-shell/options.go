@@ -41,6 +41,12 @@ func (m *machine) setOptions(args []string) error {
 	}
 	opts := m.options()
 	option := func(name string, on bool) error {
+		if value, ok := nativeMode(optionKey(name)); ok {
+			if value != on {
+				return errors.New("can't change option: " + name)
+			}
+			return nil
+		}
 		p, invert := opts.lookup(name)
 		if p == nil {
 			return errors.New("unknown option: " + name)

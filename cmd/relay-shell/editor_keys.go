@@ -10,7 +10,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Translate only explicit bindings. Readline retains its own terminal
+// Translate explicit bindings and overridden widgets. Readline retains its terminal
 // protocol, editing modes and escape handling for unmodified keys.
 var editorActions = map[string]string{
 	"beginning-of-line": "\x01", "backward-char": "\x02", "send-break": "\x03",
@@ -114,13 +114,15 @@ func (r *editorInput) configure(keys *keyMaps, widgets widgetChanges) bool {
 			}
 		}
 	}
-	// Readline does not implement the default Emacs history searches.
+	// Dispatch a replacement Tab widget even when the binding itself
+	// is unchanged. Readline handles ordinary Tab, but lacks these
+	// default Emacs history searches.
 	// Keep removals, remaps and other keymaps intact.
 	if base == "emacs" {
 		if root == nil {
 			root = new(keyNode)
 		}
-		for _, k := range []string{"\x1bp", "\x1bP", "\x1bn", "\x1bN", "\x1b<", "\x1b>"} {
+		for _, k := range []string{"\t", "\x1bp", "\x1bP", "\x1bn", "\x1bN", "\x1b<", "\x1b>"} {
 			if _, changed := changes[keyHex(k)]; changed {
 				continue
 			}

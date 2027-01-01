@@ -15,6 +15,7 @@ import (
 // evaluate the command being edited to get its words, or parse a candidate
 // as shell source while inserting it.
 type widgetCompletion struct {
+	loadFailed   bool
 	word         completionWord
 	end, current int
 	words        []string
@@ -114,10 +115,18 @@ func (e *lineEdit) completeWidget(m *machine, w widget, args []string) {
 		m.fail(err)
 		return
 	}
-	before := string(e.line)
+	before, cursor := string(e.line), e.pos
 	e.runCompletion(m, c, w, args)
 	m.status = 1
-	if c.count == 0 || before != string(e.line) || m.interrupted || m.done {
+	if before != string(e.line) || m.interrupted || m.done {
+		return
+	}
+	if c.count == 0 {
+		// If compinit cannot load a helper, let Readline try its usual
+		// completion once. A valid widget returning no matches owns Tab.
+		if c.loadFailed && w.Function == "_main_complete" && e.name == "expand-or-complete" && e.keys == "\t" && e.next == 0 && cursor == e.pos && state["insert"] != "" {
+			e.next = '\t'
+		}
 		return
 	}
 	m.status = 0

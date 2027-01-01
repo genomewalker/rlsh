@@ -371,6 +371,9 @@ func (m *machine) loadFunction(name string) error {
 		return nil
 	}
 	if err := m.prepareFunction(name, false, false); err != nil {
+		if m.editing != nil && m.editing.completion != nil {
+			m.editing.completion.loadFailed = true
+		}
 		return err
 	}
 	spec := m.lazy[name]

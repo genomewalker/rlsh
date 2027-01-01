@@ -29,6 +29,7 @@ type commandInput struct {
 	apostrophes map[int]bool
 	disabled    map[string]bool
 	reserved    map[int]string
+	multiNames  map[int]string
 }
 
 func (in *commandInput) Read(p []byte) (int, error) {
@@ -125,6 +126,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	replay := func(lang syntax.LangVariant) error {
 		buf := []byte(in.source.String())
 		in.maskReserved(buf)
+		in.maskFunctionNames(buf)
 		for pos := range always {
 			copy(buf[pos:], "|     ")
 		}
@@ -521,6 +523,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	}
 	if err == nil && result == nil {
 		err = errors.New("incomplete command")
+	}
+	if err == nil && !in.restoreFunctionNames(result) {
+		return nil, in.source.String(), errors.New("invalid function definition")
 	}
 	if err == nil && !in.restoreReserved(result) {
 		return nil, in.source.String(), errors.New("invalid disabled reserved word")

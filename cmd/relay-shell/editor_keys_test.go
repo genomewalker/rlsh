@@ -60,3 +60,46 @@ func TestEditorChangeBetweenLines(t *testing.T) {
 		t.Fatalf("second: %q, %v", rest, err)
 	}
 }
+
+func TestEditorDefaultTab(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		widget   widget
+		bind     []string
+		want     string
+		dispatch bool
+	}{
+		{"builtin", widget{}, nil, "\t", false},
+		{"completion", widget{Function: "demo", Completion: ".expand-or-complete"}, nil, "\x04", true},
+		{"user", widget{Function: "demo"}, nil, "\x04", true},
+		{"removed binding", widget{Function: "demo"}, []string{"-r", "^I"}, "", false},
+		{"remapped", widget{Function: "demo"}, []string{"^I", "beginning-of-line"}, "\x01", false},
+		{"macro", widget{Function: "demo"}, []string{"-s", "^I", "ok"}, "ok", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var m machine
+			if tc.widget.Function != "" {
+				m.widgets = widgetChanges{"expand-or-complete": tc.widget}
+			}
+			if tc.bind != nil {
+				if err := m.bindkey(tc.bind); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := &editorInput{raw: bufio.NewReader(strings.NewReader("\t"))}
+			r.configure(m.keys, m.widgets)
+			// The next Read clears the previous widget, even at EOF.
+			var first [1]byte
+			n, err := r.Read(first[:])
+			w := r.widget.Load()
+			if err != nil && err != io.EOF {
+				t.Fatal(err)
+			}
+			rest, err := io.ReadAll(r)
+			b := append(first[:n], rest...)
+			if err != nil || string(b) != tc.want || (w != nil) != tc.dispatch || w != nil && *w != (widgetKey{"expand-or-complete", "demo", "\t"}) {
+				t.Fatalf("got %q, widget %+v, error %v", b, w, err)
+			}
+		})
+	}
+}

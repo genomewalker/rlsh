@@ -12,7 +12,7 @@ import (
 var reservedToken = regexp.MustCompile("[^ \t\r\n;|&()<>]+")
 
 func (in *commandInput) parserLine(line string) string {
-	raw := in.defaultQuotes(line)
+	raw := in.prepareFunctionNames(in.defaultQuotes(line))
 	if len(in.disabled) == 0 {
 		return raw
 	}

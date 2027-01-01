@@ -7,6 +7,22 @@ exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 glob_fixture = "mkdir abc def; touch xN xy x. abcd abc- abc+; ln -s abc link; "
 cases = [
+    ('completion defaults 0', 'a b() { print -r -- $0 "$@"; }; a first; b second'),
+    ('completion defaults 1', 'function aa bb cc { print $0; }; aa; bb; cc'),
+    ('completion defaults 2', 'function a b() { print $0; }; b'),
+    ('completion defaults 3', 'a b() { print original; }; b() { print replaced; }; a; b; unfunction b; a'),
+    ('completion defaults 4', 'f(){ aa bb() { print $0; }; }; f; aa; bb'),
+    ('completion defaults 5', 'a b() { print $0; }; (a; b); print $(b)'),
+    ('completion defaults 6', 'a b() { print $0; }; c d() { print $0; }; a; b; c; d'),
+    ('completion defaults 7', 'a b() {\n print $0\n}\na; b'),
+    ('completion defaults 8', 'print -r -- \'a b() { print x; }; a\'; print -r -- "foo; a b() { hi; }"'),
+    ('completion defaults 9', "cat <<'EOF'\na b() { echo hi; }; a\nfunction a b { touch injected; }\nEOF"),
+    ('completion defaults 10', "print -r -- 'x\nfunction a b { print hi; }\ny'"),
+    ('completion defaults 11', 'a-b a.c() { print $0; }; a-b; a.c'),
+    ('completion defaults 12', 'setopt multibyte multifuncdef NO_cshnullglob NO_cshjunkiequotes NO_errreturn NO_globassign NO_globsubst NO_histsubstpattern NO_ignoreclosebraces NO_kshglob NO_ksharrays NO_kshtypeset NO_octalzeroes NO_posixbuiltins NO_posixidentifiers NO_typesettounset NO_warnnestedvar NO_warncreateglobal; print $? $options[multibyte] $options[globsubst] $options[multifuncdef]'),
+    ('completion defaults 13', 'unsetopt NO_multibyte errreturn; set -o multibyte +o globsubst; [[ -o MULTI_BYTE && -o NO_KSH_ARRAYS ]] && print ok'),
+    ('completion defaults 14', "setopt NO_globsubst NO_globassign NO_errreturn NO_ksharrays NO_octalzeroes NO_typesettounset; touch afile; a='a*'; print $a; arr=(one two); print $arr[1] $((010)); typeset x; print ${+x}; f(){ false; print reached; }; f"),
+] + [
     (f"ignore braces {i}", script) for i, script in enumerate((
         "touch '{a,b}x' '{a,b}y'; setopt ignorebraces; print -r -- {a,b}* {a,b}*(N[2])",
         "setopt ignorebraces; print -r -- x{ pre{{a,b},c} {1..999999999}",

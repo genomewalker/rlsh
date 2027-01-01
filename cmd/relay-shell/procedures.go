@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/genomewalker/rlsh/internal/housekeeping"
 	"mvdan.cc/sh/v3/syntax"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -54,23 +55,105 @@ func (m *machine) setFunctionFile(name string, origin functionOrigin) {
 	m.functionFiles[name] = origin
 }
 
+// Fold literal names into a single token of the same width. Check command
+// position before masking and require an actual declaration on restoration.
+// In particular, text in quotes and heredocs must remain data.
+var multiHeader = regexp.MustCompile(`(?:^|[;{}&|])[ \t]*(function[ \t]+)?([A-Za-z_][A-Za-z0-9_.-]*(?:[ \t]+[A-Za-z_][A-Za-z0-9_.-]*)+)[ \t]*(\([ \t]*\)|\{)`)
+
+func (in *commandInput) maskFunctionNames(buf []byte) {
+	for pos, names := range in.multiNames {
+		copy(buf[pos:], strings.Repeat("_", len(names)))
+	}
+}
+
+func (in *commandInput) prepareFunctionNames(line string) string {
+	if !strings.Contains(line, "(") && !strings.Contains(line, "function") {
+		return line
+	}
+	start := in.source.Len() - len(line)
+	var buf []byte
+	for _, idx := range multiHeader.FindAllStringSubmatchIndex(line, 64) {
+		pos := idx[4]
+		if idx[2] >= 0 {
+			if in.disabled["function"] {
+				continue
+			}
+			pos = idx[2]
+		} else if line[idx[6]] != '(' {
+			continue
+		}
+		names := line[idx[4]:idx[5]]
+		first := strings.Fields(names)[0]
+		switch first {
+		case "function", "for", "while", "if", "until", "then", "else", "elif", "do", "case", "select", "repeat", "time", "coproc", "done", "esac", "fi", "in":
+			continue
+		}
+		if buf == nil {
+			buf = []byte(in.source.String())
+			in.maskFunctionNames(buf)
+			copy(buf[start:], line)
+		}
+		if !groupStart(string(buf[:start+pos])) {
+			continue
+		}
+		if in.multiNames == nil {
+			in.multiNames = make(map[int]string)
+		}
+		at := start + idx[4]
+		in.multiNames[at] = names
+		copy(buf[at:], strings.Repeat("_", len(names)))
+	}
+	if buf == nil {
+		return line
+	}
+	return string(buf[start:])
+}
+
+func (in *commandInput) restoreFunctionNames(list []*syntax.Stmt) bool {
+	if len(in.multiNames) == 0 {
+		return true
+	}
+	for _, st := range list {
+		syntax.Walk(st, func(n syntax.Node) bool {
+			if f, ok := n.(*syntax.FuncDecl); ok {
+				at := int(f.Name.Pos().Offset())
+				if names := in.multiNames[at]; names != "" && f.Name.Value == strings.Repeat("_", len(names)) {
+					f.Name.Value = names
+					delete(in.multiNames, at)
+				}
+			}
+			return true
+		})
+	}
+	return len(in.multiNames) == 0
+}
+
 func (m *machine) declareFunction(f *syntax.FuncDecl, s *syntax.Stmt) {
-	if (f.Name.Value != "-" && !functionName.MatchString(f.Name.Value)) || s.Background || len(s.Redirs) != 0 {
+	names := strings.Fields(f.Name.Value)
+	for _, name := range names {
+		if name != "-" && !functionName.MatchString(name) {
+			m.fail(fmt.Errorf("expected a foreground function definition"))
+			return
+		}
+	}
+	if len(names) == 0 || s.Background || len(s.Redirs) != 0 {
 		m.fail(fmt.Errorf("expected a foreground function definition"))
 		return
 	}
 	if m.procedures == nil {
 		m.procedures = make(map[string]*syntax.Stmt)
 	}
-	m.recordFunction(f.Name.Value)
-	// A child prelude reinstalls the parsed +X file before its first call.
-	if !m.lazy[f.Name.Value].pendingCall() || m.procedures[f.Name.Value] != nil {
-		delete(m.lazy, f.Name.Value)
-	}
-	m.procedures[f.Name.Value] = f.Body
 	origin := m.definitionOrigin()
 	m.recordLines(&origin, f.Body, m.stmtLine(s))
-	m.setFunctionFile(f.Name.Value, origin)
+	for _, name := range names {
+		m.recordFunction(name)
+		// A child prelude reinstalls the parsed +X file before its first call.
+		if !m.lazy[name].pendingCall() || m.procedures[name] != nil {
+			delete(m.lazy, name)
+		}
+		m.procedures[name] = f.Body
+		m.setFunctionFile(name, origin)
+	}
 	m.status = 0
 }
 

@@ -23,8 +23,8 @@ func (m *machine) optionCommand(cmd string, args []string) error {
 	}
 	change := func(name string, on bool) {
 		key := optionKey(name)
-		switch key {
-		case "hashdirs", "nohashdirs", "rcs", "norcs":
+		_, fixed := nativeMode(key)
+		if fixed || key == "hashdirs" || key == "nohashdirs" || key == "rcs" || key == "norcs" {
 			if opts.enabled(key) != on {
 				warn(fmt.Errorf("can't change option: %s", name))
 			}
