@@ -198,7 +198,9 @@ func (m *machine) zle(args []string) error {
 	case 'N':
 		return m.setWidget(args[0], widget{Function: args[len(args)-1]})
 	case 'C':
-		w, _ := m.widgets.lookup(args[1])
+		// -C accepts a standard completion name even after compinit
+		// has rebound it. Aliases of the builtin are not valid bases.
+		w := baseWidgets[args[1]]
 		switch w.Builtin {
 		case "complete-word", "delete-char-or-list", "expand-or-complete", "expand-or-complete-prefix", "list-choices", "menu-complete", "menu-expand-or-complete", "reverse-menu-complete":
 			m.modules().load("zsh/complete")

@@ -3,6 +3,8 @@ import subprocess, sys
 from tempfile import TemporaryDirectory
 
 cases = [
+    "zle -C complete-word .complete-word orig; zle -C test complete-word f; zle -lL test",
+    "zle -A .complete-word copy; zle -C test copy f",
     "zle -la", "zle -laL", "zle -l", "zle -lL", "zle", "zle -I", "zle -R",
     "zle -R -c", "zle -M message", "zle -U data", "zle reset-prompt",
     "zle -K main", "zle -f kill", "zle -F", "zle -X",

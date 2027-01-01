@@ -15,6 +15,7 @@ var moduleFeatures = map[string][]string{
 	"zsh/terminfo":     {"b:echoti", "p:terminfo"},
 	"zsh/zle":          {"b:bindkey", "b:vared", "b:zle"},
 	"zsh/zleparameter": {"p:widgets"},
+	"zsh/computil":     {"b:comptags", "b:comptry"},
 	"zsh/complete":     {"b:compadd", "b:compset"},
 	"zsh/rlimits":      {"b:limit", "b:ulimit", "b:unlimit"},
 	"zsh/zutil":        {"b:zformat", "b:zparseopts", "b:zstyle"},
@@ -23,6 +24,7 @@ var moduleFeatures = map[string][]string{
 
 var moduleDependency = map[string]string{
 	"zsh/zleparameter": "zsh/zle",
+	"zsh/computil":     "zsh/complete",
 	"zsh/zutil":        "zsh/complete",
 	"zsh/complete":     "zsh/zle",
 }

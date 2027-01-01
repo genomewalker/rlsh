@@ -7,6 +7,9 @@ exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 glob_fixture = "mkdir abc def; touch xN xy x. abcd abc- abc+; ln -s abc link; "
 cases = [
+    ('completion tag module 0', 'whence -w comptags comptry'),
+    ('completion tag module 1', 'comptags -N 2>/dev/null; print $?; comptry anything 2>/dev/null; print $?'),
+    ('completion tag module 2', 'zmodload zsh/computil; zmodload -e zsh/complete; print $?; print $modules[zsh/computil]'),
     ('numeric array replacement 0', 'setopt extendedglob; f() { integer match mbegin mend; [[ plum-t == (#b)(\\~|)[^/]# ]]; print $? ${(t)match} $match[1] $mbegin $mend; }; f'),
     ('numeric array replacement 1', 'match=(outer); f() { integer match mbegin mend; [[ abc =~ \'(a)(b)\' ]]; print $? ${(t)match} "$match" "$mbegin" "$mend"; }; f; print $match'),
     ('numeric array replacement 2', 'integer a=3; a=(x \'y z\'); print ${(t)a} "$a"; a=xyz; print ${(t)a} $a'),

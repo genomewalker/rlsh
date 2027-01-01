@@ -15,6 +15,7 @@ import (
 // evaluate the command being edited to get its words, or parse a candidate
 // as shell source while inserting it.
 type widgetCompletion struct {
+	tags         completionTags
 	loadFailed   bool
 	word         completionWord
 	end, current int

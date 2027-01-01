@@ -169,6 +169,20 @@ completion = ("f(){ print -r -- $WIDGET $WIDGETFUNC $CONTEXT $CURRENT $PREFIX:$S
               "print -r -- $? $compstate[nmatches] >>trace; }; "
               "zle -C custom complete-word f; bindkey '^Xc' custom; a='%s'")
 for cmd, initial, edit in [
+    ("comptags -i ctx a b; comptry -m 'a:one' 'b a:two'; comptags -N && ! comptags -R b && "
+     "comptags -N && comptags -A a x && comptags -A b y && comptags -A a z && "
+     "print -r -- $x $y $z >>trace && compadd apple", "print app", "X"),
+    ("comptags -i ctx fruits colors; comptry -m 'fr*:-red:ripe\\ fruit'; comptry fruits colors; "
+     "comptags -T && comptags -N && comptags -R fruits && ! comptags -R colors && "
+     "comptags -A fruits label spec && print -r -- $label $spec >>trace; "
+     "! comptags -A fruits label spec && comptags -N && comptags -R colors && "
+     "comptags -A fruits label spec && print -r -- $label $spec >>trace; "
+     "! comptags -N && compadd apple", "print app", "X"),
+    ("comptags -i ctx a b; comptry a; comptry a b; comptags -N; "
+     "inner(){ comptags -i child c; comptry c; comptags -N && comptags -R c && "
+     "comptags -A- a label spec && print -r -- $label $spec >>trace; }; inner; "
+     "comptags -N && ! comptags -R a && comptags -R b && ! comptags -N && compadd apple",
+     "print app", "X"),
     ("exec </dev/null && ! exec <no-such-input && ! read -r line && compadd apple", "print a", "X"),
     ("exec </dev/null && ! read -r line && compadd apple", "print a", "X"),
     ("print apple >fruit; exec <fruit && read -r line && compadd $line", "print a", "X"),
