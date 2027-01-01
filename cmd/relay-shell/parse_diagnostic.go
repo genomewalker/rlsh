@@ -35,6 +35,13 @@ func (m *machine) commandParseError(command string, err error) error {
 	lastLine := m.sourceBase + 1 + strings.Count(command, "\n")
 	var msg string
 	if pe, ok := e.error.(syntax.ParseError); ok {
+		if token, ok := strings.CutPrefix(pe.Text, unfinishedTest); ok {
+			m.sourceLine = lastLine
+			if strings.HasSuffix(command, "\n") && !strings.HasSuffix(command, "\\\n") {
+				token = "\\n"
+			}
+			return m.reportParseContext(src, pe, nearToken(token), lastLine)
+		}
 		if msg, ok := strings.CutPrefix(pe.Text, missingOperandEOFPref); ok {
 			m.sourceLine = lastLine
 			m.reportCommandError("", errors.New(msg))
@@ -151,6 +158,71 @@ func (m *machine) reportParseContext(src string, pe syntax.ParseError, msg strin
 }
 
 const missingTestExpr = "missing test expression after "
+const unfinishedTest = "unfinished test after "
+
+// Complete just the clause for a diagnostic parse. The parser sees
+// the replayed spelling, while the error names the original last word.
+// Never evaluate substitutions or ask the input for another line.
+func (in *commandInput) lastTestToken(at int) string {
+	src := in.source.String()
+	if at >= len(src) || !strings.Contains(src[:at+1], "[") {
+		return ""
+	}
+	suffix := "\n ]]"
+	if src[at] == '(' {
+		suffix = "\n ) ]]"
+	}
+	f, _ := syntax.NewParser(syntax.RecoverErrors(64)).Parse(strings.NewReader(in.testPrefix(len(src))+suffix), "")
+	var token string
+	syntax.Walk(f, func(n syntax.Node) bool {
+		var term syntax.TestExpr
+		switch x := n.(type) {
+		case *syntax.TestClause:
+			if int(x.Pos().Offset()) != at || int(x.Right.Offset()) != len(src)+2 {
+				return true
+			}
+			term = x.X
+		case *syntax.ParenTest:
+			if int(x.Lparen.Offset()) != at || int(x.Rparen.Offset()) != len(src)+2 {
+				return true
+			}
+			term = x.X
+		default:
+			return true
+		}
+		for {
+			switch x := term.(type) {
+			case *syntax.BinaryTest:
+				term = x.Y
+			case *syntax.UnaryTest:
+				term = x.X
+			case *syntax.ParenTest:
+				token = testEOFToken(src, int(x.Rparen.Offset()), int(x.End().Offset()))
+				return false
+			case *syntax.Word:
+				token = testEOFToken(src, int(x.Pos().Offset()), int(x.End().Offset()))
+				return false
+			default:
+				return false
+			}
+		}
+	})
+	return token
+}
+
+func testEOFToken(src string, start, end int) string {
+	// A trailing backslash can absorb the newline from the diagnostic suffix.
+	if end == len(src)+1 && strings.HasSuffix(src, "\\") {
+		end--
+	}
+	if start >= end || end > len(src) {
+		return ""
+	}
+	if negationTail(src[end:]) != "" {
+		return "\\n"
+	}
+	return src[start:end]
+}
 
 func isTestExpressionError(e syntax.ParseError) bool {
 	return strings.HasPrefix(e.Text, missingTestExpr)
@@ -159,6 +231,16 @@ func isTestExpressionError(e syntax.ParseError) bool {
 // Arithmetic expressions can fail with the very same parser message.
 // Confirm an actual test node using the spelling accepted on replay.
 func (in *commandInput) testExpressionError(e syntax.ParseError) syntax.ParseError {
+	switch e.Text {
+	case "[[ must be followed by an expression", "test clause requires at least one expression":
+		e.Text = missingTestExpr + "[["
+		return e
+	case "reached EOF without matching [[ with ]]", "reached EOF without matching ( with )":
+		if token := in.lastTestToken(int(e.Pos.Offset())); token != "" {
+			e.Text = unfinishedTest + token
+		}
+		return e
+	}
 	// For an unmatched ) the parser points at [[. It has already
 	// stopped on the offending physical line. Keep the opener offset
 	// for substitution diagnostics and never request another line.
@@ -251,6 +333,9 @@ func testExpressionDiagnostic(src string, e syntax.ParseError) (string, int) {
 // Complete the failed condition for a recovery parse only. This
 // keeps its surrounding function and substitution nodes reachable.
 func testDiagnosticPrefix(prefix string, e syntax.ParseError) string {
+	if e.Text == unmatchedTestClose || strings.HasPrefix(e.Text, unfinishedTest) || e.Text == missingTestExpr+"[[" {
+		return prefix
+	}
 	if isTestOperatorError(e) || e.Text == missingTestExpr+"&&" || e.Text == missingTestExpr+"||" {
 		return prefix + " ]]"
 	}
@@ -777,6 +862,26 @@ func testWordDiagnostic(src string, start, end, at int, token string) (string, i
 	line := 1 + strings.Count(src[:next], "\n")
 	rest := src[next:]
 	prefix := conditionName.MatchString(src[start:end])
+	// At EOF there is no delimiter for the unknown-condition replay.
+	// Prefix conditions consume all arguments, infix ones exactly two.
+	if prefix || len(token) > 2 && conditionName.MatchString(token) {
+		pos, stop, count := at, at+len(token), 1
+		if rest != "" {
+			syntax.NewParser().Words(strings.NewReader(rest), func(w *syntax.Word) bool {
+				i, j := next+int(w.Pos().Offset()), next+int(w.End().Offset())
+				if j > len(src) || i >= j || testEnd(src[i:]) {
+					return false
+				}
+				pos, stop = i, j
+				count++
+				tail := conditionTail(src, stop)
+				return prefix && tail != "" && !conditionBoundary(tail)
+			})
+		}
+		if (prefix || count == 2) && conditionTail(src, stop) == "" {
+			return nearToken(testEOFToken(src, pos, stop)), 1 + strings.Count(src, "\n")
+		}
+	}
 	if prefix && rest != "" && strings.ContainsAny(rest[:1], ";&|<>") && !strings.HasPrefix(rest, "&&") && !strings.HasPrefix(rest, "||") {
 		return nearToken(diagnosticWord(rest)), line
 	}
