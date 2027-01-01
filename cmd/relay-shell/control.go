@@ -89,6 +89,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	var parser *syntax.Parser
 	var result []*syntax.Stmt
 	empty := map[int]bool{}
+	tails := map[int]bool{}
 	consume := func(stmts []*syntax.Stmt) bool {
 		if parser.Incomplete() {
 			return true
@@ -157,6 +158,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		}
 		for pos := range in.apostrophes {
 			buf[pos] = '.'
+		}
+		for pos := range tails {
+			copy(buf[pos:], "; ")
 		}
 		for pos := range empty {
 			buf[pos] = ' '
@@ -418,8 +422,18 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 		}
 		current := replayed
-		if current == "" {
-			current = src
+		if len(current) < len(src) {
+			// A replay may have requested further physical lines.
+			current += src[len(current):]
+		}
+		if pos := logicalTail(current, e); pos >= 0 && !tails[pos] {
+			if strings.HasPrefix(current[skipListSpace(current, pos+2):], ";;") {
+				empty[pos], empty[pos+1] = true, true
+			} else {
+				tails[pos] = true
+			}
+			err = replay(syntax.LangBash)
+			continue
 		}
 		if pos := emptySeparator(current, e); pos >= 0 && !empty[pos] {
 			empty[pos] = true
@@ -987,8 +1001,8 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 					err = errors.New("missing if condition")
 				}
 			case *syntax.WhileClause:
-				if len(b.Cond) == 0 || len(b.Do) == 0 {
-					err = errors.New("loop requires a condition and a body")
+				if len(b.Cond) == 0 {
+					err = errors.New("loop requires a condition")
 				}
 			}
 			return err == nil
@@ -1085,6 +1099,16 @@ func (m *machine) statements(list []*syntax.Stmt, src string) {
 	}
 }
 
+// Empty loop and conditional bodies succeed, including after a
+// failed until test or a failed condition selecting an else branch.
+func (m *machine) runBody(list []*syntax.Stmt, src string) {
+	if len(list) == 0 {
+		m.status, m.pipe = 0, nil
+		return
+	}
+	m.statements(list, src)
+}
+
 func (m *machine) conditional(branch *syntax.IfClause, src string) {
 	for ; branch != nil; branch = branch.Else {
 		m.testList(branch.Cond, src)
@@ -1092,7 +1116,7 @@ func (m *machine) conditional(branch *syntax.IfClause, src string) {
 			return
 		}
 		if len(branch.Cond) == 0 || m.status == 0 {
-			m.statements(branch.Then, src)
+			m.runBody(branch.Then, src)
 			return
 		}
 	}
@@ -1130,7 +1154,7 @@ func (m *machine) forWords(loop *syntax.ForClause, cfg *expand.Config, src strin
 			m.fail(err)
 			return
 		}
-		m.statements(loop.Do, src)
+		m.runBody(loop.Do, src)
 		if !m.nextIteration() {
 			return
 		}
@@ -1214,7 +1238,7 @@ func (m *machine) whileLoop(loop *syntax.WhileClause, src string) {
 			m.status, m.pipe = last, pipe
 			return
 		}
-		m.statements(loop.Do, src)
+		m.runBody(loop.Do, src)
 		if !m.nextIteration() {
 			return
 		}
@@ -1248,7 +1272,7 @@ func (m *machine) arithmeticLoop(c *syntax.CStyleLoop, body []*syntax.Stmt, cfg 
 		if n.integer() == 0 {
 			return
 		}
-		m.statements(body, src)
+		m.runBody(body, src)
 		if !m.nextIteration() {
 			return
 		}

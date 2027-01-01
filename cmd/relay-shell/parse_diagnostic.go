@@ -59,24 +59,13 @@ func unexpectedOperator(src string, e syntax.ParseError) string {
 		case ";;", ";|", ";&", "&&", "||", "|", "&":
 			return op
 		}
-	case "must be followed by a word", "must be followed by a statement":
+	case "must be followed by a word":
 		tail := strings.TrimLeft(src[pos+len(op):], " \t")
-		for strings.HasPrefix(tail, ";") {
+		if strings.HasPrefix(tail, ";") {
 			if len(tail) > 1 && strings.ContainsRune(";&|", rune(tail[1])) {
 				return tail[:2]
 			}
-			if why == "must be followed by a word" {
-				return ";"
-			}
-			tail = strings.TrimLeft(tail[1:], " \t")
-			if tail == "" {
-				return ";"
-			}
-			for _, bad := range []string{"&&", "||", "|", "&"} {
-				if strings.HasPrefix(tail, bad) {
-					return bad
-				}
-			}
+			return ";"
 		}
 	}
 	return ""
@@ -109,6 +98,10 @@ func parseDiagnostic(src string, err error) string {
 	const quote = "reached EOF without closing quote "
 	var token string
 	switch {
+	case e.Text == `"}" can only be used to close a block`, e.Text == ") can only be used to close a subshell":
+		token = src[pos : pos+1]
+	case e.Text == `"then" can only be used in an if`, e.Text == `"fi" can only be used to end an if`, e.Text == `"done" can only be used to end a loop`:
+		token, _, _ = strings.Cut(e.Text[1:], `"`)
 	case strings.HasPrefix(e.Text, quote):
 		return "unmatched " + strings.TrimPrefix(e.Text, quote)
 	case e.Text == "reached EOF without matching ${ with }", e.Text == "not a valid parameter expansion operator: Newl":
@@ -127,7 +120,9 @@ func parseDiagnostic(src string, err error) string {
 			return ""
 		}
 		tail := strings.TrimLeft(src[pos+len(op):], " \t")
-		if tail == "" {
+		if strings.HasSuffix(e.Text, " must be followed by a statement") {
+			token = missingStatementToken(src, pos+len(op), op)
+		} else if tail == "" {
 			token = op
 		} else if tail[0] == '#' || strings.TrimSpace(tail) == "" {
 			token = "\\n"
@@ -210,4 +205,28 @@ func trailingComment(src string) bool {
 		return !found
 	})
 	return found
+}
+
+// A missing pipeline operand may follow multiple continuation lines.
+// Match the last separator at EOF or the token blocking the operand.
+func missingStatementToken(src string, i int, op string) string {
+	for {
+		next := skipListSpace(src, i)
+		if next == len(src) {
+			if strings.TrimLeft(src[i:], " \t") != "" {
+				return "\\n"
+			}
+			return op
+		}
+		tail := src[next:]
+		for _, bad := range []string{";;", ";&", ";|", "&&", "||", "|", "&", ")"} {
+			if strings.HasPrefix(tail, bad) {
+				return bad
+			}
+		}
+		if tail[0] != ';' {
+			return ""
+		}
+		i, op = next+1, ";"
+	}
 }
