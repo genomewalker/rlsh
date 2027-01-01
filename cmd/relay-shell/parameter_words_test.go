@@ -62,6 +62,24 @@ func TestFlagJoinBound(t *testing.T) {
 	}
 }
 
+func TestNestedDefaultEscapes(t *testing.T) {
+	for _, raw := range []string{
+		"${x:-a\\}b}", "${x:-\\$name}", "${x:-a\\;b}", "${x:-a\\\\\\}b}",
+	} {
+		if got := testNestedMask(raw+"[1]}", 0); got != raw {
+			t.Errorf("mask %q, want %q", got, raw)
+		}
+	}
+	for _, raw := range []string{
+		"${x:-a\\}tail}", "${x:-a\\;b; id}}", "${x:-a\\|b| id}}",
+		"${x:-a\\}b}$(touch BAD)}", "${x:-a\\}b}tail}",
+	} {
+		if got := testNestedMask(raw, 0); got != "" {
+			t.Errorf("masked malformed default %q as %q", raw, got)
+		}
+	}
+}
+
 func TestNestedBackslashPair(t *testing.T) {
 	for _, suffix := range []string{"\\}", "$(touch marker)}", "`touch marker`}", "; id}", "| id}", "\n}"} {
 		if testNestedMask("${x:-\\\\"+suffix, 0) != "" {

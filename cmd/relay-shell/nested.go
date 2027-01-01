@@ -225,7 +225,7 @@ func (in *commandInput) defaultEnd(start, operand, depth int, budget *int, outer
 			}
 			if p.Exp.Word != nil {
 				for _, part := range p.Exp.Word.Parts {
-					if lit, ok := part.(*syntax.Lit); ok && strings.ContainsAny(strings.ReplaceAll(lit.Value, "\\ ", ""), "\\;|&<>") {
+					if lit, ok := part.(*syntax.Lit); ok && !validDefaultLiteral(lit.Value) {
 						return 0
 					}
 				}
@@ -234,6 +234,24 @@ func (in *commandInput) defaultEnd(start, operand, depth int, budget *int, outer
 		}
 	}
 	return 0
+}
+
+// The parser has already located the word's closing brace. Only skip
+// escapes within a single literal. Leave a trailing backslash pair to
+// the ordinary scanner so it cannot hide a following substitution.
+func validDefaultLiteral(value string) bool {
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '\\':
+			i++
+			if i == len(value) || value[i] == '\\' && i+1 == len(value) {
+				return false
+			}
+		case ';', '|', '&', '<', '>':
+			return false
+		}
+	}
+	return true
 }
 
 // A command in the name position may have its own parentheses, quotes
@@ -332,7 +350,7 @@ func nestedValue(cfg *expand.Config, src string, quoted bool) (expand.Variable, 
 }
 
 func singleParameter(stmts []*syntax.Stmt, quoted bool) (*syntax.ParamExp, error) {
-	invalid := errors.New("invalid nested parameter")
+	invalid := errors.New("bad substitution")
 	if len(stmts) != 1 || len(stmts[0].Redirs) != 0 {
 		return nil, invalid
 	}
