@@ -185,7 +185,7 @@ func (e numericEvaluator) numericWrite(expr syntax.ArithmExpr, depth int) (forma
 	case *syntax.UnaryArithm:
 		lhs, op, post = x.X, x.Op.String(), x.Post
 	case *syntax.BinaryArithm:
-		lhs, rhs, op = x.X, x.Y, x.Op.String()
+		lhs, rhs, op = x.X, x.Y, elementOperator(x)
 	}
 	if p := arithmeticElement(lhs); p != nil {
 		env := e.elementEnv()
@@ -496,7 +496,7 @@ func (m *machine) usesFloat(expr syntax.ArithmExpr, depth int) bool {
 			// A changing subscript can select a different value on each
 			// read. Use the mixed evaluator without running the update
 			// during dispatch, even if the current element is integral.
-			if u, ok := p.Index.(*syntax.UnaryArithm); ok && (u.Op == syntax.Inc || u.Op == syntax.Dec) && m.assoc[p.Param.Value] == nil {
+			if arithmeticWrite(p.Index) && m.assoc[p.Param.Value] == nil {
 				return true
 			}
 			if m.numericSubscript(p) {

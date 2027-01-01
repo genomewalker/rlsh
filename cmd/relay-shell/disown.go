@@ -52,8 +52,26 @@ func printChild(buf *bytes.Buffer, node syntax.Node) error {
 	// Parsing the printed form can reassociate pipelines. Match operators
 	// in source order using the end of each original left operand.
 	var pipes, cleanups []int
+	// Match parsed compound assignments in traversal order so a literal
+	// containing the same punctuation can never become an operator.
+	var compounds []string
+	var doubled bool
+	compound := func(n syntax.Node) *syntax.BinaryArithm {
+		if x, ok := n.(*syntax.BinaryArithm); ok {
+			switch x.Op {
+			case syntax.AndAssgn, syntax.OrAssgn, syntax.MulAssgn:
+				return x
+			}
+		}
+		return nil
+	}
 	needed := false
 	syntax.Walk(node, func(n syntax.Node) bool {
+		if x := compound(n); x != nil {
+			op := elementOperator(x)
+			compounds = append(compounds, op)
+			doubled = doubled || len(op) == 3
+		}
 		if b, ok := n.(*syntax.BinaryCmd); ok && b.Op == syntax.Pipe {
 			at := int(b.X.End().Offset())
 			pipes = append(pipes, at)
@@ -68,7 +86,7 @@ func printChild(buf *bytes.Buffer, node syntax.Node) error {
 		}
 		return true
 	})
-	if !needed {
+	if !needed && !doubled {
 		return nil
 	}
 	src := buf.String()[start:]
@@ -87,7 +105,11 @@ func printChild(buf *bytes.Buffer, node syntax.Node) error {
 		f = &syntax.File{Stmts: list}
 	}
 	var offsets, operators []int
+	var printed []*syntax.BinaryArithm
 	syntax.Walk(f, func(n syntax.Node) bool {
+		if x := compound(n); doubled && x != nil {
+			printed = append(printed, x)
+		}
 		if b, ok := n.(*syntax.BinaryCmd); ok && b.Op == syntax.Pipe {
 			operators = append(operators, int(b.OpPos.Offset()))
 		}
@@ -101,6 +123,23 @@ func printChild(buf *bytes.Buffer, node syntax.Node) error {
 	}
 	var insert []int
 	replacements := map[int]bool{}
+	prefix := map[int]byte{}
+	if doubled {
+		if len(printed) != len(compounds) {
+			return errors.New("cannot serialize indexed assignments")
+		}
+		for i, x := range printed {
+			op := compounds[i]
+			at := int(x.OpPos.Offset())
+			if !strings.HasSuffix(op, x.Op.String()) || at >= len(src) || !strings.HasPrefix(src[at:], x.Op.String()) {
+				return errors.New("cannot serialize indexed assignment operator")
+			}
+			if len(op) == 3 {
+				prefix[at] = op[0]
+				insert = append(insert, at)
+			}
+		}
+	}
 	if len(cleanups) > 0 {
 		if len(operators) != len(pipes) {
 			return errors.New("cannot serialize always blocks")
@@ -125,7 +164,10 @@ func printChild(buf *bytes.Buffer, node syntax.Node) error {
 	prev := 0
 	for _, pos := range insert {
 		buf.WriteString(src[prev:pos])
-		if replacements[pos] {
+		if c := prefix[pos]; c != 0 {
+			buf.WriteByte(c)
+			prev = pos
+		} else if replacements[pos] {
 			buf.WriteString("always")
 			prev = pos + 1
 		} else {

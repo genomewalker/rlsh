@@ -475,12 +475,22 @@ func (e arithmeticEnv) readNumericIndex(p *syntax.ParamExp) error {
 // Resolve an updating index once. Keep the parsed tree intact for
 // loops, and use the same bound for the old value and the write.
 func (e arithmeticEnv) resolvedElement(p *syntax.ParamExp) (*syntax.ParamExp, error) {
-	u, ok := p.Index.(*syntax.UnaryArithm)
-	if !ok || (u.Op != syntax.Inc && u.Op != syntax.Dec) {
+	if !arithmeticWrite(p.Index) {
 		return p, nil
 	}
 	cfg := &expand.Config{Env: e.wordEnv, NoUnset: e.shell.nounset}
-	n, err := assignmentBound(cfg, u)
+	var n int64
+	var err error
+	if x, ok := p.Index.(*syntax.BinaryArithm); ok {
+		// Permit only a scalar update written directly inside a bare math
+		// reference. Keep stored subscripts and operands on the inert reader.
+		if !p.Short || p.Dollar != p.Param.ValuePos {
+			return nil, errIndex
+		}
+		n, err = e.assignIndex(cfg, x)
+	} else {
+		n, err = assignmentBound(cfg, p.Index)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -489,8 +499,32 @@ func (e arithmeticEnv) resolvedElement(p *syntax.ParamExp) (*syntax.ParamExp, er
 	return &resolved, nil
 }
 
-// Zsh evaluates the RHS first. It may change both the subscript variable
-// and the value a compound assignment will read.
+func (e arithmeticEnv) assignIndex(cfg *expand.Config, x *syntax.BinaryArithm) (int64, error) {
+	w, ok := x.X.(*syntax.Word)
+	if !ok || !syntax.ValidName(w.Lit()) {
+		return 0, errIndex
+	}
+	op, ok := assignmentValues[x.Op]
+	if !ok || elementOperator(x) != x.Op.String() {
+		return 0, errIndex
+	}
+	expr := x.Y
+	if x.Op != syntax.Assgn {
+		// Reuse the bounded arithmetic reader, including its shift limits.
+		expr = &syntax.BinaryArithm{Op: op, X: w, Y: x.Y}
+	}
+	v, err := indexValue(cfg, expr, 0)
+	if err != nil {
+		return 0, err
+	}
+	if err := e.Set(w.Lit(), shellString(v.arithmeticText())); err != nil {
+		return 0, err
+	}
+	return int64(v.integer()), nil
+}
+
+// Logical assignments resolve their target before short-circuiting.
+// Other operators evaluate the RHS first, which can change the index.
 func (e arithmeticEnv) updateElement(p *syntax.ParamExp, op string, post bool, eval func(syntax.ArithmExpr) (formatValue, error), rhs syntax.ArithmExpr) (formatValue, error) {
 	var zero, old formatValue
 	name := p.Param.Value
@@ -500,7 +534,8 @@ func (e arithmeticEnv) updateElement(p *syntax.ParamExp, op string, post bool, e
 	}
 	var err error
 	val := formatValue{i: 1}
-	if rhs != nil {
+	logical := op == "&&=" || op == "||="
+	if rhs != nil && !logical {
 		val, err = eval(rhs)
 		if err != nil {
 			return zero, err
@@ -545,9 +580,16 @@ func (e arithmeticEnv) updateElement(p *syntax.ParamExp, op string, post bool, e
 			return zero, err
 		}
 		if idx == "0" {
-			return zero, invalidScalarIndex(name)
+			if !logical {
+				return zero, invalidScalarIndex(name)
+			}
+			indexErr = invalidScalarIndex(name)
 		}
 		a.Index = mathLiteral(idx)
+		// The RHS can change an ordinary index variable as well as a counter.
+		resolved := *p
+		resolved.Index = a.Index
+		p = &resolved
 	}
 	if op != "=" {
 		target := &syntax.Word{Parts: []syntax.WordPart{p}}
@@ -563,7 +605,20 @@ func (e arithmeticEnv) updateElement(p *syntax.ParamExp, op string, post bool, e
 		} else if op == "--" {
 			op = "-="
 		}
-		val, err = numericBinary(strings.TrimSuffix(op, "="), old, val)
+		if logical {
+			if (old.integer() != 0) == (op == "&&=") {
+				val, err = eval(rhs)
+			} else {
+				err = skippedConditional(rhs)
+				val = old
+			}
+			val = numericTruth(val.integer() != 0)
+			if err == nil && !numeric {
+				err = indexErr
+			}
+		} else {
+			val, err = numericBinary(strings.TrimSuffix(op, "="), old, val)
+		}
 		if err != nil {
 			return zero, err
 		}
@@ -822,7 +877,7 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 		}
 		if arithmeticWrite(x) {
 			if p := arithmeticElement(x.X); p != nil {
-				return updateIntegerElement(cfg, p, x.Op.String(), false, x.Y)
+				return updateIntegerElement(cfg, p, elementOperator(x), false, x.Y)
 			}
 		} else if deferredLeft(x) {
 			b, err := arithmetic(cfg, x.Y)

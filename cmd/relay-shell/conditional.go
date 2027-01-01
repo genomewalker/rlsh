@@ -403,6 +403,21 @@ func lowerXOR(x *syntax.BinaryArithm) {
 	x.X, x.Y = a, b
 }
 
+// Keep indexed writes as a single operation. The upstream AST only
+// has &=, |= and *=. Mark their doubled forms with an RHS group whose
+// opening position coincides with the operator, impossible in source.
+// The marker survives copies made during arithmetic expansion.
+func elementOperator(x *syntax.BinaryArithm) string {
+	op := x.Op.String()
+	if g, ok := x.Y.(*syntax.ParenArithm); ok && g.Lparen == x.OpPos && x.OpPos.IsValid() {
+		switch x.Op {
+		case syntax.AndAssgn, syntax.OrAssgn, syntax.MulAssgn:
+			return op[:1] + op
+		}
+	}
+	return op
+}
+
 func (m operatorMasks) restore(node syntax.Node) {
 	syntax.Walk(node, func(n syntax.Node) bool {
 		x, ok := n.(*syntax.BinaryArithm)
@@ -449,6 +464,18 @@ func (m operatorMasks) restore(node syntax.Node) {
 			case "**=":
 			default:
 				return true
+			}
+			delete(m, at)
+			return true
+		}
+		if p := arithmeticElement(x.X); p != nil && p.Short && p.Dollar == p.Param.ValuePos && x.Op == syntax.Assgn {
+			if mask.op == "^^=" {
+				lowerXOR(x)
+			} else {
+				x.Op = assignmentOps[mask.op[1:]]
+				g := groupedArithmetic(x.Y)
+				g.Lparen = x.OpPos
+				x.Y = g
 			}
 			delete(m, at)
 			return true
