@@ -7,6 +7,8 @@ exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 glob_fixture = "mkdir abc def; touch xN xy x. abcd abc- abc+; ln -s abc link; "
 cases = [
+    ('completion argument module 0', 'whence -w comparguments'),
+    ('completion argument module 1', "comparguments -i '' : '-r' 2>/dev/null; print $?"),
     ('mixed pattern group 0', 'setopt extendedglob; what=insert; for s in insert=42 always=2 all=2 yes=3 AinsertB=3; do case $s in (*($what|all|true|1|yes)*=<->) print "$s";; esac; done'),
     ('mixed pattern group 1', 'setopt extendedglob; what=list; for s in list files insert list=3 yes alistb; do case $s in ([^=]#($what|all|true|1|yes)[^=]#) print "$s";; esac; done'),
     ('mixed pattern group 2', 'what=\'a|b*\'; for s in a bbb \'a|b*\' all; do case $s in (*($what|all)) print "$s";; esac; done'),

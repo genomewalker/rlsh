@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const nativeBuiltins = ": . alias unalias autoload functions unfunction emulate source eval exec trap return break continue shift getopts zparseopts zstyle zformat zmodload setopt unsetopt set cd chdir dirs hash unhash rehash pushd popd exit bye logout times disable enable ttyctl zle vared compadd compset comptags comptry compfiles compquote bindkey pushln getln unset fg bg jobs wait disown kill ulimit limit unlimit echoti echotc fc history r echo print printf read test [ true false pwd export readonly local typeset declare integer float let command builtin noglob - whence type which where umask"
+const nativeBuiltins = ": . alias unalias autoload functions unfunction emulate source eval exec trap return break continue shift getopts zparseopts zstyle zformat zmodload setopt unsetopt set cd chdir dirs hash unhash rehash pushd popd exit bye logout times disable enable ttyctl zle vared compadd compset comptags comptry compfiles compquote comparguments bindkey pushln getln unset fg bg jobs wait disown kill ulimit limit unlimit echoti echotc fc history r echo print printf read test [ true false pwd export readonly local typeset declare integer float let command builtin noglob - whence type which where umask"
 const reservedWords = "if export declare function else float end do typeset then integer { select readonly coproc } ! case [[ repeat done for while time esac until local fi nocorrect foreach elif"
 
 func listed(words, name string) bool {

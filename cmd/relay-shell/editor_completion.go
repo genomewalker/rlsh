@@ -16,6 +16,7 @@ import (
 // as shell source while inserting it.
 type widgetCompletion struct {
 	tags         completionTags
+	arguments    *argumentCompletion
 	loadFailed   bool
 	word         completionWord
 	end, current int
