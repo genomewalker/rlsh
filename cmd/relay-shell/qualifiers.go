@@ -20,7 +20,10 @@ import (
 const (
 	qualifierParam = `\$\{[a-zA-Z_][a-zA-Z0-9_]*\}`
 	qualifierID    = `[ug](?:[0-9]+|:[a-zA-Z0-9_.-]+:)`
-	qualifierTest  = `[NDMn./@*,^prwxAIERWXsSt=UGF-]|%[bc]?|[oO][nmLacN]|\[-?[0-9]{1,9}(?:,-?[0-9]{1,9})?\]|f:(?:[ug]\+[rwxs]+|o\+[rwxt]+):|` + qualifierID
+	// Include incomplete numbers so the parser can diagnose a missing
+	// operand before a later unknown attribute.
+	qualifierCount = `(?:L[pPkKmMgGtT]?|l)[+-]?[0-9]*`
+	qualifierTest  = qualifierCount + "|" + `[NDMn./@*,^prwxAIERWXsSt=UGF-]|%[bc]?|[oO][nmLacN]|\[-?[0-9]{1,9}(?:,-?[0-9]{1,9})?\]|f:(?:[ug]\+[rwxs]+|o\+[rwxt]+):|` + qualifierID
 	qualifierItem  = `(?:` + qualifierTest + `|` + qualifierParam + `|[ug](?:` + qualifierParam + `|:` + qualifierParam + `:))`
 	// Leave quotes, expansions and shell control operators to the parser.
 	// After P, exact word boundaries depend on the chosen delimiter.
@@ -132,6 +135,62 @@ type fileTest struct {
 	follow, negate bool
 	id             uint32
 	mask           os.FileMode
+	count          globCount
+}
+
+type globCount struct {
+	unit  int64
+	op    byte
+	value int64
+}
+
+func parseGlobCount(token string) (globCount, error) {
+	c := globCount{unit: 1}
+	digits := token[1:]
+	if token[0] == 'L' && len(digits) > 0 {
+		switch digits[0] {
+		case 'p', 'P':
+			c.unit = 512
+		case 'k', 'K':
+			c.unit = 1 << 10
+		case 'm', 'M':
+			c.unit = 1 << 20
+		case 'g', 'G':
+			c.unit = 1 << 30
+		case 't', 'T':
+			c.unit = 1 << 40
+		}
+		if c.unit > 1 {
+			digits = digits[1:]
+		}
+	}
+	if len(digits) > 0 && (digits[0] == '+' || digits[0] == '-') {
+		c.op = digits[0]
+		digits = digits[1:]
+	}
+	if digits == "" {
+		return c, fmt.Errorf("number expected")
+	}
+	// Zsh accumulates decimal digits in a signed machine integer.
+	for i := 0; i < len(digits); i++ {
+		c.value = c.value*10 + int64(digits[i]-'0')
+	}
+	return c, nil
+}
+
+func (c globCount) matches(n int64) bool {
+	// Count partial units as a full unit without overflowing at MaxInt64.
+	rounded := n / c.unit
+	if n%c.unit > 0 {
+		rounded++
+	}
+	switch c.op {
+	case '+':
+		return rounded > c.value
+	case '-':
+		return rounded < c.value
+	}
+	return rounded == c.value
 }
 
 type globModifiers struct {
@@ -276,6 +335,9 @@ func parseGlobModifiers(q string, mods globModifiers) (globModifiers, error) {
 					token = "o" + token[1:]
 				}
 			}
+			if strings.IndexByte(keys.String(), token[1]) >= 0 {
+				return mods, fmt.Errorf("doubled sort specifier")
+			}
 			keys.WriteString(token)
 		case '^':
 			negate = !negate
@@ -290,6 +352,12 @@ func parseGlobModifiers(q string, mods globModifiers) (globModifiers, error) {
 		default:
 			t := fileTest{kind: token[0], negate: negate, follow: follow}
 			switch t.kind {
+			case 'l', 'L':
+				count, err := parseGlobCount(token)
+				if err != nil {
+					return mods, err
+				}
+				t.count = count
 			case '%':
 				if len(token) == 2 {
 					t.kind = token[1]
@@ -344,6 +412,9 @@ func orderGlob(values []string, order, span string, numeric bool, names map[stri
 				}
 			}
 		}
+		// Zsh builds the sort input by prepending directory entries.
+		// Equal metadata keys retain that reverse traversal order.
+		slices.Reverse(values)
 		slices.SortStableFunc(values, func(a, b string) int {
 			x, y := meta[a], meta[b]
 			for i := 0; i < len(order); i += 2 {
@@ -436,6 +507,10 @@ func (t fileTest) matches(path string, info os.FileInfo) bool {
 		return mode&os.ModeSymlink != 0
 	case '*':
 		return mode.IsRegular() && mode.Perm()&0111 != 0
+	case 'L':
+		return t.count.matches(info.Size())
+	case 'l':
+		return t.count.matches(int64(info.Sys().(*syscall.Stat_t).Nlink))
 	case 'F':
 		return mode.IsDir() && nonemptyDirectory(path)
 	case 'p':
@@ -514,6 +589,11 @@ func unknownGlobAttribute(w *syntax.Word) error {
 			return qualifierError{fmt.Errorf("unknown file attribute: %c", body[0])}
 		}
 		if token := qualifierToken.FindString(body); token != "" {
+			if token[0] == 'L' || token[0] == 'l' {
+				if _, err := parseGlobCount(token); err != nil {
+					return qualifierError{err}
+				}
+			}
 			body = body[len(token):]
 			continue
 		}
