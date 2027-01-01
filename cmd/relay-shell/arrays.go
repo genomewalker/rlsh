@@ -860,19 +860,25 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		if err != nil {
 			return nil, 0, false, err
 		}
-		// Zero at the start means the first element. Negative starts that
-		// precede the array are out of range, unlike scalar substrings.
-		if start < 0 && !scalar && strings.HasPrefix(left, "-") {
-			end = -1
+		// A range of a set parameter stays set even when it returns
+		// no fields. Only the explicit zero subscript pair is unset.
+		set = set && idx != "0,0"
+		if left == "0" {
+			start = 0
 		}
 		if cut != nil {
 			lo, hi := cut.bounds(start, end+1, bytes)
 			value := metaDecode(cut.source[lo:max(lo, hi)])
 			list, count = []string{value}, padLength(value, bytes)
+		} else if !scalar && ((start < 0 && end >= start) || (start >= count && end > start) || (idx == "0,0" && count == 0)) {
+			// A forward range starting outside the array yields one
+			// empty element, visible to length, (@) and null tests.
+			// A singleton past the end yields no elements. For [0,0]
+			// an empty array has one empty field but still tests unset.
+			list, count = []string{""}, 1
 		} else {
 			list, count = subsequence(list, scalar, bytes, count, start, end+1)
 		}
-		set = set && count > 0
 		single = false
 	}
 	if single {
