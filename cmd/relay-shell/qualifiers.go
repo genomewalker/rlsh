@@ -936,7 +936,7 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 			opts.ReadDir2 = readDirectoryOrder
 		}
 	}
-	values, err := expandGlob(&opts, pattern, mods.dots, q != "", len(mods.order) != 0)
+	values, err := expandGlob(&opts, pattern, mods.dots, q, len(mods.order) != 0)
 	if err != nil {
 		return nil, err
 	}
@@ -1026,11 +1026,46 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 // The library globstar walker enters hidden directories and follows
 // directory symlinks. Zsh **/ does neither. Keep the written prefix
 // (including ./) and only traverse links named by an ordinary component.
-func walkGlob(cfg *expand.Config, expr string, dots, zsh, extended, raw bool) ([]string, error) {
+// A slash separates components except within a bracket expression.
+// Literal alternatives cannot span directories. Reject the whole pattern
+// before reading directories, even if an earlier component has no matches.
+func splitGlobPath(expr string) ([]string, bool) {
+	if !strings.Contains(expr, "/") || !strings.ContainsAny(expr, "([") {
+		return strings.Split(expr, "/"), true
+	}
+	var parts []string
+	start, depth := 0, 0
+	for i := 0; i < len(expr); i++ {
+		switch expr[i] {
+		case '\\':
+			i++
+		case '[':
+			if n := globClassEnd(expr[i:]); n >= 0 {
+				i += n
+			} else {
+				return nil, false
+			}
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '/':
+			if depth > 0 {
+				return nil, false
+			}
+			parts = append(parts, expr[start:i])
+			start = i + 1
+		}
+	}
+	return append(parts, expr[start:]), true
+}
+
+func walkGlob(cfg *expand.Config, parts []string, dots, zsh, extended, raw bool) ([]string, error) {
 	env, _ := cfg.Env.(wordEnv)
 	fold := env.opts.noCaseGlob
 	dirs := []string{""}
-	parts := strings.Split(expr, "/")
 	for i, part := range parts {
 		more := i+1 < len(parts)
 		if part == "**" && more {
@@ -1127,14 +1162,18 @@ func dirName(prefix string) string {
 	return prefix
 }
 
-func expandGlob(cfg *expand.Config, w *syntax.Word, dots, qualified, raw bool) ([]string, error) {
+func expandGlob(cfg *expand.Config, w *syntax.Word, dots bool, qualifier string, raw bool) ([]string, error) {
 	if cfg.ReadDir2 != nil {
 		env, _ := cfg.Env.(wordEnv)
-		if expr, active, err := zPattern(cfg, w, env.opts.extendedGlob, qualified); active {
+		if expr, active, err := zPattern(cfg, w, env.opts.extendedGlob, qualifier != ""); active {
 			if err != nil {
 				return nil, err
 			}
-			return walkGlob(cfg, expr, dots, true, env.opts.extendedGlob, raw)
+			parts, ok := splitGlobPath(expr)
+			if !ok {
+				return nil, fmt.Errorf("bad pattern: %s%s", expr, qualifier)
+			}
+			return walkGlob(cfg, parts, dots, true, env.opts.extendedGlob, raw)
 		}
 		for _, p := range w.Parts {
 			if lit, ok := p.(*syntax.Lit); ok && (dots || strings.Contains(lit.Value, "**")) {
@@ -1143,7 +1182,7 @@ func expandGlob(cfg *expand.Config, w *syntax.Word, dots, qualified, raw bool) (
 					return nil, err
 				}
 				if (dots && pattern.HasMeta(expr, 0)) || strings.Contains("/"+expr, "/**/") {
-					return walkGlob(cfg, expr, dots, false, false, raw)
+					return walkGlob(cfg, strings.Split(expr, "/"), dots, false, false, raw)
 				}
 				break
 			}

@@ -841,6 +841,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				}
 			}
 		} else if src[at] == '(' {
+			if invalid := emptyGroupError(e.Pos, src[at:]); invalid != nil {
+				return nil, in.source.String(), invalid
+			}
 			start := numericRangeStart(src, at-1)
 			mask = qualifierAt(src, at, start >= 0 && groups[start] != "")
 			if mask != "" {
@@ -885,6 +888,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 			empty[pos] = true
 		}
+	}
+	if err == nil && strings.Contains(in.source.String(), "()") {
+		err = emptyArgumentGroup(result)
 	}
 	if err == nil && len(bare) > 0 && !restoreNegations(result, bare) {
 		return nil, in.source.String(), errors.New("invalid empty negation")

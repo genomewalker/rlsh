@@ -84,6 +84,8 @@ func scanGlobGroup(s string, context groupContext, parts *[][2]int) string {
 				return ""
 			}
 			i += len(g) - 1
+		// Retain the complete path for filename diagnostics.
+		case context == argumentGroup && c == '/':
 		// In [[ ... ]] these characters are pattern data. Keep argument
 		// boundaries and case syntax unchanged in other contexts.
 		case context == testGroup && strings.ContainsRune(" \t=/,+", c):
@@ -96,6 +98,59 @@ func scanGlobGroup(s string, context groupContext, parts *[][2]int) string {
 		}
 	}
 	return ""
+}
+
+// A literal () starts a function body even inside a filename group.
+// Diagnose it during parsing so preceding commands on the same line
+// cannot run. Never use this diagnostic scan to recover or mask syntax.
+const emptyGroupPrefix = "empty glob group: "
+
+func emptyGroupError(pos syntax.Pos, s string) error {
+	if strings.HasPrefix(s, "()") && strings.TrimSpace(s[2:]) == "" {
+		return syntax.ParseError{Pos: pos, Text: emptyGroupPrefix + "()"}
+	}
+	if !strings.HasPrefix(s, "(") {
+		return nil
+	}
+	g := globGroup(s, patternGroup)
+	i := strings.LastIndex(g, "()")
+	if i < 1 {
+		return nil
+	}
+	token := ")"
+	if g[i+2] == '|' {
+		token = "|"
+	} else if g[i+2] != ')' {
+		// With a body the unexpected closing paren has a line number.
+		token = "body"
+	}
+	return syntax.ParseError{Pos: pos, Text: emptyGroupPrefix + token}
+}
+
+// The Bash parser already accepted *(...) and ?(...) in arguments.
+// Limit the check to command words, excluding tests and case patterns.
+func emptyArgumentGroup(stmts []*syntax.Stmt) error {
+	var err error
+	for _, st := range stmts {
+		syntax.Walk(st, func(n syntax.Node) bool {
+			if err != nil {
+				return false
+			}
+			if call, ok := n.(*syntax.CallExpr); ok {
+				for _, w := range call.Args {
+					for _, part := range w.Parts {
+						if g, ok := part.(*syntax.ExtGlob); ok && (g.Op == syntax.GlobZeroOrMore || g.Op == syntax.GlobZeroOrOne) && strings.Contains(g.Pattern.Value, "()") {
+							if err = emptyGroupError(g.Pos(), "("+g.Pattern.Value+")"); err != nil {
+								return false
+							}
+						}
+					}
+				}
+			}
+			return true
+		})
+	}
+	return err
 }
 
 // Keep expansions and quoted text in the AST so patternText escapes

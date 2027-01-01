@@ -26,7 +26,7 @@ func (m *machine) scriptParseError(err error, file string, newline bool) error {
 		return err
 	}
 	pe, ok := e.error.(syntax.ParseError)
-	if !ok || !(isTestExpressionError(pe) || isTestOperatorError(pe) ||
+	if !ok || !(strings.HasPrefix(pe.Text, emptyGroupPrefix) || isTestExpressionError(pe) || isTestOperatorError(pe) ||
 		strings.HasPrefix(pe.Text, missingComparisonPrefix) ||
 		strings.HasPrefix(pe.Text, missingOperandEOFPref) ||
 		strings.HasPrefix(pe.Text, unfinishedTest) ||
@@ -61,6 +61,15 @@ func (m *machine) commandParseError(command string, err error) error {
 	lastLine := m.sourceBase + 1 + strings.Count(command, "\n")
 	var msg string
 	if pe, ok := e.error.(syntax.ParseError); ok {
+		if token, ok := strings.CutPrefix(pe.Text, emptyGroupPrefix); ok {
+			m.sourceLine = 0
+			if token == "body" {
+				m.sourceLine = m.sourceBase + e.base + int(pe.Pos.Line())
+				token = ")"
+			}
+			m.reportCommandError("", errors.New(nearToken(token)))
+			return exitStatus(1)
+		}
 		if context, ok := strings.CutPrefix(pe.Text, substitutionCloser); ok {
 			m.sourceLine = m.sourceBase + e.base + int(pe.Pos.Line())
 			m.reportCommandError("", errors.New(nearToken("]]")))
