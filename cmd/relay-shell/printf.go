@@ -137,6 +137,22 @@ func formatPosition(s *string) (int, error) {
 	return n, nil
 }
 
+// A bad numeric operand contributes zero, even for a dynamic width or
+// precision. Finish formatting (including -v) but return failure. Syntax
+// errors, missing positional operands and field limits remain fatal.
+func (p *formatPass) number(a string, floating bool) any {
+	v, err := p.m.formatNumber(a, floating)
+	if err == nil {
+		return v
+	}
+	p.m.reportCommandError("", err)
+	p.failed = true
+	if floating {
+		return float64(0)
+	}
+	return 0
+}
+
 func (p *formatPass) field(s *string) (int, error) {
 	if !strings.HasPrefix(*s, "*") {
 		return formatDigits(s)
@@ -150,11 +166,7 @@ func (p *formatPass) field(s *string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	v, err := p.m.formatNumber(a, false)
-	if err != nil {
-		return 0, err
-	}
-	n := v.(int)
+	n := p.number(a, false).(int)
 	if n < -maxFormatField || n > maxFormatField {
 		return 0, fmt.Errorf("field too large")
 	}
@@ -295,15 +307,7 @@ func (p *formatPass) run(s string, limit int) (stop bool, err error) {
 			}
 		default:
 			floating := strings.IndexByte("eEfgG", verb) >= 0
-			v, err := p.m.formatNumber(a, floating)
-			if err != nil {
-				p.m.reportCommandError("", err)
-				p.failed = true
-				v = 0
-				if floating {
-					v = float64(0)
-				}
-			}
+			v := p.number(a, floating)
 			if !floating {
 				if verb == 'i' {
 					verb = 'd'

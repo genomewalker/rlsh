@@ -141,6 +141,9 @@ func (m *machine) runPrintStage(args []string) error {
 		args = append(args[:2], args[3:]...)
 	}
 	if context != nil {
+		if len(context.Operands) > 0 {
+			m.sourceName, m.sourceLine = context.Source, context.Line
+		}
 		for _, pair := range context.Operands {
 			k, v, _ := strings.Cut(pair, "=")
 			m.setShell(k, v)
@@ -2621,7 +2624,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			if words != nil {
 				if context == nil {
-					context = &promptContext{}
+					context = &promptContext{Source: m.sourceName}
+					if !m.tty {
+						context.Line = m.sourceLine
+					}
 				}
 				context.Operands = m.formatOperands(words, c.env...)
 				for _, key := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
