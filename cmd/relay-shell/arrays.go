@@ -1004,15 +1004,28 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			list = []string{joined}
 		}
 		arraySubject := !single && !scalar && !quotedArray
-		assignable := scalar && !single && p.Index == nil && namePattern.MatchString(name)
+		arrayMode := strings.Count(flags.opts, "A")
+		assignable := (scalar || arrayMode > 0) && !single && p.Index == nil && namePattern.MatchString(name)
 		var result wordResult
-		list, replaced, err = result.parameterDefault(cfg, p, name, sep, list, set && !forceAssign, arraySubject, assignable, quoted)
+		list, replaced, err = result.parameterDefault(cfg, p, name, sep, list, set && !forceAssign, arraySubject, assignable, quoted, arrayMode)
 		if err != nil {
 			return nil, 0, false, err
 		}
 		if replaced {
 			patterns = result.patterns
 			preserveFields = explicitFields(p.Exp.Word)
+			if arrayMode > 0 && (p.Exp.Op == syntax.AssignUnsetOrNull || p.Exp.Op == syntax.AssignUnset) {
+				list, err = flags.assignArrayDefault(cfg, name, sep, list, arrayMode > 1, bytes)
+				if err != nil {
+					return nil, 0, false, err
+				}
+				preserveFields = flags.split != nil
+				quotedArray = quoted && !length && !flags.has("@") && !preserveFields
+				flags.split = nil
+				if !quoted {
+					flags.join = nil
+				}
+			}
 			scalar, single = !result.array && len(list) <= 1, false
 			keepEmpty = result.keepEmpty
 			count = len(list)

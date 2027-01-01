@@ -97,7 +97,7 @@ func flagPrefix(s string) string {
 				}
 				continue
 			default:
-				if !strings.ContainsRune("bkvVULCoOu@fFMRBENSzQtP%inacwmWp-#D~", rune(c)) {
+				if !strings.ContainsRune("AbkvVULCoOu@fFMRBENSzQtP%inacwmWp-#D~", rune(c)) {
 					return ""
 				}
 				continue
@@ -643,10 +643,67 @@ func (pat defaultPattern) converted(value string, flags paramFlags) defaultPatte
 	return out
 }
 
+// Assign the selected operand before applying display flags. An explicit
+// split acts on the entire operand, even when (@) preserves output fields.
+func (f paramFlags) assignArrayDefault(cfg *expand.Config, name, sep string, fields []string, associative, bytes bool) ([]string, error) {
+	env, ok := cfg.Env.(wordEnv)
+	if !ok || env.machine == nil || env.assignDefault == nil {
+		return nil, errors.New("read-only environment")
+	}
+	m := env.machine
+	if f.split != nil {
+		value, err := f.joinFields(fields, sep)
+		if err != nil {
+			return nil, err
+		}
+		fields = nil
+		if value != "" {
+			fields, err = (paramFlags{split: f.split, byteMode: bytes}).apply([]string{value})
+			if err != nil {
+				return nil, err
+			}
+			// Boundary separators delimit the list. Repeated separators
+			// inside it still produce empty elements.
+			if len(fields) > 0 && fields[0] == "" {
+				fields = fields[1:]
+			}
+			if n := len(fields); n > 0 && fields[n-1] == "" {
+				fields = fields[:n-1]
+			}
+		}
+	}
+	if len(fields) > maxArraySize {
+		return nil, errSplitLimit
+	}
+	if associative || m.assoc[name] != nil {
+		if len(fields)%2 != 0 {
+			return nil, declarationError{message: "bad set of key/value pairs for associative array"}
+		}
+		pairs := make(map[string]string, len(fields)/2)
+		var order assocOrder
+		for i := 0; i < len(fields); i += 2 {
+			k := fields[i]
+			if _, ok := pairs[k]; !ok {
+				order.insert(k)
+			}
+			pairs[k] = fields[i+1]
+		}
+		if err := m.setOrderedAssoc(name, pairs, order); err != nil {
+			return nil, err
+		}
+		if associative {
+			return f.entries(cfg.Env, name, pairs), nil
+		}
+	} else if err := m.setArray(name, append([]string(nil), fields...)); err != nil {
+		return nil, err
+	}
+	return fields, nil
+}
+
 // Evaluate only the chosen branch. A substitution in the other branch
 // must never run. Keep an existing array as separate fields until quoting
 // and flags have been applied. Assign the original value before conversion.
-func (result *wordResult) parameterDefault(cfg *expand.Config, p *syntax.ParamExp, name, sep string, values []string, set, arraySubject, assignable, quoted bool) ([]string, bool, error) {
+func (result *wordResult) parameterDefault(cfg *expand.Config, p *syntax.ParamExp, name, sep string, values []string, set, arraySubject, assignable, quoted bool, arrayMode int) ([]string, bool, error) {
 	e := p.Exp
 	missing := !set
 	switch e.Op {
@@ -713,6 +770,15 @@ func (result *wordResult) parameterDefault(cfg *expand.Config, p *syntax.ParamEx
 		if !assigning {
 			return values, true, nil
 		}
+		if arrayMode > 0 {
+			// An unquoted null scalar supplies no key/value pairs.
+			// Keep quoted empties and distinguish a zero-element array.
+			if arrayMode > 1 && !result.keepEmpty && len(values) == 1 && values[0] == "" {
+				values = nil
+			}
+			*result = wordResult{array: true}
+			return values, true, nil
+		}
 		// Assignment stores and returns a scalar, even when its word
 		// split into several fields. It loses quoted empty markers.
 		*result = wordResult{}
@@ -729,6 +795,14 @@ func (result *wordResult) parameterDefault(cfg *expand.Config, p *syntax.ParamEx
 			value = "parameter not set"
 		}
 		return nil, false, expand.UnsetParameterError{Node: p, Message: value}
+	}
+	if assigning && arrayMode > 0 {
+		if arrayMode == 1 {
+			*result = wordResult{array: true}
+			return []string{""}, true, nil
+		}
+		*result = wordResult{array: true}
+		return nil, true, nil
 	}
 	if assigning {
 		env, ok := cfg.Env.(wordEnv)
