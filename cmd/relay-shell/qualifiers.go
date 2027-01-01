@@ -30,8 +30,8 @@ const (
 	qualifierMode = `f(?:[+=-]?[0-7?]+|:[a-zA-Z0-9+,=?-]+:|\[[a-zA-Z0-9+,=?-]+\]|/[a-zA-Z0-9+,=?-]+/)`
 	qualifierItem = `(?:` + qualifierMode + "|" + qualifierTest + `|` + qualifierParam + `|[ug](?:` + qualifierParam + `|:` + qualifierParam + `:))`
 	// Leave quotes, expansions and shell control operators to the parser.
-	// After P or f, exact word boundaries depend on the chosen delimiter.
-	qualifierWord   = `(?:f[a-zA-Z0-9_.,+:!#=/@%{}\[\]^*?-]*|P[a-zA-Z0-9_ .,+:!#=/@%{}\[\]^*-]*)`
+	// After P, f, u or g, exact word boundaries depend on the chosen delimiter.
+	qualifierWord   = `(?:f[a-zA-Z0-9_.,+:!#=/@%{}\[\]^*?-]*|[Pug][a-zA-Z0-9_ .,+:!#=/@%{}\[\]^*?-]*)`
 	qualifierPath   = `:[a-zA-Z0-9:^_./\[\],=-]*`
 	qualifierSyntax = `\((?:#q|` + qualifierPath + `|(?:#q)?(?:` + qualifierItem + `*(?:` + qualifierWord + `)|` + qualifierItem + `+(?:` + qualifierPath + `)?))\)`
 )
@@ -224,26 +224,36 @@ type globModifiers struct {
 	paths               []parameterModifier
 }
 
-func accountID(token string) (uint32, error) {
-	id := token[1:]
-	if id[0] == ':' {
-		name := id[1 : len(id)-1]
-		if token[0] == 'u' {
+// A bare decimal number is an ID. Delimited text always names an
+// account, even when it contains only digits.
+func parseGlobAccount(s string) (uint32, string, error) {
+	end := 1
+	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+		end++
+	}
+	id, tail := s[1:end], s[end:]
+	if id == "" {
+		name, rest, err := globWordArgument(s)
+		if err != nil {
+			return 0, "", fmt.Errorf("missing delimiter for '%c' glob qualifier", s[0])
+		}
+		tail = rest
+		if s[0] == 'u' {
 			u, err := user.Lookup(name)
 			if err != nil {
-				return 0, fmt.Errorf("unknown username '%s'", name)
+				return 0, "", fmt.Errorf("unknown username '%s'", name)
 			}
 			id = u.Uid
 		} else {
 			g, err := user.LookupGroup(name)
 			if err != nil {
-				return 0, fmt.Errorf("unknown group")
+				return 0, "", fmt.Errorf("unknown group")
 			}
 			id = g.Gid
 		}
 	}
 	n, err := strconv.ParseUint(id, 10, 32)
-	return uint32(n), err
+	return uint32(n), tail, err
 }
 
 // Use Unix mode bits here so a fourth octal digit can select setuid,
@@ -373,8 +383,8 @@ func parseGlobPermissions(s string) (globPermissions, string, error) {
 	}
 }
 
-// P adds one literal argument per match. Brackets close with their
-// partner, while other delimiters close with themselves.
+// P, f, u and g accept delimited arguments. Brackets close with
+// their partner, while other delimiters close with themselves.
 func globWordArgument(s string) (string, string, error) {
 	if len(s) >= 2 {
 		end := s[1]
@@ -437,12 +447,18 @@ func parseGlobModifiers(q string, mods globModifiers) (globModifiers, error) {
 			rest = tail
 			continue
 		}
+		if rest[0] == 'u' || rest[0] == 'g' {
+			id, tail, err := parseGlobAccount(rest)
+			if err != nil {
+				return mods, err
+			}
+			clause = append(clause, fileTest{kind: rest[0], negate: negate, follow: follow, id: id})
+			rest = tail
+			continue
+		}
 		token := qualifierToken.FindString(rest)
 		if token == "" {
-			if rest[0] == 'u' || rest[0] == 'g' {
-				return mods, fmt.Errorf("missing delimiter for '%c' glob qualifier", rest[0])
-			}
-			if strings.ContainsRune(unknownAttributes, rune(rest[0])) {
+			if strings.ContainsRune(unknownAttributes, rune(rest[0])) || rest[0] == '#' {
 				return mods, fmt.Errorf("unknown file attribute: %c", rest[0])
 			}
 			return mods, fmt.Errorf("invalid glob qualifier")
@@ -505,12 +521,7 @@ func parseGlobModifiers(q string, mods globModifiers) (globModifiers, error) {
 				t.kind, t.id = 'u', uint32(os.Geteuid())
 			case 'G':
 				t.kind, t.id = 'g', uint32(os.Getegid())
-			case 'u', 'g':
-				id, err := accountID(token)
-				if err != nil {
-					return mods, err
-				}
-				t.id = id
+
 			}
 			clause = append(clause, t)
 		}

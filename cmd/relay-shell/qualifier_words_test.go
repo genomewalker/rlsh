@@ -7,13 +7,13 @@ import (
 )
 
 func TestGlobWordRecovery(t *testing.T) {
-	for _, q := range []string{"(P[--])", "(P[one word]^P:two:)", "(nP:--:[2])"} {
+	for _, q := range []string{"(P[--])", "(P[one word]^P:two:)", "(nP:--:[2])", "(Nu[one word])", "(g/staff/.)"} {
 		if qualifierAt("x"+q, 1, false) != q {
 			t.Errorf("did not preserve %q", q)
 		}
 	}
 	for _, body := range []string{"$(touch BAD)", "`touch BAD`", "$name", "a;b", "a|b", "a&b", "a>b", "a<b", "a\nb", "a\\b", "'a'", "\"a\""} {
-		for _, q := range []string{"(P[" + body + "])", "(Nf[" + body + "])", "(f:" + body + ":)", "(n:s/" + body + "/x/)"} {
+		for _, q := range []string{"(P[" + body + "])", "(Nf[" + body + "])", "(Nu[" + body + "])", "(g/" + body + "/)", "(f:" + body + ":)", "(n:s/" + body + "/x/)"} {
 			if qualifierAt("x"+q, 1, false) != "" || qualifierSuffix.MatchString("x"+q) {
 				t.Errorf("accepted shell syntax in %q", q)
 			}
