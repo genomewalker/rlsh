@@ -555,20 +555,33 @@ func (m operatorMasks) restore(node syntax.Node) {
 			if mask.op == "||=" {
 				op = syntax.OrArit
 			}
-			if chain && op != syntax.Pow {
-				// In v ||= w += n, Zsh writes v ||= w first. The
-				// following += applies to v, including after a short circuit.
+			// A logical assignment completes before the next write.
+			// Carry its value forward, even if the next operand changes
+			// the same variable. A fresh read of lhs would see that change.
+			var left syntax.ArithmExpr = lhs
+			for chain && op != syntax.Pow {
 				w := counterWord(rhs.X)
 				if w == nil {
 					return true
 				}
-				first, next := *x, *rhs
-				first.Y = &syntax.BinaryArithm{Op: op, OpPos: x.OpPos, X: lhs, Y: w}
-				next.X = lhs
-				x.Op, x.X, x.Y = syntax.Comma, groupedArithmetic(&first), groupedArithmetic(&next)
-			} else {
-				x.Y = &syntax.BinaryArithm{Op: op, OpPos: x.OpPos, X: lhs, Y: groupedArithmetic(x.Y)}
+				first := *x
+				first.Y = &syntax.BinaryArithm{Op: op, OpPos: x.OpPos, X: left, Y: w}
+				left = groupedArithmetic(&first)
+				delete(m, at)
+				at = int(rhs.OpPos.Offset())
+				*x = syntax.BinaryArithm{Op: syntax.Assgn, OpPos: rhs.OpPos, X: lhs, Y: rhs.Y}
+				next := m[at].op
+				if next == "^^=" {
+					x.X = left
+					lowerXOR(x)
+					delete(m, at)
+					return true
+				}
+				op = assignmentValueOp(rhs, next)
+				rhs, chain = x.Y.(*syntax.BinaryArithm)
+				chain = chain && arithmeticWrite(rhs) && (next == "||=" || next == "&&=")
 			}
+			x.Y = &syntax.BinaryArithm{Op: op, OpPos: x.OpPos, X: left, Y: groupedArithmetic(x.Y)}
 		default:
 			return true
 		}
