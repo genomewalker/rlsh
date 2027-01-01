@@ -154,6 +154,16 @@ with tempfile.TemporaryDirectory() as d:
         got = run([exe, "-f"], src)
         assert not Path(d, "marker").exists(), got
         assert (got.returncode, got.stdout, got.stderr) == (1, "", "rlsh: parse error\n"), got
+    # A single write supplies both the program and data for its first
+    # command. The shell must resume only after the bytes that command took.
+    for command, output in (("cat", "touch marker\nprint after\n"),
+                            ("cat | cat", "touch marker\nprint after\n"),
+                            ("cat >/dev/null", ""),
+                            ('IFS= read -r line; print -r -- "$line"', "touch marker\nafter\n"),
+                            ("/bin/sh -c 'read x; echo \"$x\"'", "touch marker\nafter\n")):
+        got = run([exe, "-fs"], command + "\ntouch marker\nprint after\n")
+        assert not Path(d, "marker").exists(), (command, got)
+        assert (got.returncode, got.stdout, got.stderr) == (0, output, ""), (command, got)
     # Unnamed stdin suppresses diagnostic line numbers in child shells,
     # while -c and named scripts keep the real source line.
     for command in ("print $(rlsh_missing_486)", "(rlsh_missing_486)",

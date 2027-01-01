@@ -600,24 +600,9 @@ func native(home string, args []string) error {
 		}
 	case len(args) == 0 || args[0] == "-s":
 		m.stdinScript = true
-		s := bufio.NewScanner(os.Stdin)
 		newline := false
-		s.Split(func(data []byte, atEOF bool) (int, []byte, error) {
-			n, token, err := scanShellLine(data, atEOF)
-			if token != nil {
-				newline = n > len(token)
-			}
-			return n, token, err
-		})
-		s.Buffer(nil, 1<<20)
 		if err := m.runLines(func() (string, error) {
-			if s.Scan() {
-				return s.Text(), nil
-			}
-			if s.Err() != nil {
-				return "", s.Err()
-			}
-			return "", io.EOF
+			return stdinCommandLine(os.Stdin, &newline)
 		}, false, &newline, true); err != nil {
 			return m.scriptParseError(err, "", newline)
 		}
@@ -649,16 +634,25 @@ func trailingQuery(s string) string {
 	return rest
 }
 
-// bufio.ScanLines drops a trailing CR. That can turn here-document data
-// into the terminator and execute the rest of the body.
-func scanShellLine(data []byte, atEOF bool) (int, []byte, error) {
-	if i := bytes.IndexByte(data, '\n'); i >= 0 {
-		return i + 1, data[:i], nil
+// Commands and the parser share stdin. Reading past LF can steal data
+// from a command and later execute it as source. Keep CR significant for
+// here-document delimiters and preserve the scanner's physical line limit.
+func stdinCommandLine(in io.Reader, newline *bool) (string, error) {
+	limited := &io.LimitedReader{R: in, N: 1 << 20}
+	line, status, err := readRecord(limited, readOptions{raw: true, delimiter: "\n"})
+	if err != nil {
+		return "", err
 	}
-	if atEOF && len(data) != 0 {
-		return len(data), data, nil
+	if status != 0 {
+		if limited.N == 0 {
+			return "", bufio.ErrTooLong
+		}
+		if line == "" {
+			return "", io.EOF
+		}
 	}
-	return 0, nil, nil
+	*newline = status == 0
+	return line, nil
 }
 
 // The lexer in mvdan v3.12 reserves U+0080 for EOF and U+0081 for
