@@ -166,6 +166,10 @@ completion = ("f(){ print -r -- $WIDGET $WIDGETFUNC $CONTEXT $CURRENT $PREFIX:$S
               "print -r -- $? $compstate[nmatches] >>trace; }; "
               "zle -C custom complete-word f; bindkey '^Xc' custom; a='%s'")
 for cmd, initial, edit in [
+    ("exec </dev/null && ! exec <no-such-input && ! read -r line && compadd apple", "print a", "X"),
+    ("exec </dev/null && ! read -r line && compadd apple", "print a", "X"),
+    ("print apple >fruit; exec <fruit && read -r line && compadd $line", "print a", "X"),
+    ("print apple >fruit; exec </dev/null; exec <fruit && read -r line && compadd $line", "print a", "X"),
     ("compset -P '*=' && compadd apple", "print a=b=app", "X"),
     ("compset -P 1 '*=' && compadd b=apple", "print a=b=app", "X"),
     ("compset -P -2 '*=' && compadd b=apple", "print a=b=app", "X"),
@@ -313,6 +317,18 @@ def run(shell):
                 until(prompt)
             seen = Path(home, "seen").read_bytes()
             assert seen == b"old\nnew\nnew\nnew\nnew\ndraft\nnew first\n", (shell,seen)
+            if len(shell) == 1:
+                # A widget may redirect stdin, but it cannot redirect the
+                # terminal output. Outside the widget stdin is protected too.
+                os.write(fd, b"f(){ exec >diverted; }; bindkey '^I' custom\r")
+                until(prompt)
+                os.write(fd, b"print protected\t >normal\r")
+                until(prompt)
+                assert not Path(home, "diverted").exists()
+                assert Path(home, "normal").read_bytes() == b"protected\n"
+                os.write(fd, b"exec </dev/null; print $? >guard\r")
+                until(prompt)
+                assert Path(home, "guard").read_bytes() == b"1\n"
             # Submitted candidates are literal arguments. Completion locals
             # must be restored before parsing the command.
             os.write(fd, b"PREFIX=old; words=(saved); f(){ compadd 'x$(touch bad); *'; }; bindkey '^I' custom\r")

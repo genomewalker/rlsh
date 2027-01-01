@@ -2169,7 +2169,9 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			// Install it only once every redirect has succeeded.
 			if m.tty {
 				targets := redirectTargets(c.redirects)
-				if targets[0] || targets[1] || targets[2] {
+				widgetInput := m.editing != nil && m.editing.completion != nil &&
+					len(c.redirects) == 1 && c.redirects[0].op == syntax.RdrIn
+				if targets[0] && !widgetInput || targets[1] || targets[2] {
 					m.fail(errors.New("exec: persistent terminal redirection unavailable"))
 					return
 				}

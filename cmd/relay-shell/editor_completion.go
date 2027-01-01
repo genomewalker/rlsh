@@ -115,10 +115,7 @@ func (e *lineEdit) completeWidget(m *machine, w widget, args []string) {
 		return
 	}
 	before := string(e.line)
-	e.completion = c
-	m.status = 0
-	m.callWidget(w.Function, args)
-	e.completion = nil
+	e.runCompletion(m, c, w, args)
 	m.status = 1
 	if c.count == 0 || before != string(e.line) || m.interrupted || m.done {
 		return
@@ -146,6 +143,24 @@ func (e *lineEdit) completeWidget(m *machine, w widget, args []string) {
 	}
 	e.line = append(left, e.line[c.end:]...)
 	e.sync(m)
+}
+
+// The editor owns the terminal while a completion function runs. Start
+// with stdin closed, as ZLE does. A widget may open its own input with
+// exec, but that handle must never replace the editor's input on return.
+func (e *lineEdit) runCompletion(m *machine, c *widgetCompletion, w widget, args []string) {
+	input, owned := os.Stdin, m.descriptors[0]
+	os.Stdin, m.descriptors[0] = nil, nil
+	e.completion = c
+	defer func() {
+		e.completion = nil
+		if f := m.descriptors[0]; f != nil {
+			f.Close()
+		}
+		os.Stdin, m.descriptors[0] = input, owned
+	}()
+	m.status = 0
+	m.callWidget(w.Function, args)
 }
 
 type completionMatch struct {
