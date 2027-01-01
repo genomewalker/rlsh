@@ -34,6 +34,7 @@ const (
 	stageExec
 	stageClearEnv
 	stageLookupFailed
+	stageByteDiagnostic
 	stageMaskLimit
 )
 
@@ -93,6 +94,9 @@ func (m *machine) redirectStage(c command, lookupErr error, files [descriptorLim
 		// Pass the diagnostic as data. The child opens redirects before
 		// reporting the failure and never evaluates the command name.
 		mask |= stageLookupFailed
+		if byteLocale(wordEnv{machine: m, shell: m.vars}) {
+			mask |= stageByteDiagnostic
+		}
 		code, diagnostic := executionError(c.argv[0], lookupErr)
 		c.argv = []string{strconv.Itoa(code), diagnostic.Error()}
 		c.execOpts = nil
@@ -204,7 +208,7 @@ func runRedirectStage(args []string) error {
 		if mask&(stagePrint|stageExec) != 0 || len(args) != 2 || (args[0] != "126" && args[0] != "127") {
 			return badStage
 		}
-	} else if !strings.ContainsRune(args[0], '/') {
+	} else if mask&stageByteDiagnostic != 0 || !strings.ContainsRune(args[0], '/') {
 		return badStage
 	}
 	var files [descriptorLimit]*os.File
@@ -226,7 +230,7 @@ func runRedirectStage(args []string) error {
 		return exitStatus(code)
 	}
 	if failedLookup {
-		m.writeCommandError(files[2], "", errors.New(args[1]))
+		m.writeCommandError(files[2], "", executionDiagnostic{errors.New(args[1]), mask&stageByteDiagnostic != 0})
 		code, _ := strconv.Atoi(args[0])
 		return exitStatus(code)
 	}

@@ -87,9 +87,16 @@ func (m *machine) finishExec() {
 	m.done = true
 }
 
+// Escape lookup failures at the output boundary. A byte-locale diagnostic
+// can contain non-UTF-8 bytes that clean would replace with U+FFFD.
+type executionDiagnostic struct {
+	error
+	byteMode bool
+}
+
 func (m *machine) execFailure(out *os.File, name string, err error) int {
 	code, diagnostic := executionError(name, err)
-	m.writeCommandError(out, "", diagnostic)
+	m.writeCommandError(out, "", executionDiagnostic{diagnostic, byteLocale(wordEnv{machine: m, shell: m.vars})})
 	return code
 }
 

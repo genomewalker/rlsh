@@ -1034,7 +1034,12 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 	if m.sourceLine > 0 && !m.tty {
 		prefix += strconv.Itoa(m.sourceLine) + ":"
 	}
-	fmt.Fprintln(out, prefix, clean(message))
+	if diagnostic, ok := e.(executionDiagnostic); ok {
+		message = visibleParameter(message, diagnostic.byteMode)
+	} else {
+		message = clean(message)
+	}
+	fmt.Fprintln(out, prefix, message)
 
 }
 func (m *machine) line(src string, next func() (string, error)) error {
