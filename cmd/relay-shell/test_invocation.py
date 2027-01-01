@@ -76,6 +76,32 @@ with tempfile.TemporaryDirectory() as d:
     for argv in (["-c"], ["-o"], ["-fxc", "touch marker"], ["-sc", "touch marker"]):
         assert run([exe, *argv]).returncode != 0, argv
     assert not Path(d, "marker").exists()
+    # Literal lexer sentinels must not drop a command prefix. Force
+    # collisions on later physical lines and verify the next command
+    # is still available exactly once after the replay.
+    for src, status, output in (
+        ("\x80touch marker", 127, b""),
+        ("\x81touch marker", 127, b""),
+        ("if true; then\n\x81touch marker\nfi", 127, b""),
+        ("print 'A\x80\n\x82\n\x81\n\x83'\nprint next", 0,
+         "A\x80\n\x82\n\x81\n\x83\nnext\n".encode()),
+        ("cat <<'EOF'\nEOF\x80\ntouch marker\nEOF\nprint done", 0,
+         "EOF\x80\ntouch marker\ndone\n".encode()),
+        ("alias rlsh_test_alias='\x81touch marker'\nrlsh_test_alias", 127, b""),
+        ("( \x81touch marker )", 127, b""),
+        ("print $(\x81touch marker)", 0, b"\n"),
+    ):
+        Path(d, "controls").write_text(src + "\n")
+        for args in ([], ["controls"], ["-c", ". ./controls"],
+                     ["-c", 'eval "$1"', "test", src], ["-c", src]):
+            got = sp.run([exe, "-f", *args], input=(src + "\n").encode(),
+                         capture_output=True, timeout=5, cwd=d, env=env)
+            assert not Path(d, "marker").exists(), (src, args, got)
+            assert (got.returncode, got.stdout) == (status, output), (src, args, got)
+    for chars in ("\x80" + "".join(map(chr, range(130, 160))),
+                  "\r" + "".join(map(chr, range(1, 32)))):
+        got = run([exe, "-fc", "touch marker; print '" + chars + "'"])
+        assert got.returncode != 0 and not Path(d, "marker").exists(), got
     # A late syntax error in -c must prevent earlier side effects.
     for broken in ["print 'bad", 'print "bad', 'if true; then', "exit 0\nprint 'bad"]:
         src = """touch marker

@@ -61,7 +61,8 @@ func (in *commandInput) Read(p []byte) (int, error) {
 }
 
 func parseCommand(first string, next func() (string, error)) ([]*syntax.Stmt, string, error) {
-	return parseInput(first, next, true, nil)
+	list, full, _, err := parseSource(first, next, nil, false, false)
+	return list, full, err
 }
 
 func parseInput(first string, next func() (string, error), short bool, disabled map[string]bool) ([]*syntax.Stmt, string, error) {

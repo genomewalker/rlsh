@@ -69,7 +69,7 @@ type machine struct {
 	disabledSuffixes                 map[string]bool
 	aliasOrder, suffixOrder          assocOrder
 	commandText, stdinScript         bool
-	commandCR                        string
+	commandRestore                   *strings.Replacer
 	lazy                             map[string]autoloadSpec
 	suppressAliases                  bool
 	extra                            optionState
@@ -546,11 +546,11 @@ func native(home string, args []string) error {
 			}
 			break
 		}
-		text, marker, err := protectCommandCR(args[1])
+		text, restore, err := protectCommandText(args[1])
 		if err != nil {
 			return err
 		}
-		m.commandCR = marker
+		m.commandRestore = restore
 		command, err := prepareCommandString(text, m.parseDisabled)
 		if err != nil {
 			return m.commandParseError(command, err)
@@ -634,13 +634,143 @@ func trailingQuery(s string) string {
 	return rest
 }
 
+// The lexer in mvdan v3.12 reserves U+0080 for EOF and U+0081 for
+// escaped newlines. A literal can truncate a here-document or disappear
+// from a command name. Hide these two runes behind unused two-byte
+// controls so offsets, word boundaries and delimiter equality survive.
+// Keep the mapping local to one parse, including nested eval and aliases.
+type lexerControls [32]bool
+
+func (used *lexerControls) observe(s string) {
+	if strings.IndexByte(s, 0xc2) < 0 {
+		return
+	}
+	for _, r := range s {
+		if r >= 0x80 && r < 0xa0 {
+			used[r-0x80] = true
+		}
+	}
+}
+
+func (used lexerControls) mapping(cr string) (encode, decode *strings.Replacer, markers string, err error) {
+	var mask, unmask []string
+	if cr != "" {
+		mask = append(mask, "\r", cr)
+		unmask = append(unmask, cr, "\r")
+	}
+	marker := 2
+	for i, present := range used[:2] {
+		if !present {
+			continue
+		}
+		for marker < len(used) && (used[marker] || marker == 5) { // U+0085 is whitespace
+			marker++
+		}
+		if marker == len(used) {
+			return nil, nil, "", errors.New("cannot preserve lexer controls in command")
+		}
+		from, to := string(rune(i+0x80)), string(rune(marker+0x80))
+		mask = append(mask, from, to)
+		unmask = append(unmask, to, from)
+		markers += to
+		marker++
+	}
+	if len(mask) == 0 {
+		return nil, nil, "", nil
+	}
+	return strings.NewReplacer(mask...), strings.NewReplacer(unmask...), markers, nil
+}
+
+func parseSource(first string, next func() (string, error), disabled map[string]bool, command, queries bool) ([]*syntax.Stmt, string, string, error) {
+	var used lexerControls
+	used.observe(first)
+	var lines []string
+	for {
+		encode, decode, markers, err := used.mapping("")
+		if err != nil {
+			return nil, "", "", err
+		}
+		line := first
+		if encode != nil {
+			line = encode.Replace(first)
+		}
+		at, retry := 0, false
+		read := next
+		if next != nil {
+			read = func() (string, error) {
+				if retry {
+					return "", io.EOF
+				}
+				if at == len(lines) {
+					s, err := next()
+					if err != nil {
+						return "", err
+					}
+					lines = append(lines, s)
+					before := used
+					used.observe(s)
+					// A continuation may introduce a reserved rune or
+					// contain a marker. Replay only the lines already read,
+					// with a new mapping, before requesting further input.
+					if before != used && (before[0] != used[0] || before[1] != used[1] || strings.ContainsAny(s, markers)) {
+						retry = true
+						return "", io.EOF
+					}
+				}
+				s := lines[at]
+				at++
+				if encode != nil {
+					s = encode.Replace(s)
+				}
+				return s, nil
+			}
+		}
+		list, full, query, err := parseMaskedLine(line, read, disabled, command, queries)
+		if retry {
+			continue
+		}
+		if encode != nil {
+			restore := decode.Replace
+			full, query = restore(full), restore(query)
+			if e, ok := err.(inputParseError); ok {
+				e.src = restore(e.src)
+				if pe, ok := e.error.(syntax.ParseError); ok {
+					pe.Text = restore(pe.Text)
+					e.error = pe
+				}
+				err = e
+			}
+			if err == nil {
+				restoreLiterals(list, restore)
+			}
+		}
+		return list, full, query, err
+	}
+}
+
+func restoreLiterals(list []*syntax.Stmt, restore func(string) string) {
+	syntax.Walk(&syntax.File{Stmts: list}, func(n syntax.Node) bool {
+		switch x := n.(type) {
+		case *syntax.Lit:
+			x.Value = restore(x.Value)
+		case *syntax.SglQuoted:
+			x.Value = restore(x.Value)
+		}
+		return true
+	})
+}
+
+func parseInputLine(line string, next func() (string, error), disabled map[string]bool, command bool) ([]*syntax.Stmt, string, string, error) {
+	return parseSource(line, next, disabled, command, true)
+}
+
 // A standalone comma after a top-level semicolon consumes the remainder
 // of this physical line as data. Probe only the shell prefix, without
 // reading continuations: even unmatched quotes in a query are literal.
 // Require the parser to confirm the exact separator, so comments, escaped
 // semicolons and nested lists do not introduce a query.
-func parseInputLine(line string, next func() (string, error), disabled map[string]bool, command bool) ([]*syntax.Stmt, string, string, error) {
-	if strings.Contains(line, ",") {
+func parseMaskedLine(line string, next func() (string, error), disabled map[string]bool, command, queries bool) ([]*syntax.Stmt, string, string, error) {
+	if queries && strings.Contains(line, ",") {
 		budget := 64 * len(line)
 		for start := 0; start < len(line); {
 			n := strings.IndexByte(line[start:], ';')
@@ -721,29 +851,40 @@ func (m *machine) runQuery(src string) {
 	m.checkFailure()
 }
 
-// Zsh treats CR in -c as data. Both the script reader and the shell
-// lexer normalize CRLF, which could turn a body line into an early
-// here-document delimiter. Protect CR through preflight and parsing,
-// using a byte absent from the entire command to keep offsets stable.
-func protectCommandCR(src string) (string, string, error) {
-	if !strings.ContainsRune(src, '\r') {
-		return src, "", nil
-	}
-	for c := byte(1); c < ' '; c++ {
-		if c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r' || strings.IndexByte(src, c) >= 0 {
-			continue
+// Protect literal data before both preflight and execution of -c. The
+// lexer normalizes CRLF and uses U+0080 and U+0081 internally as EOF
+// and escaped newline. An apparent delimiter or a dropped command prefix
+// can change what runs. Use absent, equal-width markers to retain offsets.
+func protectCommandText(src string) (string, *strings.Replacer, error) {
+	var used lexerControls
+	used.observe(src)
+	var cr string
+	if strings.ContainsRune(src, '\r') {
+		for c := byte(1); c < ' '; c++ {
+			if (c < '\t' || c > '\r') && strings.IndexByte(src, c) < 0 {
+				cr = string(c)
+				break
+			}
 		}
-		marker := string(c)
-		return strings.ReplaceAll(src, "\r", marker), marker, nil
+		if cr == "" {
+			return "", nil, errors.New("cannot preserve carriage returns in command string")
+		}
 	}
-	return "", "", errors.New("cannot preserve carriage returns in command string")
+	encode, decode, _, err := used.mapping(cr)
+	if err != nil {
+		return "", nil, err
+	}
+	if encode == nil {
+		return src, nil, nil
+	}
+	return encode.Replace(src), decode, nil
 }
 
-func (m *machine) restoreCommandCR(s string) string {
-	if m.commandCR == "" || m.textDepth != 0 {
+func (m *machine) restoreCommandText(s string) string {
+	if m.commandRestore == nil || m.textDepth != 0 {
 		return s
 	}
-	return strings.ReplaceAll(s, m.commandCR, "\r")
+	return m.commandRestore.Replace(s)
 }
 
 // A final newline terminates a word list even when the last line
@@ -1056,7 +1197,7 @@ func (m *machine) inputLine(events *terminalEvents, src string, next func() (str
 	if strings.HasPrefix(src, "fn ") {
 		events.start()
 		m.pipe = nil
-		if e := m.define(m.restoreCommandCR(src)); e != nil {
+		if e := m.define(m.restoreCommandText(src)); e != nil {
 			return e
 		} else {
 			m.status = 0
@@ -1084,7 +1225,7 @@ func (m *machine) inputLine(events *terminalEvents, src string, next func() (str
 	start := time.Now()
 	if strings.HasPrefix(src, ",") {
 		events.start()
-		m.runQuery(m.restoreCommandCR(src))
+		m.runQuery(m.restoreCommandText(src))
 	} else {
 		disabled := m.disabledReserved
 		if m.fixedGrammar {
@@ -1094,18 +1235,10 @@ func (m *machine) inputLine(events *terminalEvents, src string, next func() (str
 		if err != nil {
 			return err
 		}
-		src = m.restoreCommandCR(full)
-		if m.commandCR != "" && m.textDepth == 0 {
-			query = m.restoreCommandCR(query)
-			syntax.Walk(&syntax.File{Stmts: stmts}, func(n syntax.Node) bool {
-				switch x := n.(type) {
-				case *syntax.Lit:
-					x.Value = m.restoreCommandCR(x.Value)
-				case *syntax.SglQuoted:
-					x.Value = m.restoreCommandCR(x.Value)
-				}
-				return true
-			})
+		src = m.restoreCommandText(full)
+		if m.commandRestore != nil && m.textDepth == 0 {
+			query = m.restoreCommandText(query)
+			restoreLiterals(stmts, m.restoreCommandText)
 		}
 		if len(m.pendingLines) > 0 {
 			if len(stmts) == 1 {
