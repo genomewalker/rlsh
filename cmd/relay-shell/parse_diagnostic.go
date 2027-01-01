@@ -88,7 +88,7 @@ func (m *machine) scriptParseError(err error, file string, newline bool) error {
 		return err
 	}
 	pe, ok := e.error.(syntax.ParseError)
-	if !ok || !(pe.Text == crossedHeredoc || misplacedToken(pe) || strings.HasPrefix(pe.Text, loopTokenError) || strings.HasPrefix(pe.Text, emptyGroupPrefix) || isTestExpressionError(pe) || isTestOperatorError(pe) ||
+	if !ok || !(pe.Text == crossedHeredoc || pe.Text == `if statement must end with "fi"` || misplacedToken(pe) || strings.HasPrefix(pe.Text, loopTokenError) || strings.HasPrefix(pe.Text, emptyGroupPrefix) || isTestExpressionError(pe) || isTestOperatorError(pe) ||
 		strings.HasPrefix(pe.Text, missingComparisonPrefix) ||
 		strings.HasPrefix(pe.Text, missingOperandEOFPref) ||
 		strings.HasPrefix(pe.Text, unfinishedInput) ||
@@ -223,6 +223,21 @@ func (m *machine) commandParseError(command string, err error) error {
 			if (pe.Text == loneNegation || pe.Text == "cannot negate a command multiple times") && int(pe.Pos.Offset()) < len(src) {
 				tail := src[pe.Pos.Offset()+1:]
 				m.sourceLine += strings.Count(tail[:len(tail)-len(negationTail(tail))], "\n")
+			}
+			// A then-list reads past a stray case terminator while
+			// looking for a branch. Only inspect already supplied text.
+			if (op == ";;" || op == ";&" || op == ";|") && strings.Contains(src, "then") && inThenList(src, pe) {
+				full := src
+				if lines := strings.SplitN(command, "\n", e.base+1); len(lines) > e.base {
+					if rest := strings.TrimLeft(lines[e.base], " \t"); strings.HasPrefix(rest, e.src) {
+						full = rest
+					}
+				}
+				start := int(pe.Pos.Offset()) + len(op)
+				if token, lines := afterCaseTerminator(full[start:], op); token != "" {
+					m.sourceLine += lines
+					return m.reportParseContext(src, pe, nearToken(token), lastLine)
+				}
 			}
 			msg = fmt.Sprintf("parse error near `%s'", op)
 		}
@@ -603,6 +618,26 @@ func substitutionDiagnostics(src string, e syntax.ParseError, msg string) (strin
 	return msg, context
 }
 
+func afterCaseTerminator(tail, last string) (string, int) {
+	i := 0
+	for {
+		at := skipListSpace(tail, i)
+		if at == len(tail) {
+			if strings.ContainsAny(tail[i:], "#\n") {
+				last = "\\n"
+			}
+			return last, strings.Count(tail, "\n")
+		}
+		if tail[at] != ';' {
+			return diagnosticWord(tail[at:]), strings.Count(tail[:at], "\n")
+		}
+		if at+1 < len(tail) && strings.ContainsRune(";&|", rune(tail[at+1])) {
+			return tail[at : at+2], strings.Count(tail[:at], "\n")
+		}
+		i, last = at+1, ";"
+	}
+}
+
 func unexpectedOperator(src string, e syntax.ParseError) string {
 	if op := invalidNegation(src, e); op != "" {
 		return op
@@ -865,7 +900,18 @@ func loopEndToken(line string, do, done syntax.Pos) string {
 // and nested substitutions intact, without expanding or executing them.
 func groupErrorToken(src string) (string, bool) {
 	line := strings.TrimRight(src, " \t")
-	list, _ := probeGroups(src)
+	list, err := probeGroups(src)
+	// Recovery can treat a semicolon after else as the whole body.
+	// Use the same parser-confirmed empty separator as the main parse
+	// to find the final word, keeping offsets into the original line.
+	if err != nil && strings.Contains(src, "else") {
+		_, strict := syntax.NewParser().Parse(strings.NewReader(src), "")
+		if e, ok := strict.(syntax.ParseError); ok && e.Text == `if statement must end with "fi"` {
+			if at := emptySeparator(src, e); at >= 0 {
+				list, _ = probeGroups(src[:at] + " " + src[at+1:])
+			}
+		}
+	}
 	var token string
 	missing := false
 	for _, st := range list {

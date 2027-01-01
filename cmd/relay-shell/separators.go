@@ -219,11 +219,21 @@ func branchSeparator(src string, stmts []*syntax.Stmt, err error, disabled map[s
 // it is a reserved word, even if the command would be short-circuited.
 func misplacedElse(src string, stmts []*syntax.Stmt, err error) syntax.Pos {
 	var found syntax.Pos
-	// A later stray fi or } can hide an earlier else parsed as a command.
-	// Only inspect independently complete statements before that token.
-	if e, ok := err.(syntax.ParseError); ok && (e.Text == `"fi" can only be used to end an if` || e.Text == `"}" can only be used to close a block`) {
-		if at := int(e.Pos.Offset()); at < len(src) {
-			if f, prefixErr := syntax.NewParser().Parse(strings.NewReader(src[:at]), ""); prefixErr == nil {
+	// A later stray closer or a missing fi can hide an earlier else.
+	// Recover open groups only for this check, and only inspect a
+	// prefix if the parser accounted for all of it.
+	if e, ok := err.(syntax.ParseError); ok {
+		var prefix string
+		switch e.Text {
+		case `"fi" can only be used to end an if`, `"}" can only be used to close a block`:
+			if at := int(e.Pos.Offset()); at < len(src) {
+				prefix = src[:at]
+			}
+		case `if statement must end with "fi"`, "reached EOF without matching { with }":
+			prefix = src
+		}
+		if prefix != "" {
+			if f, problem := syntax.NewParser(syntax.RecoverErrors(64)).Parse(strings.NewReader(prefix), ""); problem == nil {
 				stmts, err = f.Stmts, nil
 			}
 		}
