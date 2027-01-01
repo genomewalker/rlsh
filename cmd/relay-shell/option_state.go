@@ -6,6 +6,7 @@ import (
 )
 
 type optionState struct {
+	noBareGlobQual, markDirs                                                            bool
 	disabledPatterns                                                                    patternMask
 	bashRematch, noCaseMatch                                                            bool
 	allExport, noFunctionArgZero, noHashCmds                                            bool
@@ -29,7 +30,7 @@ func (m *machine) applyOptions(o optionState) {
 	m.extra = o
 }
 
-var optionNames = strings.Fields("aliases allexport autopushd bashrematch caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots hashcmds hashdirs kshautoload localoptions localpatterns localtraps login multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shglob shwordsplit unset")
+var optionNames = strings.Fields("aliases allexport autopushd bareglobqual bashrematch caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots hashcmds hashdirs kshautoload localoptions localpatterns localtraps login markdirs multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shglob shwordsplit unset")
 
 func optionKey(name string) string {
 	return strings.ReplaceAll(strings.ToLower(name), "_", "")
@@ -58,6 +59,10 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 		return &o.pushdSilent, neg
 	case "pushdtohome":
 		return &o.pushdToHome, neg
+	case "bareglobqual":
+		return &o.noBareGlobQual, !neg
+	case "markdirs":
+		return &o.markDirs, neg
 	case "bashrematch":
 		return &o.bashRematch, neg
 	case "casematch":
@@ -139,7 +144,7 @@ var fixedOptionLetters = map[byte]string{
 	'O': "correctall", 'Q': "pathdirs", 'R': "longlistjobs", 'S': "recexact", 'T': "cdablevars",
 	'U': "mailwarning", 'V': "nopromptcr", 'W': "autoresume", 'X': "listtypes", 'Y': "menucomplete",
 	'Z': "zle", '0': "correct", '1': "printexitvalue", '2': "nobadpattern", '5': "notify",
-	'6': "bgnice", '7': "ignoreeof", '8': "markdirs", '9': "autolist",
+	'6': "bgnice", '7': "ignoreeof", '9': "autolist",
 }
 
 func optionBase(key string) (string, bool) {

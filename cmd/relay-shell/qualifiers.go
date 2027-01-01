@@ -20,7 +20,7 @@ import (
 const (
 	qualifierParam  = `\$\{[a-zA-Z_][a-zA-Z0-9_]*\}`
 	qualifierID     = `[ug](?:[0-9]+|:[a-zA-Z0-9_.-]+:)`
-	qualifierTest   = `[ND./@*,^-]|[oO][nmLacN]|\[-?[0-9]{1,9}(?:,-?[0-9]{1,9})?\]|f:(?:[ug]\+[rwxs]+|o\+[rwxt]+):|` + qualifierID
+	qualifierTest   = `[NDM./@*,^-]|[oO][nmLacN]|\[-?[0-9]{1,9}(?:,-?[0-9]{1,9})?\]|f:(?:[ug]\+[rwxs]+|o\+[rwxt]+):|` + qualifierID
 	qualifierPath   = `(?::(?:[ht][0-9]*|[reulaAqQ]))+`
 	qualifierSyntax = `\((?:#q|` + qualifierPath + `|(?:#q)?(?:` + qualifierTest + `|` + qualifierParam + `|[ug](?:` + qualifierParam + `|:` + qualifierParam + `:))+(?:` + qualifierPath + `)?)\)`
 )
@@ -65,11 +65,21 @@ func resolveQualifier(q string, env wordEnv) (string, error) {
 var qualifierPrefix = regexp.MustCompile("^" + qualifierSyntax)
 var qualifierSuffix = regexp.MustCompile(qualifierSyntax + "$")
 
+const unknownAttributes = "bhijkqvyzBCHJKQVZ0123456789?<> ;_"
+
 func qualifierAt(src string, at int, afterRange bool) string {
 	if at == 0 || !afterRange && strings.ContainsRune(" \t\n;|&(<>{", rune(src[at-1])) {
 		return ""
 	}
 	q := qualifierPrefix.FindString(src[at:])
+	// Keep an otherwise invalid attribute as syntax until expansion:
+	// with NO_BARE_GLOB_QUAL, x(y) is a pattern matching xy.
+	if q == "" && len(src) > at+1 && strings.ContainsRune(unknownAttributes, rune(src[at+1])) {
+		group := globGroup(src[at:], patternGroup)
+		if !strings.ContainsAny(group, "|") && strings.Count(group, "(") == 1 {
+			q = group
+		}
+	}
 	if end := at + len(q); end < len(src) && !strings.ContainsRune(" \t\n;|&<>)", rune(src[end])) {
 		return ""
 	}
@@ -121,10 +131,11 @@ type fileTest struct {
 }
 
 type globModifiers struct {
-	clauses     [][]fileTest
-	dots, null  bool
-	order, span string
-	paths       []parameterModifier
+	clauses          [][]fileTest
+	dots, null       bool
+	mark, markFollow bool
+	order, span      string
+	paths            []parameterModifier
 }
 
 func accountID(token string) (uint32, error) {
@@ -181,8 +192,8 @@ func permissionMask(token string) os.FileMode {
 
 // Commas start alternative lists of tests. Negation and symlink
 // following apply to subsequent tests in the same list.
-func parseGlobModifiers(q string) (globModifiers, error) {
-	var mods globModifiers
+func parseGlobModifiers(q string, mark bool) (globModifiers, error) {
+	mods := globModifiers{mark: mark}
 	var keys strings.Builder
 	var clause []fileTest
 	var negate, follow bool
@@ -201,6 +212,8 @@ func parseGlobModifiers(q string) (globModifiers, error) {
 		}
 		rest = rest[len(token):]
 		switch token[0] {
+		case 'M':
+			mods.mark, mods.markFollow = !negate, follow
 		case 'N':
 			mods.null = true
 		case 'D':
@@ -400,10 +413,28 @@ func unknownGlobAttribute(w *syntax.Word) error {
 		return nil
 	}
 	body = strings.TrimLeft(body, "^-")
-	if body != "" && strings.ContainsRune("bhijkqvyzBCHJKQVZ0123456789?<> ;_", rune(body[0])) {
+	if body != "" && strings.ContainsRune(unknownAttributes, rune(body[0])) {
 		return qualifierError{fmt.Errorf("unknown file attribute: %c", body[0])}
 	}
 	return nil
+}
+
+// With NO_BARE_GLOB_QUAL the parser's *(...) and ?(...) nodes
+// are ordinary wildcards followed by a pattern group.
+func groupedGlob(w *syntax.Word) *syntax.Word {
+	var parts []syntax.WordPart
+	for i, p := range w.Parts {
+		if g, ok := p.(*syntax.ExtGlob); ok && (g.Op == syntax.GlobZeroOrMore || g.Op == syntax.GlobZeroOrOne) {
+			if parts == nil {
+				parts = slices.Clone(w.Parts)
+			}
+			parts[i] = &syntax.Lit{Value: g.Op.String() + g.Pattern.Value + ")"}
+		}
+	}
+	if parts == nil {
+		return w
+	}
+	return &syntax.Word{Parts: parts}
 }
 
 func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
@@ -415,8 +446,13 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 		return nil, fmt.Errorf("bad pattern: [[")
 	}
 	pattern, q := splitQualifier(w)
-	if cfg.ReadDir2 != nil && q == "" && !env.opts.shGlob {
-		if err := unknownGlobAttribute(w); err != nil {
+	if cfg.ReadDir2 != nil && env.opts.noBareGlobQual {
+		if q != "" && !(env.opts.extendedGlob && strings.HasPrefix(q, "(#q")) {
+			pattern, q = w, ""
+		}
+		pattern = groupedGlob(pattern)
+	} else if cfg.ReadDir2 != nil && q == "" && !env.opts.shGlob {
+		if err := unknownGlobAttribute(groupedGlob(w)); err != nil {
 			return nil, err
 		}
 	}
@@ -450,9 +486,20 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 		}
 	}
 	var mods globModifiers
+	if q == "" && cfg.ReadDir2 != nil && env.opts.markDirs {
+		// Mark only generated names. A literal directory stays unchanged.
+		for _, part := range pattern.Parts {
+			switch v := part.(type) {
+			case *syntax.Lit:
+				mods.mark = mods.mark || patternHasOperators(v.Value, env.opts.extendedGlob)
+			case *syntax.ExtGlob:
+				mods.mark = true
+			}
+		}
+	}
 	if q != "" {
 		var err error
-		mods, err = parseGlobModifiers(q)
+		mods, err = parseGlobModifiers(q, env.opts.markDirs)
 		if err != nil {
 			return nil, qualifierError{err}
 		}
@@ -469,13 +516,13 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 	if mods.order == "" && env.opts.numericGlobSort && len(values) > 1 {
 		slices.SortFunc(values, func(a, b string) int { return compareNumbered(a, b, false) })
 	}
-	if q != "" {
+	if q != "" || mods.mark {
 		if strings.HasPrefix(q, "(#q") && !env.opts.extendedGlob {
 			return nil, fmt.Errorf("unknown file attribute: #")
 		}
 		kept := values[:0]
 		for _, name := range values {
-			if mods.qualifies(name) {
+			if q == "" || mods.qualifies(name) {
 				kept = append(kept, name)
 			}
 		}
@@ -483,10 +530,19 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 			// Sort by the modified name, but keep the original path
 			// for metadata tests and preserve duplicate basenames.
 			var names map[string]string
-			if len(mods.paths) != 0 {
+			if mods.mark || len(mods.paths) != 0 {
 				names = make(map[string]string, len(kept))
 				for _, path := range kept {
 					name := path
+					if mods.mark {
+						stat := os.Lstat
+						if mods.markFollow {
+							stat = os.Stat
+						}
+						if info, e := stat(path); e == nil && info.IsDir() {
+							name += "/"
+						}
+					}
 					for _, mod := range mods.paths {
 						name, err = mod.apply(name, byteLocale(env))
 						if err != nil {

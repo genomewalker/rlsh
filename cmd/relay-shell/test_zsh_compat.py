@@ -5,7 +5,21 @@ zsh=shutil.which('zsh')
 if not zsh: sys.exit('install zsh to run this comparison')
 exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
+glob_fixture = "mkdir abc def; touch xN xy x. abcd abc- abc+; ln -s abc link; "
 cases = [
+    (f"glob settings {i}", glob_fixture + script) for i, script in enumerate((
+        "setopt markdirs; print -r -- * */ ./a* abc abc/ ./ ./abc",
+        "set -8; print -r -- $- $options[markdirs] *(N) *(^M) *(-/) *(-/M)",
+        "print -r -- *(M) *(-M) *(M-) *(M-/) *(@M) *(M[1,2])",
+        "print -r -- *(M:t) *(M:h) *(M:r) *(MOn) *(Mon[2])",
+        "setopt markdirs; print -r -- abc(/) *(N-/) *(N@) *(N:t) *(N:h)",
+        "setopt markdirs; a=(a*); print -r -- $a; (print -- a*)",
+        "setopt markdirs; a=abc; print -- $a; noglob print -- a*",
+        "setopt nobareglobqual; print -r -- x(N) x*(N) x(.) x*(.) x*(y) x(y) x*(N|y)",
+        "setopt nobareglobqual extendedglob; print -r -- x(N) x*(#q.)",
+        "f(){ setopt localoptions nobareglobqual markdirs; print -- a* x*(N); }; f; print -- a* x*(N)",
+    ))
+] + [
 ('completion pattern 0', "for x in 'list' 'list foo' 'lister'; do [[ $x = *list(| *) ]]; print $?; done"),
 ('completion pattern 1', "for x in 'a b' 'cd' a; do [[ $x == (a b|cd) ]]; print $?; [[ $x != (a b|cd) ]]; print $?; done"),
 ('completion pattern 2', "for x in 'a b' c 'a  b'; do [[ $x = (a( b|/b)|c) ]]; print $?; done"),
