@@ -1060,9 +1060,11 @@ func globFields(cfg *expand.Config, w *syntax.Word) ([]string, error) {
 // directory symlinks. Zsh **/ does neither. Keep the written prefix
 // (including ./) and only traverse links named by an ordinary component.
 type globComponent struct {
-	expr       string
-	repeat     bool
-	requireOne bool
+	pathFilter   string
+	pathSwitched bool
+	expr         string
+	repeat       bool
+	requireOne   bool
 }
 
 // A group cannot span directories. With EXTENDED_GLOB, (pattern/)#
@@ -1075,6 +1077,7 @@ func splitGlobPath(expr string, extended bool) ([]globComponent, bool) {
 	// Top-level case switches survive a path separator. Keep the
 	// recursive ** operator and direct lookups for . and .. intact.
 	var inherited, current, inner string
+	leadingEnd, switched := 0, false
 	component := func(part string) string {
 		prefix := inherited
 		inherited = current
@@ -1104,6 +1107,11 @@ func splitGlobPath(expr string, extended bool) ([]globComponent, bool) {
 					flag := "(#" + expr[i+n-2:i+n]
 					switch depth {
 					case 0:
+						if i == leadingEnd {
+							leadingEnd += n
+						} else if flag != current {
+							switched = true
+						}
 						current = flag
 					case 1:
 						// Only a repeated directory exports its inner mode.
@@ -1127,6 +1135,14 @@ func splitGlobPath(expr string, extended bool) ([]globComponent, bool) {
 				return nil, false
 			}
 		case '~':
+			// Outside a group the exclusion consumes the remaining
+			// pattern, including slashes. It filters complete pathnames
+			// and never selects directories to visit.
+			if extended && depth == 0 && i > start && i+1 < len(expr) && (start > 0 || strings.Contains(expr[i+1:], "/")) {
+				part := component(expr[start:i])
+				filter := current + "*" + expr[i:]
+				return append(parts, globComponent{expr: part, pathFilter: filter, pathSwitched: switched}), true
+			}
 			if depth == 1 && i > start+1 {
 				exclusion = true
 			}
@@ -1152,6 +1168,7 @@ func splitGlobPath(expr string, extended bool) ([]globComponent, bool) {
 				depth = 0
 			}
 			start = i + 1
+			leadingEnd, switched = start, false
 			exclusion = false
 		}
 	}
@@ -1398,8 +1415,21 @@ func walkGlob(cfg *expand.Config, parts []globComponent, zsh, extended bool, mod
 			})
 		}
 	}
+	var allow func(string) bool
+	if last := parts[len(parts)-1]; last.pathFilter != "" {
+		// NO_CASE_GLOB overrides leading flags. A switch within
+		// the component sets the exclusion's initial mode directly.
+		var err error
+		allow, err = compileFilenamePattern(last.pathFilter, true, fold && !last.pathSwitched)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var out []string
 	err := dirs(func(name string) bool {
+		if allow != nil && !allow(name) {
+			return true
+		}
 		if mods.limit > 0 {
 			if mods.qualifies(name) {
 				out = append(out, name)
