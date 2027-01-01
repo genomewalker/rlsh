@@ -194,6 +194,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	keyIndexes := map[int]string{}
 	mathNames := map[int]string{}
 	conditional := conditionalMasks{}
+	unknown := unknownTests{}
 	braces := map[int]bool{}
 	offsets := map[int]int{}
 	arrayPrefixes := map[int]string{}
@@ -278,6 +279,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			buf[pos] = '.'
 		}
 		conditional.apply(buf)
+		unknown.apply(buf)
 		for _, br := range breaks {
 			br.apply(buf)
 		}
@@ -429,6 +431,11 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				e.Text = missingComparisonPrefix + "parse error near `]]'"
 				return nil, src, e
 			}
+		}
+		if !in.disabled["[["] && (isTestOperatorError(e) || e.Text == "test operator words must consist of a single literal") && unknown.mask(in.testPrefix(len(src)), src, e) {
+			in.comparisonScan = 0
+			err = replay(syntax.LangBash)
+			continue
 		}
 		if conditional.mask(src, err) {
 			err = replay(syntax.LangBash)
@@ -876,6 +883,11 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			if invalid := bareTestDash(in.source.String(), result); invalid != nil {
 				return nil, in.source.String(), invalid
 			}
+		}
+	}
+	if err == nil && len(unknown) > 0 {
+		if invalid := unknown.restore(result, in.source.String()); invalid != nil {
+			return nil, in.source.String(), invalid
 		}
 	}
 	if err == nil && len(conditional) > 0 {
@@ -1662,7 +1674,7 @@ func (in *commandInput) missingComparison() error {
 		if !strings.Contains(src, "[[") {
 			break
 		}
-		f, _ := syntax.NewParser(syntax.RecoverErrors(64)).Parse(strings.NewReader(src[:end]+" ]]"), "")
+		f, _ := syntax.NewParser(syntax.RecoverErrors(64)).Parse(strings.NewReader(in.testPrefix(end)+" ]]"), "")
 		if f != nil {
 			if err := comparisonCloser(src[:end], f.Stmts); err != nil {
 				in.comparisonErr = err

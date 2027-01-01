@@ -107,11 +107,19 @@ func (in *commandInput) maskTestWords() {
 // Only bare terms and comparison subjects can be ambiguous. Leave
 // unary arguments, comparison right operands and quoted data intact.
 func visitTestTerms(list []*syntax.Stmt, subjects bool, visit func(*syntax.Lit)) {
-	term := func(expr syntax.TestExpr) {
-		if w, ok := expr.(*syntax.Word); ok && len(w.Parts) == 1 {
+	visitTestWords(list, subjects, func(w *syntax.Word) {
+		if len(w.Parts) == 1 {
 			if lit, ok := w.Parts[0].(*syntax.Lit); ok {
 				visit(lit)
 			}
+		}
+	})
+}
+
+func visitTestWords(list []*syntax.Stmt, subjects bool, visit func(*syntax.Word)) {
+	term := func(expr syntax.TestExpr) {
+		if w, ok := expr.(*syntax.Word); ok {
+			visit(w)
 		}
 	}
 	syntax.Walk(&syntax.File{Stmts: list}, func(n syntax.Node) bool {
@@ -172,4 +180,108 @@ func bareTestDash(src string, list []*syntax.Stmt) error {
 		err = syntax.ParseError{Pos: pos, Text: missingComparisonPrefix + "condition expected: -"}
 	})
 	return err
+}
+
+// Zsh resolves user-defined conditions at execution time. A prefix
+// condition takes arguments up to the next logical operator. An infix
+// condition takes exactly two operands. Neither expands its arguments
+// when the operator is unknown.
+type unknownTest struct {
+	original       syntax.ParseError
+	op, width, end int
+}
+
+type unknownTests map[int]unknownTest
+
+var conditionName = regexp.MustCompile(`^-[a-zA-Z0-9_]+$`)
+
+func (m unknownTests) mask(prefix, src string, e syntax.ParseError) bool {
+	at := int(e.Pos.Offset())
+	if !strings.Contains(prefix[:at], "[[") || !strings.Contains(src, "-") {
+		return false
+	}
+	term := previousTestTerm(prefix, at)
+	switch term.(type) {
+	case *syntax.Word, *syntax.UnaryTest:
+	default:
+		return false
+	}
+	start := int(term.Pos().Offset())
+	if start >= at || m[start].end != 0 || src[start:at] != prefix[start:at] {
+		return false
+	}
+	// Use the word parser to keep quotes and substitutions intact.
+	// Accept only whole words ending at a real test delimiter.
+	var first, second string
+	var mid, count, end int
+	syntax.NewParser().Words(strings.NewReader(src[start:]), func(w *syntax.Word) bool {
+		pos, stop := start+int(w.Pos().Offset()), start+int(w.End().Offset())
+		if pos >= stop || stop > len(src) || (count == 0 && pos != start) || testEnd(src[pos:]) {
+			return false
+		}
+		switch count {
+		case 0:
+			first = src[pos:stop]
+		case 1:
+			second = src[pos:stop]
+			mid = pos
+		}
+		count++
+		tail := src[skipListSpace(src, stop):]
+		if testEnd(tail) || strings.HasPrefix(tail, ")") || strings.HasPrefix(tail, "&&") || strings.HasPrefix(tail, "||") {
+			end = stop
+			return false
+		}
+		return true
+	})
+	if count < 2 || end <= at || strings.Contains(src[start:end], "\n") || prefix[start:end] != src[start:end] {
+		return false
+	}
+	op, name := start, first
+	if count == 3 && len(second) > 2 && conditionName.MatchString(second) {
+		op, name = mid, second
+	} else if !conditionName.MatchString(first) || (count >= 3 && len(second) <= 2 && strings.HasPrefix(second, "-")) {
+		return false
+	}
+	m[start] = unknownTest{e, op, len(name), end}
+	return true
+}
+
+func (m unknownTests) apply(buf []byte) {
+	for start, t := range m {
+		copy(buf[start:t.end], strings.Repeat("_", t.end-start))
+	}
+}
+
+// Require a standalone word at the exact span in the final tree. Split
+// the verbatim spelling into prefix, operator and suffix literals so a
+// printed function retains its source and no operand is executable.
+func (m unknownTests) restore(list []*syntax.Stmt, src string) error {
+	visitTestWords(list, false, func(w *syntax.Word) {
+		start := int(w.Pos().Offset())
+		t, ok := m[start]
+		if !ok || int(w.End().Offset()) != t.end || w.Lit() != strings.Repeat("_", t.end-start) {
+			return
+		}
+		pos := func(i int) syntax.Pos { return syntax.NewPos(uint(i), w.Pos().Line(), w.Pos().Col()+uint(i-start)) }
+		lit := func(i, j int) *syntax.Lit { return &syntax.Lit{ValuePos: pos(i), ValueEnd: pos(j), Value: src[i:j]} }
+		w.Parts = []syntax.WordPart{lit(start, t.op), lit(t.op, t.op+t.width), lit(t.op+t.width, t.end)}
+		delete(m, start)
+	})
+	for _, t := range m {
+		return t.original
+	}
+	return nil
+}
+
+func deferredTestOperator(w *syntax.Word) string {
+	if len(w.Parts) == 3 {
+		prefix, p := w.Parts[0].(*syntax.Lit)
+		op, o := w.Parts[1].(*syntax.Lit)
+		_, s := w.Parts[2].(*syntax.Lit)
+		if p && o && s && (prefix.Value == "" || strings.HasSuffix(prefix.Value, " ") || strings.HasSuffix(prefix.Value, "\t")) && conditionName.MatchString(op.Value) {
+			return op.Value
+		}
+	}
+	return ""
 }

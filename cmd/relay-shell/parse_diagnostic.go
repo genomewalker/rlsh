@@ -697,6 +697,55 @@ func invalidTestOperator(src string, e syntax.ParseError) (string, int) {
 	if token == "" {
 		return "", 0
 	}
+	switch x := previousTestTerm(src, at).(type) {
+	case *syntax.UnaryTest:
+		if strings.HasPrefix(token, "<") || strings.HasPrefix(token, ">") {
+			return nearToken(token), int(e.Pos.Line())
+		}
+		if w, ok := x.X.(*syntax.Word); ok && len(w.Lit()) == 2 && strings.HasPrefix(w.Lit(), "-") {
+			return nearToken(token), int(e.Pos.Line())
+		}
+
+	case *syntax.BinaryTest:
+		term := x.X
+		if term != nil && term.Pos().Offset() < term.End().Offset() && term.End().Offset() <= uint(at) {
+			return "condition expected: " + src[term.Pos().Offset():term.End().Offset()], int(e.Pos.Line())
+		}
+	case *syntax.Word:
+		start, end := int(x.Pos().Offset()), int(x.End().Offset())
+		if start >= end || end > at {
+			return "", 0
+		}
+		next := skipListSpace(src, at+len(token))
+		line := 1 + strings.Count(src[:next], "\n")
+		rest := src[next:]
+		prefix := conditionName.MatchString(src[start:end])
+		if prefix && rest != "" && strings.ContainsAny(rest[:1], ";&|<>") && !strings.HasPrefix(rest, "&&") && !strings.HasPrefix(rest, "||") {
+			return nearToken(diagnosticWord(rest)), line
+		}
+		if prefix && len(token) == 2 && strings.HasPrefix(token, "-") && rest != "" && !testEnd(rest) {
+			return nearToken(diagnosticWord(rest)), line
+		}
+		if rest == "" || testEnd(rest) || strings.ContainsAny(rest[:1], ";&|()") || (strings.HasPrefix(token, "-") && len(token) <= 2) {
+			return "parse error: condition expected: " + src[start:end], line
+		}
+		if third := diagnosticWord(rest); third != "" {
+			after := src[skipListSpace(src, next+len(third)):]
+			if (prefix || len(token) > 2 && conditionName.MatchString(token)) && after != "" && strings.ContainsAny(after[:1], ";&|<>") && !strings.HasPrefix(after, "&&") && !strings.HasPrefix(after, "||") {
+				return nearToken(diagnosticWord(after)), line
+			}
+			if after != "" && !testEnd(after) && !strings.ContainsAny(after[:1], ";&|()") {
+				return "condition expected: " + src[start:end], line
+			}
+		}
+		return "condition expected: " + token, line
+	}
+	return "", 0
+}
+
+// Recover the last term before a rejected operator, peeling off
+// grouping, negation and the left sides of logical expressions.
+func previousTestTerm(src string, at int) syntax.TestExpr {
 	f, _ := syntax.NewParser(syntax.RecoverErrors(64)).Parse(strings.NewReader(src[:at]+" ]]"), "")
 	var term syntax.TestExpr
 	syntax.Walk(f, func(n syntax.Node) bool {
@@ -711,7 +760,7 @@ func invalidTestOperator(src string, e syntax.ParseError) (string, int) {
 			term = x.X
 		case *syntax.UnaryTest:
 			if x.Op != syntax.TsNot {
-				return "", 0
+				return x
 			}
 			term = x.X
 		case *syntax.BinaryTest:
@@ -719,25 +768,9 @@ func invalidTestOperator(src string, e syntax.ParseError) (string, int) {
 				term = x.Y
 				continue
 			}
-			term = x.X
-			if term != nil && term.Pos().Offset() < term.End().Offset() && term.End().Offset() <= uint(at) {
-				return "condition expected: " + src[term.Pos().Offset():term.End().Offset()], int(e.Pos.Line())
-			}
-			return "", 0
-		case *syntax.Word:
-			start, end := int(x.Pos().Offset()), int(x.End().Offset())
-			if start >= end || end > at {
-				return "", 0
-			}
-			next := skipListSpace(src, at+len(token))
-			line := 1 + strings.Count(src[:next], "\n")
-			rest := src[next:]
-			if rest == "" || testEnd(rest) || strings.ContainsAny(rest[:1], ";&|()") {
-				return "parse error: condition expected: " + src[start:end], line
-			}
-			return "condition expected: " + token, line
+			return x
 		default:
-			return "", 0
+			return term
 		}
 	}
 }

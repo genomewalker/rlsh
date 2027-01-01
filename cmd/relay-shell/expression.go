@@ -192,12 +192,18 @@ func testTerm(cfg *expand.Config, expr syntax.TestExpr) (bool, error) {
 	case *syntax.ParenTest:
 		return testExpression(cfg, x.X)
 	case *syntax.Word:
+		if op := deferredTestOperator(x); op != "" {
+			return false, unknownCondition(op)
+		}
 		if op := x.Lit(); len(op) == 2 && op[0] == '-' {
 			return false, unknownCondition(op)
 		}
 		v, err := testWord(cfg, x)
 		return v != "", err
 	case *syntax.UnaryTest:
+		if x.Op.String() == "-R" {
+			return false, unknownCondition("-R")
+		}
 		v, err := testWord(cfg, x.X)
 		if err != nil {
 			return false, err
