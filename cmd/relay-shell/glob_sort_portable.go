@@ -4,6 +4,6 @@ package main
 
 import "slices"
 
-func sortTiedGlobs(values []string, compare func(string, string) int) {
+func sortWithTies[T any](values []T, compare func(T, T) int) {
 	slices.SortStableFunc(values, compare)
 }

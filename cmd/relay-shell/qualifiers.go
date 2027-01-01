@@ -718,7 +718,7 @@ func orderGlob(values []string, order []globSortKey, span string, numeric bool, 
 		if names == nil && keys == nil && byName {
 			slices.SortStableFunc(values, compare)
 		} else {
-			sortTiedGlobs(values, compare)
+			sortWithTies(values, compare)
 		}
 		slices.Reverse(values)
 	}

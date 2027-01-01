@@ -47,7 +47,7 @@ func (f paramFlags) sortValues(values []string) {
 	if localized {
 		collateFields(f.collate, fields)
 	}
-	slices.SortStableFunc(fields, func(x, y sortField) int {
+	sortWithTies(fields, func(x, y sortField) int {
 		if reverse {
 			x, y = y, x
 		}

@@ -17,7 +17,7 @@ func TestConcurrentGlobOrdering(t *testing.T) {
 				rank := func(s string) int { return (int(s[0]-'a') + offset) % len(input) }
 				return rank(a) - rank(b)
 			}
-			sortTiedGlobs(input, cmp)
+			sortWithTies(input, cmp)
 			if !slices.IsSortedFunc(input, cmp) {
 				t.Fatalf("offset %d: %v", offset, input)
 			}
