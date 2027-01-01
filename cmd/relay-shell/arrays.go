@@ -1481,3 +1481,116 @@ func literalWords(cfg *expand.Config, w *syntax.Word, assignment bool) (string, 
 	}
 	return strings.Join(values, " "), nil
 }
+
+// Declaration arguments expand together, but each subscript modifies the
+// parameter as it exists when the builtin reaches that item. Save expanded
+// words as quoted data so neither substitutions nor globbing run twice.
+type elementDecl struct {
+	cfg    expand.Config
+	assign syntax.Assign
+	value  string
+	key    string
+}
+
+func elementName(a *syntax.Assign, src string) (string, error) {
+	k := a.Name.Value
+	if !namePattern.MatchString(k) {
+		return "", invalidDeclaration("", k)
+	}
+	if !a.Name.Pos().IsValid() {
+		if w, ok := a.Index.(*syntax.Word); ok && w.Lit() != "" {
+			return k + "[" + w.Lit() + "]", nil
+		}
+	}
+	i, j := int(a.Name.End().Offset()), int(a.Index.End().Offset())
+	if i >= 0 && j > i && j < len(src) && src[i] == '[' && src[j] == ']' {
+		return k + src[i:j+1], nil
+	}
+	return "", errIndex
+}
+
+func prepareElement(cfg *expand.Config, a *syntax.Assign, src, expanded string) (declItem, error) {
+	key, err := elementName(a, src)
+	if err != nil {
+		return declItem{}, err
+	}
+	// A simple parameter in the subscript expands with the arguments.
+	if word, ok := a.Index.(*syntax.Word); ok && len(word.Parts) == 1 {
+		if par, ok := word.Parts[0].(*syntax.ParamExp); ok && par.Short && namePattern.MatchString(par.Param.Value) && par.Index == nil && par.Exp == nil && !par.Length && !par.Excl {
+			key = a.Name.Value + "[" + cfg.Env.Get(par.Param.Value).String() + "]"
+		}
+	}
+	if a.Append {
+		key += "+"
+	}
+	e := &elementDecl{cfg: *cfg, assign: *a, key: key}
+	quoted := func(v string) *syntax.Word {
+		return &syntax.Word{Parts: []syntax.WordPart{&syntax.SglQuoted{Value: v}}}
+	}
+	if a.Array != nil {
+		rhs := *a
+		rhs.Index = nil
+		rhs.Append = false
+		items, err := arrayAssignment(cfg, &rhs, src)
+		if err != nil {
+			return declItem{}, err
+		}
+		e.assign.Array = &syntax.ArrayExpr{}
+		for _, v := range items {
+			e.assign.Array.Elems = append(e.assign.Array.Elems, &syntax.ArrayElem{Value: quoted(v)})
+		}
+	} else {
+		if a.Value != nil {
+			expanded, err = assignmentLiteral(cfg, a.Value)
+			if err != nil {
+				return declItem{}, err
+			}
+		}
+		e.value = expanded
+		e.assign.Value = quoted(expanded)
+	}
+	e.assign.Naked = false
+	return declItem{name: a.Name.Value, element: e}, nil
+}
+
+func (m *machine) declareElement(variant string, opts declOptions, scoped bool, e *elementDecl) error {
+	a := &e.assign
+	k := a.Name.Value
+	_, local := m.frameLocal(k)
+	switch {
+	case (opts.indexed || opts.associative) && a.Array == nil || opts.integer && a.Array != nil:
+		return declarationError{variant, e.key + ": inconsistent type for assignment"}
+	case opts.readonly > 0:
+		return declarationError{variant, e.key + ": can't create readonly array elements"}
+	case scoped && !local:
+		return declarationError{variant, e.key + ": can't create local array elements"}
+	case opts.integer || opts.floatMode != 0 || opts.associative:
+		return declarationError{variant, e.key + ": inconsistent array element or slice assignment"}
+	case a.Append:
+		return declarationError{"", "not an identifier: " + e.key}
+	}
+	if err := m.checkWritable(k); err != nil {
+		return err
+	}
+	if a.Array == nil && (isIntegerKind(m.types[k]) || isFloatKind(m.types[k])) {
+		return m.assign(k, e.value, m.types[k])
+	}
+	env, ok := e.cfg.Env.(wordEnv)
+	if !ok {
+		return errIndex
+	}
+	env.shell, env.arrays, env.assoc, env.args = m.vars, m.arrays, m.assoc, m.args
+	e.cfg.Env = env
+	if old := env.rawVariable(k); old.Kind == expand.String && old.IsSet() && a.Array == nil {
+		v, err := scalarAssignment(&e.cfg, a, old.Str)
+		if err != nil {
+			return err
+		}
+		return m.assign(k, v, m.types[k])
+	}
+	w, err := m.prepareArrayWrite(&e.cfg, a, "")
+	if err != nil {
+		return err
+	}
+	return m.commitArray(w)
+}

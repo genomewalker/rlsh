@@ -267,6 +267,7 @@ func invalidDeclaration(variant, name string) error {
 }
 
 type declItem struct {
+	element     *elementDecl
 	assoc       map[string]string
 	order       assocOrder
 	indexed     bool
@@ -290,8 +291,32 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 	if opts.tied {
 		return m.declareTie(variant, opts, items, scoped)
 	}
-	for _, it := range items {
+	// A successful element assignment clears an earlier type error's
+	// interrupt, but the builtin still returns failure.
+	var failed bool
+	lastElement := -1
+	for i, it := range items {
+		if it.element != nil {
+			lastElement = i
+		}
+	}
+	for i, it := range items {
 		k := it.name
+		if it.element != nil {
+			if err := m.declareElement(variant, opts, scoped, it.element); err != nil {
+				// Invalid ranges and list writes to scalar slices interrupt
+				// evaluation while preserving the declaration's exit status.
+				_, badRange := err.(invalidScalarIndex)
+				decl, isDecl := err.(declarationError)
+				if badRange || isDecl && decl.variant == "" && decl.message == k+": attempt to assign array value to non-array" {
+					m.reportCommandError("", err)
+					m.interrupted = true
+					return nil
+				}
+				return err
+			}
+			continue
+		}
 		if !scoped && ((k == "modules" || k == "parameters" || k == "history" || k == "HISTCMD" || m.widgetParameter(k) || k == "termcap" || k == "terminfo") && !m.localParameter(k) || m.functionSourceParameter(k) || m.dynamicArrayParameter(k)) {
 			if m.functionSourceParameter(k) && m.lazyParams[k] == paramUnloaded && it.naked && it.assoc != nil {
 				return declarationError{variant, k + ": can't change type of autoloaded parameter"}
@@ -331,7 +356,13 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 			// Explicit numeric conversions and fresh locals are different.
 			if !it.naked && !it.indexed && it.assoc == nil && !opts.integer && opts.floatMode == 0 {
 				if _, indexed := m.arrays[k]; indexed || m.assoc[k] != nil || pathScalar(k) != "" {
-					return declarationError{variant, k + ": inconsistent type for assignment"}
+					err := declarationError{variant, k + ": inconsistent type for assignment"}
+					if i >= lastElement {
+						return err
+					}
+					m.reportCommandError("", err)
+					failed = true
+					continue
 				}
 			}
 			if opts.readonly < 0 {
@@ -354,8 +385,13 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 			m.markReadonly(k, true)
 		}
 	}
+	if failed {
+		return errDeclarationReported
+	}
 	return nil
 }
+
+var errDeclarationReported = errors.New("declaration failed")
 
 func (m *machine) declareItem(variant string, opts declOptions, it declItem, scoped, isLocal bool) error {
 	k, export := it.name, opts.export

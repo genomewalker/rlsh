@@ -1084,6 +1084,41 @@ type arrayWrite struct {
 	aliasIndexed, aliasAppend bool
 }
 
+// Prepare a write without modifying the parameter. Declarations prepare
+// each element against the result of earlier items in the same builtin.
+func (m *machine) prepareArrayWrite(cfg *expand.Config, a *syntax.Assign, src string) (arrayWrite, error) {
+	w := arrayWrite{declItem: declItem{name: a.Name.Value}, element: a.Index != nil}
+	if cfg.Env.Get(a.Name.Value).Kind == expand.Associative || m.aliasParameter(a.Name.Value) {
+		var err error
+		if m.aliasParameter(a.Name.Value) {
+			w.aliasIndexed, w.aliasAppend = a.Index != nil, a.Append
+			w.assoc, err = aliasAssignment(cfg, a, src, &w.order)
+		} else {
+			w.assoc, err = assocAssignment(cfg, a, src, &w.order)
+		}
+		if err != nil {
+			return w, err
+		}
+		if a.Name.Value == "commands" && a.Index != nil && m.assoc["commands"] == nil {
+			h := m.hashes()
+			for k := range w.assoc {
+				if _, ok := h.Entries[k]; !ok {
+					h.fill()
+					break
+				}
+			}
+		}
+	} else {
+		list, err := arrayAssignment(cfg, a, src)
+		if err != nil {
+			return w, err
+		}
+		w.indexed, w.list = true, list
+	}
+
+	return w, nil
+}
+
 func (m *machine) commitArray(w arrayWrite) error {
 	if w.assoc == nil {
 		if !w.indexed {
@@ -1673,6 +1708,25 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			query := declQuery{variant: c.variant, readonly: c.variant == "readonly"}
 			printing, endFlags, funcs := false, false, false
 			for _, a := range x.Args {
+				if !printing && a.Naked && a.Name != nil && a.Index != nil {
+					key, err := elementName(a, src)
+					if err != nil {
+						return err
+					}
+					fields, err := nativeFields(cfg, &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: key}}})
+					if err != nil {
+						return err
+					}
+					for _, field := range fields {
+						if field == key {
+							assignments = append(assignments, a)
+						} else {
+							assignments = append(assignments, &syntax.Assign{Naked: true, Name: &syntax.Lit{Value: field}})
+						}
+					}
+					endFlags = true
+					continue
+				}
 				if a.Name == nil && a.Naked && a.Value != nil {
 					f, err := arrayLiteral(cfg, a.Value)
 					if err != nil {
@@ -1709,6 +1763,15 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 							}
 						}
 						item := &syntax.Assign{Naked: !set, Name: &syntax.Lit{Value: key}}
+						// Only simple literal subscripts are accepted as data. Never
+						// parse a computed argument as arithmetic or shell source.
+						if base, sub, ok := strings.Cut(key, "["); ok && namePattern.MatchString(base) && strings.HasSuffix(sub, "]") {
+							sub = strings.TrimSuffix(sub, "]")
+							if namePattern.MatchString(sub) || sub != "" && strings.Trim(sub, "0123456789") == "" {
+								item.Name.Value = base
+								item.Index = &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: sub}}}
+							}
+						}
 						if set {
 							if expanded == nil {
 								expanded = make(map[*syntax.Assign]string)
@@ -1848,6 +1911,14 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				c.decls = append(c.decls, declItem{name: a.Name.Value, naked: a.Naked})
 				continue
 			}
+			if a.Name != nil && c.variant != "" && a.Index != nil {
+				it, err := prepareElement(&values, a, src, expanded[a])
+				if err != nil {
+					return err
+				}
+				c.decls = append(c.decls, it)
+				continue
+			}
 			if a.Name != nil && c.variant != "" {
 				key := a.Name.Value
 				if a.Append {
@@ -1914,34 +1985,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 						continue
 					}
 				}
-				w := arrayWrite{declItem: declItem{name: a.Name.Value}, before: len(c.env), element: a.Index != nil}
-				if values.Env.Get(a.Name.Value).Kind == expand.Associative || m.aliasParameter(a.Name.Value) {
-					var err error
-					if m.aliasParameter(a.Name.Value) {
-						w.aliasIndexed, w.aliasAppend = a.Index != nil, a.Append
-						w.assoc, err = aliasAssignment(&values, a, src, &w.order)
-					} else {
-						w.assoc, err = assocAssignment(&values, a, src, &w.order)
-					}
-					if err != nil {
-						return err
-					}
-					if a.Name.Value == "commands" && a.Index != nil && m.assoc["commands"] == nil {
-						h := m.hashes()
-						for k := range w.assoc {
-							if _, ok := h.Entries[k]; !ok {
-								h.fill()
-								break
-							}
-						}
-					}
-				} else {
-					list, err := arrayAssignment(&values, a, src)
-					if err != nil {
-						return err
-					}
-					w.indexed, w.list = true, list
+				w, err := m.prepareArrayWrite(&values, a, src)
+				if err != nil {
+					return err
 				}
+				w.before = len(c.env)
 				c.arrayWrites = append(c.arrayWrites, w)
 				stage(w.declItem)
 				c.declaration = true
@@ -2148,7 +2196,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				// pipeline updates the calling shell under the stage redirects.
 				c.env = nil
 				c.inline = func() {
-					if err := m.declare(c.variant, c.declOptions, c.decls); err != nil {
+					if err := m.declare(c.variant, c.declOptions, c.decls); err == errDeclarationReported {
+						m.status = 1
+						m.checkFailure()
+						return
+					} else if err != nil {
 						m.fail(err)
 						return
 					}
