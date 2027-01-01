@@ -169,6 +169,16 @@ completion = ("f(){ print -r -- $WIDGET $WIDGETFUNC $CONTEXT $CURRENT $PREFIX:$S
               "print -r -- $? $compstate[nmatches] >>trace; }; "
               "zle -C custom complete-word f; bindkey '^Xc' custom; a='%s'")
 for cmd, initial, edit in [
+    ("local -a dirs exact accex fake; dirs=( '' src/ ); "
+     "compfiles -p dirs accex '' ' ' '' fake '*' '*.c'; print -r -- $? $dirs >>trace; "
+     "dirs=( '' ); compfiles -P dirs accex '' ' ' '' fake; print -r -- $? $dirs >>trace; "
+     "exact=( app/one app/two apple/one ); compfiles -r exact app/o; "
+     "print -r -- $? $exact >>trace; compfiles -r exact app; print $? >>trace; compadd apple", "print app", "X"),
+    ("local -a dirs fake; dirs=(''); compfiles -p dirs x '' 'm:{a-z}={A-Z}' '' fake '*' '*.p'; "
+     "print -r -- $? $dirs >>trace; dirs=(a a); compfiles -r dirs a/; print $? >>trace; "
+     "dirs=(. ./ .. ../); compfiles -i dirs fake parent ''; print -r -- $? $fake >>trace; compadd apple", "print app", "X"),
+    ("local -a files; local base='a b/'; files=( 'c d' 'a*b' ); compquote base files; "
+     "print -r -- $? $base $files >>trace; compadd apple", "print app", "X"),
     ("local -a a data other out more; a=( apple apricot applet app apple ); "
      "data=( a b c d e f ); other=( A B ); compadd -D data -D other -O out -A more -a a; "
      "print -r -- $? $compstate[nmatches] : $data : $other : $out : $more >>trace; "

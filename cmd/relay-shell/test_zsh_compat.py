@@ -7,6 +7,18 @@ exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 glob_fixture = "mkdir abc def; touch xN xy x. abcd abc- abc+; ln -s abc link; "
 cases = [
+    ('short glob substitution 0', "mkdir apple; touch app.txt; setopt nullglob; a=( 'app*(-/)' 'none*' ); b=( $~a ); print -r -- $#b $b"),
+    ('short glob substitution 1', 'touch fruit-apple; a=\'fruit-*\'; print -r -- $~a "$~a" \'$~a\' \\$~a'),
+    ('short glob substitution 2', "touch a1 a2 b1; a=('a*' 'b*'); print -r -- $~a[1] $~a[2]"),
+    ('short glob substitution 3', "touch 'a b'; a='a *'; print -l -- $~a"),
+    ('short glob substitution 4', "a='$(touch BAD)*'; setopt nullglob; b=( $~a ); print $#b; [[ ! -e BAD ]] && print safe"),
+    ('redirected indexed assignment 0', 'a=(foo bar) 2>/dev/null; print $? $a'),
+    ('redirected indexed assignment 1', 'a=(foo); a+=(bar) >out; print $? $a; [[ -e out ]] && print created'),
+    ('redirected indexed assignment 2', 'typeset -A a; a=(x y) 2>/dev/null; print $? $a[x]'),
+    ('redirected indexed assignment 3', 'a=(old); { a=(new) 2>missing/out; print $? $a; } 2>/dev/null'),
+    ('redirected indexed assignment 4', 'touch apple; a=( "app*" ); a=( $~a ) 2>/dev/null; print $? $a'),
+    ('completion path module 0', 'whence -w compfiles compquote'),
+    ('completion path module 1', 'compfiles -r a abc 2>/dev/null; print $?; compquote a 2>/dev/null; print $?'),
     ('completion tag module 0', 'whence -w comptags comptry'),
     ('completion tag module 1', 'comptags -N 2>/dev/null; print $?; comptry anything 2>/dev/null; print $?'),
     ('completion tag module 2', 'zmodload zsh/computil; zmodload -e zsh/complete; print $?; print $modules[zsh/computil]'),

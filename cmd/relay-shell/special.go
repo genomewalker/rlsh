@@ -8,17 +8,17 @@ import (
 	"strings"
 )
 
-// The parser reads $+name, $=name and $^name as a standalone dollar followed by a literal
+// The parser reads $+name, $=name, $~name and $^name as a standalone dollar followed by a literal
 // or arithmetic operator. Only reinterpret dollar tokens the lexer saw,
 // never dollar signs inside escapes, comments or single quotes. Restrict
 // subscripts to names and simple variable references.
 var shortArraySuffix = regexp.MustCompile(`^(\[([@*]|-?[0-9]+,-?[0-9]+)\])?(:[htreulaAqQ])*`)
 
-var shortParameter = regexp.MustCompile(`^\$(\+|=|\^+)[a-zA-Z_][a-zA-Z_0-9]*(\[(` +
+var shortParameter = regexp.MustCompile(`^\$(\+|=|~|\^+)[a-zA-Z_][a-zA-Z_0-9]*(\[(` +
 	simpleIndexPattern + `|\$[a-zA-Z_][a-zA-Z_0-9]*\[-?[0-9]+\]|[a-zA-Z_0-9./-]+)\])?`)
 
 func braceShortParameters(src string, list []*syntax.Stmt) string {
-	if !strings.Contains(src, "$+") && !strings.Contains(src, "$^") && !strings.Contains(src, "$=") {
+	if !strings.Contains(src, "$+") && !strings.Contains(src, "$^") && !strings.Contains(src, "$=") && !strings.Contains(src, "$~") {
 		return src
 	}
 	var offsets []int
@@ -57,7 +57,7 @@ func braceShortParameters(src string, list []*syntax.Stmt) string {
 		} else {
 			out.WriteString(match[1:])
 		}
-		if match[1] == '^' || match[1] == '=' {
+		if match[1] != '+' {
 			// Keep path modifiers inside the added braces. Short forms
 			// leave any digits after :h and :t in the literal suffix.
 			suffix := shortArraySuffix.FindString(src[at+len(match):])

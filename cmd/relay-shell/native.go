@@ -949,7 +949,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 		}
 	} else {
 		switch cmd {
-		case "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zmodload", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compadd", "compset", "comptags", "comptry", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "ulimit", "limit", "unlimit", "setopt", "unsetopt":
+		case "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zmodload", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "ulimit", "limit", "unlimit", "setopt", "unsetopt":
 			prefix += cmd + ":"
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -1787,7 +1787,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				return declarationError{"", a.Name.Value + ": attempt to set slice of associative array"}
 			}
 			if a.Name != nil && (a.Index != nil || a.Array != nil || a.Append && (values.Env.Get(a.Name.Value).Kind == expand.Indexed || values.Env.Get(a.Name.Value).Kind == expand.Associative)) {
-				if _, ok := st.Cmd.(*syntax.CallExpr); !ok || st != s || len(args) != 0 || len(assignments) != 1 || st.Background || len(st.Redirs) != 0 {
+				if _, ok := st.Cmd.(*syntax.CallExpr); !ok || st != s || len(args) != 0 || len(assignments) != 1 || st.Background {
 					return errors.New("use a standalone array assignment")
 				}
 				if a.Index != nil && a.Array == nil && !isIntegerKind(m.types[a.Name.Value]) {
@@ -2072,36 +2072,47 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					}
 				}
 			}
+			if arrayName != "" {
+				// Apply only after the redirects have opened successfully.
+				c.inline = func() {
+					if pairs != nil {
+						if m.aliasParameter(arrayName) {
+							if err := m.checkWritable(arrayName); err != nil {
+								m.fail(err)
+								return
+							}
+							m.writeAliasParameter(arrayName, pairs, pairOrder, aliasIndexed, aliasAppend)
+						} else if arrayName == "commands" && m.assoc[arrayName] == nil {
+							if err := m.checkWritable(arrayName); err != nil {
+								m.fail(err)
+								return
+							}
+							h := m.hashes()
+							for k, v := range pairs {
+								h.Entries[k] = v
+								h.Explicit[k] = true
+							}
+						} else if err := m.setOrderedAssoc(arrayName, pairs, pairOrder); err != nil {
+							m.fail(err)
+							return
+						}
+					} else {
+						if err := m.setArray(arrayName, arrayValues); err != nil {
+							m.fail(err)
+							return
+						}
+					}
+					m.status = subStatus
+				}
+				if single {
+					c.inline()
+					return
+				}
+				continue
+			}
 			if !single || (len(c.env) == 0 && !c.declaration) {
 				m.fail(errors.New("use standalone assignments"))
 				return
-			}
-			if pairs != nil {
-				if m.aliasParameter(arrayName) {
-					if err := m.checkWritable(arrayName); err != nil {
-						m.fail(err)
-						return
-					}
-					m.writeAliasParameter(arrayName, pairs, pairOrder, aliasIndexed, aliasAppend)
-				} else if arrayName == "commands" && m.assoc[arrayName] == nil {
-					if err := m.checkWritable(arrayName); err != nil {
-						m.fail(err)
-						return
-					}
-					h := m.hashes()
-					for k, v := range pairs {
-						h.Entries[k] = v
-						h.Explicit[k] = true
-					}
-				} else if err := m.setOrderedAssoc(arrayName, pairs, pairOrder); err != nil {
-					m.fail(err)
-					return
-				}
-			} else if arrayName != "" {
-				if err := m.setArray(arrayName, arrayValues); err != nil {
-					m.fail(err)
-					return
-				}
 			}
 			for _, v := range c.env {
 				k, val, _ := strings.Cut(v, "=")
@@ -2468,7 +2479,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compadd", "compset", "comptags", "comptry", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
+		case "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
 			if !canInline || i != len(cmds)-1 {
 				var program bytes.Buffer
 				if err := m.childOptions(&program); err != nil {
@@ -2679,6 +2690,10 @@ func (m *machine) builtin(a, previousPipe []string) error {
 		return m.echoTerminal(a[0] == "echotc", a[1:])
 	case "compset":
 		return m.compset(a[1:])
+	case "compfiles":
+		return m.compfiles(a[1:])
+	case "compquote":
+		return m.compquote(a[1:])
 	case "comptags", "comptry":
 		return m.completionTagCommand(a[0], a[1:])
 	case "compadd":
