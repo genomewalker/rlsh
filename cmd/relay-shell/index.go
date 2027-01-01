@@ -70,12 +70,12 @@ func indexValue(cfg *expand.Config, expr syntax.ArithmExpr, depth int) (formatVa
 
 // Only direct parameter expansions opt into counter updates. Assignment
 // bounds, indirect names and arithmetic from stored text stay restricted.
-func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, counters bool) (formatValue, error) {
+func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct bool) (formatValue, error) {
 	var zero formatValue
 	if depth > 64 {
 		return zero, errIndex
 	}
-	eval := func(child syntax.ArithmExpr) (formatValue, error) { return evalIndex(cfg, child, depth+1, counters) }
+	eval := func(child syntax.ArithmExpr) (formatValue, error) { return evalIndex(cfg, child, depth+1, direct) }
 	switch x := expr.(type) {
 	case *syntax.Word:
 		if len(x.Parts) != 1 {
@@ -138,7 +138,7 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, counters b
 	case *syntax.ParenArithm:
 		return eval(x.X)
 	case *syntax.UnaryArithm:
-		if counters && arithmeticWrite(x) {
+		if direct && arithmeticWrite(x) {
 			return updateIndexCounter(cfg, x)
 		}
 		a, err := eval(x.X)
@@ -157,8 +157,14 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, counters b
 			return numericTruth(a.number() == 0), nil
 		}
 	case *syntax.BinaryArithm:
-		// Do not run counters in unsupported assignments or lazy branches.
-		switch x.Op.String() {
+		// Reject assignments before evaluating either operand. Keep
+		// conditionals specific to direct parameter syntax.
+		op := x.Op.String()
+		switch op {
+		case "&&", "||", "?", "<", "<=", ">", ">=", "==", "!=":
+			if !direct {
+				return zero, errIndex
+			}
 		case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "**":
 		default:
 			return zero, errIndex
@@ -170,11 +176,26 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, counters b
 		if err != nil {
 			return zero, err
 		}
+		switch op {
+		case "&&":
+			if a.integer() == 0 {
+				return zero, skippedConditional(x.Y)
+			}
+		case "||":
+			if a.integer() != 0 {
+				return formatValue{i: 1}, skippedConditional(x.Y)
+			}
+		case "?":
+			arms, ok := x.Y.(*syntax.BinaryArithm)
+			if !ok || arms.Op != syntax.TernColon {
+				return zero, errIndex
+			}
+			return conditionalValue(a.number() != 0, arms, eval, skippedConditional)
+		}
 		b, err := eval(x.Y)
 		if err != nil {
 			return zero, err
 		}
-		op := x.Op.String()
 		if op == "<<" || op == ">>" || op == "**" {
 			if b.number() < 0 || b.number() > 31 {
 				return zero, errIndex
@@ -276,7 +297,11 @@ func shortIndexText(cfg *expand.Config, s string) (string, error) {
 }
 
 func parseShortIndex(cfg *expand.Config, s string, direct bool) (string, error) {
-	if len(s) > 4096 || strings.Trim(s, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$.+-*/%&|^~<>,() \t") != "" {
+	allowed := "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$.+-*/%&|^~<>,() \t"
+	if direct {
+		allowed += "!=?:"
+	}
+	if len(s) > 4096 || strings.Trim(s, allowed) != "" {
 		return "", errIndex
 	}
 	expr, err := syntax.NewParser().Arithmetic(strings.NewReader(s))
@@ -412,12 +437,25 @@ func forcedIndex(raw string) syntax.ArithmExpr {
 		return nil
 	}
 	sub := raw[1 : len(raw)-1]
-	if strings.Trim(sub, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$.,+-*/%&|^~<>() \t") != "" || strings.Contains(sub, "$(") {
+	if strings.Trim(sub, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$.,!?:=+-*/%&|^~<>() \t") != "" || strings.Contains(sub, "$(") {
 		return nil
 	}
 	expr, err := syntax.NewParser().Arithmetic(strings.NewReader(sub))
 	if err != nil || expr == nil || int(expr.End().Offset()) != len(strings.TrimRight(sub, " \t")) {
 		return nil
+	}
+	// Permit comparison operators without accepting assignment syntax.
+	if strings.Contains(sub, "=") {
+		write := false
+		syntax.Walk(expr, func(n syntax.Node) bool {
+			if b, ok := n.(*syntax.BinaryArithm); ok && arithmeticWrite(b) {
+				write = true
+			}
+			return !write
+		})
+		if write {
+			return nil
+		}
 	}
 	return expr
 }
