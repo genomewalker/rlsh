@@ -129,7 +129,7 @@ func TestQuotedOperandBoundary(t *testing.T) {
 
 func TestNestedDefaultBoundary(t *testing.T) {
 	for _, raw := range []string{
-		"${x:-$(print 'a }')}", "${x:+a$(print b)c}", "${x:-${y:-$(print a)}}",
+		"${x:-$(print 'a }')}", "${x:+a$(print b)c}", "${x:-a(z|a)}", "${x:-${y:-$(print a)}}",
 		"${x:=\"a } b\"}", "${x:-$((1+2))}",
 	} {
 		if got := testNestedMask(raw+"[1]}", 0); got != raw {
@@ -137,6 +137,7 @@ func TestNestedDefaultBoundary(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{
+		"${x:-a|id}}", "${x:-a(z|id}}", "${x:-a(z|x\\)}}",
 		"${x:-$(print x)}tail}", "${x:-$(print x} }", "${x:-$(print a); id}}",
 		"${x:-\"$(print a)}}", "${x:-$(print x)}$(id)}",
 		strings.Repeat("${x:-", 17) + "$(id)" + strings.Repeat("}", 18),

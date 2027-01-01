@@ -573,6 +573,76 @@ func defaultWord(w *syntax.Word, quoted bool) *syntax.Word {
 	return &syntax.Word{Parts: []syntax.WordPart{&syntax.DblQuoted{Parts: parts}}}
 }
 
+// Keep source patterns separate from substitution data until the outer
+// word is complete. A pattern can span several defaults and surrounding
+// literals, so expanding filenames at the selection site would be early.
+type defaultPattern []syntax.WordPart
+
+func defaultField(cfg *expand.Config, w *syntax.Word) (string, defaultPattern, error) {
+	active := false
+	for _, part := range w.Parts {
+		if lit, ok := part.(*syntax.Lit); ok && strings.ContainsAny(lit.Value, "*?[(|^#~<") {
+			active = true
+			break
+		}
+	}
+	if !active {
+		s, err := expand.Literal(cfg, w)
+		return s, nil, err
+	}
+	var text strings.Builder
+	var pattern defaultPattern
+	for i, part := range w.Parts {
+		if lit, ok := part.(*syntax.Lit); ok && (i != 0 || !strings.HasPrefix(lit.Value, "~")) {
+			text.WriteString(lit.Value)
+			pattern = append(pattern, lit)
+			continue
+		}
+		// Substitutions run only once. Their output stays quoted even
+		// when adjacent source text contains the same wildcard bytes.
+		s, err := expand.Literal(cfg, &syntax.Word{Parts: []syntax.WordPart{part}})
+		if err != nil {
+			return "", nil, err
+		}
+		text.WriteString(s)
+		pattern = append(pattern, &syntax.SglQuoted{Value: s})
+	}
+	return text.String(), pattern, nil
+}
+
+// Only carry a pattern through operations that preserve its field and
+// quoting boundaries. Never infer wildcard positions from expanded data.
+func (pat defaultPattern) converted(value string, flags paramFlags) defaultPattern {
+	if len(pat) == 0 {
+		return nil
+	}
+	var text strings.Builder
+	var out defaultPattern
+	mode := strings.LastIndexAny(flags.opts, "ULC")
+	for _, part := range pat {
+		lit, source := part.(*syntax.Lit)
+		var s string
+		if source {
+			s = lit.Value
+		} else {
+			s = part.(*syntax.SglQuoted).Value
+		}
+		if mode >= 0 {
+			s = parameterCase(s, flags.opts[mode], flags.byteMode)
+		}
+		text.WriteString(s)
+		if source {
+			out = appendPatternValue(out, s, false)
+		} else {
+			out = append(out, &syntax.SglQuoted{Value: s})
+		}
+	}
+	if text.String() != value {
+		return nil
+	}
+	return out
+}
+
 // Evaluate only the chosen branch. A substitution in the other branch
 // must never run. Keep an existing array as separate fields until quoting
 // and flags have been applied. Assign the original value before conversion.
@@ -621,7 +691,19 @@ func (result *wordResult) parameterDefault(cfg *expand.Config, p *syntax.ParamEx
 						return nil, false, err
 					}
 				}
-				field, err := expand.Literal(cfg, v)
+				var field string
+				if !quoted && !assigning {
+					var pattern defaultPattern
+					field, pattern, err = defaultField(cfg, v)
+					if pattern != nil || result.patterns != nil {
+						if result.patterns == nil {
+							result.patterns = make([]defaultPattern, len(values))
+						}
+						result.patterns = append(result.patterns, pattern)
+					}
+				} else {
+					field, err = expand.Literal(cfg, v)
+				}
 				if err != nil {
 					return nil, false, err
 				}

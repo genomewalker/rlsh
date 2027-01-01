@@ -240,6 +240,8 @@ func (in *commandInput) defaultEnd(start, operand, depth int, budget *int, outer
 // escapes within a single literal. Leave a trailing backslash pair to
 // the ordinary scanner so it cannot hide a following substitution.
 func validDefaultLiteral(value string) bool {
+	groups := 0
+	alternation := false
 	for i := 0; i < len(value); i++ {
 		switch value[i] {
 		case '\\':
@@ -247,11 +249,22 @@ func validDefaultLiteral(value string) bool {
 			if i == len(value) || value[i] == '\\' && i+1 == len(value) {
 				return false
 			}
-		case ';', '|', '&', '<', '>':
+		case '(':
+			groups++
+		case ')':
+			if groups > 0 {
+				groups--
+			}
+		case '|':
+			alternation = true
+			if groups == 0 {
+				return false
+			}
+		case ';', '&', '<', '>':
 			return false
 		}
 	}
-	return true
+	return !alternation || groups == 0
 }
 
 // A command in the name position may have its own parentheses, quotes
@@ -313,11 +326,12 @@ func (in *commandInput) probeOperand(raw string, budget *int) ([]*syntax.Stmt, e
 // back to the parser. Keep the distinction between an array of one and
 // a single scalar so that an outer length or subscript is unambiguous.
 type nestedResult struct {
-	array bool
-	assoc *expand.Variable
+	patterns []defaultPattern
+	array    bool
+	assoc    *expand.Variable
 }
 
-func nestedValue(cfg *expand.Config, src string, quoted bool) (expand.Variable, error) {
+func nestedValue(cfg *expand.Config, src string, quoted bool, result *nestedResult) (expand.Variable, error) {
 	// Restore the surrounding double quotes when parsing the original
 	// token. Apostrophes in a quoted default are literal, while quotes
 	// inside its command substitutions keep their own meaning.
@@ -332,8 +346,7 @@ func nestedValue(cfg *expand.Config, src string, quoted bool) (expand.Variable, 
 	if err != nil {
 		return expand.Variable{}, err
 	}
-	var result nestedResult
-	values, _, handled, err := arrayParam(cfg, p, nil, quoted, true, &result)
+	values, _, handled, err := arrayParam(cfg, p, nil, quoted, true, result)
 	if err != nil {
 		return expand.Variable{}, err
 	}

@@ -561,6 +561,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	if !namePattern.MatchString(name) && !flagged && !inner && !command && !(name == "" && hasDefault) && !((p.Index != nil || hasDefault || nested != nil || filter != "") && positionalName(name)) {
 		return nil, 0, false, nil
 	}
+	var patterns []defaultPattern
 	v := env.Get(name)
 	if name == "" {
 		v = expand.Variable{}
@@ -583,7 +584,11 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		inner = true
 	} else if inner {
 		var err error
-		v, err = nestedValue(cfg, name, quoted || quotedOperand)
+		var operand nestedResult
+		v, err = nestedValue(cfg, name, quoted || quotedOperand, &operand)
+		if p.Index == nil && p.Slice == nil && p.Repl == nil && filter == "" && !flags.has("P") && (p.Exp == nil || hasDefault) {
+			patterns = operand.patterns
+		}
 		if err != nil {
 			return nil, 0, false, err
 		}
@@ -1006,6 +1011,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			return nil, 0, false, err
 		}
 		if replaced {
+			patterns = result.patterns
 			preserveFields = explicitFields(p.Exp.Word)
 			scalar, single = !result.array && len(list) <= 1, false
 			keepEmpty = result.keepEmpty
@@ -1160,6 +1166,12 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	if length {
 		return []string{strconv.Itoa(count)}, used, true, nil
 	}
+	if c.fields && !quoted && len(patterns) > 0 && len(patterns) == len(list) && !flags.splits() && flags.join == nil && strings.Trim(flags.opts, "ULC@") == "" && len(mods) == 0 {
+		for i, pat := range patterns {
+			patterns[i] = pat.converted(list[i], flags)
+		}
+		c.result.patterns = patterns
+	}
 	c.result.keepEmpty = keepEmpty
 	c.result.array = !scalar && !single && flags.join == nil
 	// A single split field behaves like a scalar. Tokenizing an
@@ -1171,6 +1183,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	}
 	if nested != nil {
 		nested.array = c.result.array
+		nested.patterns = c.result.patterns
 		// Outer operators see only nonempty split fields unless the
 		// quoted (@) expansion explicitly preserves empty elements.
 		if flags.split != nil && !(quoted && flags.has("@")) {
@@ -1251,6 +1264,7 @@ func arrayWords(cfg *expand.Config, fields bool, words ...*syntax.Word) ([]*synt
 // A selected default can produce a single array element. Track its
 // origin during expansion so skipped branches cannot affect the type.
 type wordResult struct {
+	patterns         []defaultPattern
 	array, keepEmpty bool
 }
 
@@ -1421,6 +1435,8 @@ func (result *wordResult) expandWords(cfg *expand.Config, fields bool, words ...
 								}
 								env, _ := cfg.Env.(wordEnv)
 								parts = appendPatternValue(parts, v, env.opts.shGlob)
+							} else if len(context.result.patterns) == len(values) && context.result.patterns[j] != nil {
+								parts = append(parts, context.result.patterns[j]...)
 							} else if !context.rc || quoted || v != "" {
 								parts = append(parts, &syntax.SglQuoted{Value: v})
 							}
