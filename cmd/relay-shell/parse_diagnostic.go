@@ -154,6 +154,13 @@ func groupErrorToken(src string) (string, bool) {
 				if !x.Short && x.Rbrace.IsRecovered() {
 					missing = true
 				}
+			case *syntax.CallExpr:
+				// The internal process substitution around an anonymous
+				// body is not part of the user's source.
+				if anonymousBody(x.Args) != nil && int(x.Args[1].End().Offset()) == len(line) {
+					token = "}"
+					return false
+				}
 			case *syntax.Word:
 				if len(x.Parts) == 0 {
 					break

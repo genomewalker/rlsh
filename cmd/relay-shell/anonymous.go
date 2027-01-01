@@ -30,10 +30,12 @@ func anonymousBody(args []*syntax.Word) *syntax.Stmt {
 	return st
 }
 
+var anonymousKeyword = regexp.MustCompile(`(?:^|[ \t\n;|&(){}])(if|then|elif|else|while|until|do)$`)
+
 // Confirm both boundaries with the parser. In particular a closing brace
 // inside a substitution, literal, comment or nested group cannot end the
 // outer function. An unfinished wrapper requests the next physical line.
-func prepareAnonymous(prefix, line string) string {
+func prepareAnonymous(prefix, line string, disabled map[string]bool) string {
 	if !strings.Contains(line, "{") && !(strings.Contains(line, "}") && strings.Contains(prefix, anonymousOpen)) {
 		return line
 	}
@@ -73,11 +75,20 @@ func prepareAnonymous(prefix, line string) string {
 		}
 		start := at + h[0]
 		at += h[1]
-		if !groupStart(prefix + line[:start]) {
-			continue
+		// In "else() {" the parentheses can start an anonymous
+		// function. Require a command position after the keyword,
+		// keeping named functions, quoted data and comments intact.
+		before := prefix + line[:start]
+		space := ""
+		if !groupStart(before) {
+			keyword := anonymousKeyword.FindStringSubmatch(before)
+			if keyword == nil || disabled[keyword[1]] || !strings.HasPrefix(line[start:], "()") || !groupStart(before+" ") {
+				continue
+			}
+			space = " "
 		}
-		line = line[:start] + anonymousOpen + line[at:]
-		at = start + len(anonymousOpen)
+		line = line[:start] + space + anonymousOpen + line[at:]
+		at = start + len(space) + len(anonymousOpen)
 	}
 	return line
 }

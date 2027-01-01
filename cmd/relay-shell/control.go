@@ -48,7 +48,7 @@ func (in *commandInput) Read(p []byte) (int, error) {
 			line = prepareRepeat(in.source.String()+"\n", line, in.next)
 		}
 		if strings.ContainsAny(line, "{}") {
-			line = prepareAnonymous(in.source.String()+"\n", line)
+			line = prepareAnonymous(in.source.String()+"\n", line, in.disabled)
 			line = compactGroups(in.source.String()+"\n", line)
 		}
 		in.source.WriteByte('\n')
@@ -76,7 +76,7 @@ func parseInput(first string, next func() (string, error), short bool, disabled 
 		first = "for " + h[1] + " in " + h[2] + "; {" + first[len(h[0]):]
 	}
 	if strings.ContainsAny(first, "{}") {
-		first = prepareAnonymous("", first)
+		first = prepareAnonymous("", first, disabled)
 		first = compactGroups("", first)
 	}
 	in := &commandInput{next: next, disabled: disabled}
