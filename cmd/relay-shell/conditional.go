@@ -33,7 +33,10 @@ func (m targetMasks) mask(src string, err error, operators operatorMasks) bool {
 		return false
 	}
 	op, ok := strings.CutSuffix(e.Text, " must follow a name")
-	if !ok || assignmentOps[op] == 0 {
+	prefix := e.Text == "++ must be followed by a literal" || e.Text == "-- must be followed by a literal"
+	if prefix {
+		op = e.Text[:2]
+	} else if !ok || assignmentOps[op] == 0 && op != "++" && op != "--" {
 		return false
 	}
 	at := int(e.Pos.Offset())
@@ -44,12 +47,25 @@ func (m targetMasks) mask(src string, err error, operators operatorMasks) bool {
 	if !strings.HasPrefix(src[at:], op) && !(op == "=" && operators[at].op != "") {
 		return false
 	}
+	if op == "++" || op == "--" {
+		if prefix {
+			if !strings.HasPrefix(strings.TrimLeft(src[at+2:], " \t\n"), "(") {
+				return false
+			}
+		} else if !strings.HasSuffix(strings.TrimRight(src[:at], " \t\n"), ")") {
+			return false
+		}
+	}
 	m[at] = e
 	return true
 }
 
 func (m targetMasks) apply(buf []byte) {
 	for at, e := range m {
+		if strings.HasPrefix(e.Text, "++ ") || strings.HasPrefix(e.Text, "-- ") {
+			copy(buf[at:], "  ")
+			continue
+		}
 		width := len(strings.TrimSuffix(e.Text, " must follow a name"))
 		copy(buf[at:], ","+strings.Repeat(" ", width-1))
 	}
@@ -88,7 +104,85 @@ func (m operatorMasks) assignedTarget(x *syntax.BinaryArithm, inner *syntax.Bina
 	x.Op, x.X, x.Y = syntax.Assgn, w, groupedArithmetic(result)
 }
 
-func (m targetMasks) restore(node syntax.Node, operators operatorMasks) {
+// Grouped increments need a real arithmetic group at the original
+// source position. Keep the enclosing span for let and child shells.
+func (m targetMasks) restoreCounters(node syntax.Node, src string) {
+	var groups []*syntax.ParenArithm
+	syntax.Walk(node, func(n syntax.Node) bool {
+		if g, ok := n.(*syntax.ParenArithm); ok {
+			groups = append(groups, g)
+		}
+		return true
+	})
+	for i := len(groups) - 1; i >= 0; i-- {
+		g := groups[i]
+		start, end := int(g.Lparen.Offset()), int(g.Rparen.Offset())+1
+		if end > len(src) || start >= end {
+			continue
+		}
+		post := len(src) - len(strings.TrimLeft(src[end:], " \t\n"))
+		pre := len(strings.TrimRight(src[:start], " \t\n")) - 2
+		for _, at := range []int{post, pre} {
+			e, ok := m[at]
+			if !ok || !(strings.HasPrefix(e.Text, "++ ") || strings.HasPrefix(e.Text, "-- ")) ||
+				(at == post) != strings.HasSuffix(e.Text, " must follow a name") {
+				continue
+			}
+			x := &syntax.UnaryArithm{Op: syntax.Inc, OpPos: e.Pos, Post: at == post}
+			if e.Text[:2] == "--" {
+				x.Op = syntax.Dec
+			}
+			if w := counterWord(g.X); w != nil {
+				x.X = w
+			} else {
+				inner := *g
+				x.X = &inner
+			}
+			g.X = x
+			if x.Post {
+				g.Rparen = syntax.NewPos(e.Pos.Offset()+1, e.Pos.Line(), e.Pos.Col()+1)
+			} else {
+				g.Lparen = e.Pos
+			}
+			delete(m, at)
+		}
+	}
+}
+
+func ungroupCounter(expr syntax.ArithmExpr) syntax.ArithmExpr {
+	for {
+		g, ok := expr.(*syntax.ParenArithm)
+		if !ok {
+			return expr
+		}
+		expr = g.X
+	}
+}
+
+func counterWord(expr syntax.ArithmExpr) *syntax.Word {
+	w, ok := ungroupCounter(expr).(*syntax.Word)
+	if !ok {
+		return nil
+	}
+	p := arithmeticElement(w)
+	if syntax.ValidName(w.Lit()) || p != nil && p.Short && p.Dollar == p.Param.ValuePos {
+		return w
+	}
+	return nil
+}
+
+func counterAssignment(x *syntax.UnaryArithm) *syntax.Word {
+	if write, ok := ungroupCounter(x.X).(*syntax.BinaryArithm); ok && arithmeticWrite(write) {
+		return counterWord(write.X)
+	}
+	return nil
+}
+
+func (m targetMasks) restore(node syntax.Node, operators operatorMasks, src string) {
+	m.restoreCounters(node, src)
+	if len(m) == 0 {
+		return
+	}
 	// Restore inner commas first so a chain like (a) = (b) = 1 can
 	// attach its last assignment to the right of the preceding write.
 	var pending []*syntax.BinaryArithm
@@ -187,6 +281,10 @@ func skippedConditional(expr syntax.ArithmExpr) error {
 		switch x := n.(type) {
 		case *syntax.Word:
 			return false
+		case *syntax.UnaryArithm:
+			if _, grouped := x.X.(*syntax.ParenArithm); grouped && arithmeticWrite(x) && counterAssignment(x) == nil {
+				err = errConditionalTarget
+			}
 		case *syntax.BinaryArithm:
 			if x.Op == syntax.TernColon {
 				if _, bad := conditionalPrefix(x.X); bad {
@@ -396,7 +494,7 @@ func (m operatorMasks) restore(node syntax.Node) {
 
 func parseZshArithmetic(src string, assignments bool) (syntax.ArithmExpr, error) {
 	expr, err := syntax.NewParser().Arithmetic(strings.NewReader(src))
-	if err == nil || !strings.Contains(src, "^^") && !strings.Contains(src, "=") {
+	if err == nil || !strings.Contains(src, "^^") && !strings.Contains(src, "=") && !strings.Contains(src, "++") && !strings.Contains(src, "--") {
 		return expr, err
 	}
 	masks := operatorMasks{}
@@ -412,7 +510,7 @@ func parseZshArithmetic(src string, assignments bool) (syntax.ArithmExpr, error)
 	}
 	if err == nil && expr != nil {
 		if len(targets) > 0 {
-			targets.restore(expr, masks)
+			targets.restore(expr, masks, src)
 		}
 		for _, original := range targets {
 			return nil, original

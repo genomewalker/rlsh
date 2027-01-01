@@ -53,6 +53,11 @@ func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatV
 		if x, ok := expr.(*syntax.BinaryArithm); ok && invalidWriteTarget(x) {
 			return zero, invalidArithmeticWrite(x, child)
 		}
+		if x, ok := expr.(*syntax.UnaryArithm); ok {
+			if _, grouped := x.X.(*syntax.ParenArithm); grouped {
+				return m.elementEnv().assignedCounter(x, child)
+			}
+		}
 		return m.numericWrite(expr, depth)
 	}
 	switch x := expr.(type) {

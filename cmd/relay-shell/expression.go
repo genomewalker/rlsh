@@ -619,6 +619,37 @@ func mathLiteral(s string) *syntax.Word {
 	return &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: s}}}
 }
 
+// An assignment returns both its computed value and its destination.
+// The following update resolves the destination again, but must never
+// recompute the assignment or read the new subscript as its old value.
+func (e arithmeticEnv) assignedCounter(x *syntax.UnaryArithm, eval func(syntax.ArithmExpr) (formatValue, error)) (formatValue, error) {
+	old, err := eval(x.X)
+	if err != nil {
+		return formatValue{}, err
+	}
+	w := counterAssignment(x)
+	if w == nil {
+		return formatValue{}, errConditionalTarget
+	}
+	delta := 1
+	if x.Op == syntax.Dec {
+		delta = -1
+	}
+	val, err := numericBinary("+", old, formatValue{i: delta})
+	if err != nil {
+		return formatValue{}, err
+	}
+	if p := arithmeticElement(w); p != nil {
+		val, err = e.updateElement(p, "=", false, eval, mathLiteral(val.arithmeticText()))
+	} else {
+		val, err = (numericEvaluator{e.shell, &e.wordEnv, true}).storeNumber(w.Lit(), "+=", false, old, val)
+	}
+	if x.Post {
+		return old, err
+	}
+	return val, err
+}
+
 func updateIntegerElement(cfg *expand.Config, p *syntax.ParamExp, op string, post bool, rhs syntax.ArithmExpr) (int, error) {
 	e, ok := cfg.Env.(arithmeticEnv)
 	if !ok {
@@ -755,6 +786,17 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 		return arithmetic(cfg, x.X)
 	case *syntax.UnaryArithm:
 		if x.Op == syntax.Inc || x.Op == syntax.Dec {
+			if _, grouped := x.X.(*syntax.ParenArithm); grouped {
+				e, ok := cfg.Env.(arithmeticEnv)
+				if !ok || e.shell == nil {
+					return 0, errInteger
+				}
+				v, err := e.assignedCounter(x, func(child syntax.ArithmExpr) (formatValue, error) {
+					n, err := arithmetic(cfg, child)
+					return formatValue{i: n}, err
+				})
+				return v.integer(), err
+			}
 			if p := arithmeticElement(x.X); p != nil {
 				return updateIntegerElement(cfg, p, x.Op.String(), x.Post, nil)
 			}
