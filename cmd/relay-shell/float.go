@@ -265,6 +265,54 @@ func (e numericEvaluator) storeNumber(name, op string, post bool, old, val forma
 	return val, nil
 }
 
+// Resolve explicit lengths before arithmetic writes and short-circuiting.
+// Leave bare names to the evaluator. Never reparse expanded text.
+func arithmeticLength(cfg *expand.Config, w *syntax.Word) (*syntax.Word, error) {
+	p, suffix := shortArithmeticLength(w)
+	if p != nil {
+		p = &syntax.ParamExp{Param: suffix, Length: true}
+	} else if len(w.Parts) == 1 {
+		p, _ = w.Parts[0].(*syntax.ParamExp)
+	}
+	if p == nil || p.Exp != nil || p.Slice != nil || p.Repl != nil || p.Excl || p.Width || p.Names != 0 {
+		return w, nil
+	}
+	name := p.Param.Value
+	if name == "#" && !p.Length && p.Index == nil {
+		return mathLiteral(cfg.Env.Get("#").String()), nil
+	}
+	if !p.Length {
+		return w, nil
+	}
+	if positionalName(name) && p.Index == nil {
+		v := cfg.Env.Get(name)
+		if !v.IsSet() && cfg.NoUnset {
+			return nil, unsetParameter(name)
+		}
+		n := len(v.List)
+		if v.Kind != expand.Indexed {
+			n = padLength(v.Str, byteLocale(cfg.Env))
+		}
+		return mathLiteral(strconv.Itoa(n)), nil
+	}
+	if !syntax.ValidName(name) {
+		return w, nil
+	}
+	local := *cfg
+	if e, ok := cfg.Env.(arithmeticEnv); ok {
+		local.Env = e.wordEnv
+	}
+	vals, _, _, err := arrayParam(&local, p, nil, false, false, nil)
+	if err != nil || len(vals) == 0 {
+		return w, err
+	}
+	n, err := integerNumber(vals[0])
+	if err != nil {
+		return nil, err
+	}
+	return mathLiteral(strconv.Itoa(n)), nil
+}
+
 // Explicit numeric parameters and nested arithmetic expand left to right
 // before evaluating the outer operators. Bare names stay live. Only
 // arithmetic parsed from source can run here, never stored shell text.
@@ -272,15 +320,18 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) 
 	if expr == nil {
 		return nil, nil
 	}
-	writes, nested := false, false
+	writes, nested, params := false, false, false
 	syntax.Walk(expr, func(node syntax.Node) bool {
 		writes = writes || arithmeticWrite(node)
 		if _, ok := node.(*syntax.ArithmExp); ok {
 			nested = true
 		}
-		return !writes || !nested
+		if _, ok := node.(*syntax.ParamExp); ok {
+			params = true
+		}
+		return !writes || !nested || !params
 	})
-	if !writes && !nested {
+	if !writes && !nested && !params {
 		return expr, nil
 	}
 	var visit func(*syntax.Word) (syntax.ArithmExpr, error)
@@ -300,6 +351,14 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) 
 				}
 			}
 			return x, nil
+		}
+		if v, err := arithmeticLength(cfg, x); err != nil || v != x {
+			return v, err
+		}
+		if cfg.NoUnset {
+			if name, explicit := numericName(x); explicit && !cfg.Env.Get(name).IsSet() {
+				return nil, unsetParameter(name)
+			}
 		}
 		if writes {
 			if v := m.arithmeticParam(x); v != x {

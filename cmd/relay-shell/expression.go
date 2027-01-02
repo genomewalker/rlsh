@@ -99,7 +99,8 @@ func (m *machine) expression(s *syntax.Stmt, cfg *expand.Config) {
 			return
 		}
 		switch err.(type) {
-		case readonlyError, invalidScalarIndex:
+		case readonlyError, invalidScalarIndex, expand.UnsetParameterError:
+			err, _ = expansionDiagnostic(err)
 			m.reportCommandError("", err)
 			m.status = 2
 			return
@@ -453,7 +454,7 @@ func shortArithmeticLength(w *syntax.Word) (*syntax.ParamExp, *syntax.Lit) {
 	if len(w.Parts) == 2 {
 		p, short := w.Parts[0].(*syntax.ParamExp)
 		name, lit := w.Parts[1].(*syntax.Lit)
-		if short && p.Short && p.Param.Value == "#" && lit && namePattern.MatchString(name.Value) {
+		if short && p.Short && p.Param.Value == "#" && lit && (namePattern.MatchString(name.Value) || decimalToken(name.Value)) {
 			return p, name
 		}
 	}
@@ -767,6 +768,9 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 	switch x := expr.(type) {
 	case *syntax.Word:
 		if raw := x.Lit(); raw != "" {
+			if cfg.NoUnset && syntax.ValidName(raw) && !cfg.Env.Get(raw).IsSet() {
+				return 0, unsetParameter(raw)
+			}
 			if n, base, err := numberLiteral(raw, true); base != 0 || err != nil || decimalToken(raw) {
 				if e, ok := cfg.Env.(arithmeticEnv); ok && e.literalBase != nil && base != 0 && err == nil {
 					*e.literalBase = base

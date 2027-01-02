@@ -434,6 +434,10 @@ func scalarAssignment(cfg *expand.Config, a *syntax.Assign, raw string) (string,
 	return raw[:offset(lo)] + value + raw[offset(hi):], nil
 }
 
+func unsetParameter(name string) error {
+	return expand.UnsetParameterError{Node: &syntax.ParamExp{Param: &syntax.Lit{Value: name}}, Message: "parameter not set"}
+}
+
 func positionalName(name string) bool {
 	if name == "@" || name == "*" {
 		return true
@@ -947,6 +951,9 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		if !hasDefault && !set && cfg.NoUnset && !flags.has("+") && (!scalar || idx == "0") {
 			if flags.has("P") && !indirectIndex {
 				return nil, 0, false, expand.UnsetParameterError{Node: p, Message: "unbound variable"}
+			}
+			if length {
+				return nil, 0, false, unsetParameter(name + "[" + idx + "]")
 			}
 			return nil, 0, false, expand.UnsetParameterError{Node: p, Message: "subscript [" + idx + "] not set"}
 		}
