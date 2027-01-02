@@ -67,8 +67,10 @@ func (m *machine) setFunctionFile(name string, origin functionOrigin) {
 // In particular, text in quotes and heredocs must remain data.
 // No expansions in double quotes, including a literal dollar sign.
 // Escaped and single-quoted characters cannot introduce substitutions.
-const literalNamePart = `(?:[` + literalNameChars + `]|\\[` + quotedNameChars + `]|'[` + quotedNameChars + `]*'|"[` + doubleNameChars + `]*")`
+const dollarNamePart = `\$'(?:[^'\\\n]|\\[^\n])*'`
+const literalNamePart = `(?:` + dollarNamePart + `|[` + literalNameChars + `]|\\[` + quotedNameChars + `]|'[` + quotedNameChars + `]*'|"[` + doubleNameChars + `]*")`
 
+var nameFragment = regexp.MustCompile(literalNamePart)
 var nameField = regexp.MustCompile(literalNamePart + `+`)
 
 var multiHeader = regexp.MustCompile(`(?:^|[;{}&|(\n])[ \t]*(?:(?:then|else|do)[ \t]+)?(function[ \t]+)?(` + literalNamePart + `+(?:[ \t]+` + literalNamePart + `+)*)[ \t]*(\([ \t]*\)|\{)`)
@@ -127,7 +129,7 @@ func (in *commandInput) prepareFunctionNames(line string) string {
 			// A bare # starts a comment. Outside a keyword declaration,
 			// an unquoted equals sign can introduce an array assignment.
 			if strings.HasPrefix(field, "#") || idx[2] < 0 && bareFunctionEqual(field) ||
-				!validFunctionName(nameQuotes.Replace(field)) {
+				!validFunctionName(decodeFunctionName(field, false)) {
 				valid = false
 				break
 			}
@@ -204,9 +206,29 @@ func functionFields(raw string) []string {
 	return fields
 }
 
-func singleFunctionName(raw string) string {
+// Decode literal fragments individually so adjacent quotes and escaped
+// dollars cannot start an ANSI-C quote. The raw spelling stays in the AST.
+// Apply the current locale to Unicode escapes only when declaring the name.
+func decodeFunctionName(field string, byteMode bool) string {
+	if !strings.Contains(field, "$'") {
+		return nameQuotes.Replace(field)
+	}
+	out := parameterEscapeWriter{byteMode: byteMode}
+	for _, part := range nameFragment.FindAllString(field, -1) {
+		if strings.HasPrefix(part, "$'") {
+			if !decodeEscapes(&out, part[2:len(part)-1], false, false, true) {
+				return ""
+			}
+		} else {
+			out.WriteString(nameQuotes.Replace(part))
+		}
+	}
+	return out.String()
+}
+
+func (m *machine) singleFunctionName(raw string) string {
 	if fields := functionFields(raw); len(fields) == 1 {
-		return nameQuotes.Replace(fields[0])
+		return decodeFunctionName(fields[0], byteLocale(wordEnv{machine: m, shell: m.vars}))
 	}
 	return ""
 }
@@ -214,7 +236,7 @@ func singleFunctionName(raw string) string {
 func (m *machine) declareFunction(f *syntax.FuncDecl, s *syntax.Stmt) {
 	names := functionFields(f.Name.Value)
 	for i, field := range names {
-		name := nameQuotes.Replace(field)
+		name := decodeFunctionName(field, strings.Contains(field, "$'") && byteLocale(wordEnv{machine: m, shell: m.vars}))
 		names[i] = name
 		if name != "]]" && !validFunctionName(name) {
 			m.fail(fmt.Errorf("expected a foreground function definition"))

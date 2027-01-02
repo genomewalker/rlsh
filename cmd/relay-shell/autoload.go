@@ -27,10 +27,10 @@ const literalNameChars = `\p{L}\p{M}\p{N}_.:@+%,!^~#=-`
 // Quoted operators are data in a declaration. Autoload still uses
 // the narrower filename grammar, independently of declaration quoting.
 const quotedNameChars = "$" + doubleNameChars
-const doubleNameChars = ` \t;&|()<>*?\[\]{}` + literalNameChars
+const doubleNameChars = ` \t\p{So};&|()<>*?\[\]{}` + literalNameChars
 
 var copyFunctionName = regexp.MustCompile(`^[` + literalNameChars + `]+$`)
-var literalFunctionName = regexp.MustCompile(`^[` + quotedNameChars + `]+$`)
+var literalFunctionName = regexp.MustCompile(`^[\r\n` + quotedNameChars + `]+$`)
 var autoloadName = regexp.MustCompile(`^[ \t` + literalNameChars + `]+$`)
 
 func validFunctionName(name string) bool {
@@ -342,7 +342,7 @@ func (m *machine) functionFile(name, text string, ksh bool, origin *functionOrig
 	}
 	if !ksh && len(stmts) == 1 {
 		s := stmts[0]
-		if f, ok := s.Cmd.(*syntax.FuncDecl); ok && singleFunctionName(f.Name.Value) == name && !s.Background && len(s.Redirs) == 0 {
+		if f, ok := s.Cmd.(*syntax.FuncDecl); ok && m.singleFunctionName(f.Name.Value) == name && !s.Background && len(s.Redirs) == 0 {
 			m.recordLines(origin, f.Body, int(s.Pos().Line()))
 			return f.Body, nil
 		}

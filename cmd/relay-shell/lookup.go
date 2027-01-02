@@ -366,9 +366,13 @@ func (m *machine) whence(a []string) int {
 		} else if r.kind == "suffix alias" {
 			name = aliasSuffix(name)
 		}
+		display := name
+		if r.kind == "function" && (mode == 'v' || mode == 'w') {
+			display = visibleParameter(name, byteLocale(wordEnv{machine: m, shell: m.vars}))
+		}
 		switch mode {
 		case 'w':
-			fmt.Println(name + ": " + r.kind)
+			fmt.Println(display + ": " + r.kind)
 		case 'v':
 			desc := r.value
 			switch r.kind {
@@ -399,7 +403,7 @@ func (m *machine) whence(a []string) int {
 			case "reserved":
 				desc = "a reserved word"
 			}
-			fmt.Println(name + " is " + desc)
+			fmt.Println(display + " is " + desc)
 		case 'c':
 			switch r.kind {
 			case "alias":
