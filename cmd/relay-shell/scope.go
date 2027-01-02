@@ -268,10 +268,23 @@ func (m *machine) exportVar(k string) error {
 	return nil
 }
 
+const defaultWordChars = "*?_-.[]~=/&;!#$%^(){}<>"
+
+func specialString(k string) bool {
+	switch k {
+	case "WORDCHARS", "SPROMPT", "NULLCMD", "READNULLCMD":
+		return true
+	}
+	return false
+}
+
 // A whole-array assignment replaces ordinary Zsh numeric parameters,
 // including local capture variables declared with integer. Native bind
 // contracts and the shell's own numeric parameters keep their types.
 func (m *machine) canAssignArray(k string) bool {
+	if specialString(k) {
+		return false
+	}
 	switch k {
 	case "pipestatus", "PIPESTATUS", "SECONDS", "SHLVL", "OPTIND", "HISTSIZE", "SAVEHIST":
 		return false
@@ -445,6 +458,23 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 			}
 		}
 
+		// Reject conversions before evaluating an arithmetic initializer.
+		if specialString(k) {
+			if !it.naked && (it.indexed || it.assoc != nil) {
+				return declarationError{variant, k + ": can't assign array value to non-array special"}
+			}
+			if opts.integer || opts.floatMode != 0 || opts.indexed || opts.associative {
+				return declarationError{variant, k + ": can't change type of a special parameter"}
+			}
+			if it.naked && !fresh {
+				if _, set := m.lookupVar(k); !set {
+					if export {
+						m.markPending(k)
+					}
+					continue
+				}
+			}
+		}
 		itemOpts := opts
 		if (opts.integer || opts.floatMode != 0) && !it.indexed && it.assoc == nil {
 			if mathFailed {

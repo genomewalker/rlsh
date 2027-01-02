@@ -542,7 +542,7 @@ func (env wordEnv) namedGlobClass(name string) string {
 		if wide {
 			alnum += `\pM`
 		}
-		return alnum + members(value("WORDCHARS", "*?_-.[]~=/&;!#$%^(){}<>"))
+		return alnum + members(value("WORDCHARS", defaultWordChars))
 	case "IFS", "IFSSPACE":
 		ifs := value("IFS", " \t\n\x00")
 		if name == "IFS" {

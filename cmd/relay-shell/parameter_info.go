@@ -83,7 +83,7 @@ func indirectSubscript(raw string, assoc bool) (syntax.ArithmExpr, error) {
 func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	m := e.machine
 	kind := "scalar"
-	special, readonly, hidden := false, false, false
+	special, readonly, hidden := specialString(name), false, false
 	switch v.Kind {
 	case expand.Indexed:
 		kind = "array"
@@ -127,7 +127,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	} else if m != nil && isFloatKind(m.types[name]) {
 		kind = "float"
 	}
-	if !v.IsSet() && !(m != nil && m.pending[name] && name != "HOME" && name != "SHLVL" && name != "OPTIND" && name != "OPTARG" && name != "SECONDS") {
+	if !v.IsSet() && !(m != nil && m.pending[name] && !specialString(name) && name != "HOME" && name != "SHLVL" && name != "OPTIND" && name != "OPTARG" && name != "SECONDS") {
 		switch name {
 		case "argv", "status", "IFS":
 		default:

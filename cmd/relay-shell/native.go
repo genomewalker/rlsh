@@ -304,6 +304,7 @@ func native(home string, args []string) error {
 		}
 		host, _ := os.Hostname()
 		for name, value := range map[string]string{
+			"WORDCHARS": defaultWordChars, "SPROMPT": "zsh: correct '%R' to '%r' [nyae]? ",
 			"NULLCMD": "cat", "READNULLCMD": "more", "HOST": host,
 			"TMPPREFIX": "/tmp/zsh", "TIMEFMT": "%J  %U user %S system %P cpu %*E total",
 		} {

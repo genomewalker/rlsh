@@ -96,7 +96,7 @@ func (m *machine) storeTied(t parameterTie, from string, list []string) error {
 }
 
 func tieName(k string) bool {
-	if !namePattern.MatchString(k) || pathPeer(k) != "" {
+	if !namePattern.MatchString(k) || specialString(k) || pathPeer(k) != "" {
 		return false
 	}
 	switch k {

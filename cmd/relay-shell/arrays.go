@@ -30,6 +30,9 @@ func (m *machine) setArray(name string, list []string) error {
 	if err := m.checkWritable(name); err != nil {
 		return err
 	}
+	if specialString(name) {
+		return declarationError{"", name + ": attempt to assign array value to non-array"}
+	}
 	if !m.canAssignArray(name) {
 		return fmt.Errorf("cannot assign array to %s", name)
 	}
