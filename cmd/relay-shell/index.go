@@ -194,7 +194,7 @@ func indexFields(cfg *expand.Config, expr syntax.ArithmExpr) (syntax.ArithmExpr,
 	if !visit(expr, 0) || !needed {
 		return expr, nil
 	}
-	tree, err := resolveArithmeticFields(expr, empty, text)
+	tree, err := resolveArithmeticFields(expr, empty, text, nil, 0)
 	if err != nil && strings.HasPrefix(err.Error(), "bad math expression: ") {
 		return nil, declarationError{"", err.Error()}
 	}

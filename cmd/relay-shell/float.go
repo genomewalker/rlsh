@@ -332,7 +332,7 @@ func arithmeticLength(cfg *expand.Config, w *syntax.Word) (*syntax.Word, error) 
 // Explicit numeric parameters and nested arithmetic expand left to right
 // before evaluating the outer operators. Bare names stay live. Only
 // arithmetic parsed from source can run here, never stored shell text.
-func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (syntax.ArithmExpr, error) {
+func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr, right uint) (syntax.ArithmExpr, error) {
 	if expr == nil {
 		return nil, nil
 	}
@@ -352,7 +352,7 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) 
 		return expr, nil
 	}
 	var excerpts groupExcerpts
-	var irregular map[*syntax.Word]string
+	var irregular, display map[*syntax.Word]string
 	// Only explicit expansions contribute fields to surrounding math.
 	// Keep bare names as reads at evaluation time, including after writes.
 	fields := func(w *syntax.Word, value string) *syntax.Word {
@@ -420,7 +420,7 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) 
 			if v := numericLiteral(value); v != nil {
 				return v, nil
 			}
-			if value == "" || strings.ContainsAny(value, " \t\n,+-*/%") {
+			if value == "" || strings.ContainsAny(value, " \t\n,+-*/%@") {
 				return fields(x, value), nil
 			}
 		}
@@ -437,7 +437,15 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) 
 			}
 			if v.Kind == expand.String {
 				value := v.Str
-				if value == "" || strings.ContainsAny(value, " \t\n,+-*/%") {
+				// Keep subsequent parameter text for error excerpts. Looking
+				// it up again could advance a special parameter twice.
+				if irregular != nil {
+					if display == nil {
+						display = make(map[*syntax.Word]string)
+					}
+					display[x] = value
+				}
+				if value == "" || strings.ContainsAny(value, " \t\n,+-*/%@") {
 					return fields(x, value), nil
 				}
 			}
@@ -454,7 +462,7 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) 
 	if err != nil || len(irregular) == 0 {
 		return prepared, err
 	}
-	return resolveMathFields(prepared, irregular)
+	return resolveArithmeticFields(prepared, irregular, nil, display, right)
 }
 
 func (m *machine) arithmeticParam(x *syntax.Word) *syntax.Word {
@@ -489,6 +497,10 @@ func numericLiteral(value string) *syntax.Word {
 }
 
 func arithmeticText(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
+	return arithmeticTextAt(cfg, expr, 0)
+}
+
+func arithmeticTextAt(cfg *expand.Config, expr syntax.ArithmExpr, right uint) (string, error) {
 	if e, ok := cfg.Env.(arithmeticEnv); ok {
 		local := *cfg
 		local.Env = e.wordEnv
@@ -496,7 +508,7 @@ func arithmeticText(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) 
 	}
 	if env, ok := cfg.Env.(wordEnv); ok && env.machine != nil {
 		var err error
-		expr, err = env.machine.prepareArithmetic(cfg, expr)
+		expr, err = env.machine.prepareArithmetic(cfg, expr, right)
 		if err != nil {
 			return "", err
 		}
@@ -710,7 +722,11 @@ func (m numericEvaluator) needed(expr syntax.ArithmExpr, depth int) bool {
 // Arithmetic commands and loop conditions test the full result for zero.
 // The integer evaluator retains its own radix and short-circuit handling.
 func (m *machine) arithmeticNumber(cfg *expand.Config, expr syntax.ArithmExpr) (formatValue, error) {
-	expr, err := m.prepareArithmetic(cfg, expr)
+	return m.arithmeticNumberAt(cfg, expr, 0)
+}
+
+func (m *machine) arithmeticNumberAt(cfg *expand.Config, expr syntax.ArithmExpr, right uint) (formatValue, error) {
+	expr, err := m.prepareArithmetic(cfg, expr, right)
 	if err != nil {
 		return formatValue{}, err
 	}
@@ -738,6 +754,7 @@ type mathFields struct {
 	expected string
 	tail     strings.Builder
 	end      uint
+	groups   int
 }
 
 func (f *mathFields) token(s string) {
@@ -780,8 +797,14 @@ func (f *mathFields) operator(at uint, op string, post bool) {
 		return
 	}
 	if f.then && op == "," {
-		f.err = fmt.Errorf("bad math expression: ':' expected")
+		f.err = errConditionalColon
 		return
+	}
+	switch op {
+	case "(":
+		f.groups++
+	case ")":
+		f.groups--
 	}
 	f.token(op)
 	f.need = !post && op != ")"
@@ -809,6 +832,9 @@ func (f *mathFields) expand(value string, stored bool) {
 		operators += "()<>!="
 	}
 	delimiters := " \t\n" + operators
+	if !stored {
+		delimiters += "@"
+	}
 	for value = strings.TrimLeft(value, " \t\n"); value != "" && f.err == nil; value = strings.TrimLeft(value, " \t\n") {
 		if stored {
 			if strings.HasPrefix(value, "++") || strings.HasPrefix(value, "--") {
@@ -824,6 +850,22 @@ func (f *mathFields) expand(value string, stored bool) {
 				}
 				return
 			}
+		}
+		// In an explicit expansion @ terminates the arithmetic input.
+		// A pending operator takes precedence over the invalid byte.
+		if !stored && value[0] == '@' {
+			switch {
+			case f.need && f.shape.Len() > 0 && !bytes.HasSuffix(f.shape.Bytes(), []byte("( ")):
+				f.expected = "operand"
+				f.diagnostic(0, value)
+			case f.then:
+				f.err = errConditionalColon
+			case f.groups > 0:
+				f.err = fmt.Errorf("bad math expression: ')' expected")
+			default:
+				f.err = fmt.Errorf("bad math expression: illegal character: @")
+			}
+			return
 		}
 		if strings.IndexByte(operators, value[0]) >= 0 {
 			size := 1
@@ -883,13 +925,9 @@ func mathSuffix(w *syntax.Word) string {
 	return ""
 }
 
-func resolveMathFields(expr syntax.ArithmExpr, fields map[*syntax.Word]string) (syntax.ArithmExpr, error) {
-	return resolveArithmeticFields(expr, fields, nil)
-}
-
 // Index fields can disappear or complete a literal power operator.
 // Other expanded text is used here for diagnostics only.
-func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText map[*syntax.Word]string) (syntax.ArithmExpr, error) {
+func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText, display map[*syntax.Word]string, right uint) (syntax.ArithmExpr, error) {
 	f := mathFields{words: make(map[string]*syntax.Word), need: true}
 	// Subscripts restrict which fields can contribute operators.
 	starFields := indexText
@@ -942,34 +980,40 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText map[*synt
 			// A single expanded star immediately after a source star
 			// completes the power token. Keep the same bounded evaluator,
 			// and never parse the expansion as an expression.
-			if op == "*" {
+			if op == "*" && f.expected == "" {
 				// A following power binds more tightly than multiply.
 				// When the intervening field disappears or contributes
 				// a star, Zsh pairs stars from the left before reporting
 				// the leftover operator.
-				if pow, ok := x.Y.(*syntax.BinaryArithm); ok && pow.Op.String() == "**" {
-					if w, ok := pow.X.(*syntax.Word); ok && at+1 == w.Pos().Offset() && w.End().Offset() == pow.OpPos.Offset() {
-						if v, expanded := starFields[w]; expanded && (v == "" || v == "*") {
-							walk(left)
-							f.then = prev
-							emit(at, "**", false)
-							emit(pow.OpPos.Offset()+uint(1-len(v)), "*"+v, false)
-							adjacent = ""
-							walk(pow.Y)
-							return
-						}
-					}
+				operand := x.Y
+				pow, ok := operand.(*syntax.BinaryArithm)
+				if ok && pow.Op.String() == "**" {
+					operand = pow.X
+				} else {
+					pow = nil
 				}
-				if w, ok := x.Y.(*syntax.Word); ok && at+1 == w.Pos().Offset() {
-					v := starFields[w]
-					if v == "*" || indexText == nil && strings.HasPrefix(v, "*") && len(v) <= 4096 {
+				if w, ok := operand.(*syntax.Word); ok && at+1 == w.Pos().Offset() {
+					v, expanded := starFields[w]
+					emptyPower := expanded && v == "" && pow != nil && w.End().Offset() == pow.OpPos.Offset()
+					if emptyPower || v == "*" || indexText == nil && strings.HasPrefix(v, "*") && len(v) <= 4096 {
 						walk(left)
 						f.then = prev
 						emit(at, "**", false)
 						adjacent = ""
 						// Only the leading star joins the source token.
 						// Keep the remainder in the numeric field parser.
-						f.expand(v[1:], false)
+						if !emptyPower {
+							f.expand(v[1:], false)
+						}
+						f.end = w.End().Offset()
+						if pow != nil {
+							if emptyPower {
+								emit(pow.OpPos.Offset()+1, "*", false)
+							} else {
+								emit(pow.OpPos.Offset(), "**", false)
+							}
+							walk(pow.Y)
+						}
 						return
 					}
 				}
@@ -1042,6 +1086,9 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText map[*synt
 			if f.expected != "" {
 				if !ok {
 					value = x.Lit()
+					if text, found := display[x]; found {
+						value = text
+					}
 				}
 				f.diagnostic(at, value)
 			} else if ok {
@@ -1075,6 +1122,11 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText map[*synt
 		}
 	}
 	walk(expr)
+	// The arithmetic AST omits whitespace before the closing delimiter.
+	// Keep that gap in the bounded diagnostic, never in the parser input.
+	if f.expected != "" && right > f.end {
+		f.diagnostic(right, "")
+	}
 	tree, err := f.tree()
 	// Joining source signs across an empty field must not create
 	// a writable counter in a subscript.

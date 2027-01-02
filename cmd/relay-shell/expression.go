@@ -95,11 +95,12 @@ func (m *machine) expression(s *syntax.Stmt, cfg *expand.Config) {
 	case *syntax.ArithmCmd:
 		cfg.Env = arithmeticEnv{cfg.Env.(wordEnv), m, new(int)}
 		var n formatValue
-		n, err = m.arithmeticNumber(cfg, x.X)
+		n, err = m.arithmeticNumberAt(cfg, x.X, x.Right.Offset())
 		ok = n.number() != 0
 		// Arithmetic commands report math errors as status 2. Unlike
 		// failed word expansion, they do not abandon the enclosing block.
-		if err != nil && (err.Error() == "division by zero" || err == errBadFloatConstant || arithmeticDiagnostic(err)) {
+		if err != nil && (err.Error() == "division by zero" || err == errBadFloatConstant || arithmeticDiagnostic(err) ||
+			strings.HasPrefix(err.Error(), "bad math expression: ")) {
 			m.reportCommandError("", err)
 			m.status = 2
 			m.checkFailure()

@@ -1523,7 +1523,7 @@ func (result *wordResult) expandWords(cfg *expand.Config, fields bool, mode oper
 					changed = true
 				}
 				if ar, ok := part.(*syntax.ArithmExp); ok {
-					formatted, err := arithmeticText(cfg, ar.X)
+					formatted, err := arithmeticTextAt(cfg, ar.X, ar.Right.Offset())
 					if err != nil {
 						if err.Error() == errExpansionDivision.Error() {
 							return errExpansionDivision
