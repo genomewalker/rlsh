@@ -11,6 +11,7 @@ import (
 // always a table key. It is never a filename or a request to invoke Zsh.
 var moduleFeatures = map[string][]string{
 	"zsh/main":         nil,
+	"zsh/sched":        {"b:sched", "p:zsh_scheduled_events"},
 	"zsh/termcap":      {"b:echotc", "p:termcap"},
 	"zsh/terminfo":     {"b:echoti", "p:terminfo"},
 	"zsh/zle":          {"b:bindkey", "b:vared", "b:zle"},
@@ -77,6 +78,10 @@ func (m *machine) removedBuiltin(name string) bool {
 }
 
 func (m *machine) loadParameter(name string) {
+	if name == "zsh_scheduled_events" {
+		m.modules().load("zsh/sched")["p:"+name] = true
+		return
+	}
 	m.modules().load("zsh/parameter")["p:"+name] = true
 }
 
@@ -107,6 +112,10 @@ func (m *machine) unloadModule(mod string) error {
 	if mod == "zsh/zle" {
 		m.keys = nil
 		m.widgets = nil
+	}
+	if mod == "zsh/sched" {
+		m.scheduled = nil
+		delete(m.lazyParams, "zsh_scheduled_events")
 	}
 	if mod == "zsh/compctl" {
 		m.compctls = nil
@@ -208,6 +217,9 @@ func (m *machine) zmodload(args []string) int {
 			active := s.load(mod)
 			for _, feature := range features {
 				active[feature] = true
+				if feature == "p:zsh_scheduled_events" {
+					m.markLazyParameter("zsh_scheduled_events", paramLoaded)
+				}
 			}
 		}
 	}
@@ -265,6 +277,9 @@ func (m *machine) moduleFeatureCommand(o moduleOptions, mod string, args []strin
 		for feature, on := range selected {
 			if on || active[feature] {
 				active[feature] = on
+				if on && feature == "p:zsh_scheduled_events" {
+					m.markLazyParameter("zsh_scheduled_events", paramLoaded)
+				}
 				if !on && strings.HasPrefix(feature, "b:") {
 					delete(m.disabledBuiltins, feature[2:])
 				}

@@ -55,6 +55,8 @@ func (m *machine) pushEvalTrace() func() {
 
 func (m *machine) dynamicArrayParameter(k string) bool {
 	switch k {
+	case "zsh_scheduled_events":
+		return !m.localParameter(k) && m.lazyParams[k] != paramRemoved && !m.loadedModules.removed("zsh/sched", "p:"+k)
 	case "reswords", "dis_reswords", "funcstack", "funcfiletrace", "funcsourcetrace", "functrace":
 		return !m.localParameter(k) && m.lazyParams[k] != paramRemoved
 	}
@@ -63,6 +65,9 @@ func (m *machine) dynamicArrayParameter(k string) bool {
 
 func (m *machine) dynamicArrayValues(k string) []string {
 	m.markLazyParameter(k, paramLoaded)
+	if k == "zsh_scheduled_events" {
+		return m.scheduledValues()
+	}
 	if k == "reswords" || k == "dis_reswords" {
 		return m.reservedNames(k == "dis_reswords")
 	}

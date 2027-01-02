@@ -235,12 +235,15 @@ func (m *machine) zle(args []string) error {
 			return fmt.Errorf("file descriptor handlers require Zsh")
 		}
 	case 'I', 'R':
-		if m.editing == nil {
+		if m.editing == nil && m.idleWidget == nil {
 			m.status = 1
 		}
 	default:
 		if m.editing != nil {
 			return m.editing.action(m, args)
+		}
+		if m.idleWidget != nil {
+			return m.idleWidget(args)
 		}
 		if len(args) != 0 {
 			return fmt.Errorf("widgets can only be called when ZLE is active")

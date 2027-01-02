@@ -97,7 +97,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		}
 	case "dirstack", "nameddirs":
 		special, hidden = true, true
-	case "reswords", "dis_reswords", "funcstack", "funcfiletrace", "funcsourcetrace", "functrace":
+	case "zsh_scheduled_events", "reswords", "dis_reswords", "funcstack", "funcfiletrace", "funcsourcetrace", "functrace":
 		if e.machine != nil && e.machine.dynamicArrayParameter(name) {
 			special, hidden, readonly = true, true, true
 		}
@@ -220,7 +220,7 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 			if !v.IsSet() {
 				return
 			}
-		case "reswords", "dis_reswords", "funcstack", "funcfiletrace", "funcsourcetrace", "functrace":
+		case "zsh_scheduled_events", "reswords", "dis_reswords", "funcstack", "funcfiletrace", "funcsourcetrace", "functrace":
 			if !single && e.machine.dynamicArrayParameter(k) {
 				v = expand.Variable{Set: true, Kind: expand.Indexed}
 			} else {
@@ -268,7 +268,7 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 		k, _, _ := strings.Cut(pair, "=")
 		add(k)
 	}
-	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv status pipestatus reswords dis_reswords funcstack funcfiletrace funcsourcetrace functrace aliases galiases saliases dis_aliases dis_galiases dis_saliases builtins dis_builtins commands functions functions_source options widgets termcap terminfo history HISTCMD HISTSIZE SAVEHIST modules parameters COLUMNS LINES LINENO OPTIND OPTARG") {
+	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv status pipestatus zsh_scheduled_events reswords dis_reswords funcstack funcfiletrace funcsourcetrace functrace aliases galiases saliases dis_aliases dis_galiases dis_saliases builtins dis_builtins commands functions functions_source options widgets termcap terminfo history HISTCMD HISTSIZE SAVEHIST modules parameters COLUMNS LINES LINENO OPTIND OPTARG") {
 		add(k)
 	}
 	return table

@@ -12,7 +12,11 @@ import (
 )
 
 type widgetKey struct{ name, function, keys string }
+
+var scheduleWake widgetKey
+
 type lineEdit struct {
+	scheduled bool
 	widgetKey
 	line       []rune
 	pos        int
@@ -100,7 +104,7 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 		}
 		if c == readline.CharDelete {
 			if w := r.widget.Swap(nil); w != nil {
-				if b.editor.Operation.IsInCompleteSelectMode() {
+				if w != &scheduleWake && b.editor.Operation.IsInCompleteSelectMode() {
 					return 0, false
 				}
 				key = w
@@ -173,7 +177,7 @@ func (r *editorInput) attach(cfg *readline.Config) *widgetBridge {
 		if c != readline.CharBell || key == nil {
 			return nil, 0, false
 		}
-		e := &lineEdit{widgetKey: *key, line: line, pos: pos}
+		e := &lineEdit{widgetKey: *key, scheduled: key == &scheduleWake, line: line, pos: pos}
 		key = nil
 		b.requests <- e
 		<-b.replies
@@ -247,6 +251,15 @@ func (m *machine) editLine(b *widgetBridge, draft, context, initName, finishName
 func (m *machine) readEditor(b *widgetBridge, draft, context string) (string, error) {
 	b.empty.Store(draft == "")
 	b.cursor.Store(int64(utf8.RuneCountInString(draft)))
+	arm := func() {
+		var next int64
+		if len(m.scheduled) > 0 {
+			next = max(1, m.scheduled[0].When)
+		}
+		b.input.deadline.Store(next)
+	}
+	arm()
+	defer b.input.deadline.Store(0)
 	var line string
 	var err error
 	done := make(chan struct{})
@@ -264,10 +277,30 @@ func (m *machine) readEditor(b *widgetBridge, draft, context string) (string, er
 			}
 			return line, err
 		case e := <-b.requests:
-			m.runWidget(e, context)
+			if e.scheduled {
+				// Idle timers run in shell scope, without widget locals.
+				status, pipe := m.status, m.pipe
+				m.idleWidget = func(args []string) error {
+					if len(args) == 0 {
+						return nil
+					}
+					w, _ := m.widgets.lookup(args[0])
+					e.widgetKey = widgetKey{name: args[0], function: w.Function}
+					defer m.enterWidget(e, context)()
+					return e.action(m, args)
+				}
+				m.runScheduled(b)
+				m.idleWidget = nil
+				if !m.done && !m.interrupted {
+					m.status, m.pipe = status, pipe
+				}
+			} else {
+				m.runWidget(e, context)
+			}
 			if m.done || m.interrupted {
 				e.next = readline.CharInterrupt
 			}
+			arm()
 			b.replies <- struct{}{}
 		}
 	}
@@ -275,14 +308,25 @@ func (m *machine) readEditor(b *widgetBridge, draft, context string) (string, er
 
 func (m *machine) runWidget(e *lineEdit, context string) {
 	status, pipe := m.status, m.pipe
-	saved := map[string]savedLocal{}
 	defer func() {
-		m.editing = nil
-		m.restoreLocals(saved)
 		if !m.done && !m.interrupted {
 			m.status, m.pipe = status, pipe
 		}
 	}()
+	defer m.enterWidget(e, context)()
+	if w, _ := m.widgets.lookup(e.name); w.Completion != "" {
+		e.completeWidget(m, w, nil)
+	} else if e.function == "" {
+		if err := e.action(m, []string{e.name}); err != nil {
+			m.fail(err)
+		}
+	} else {
+		m.callWidget(e.function, nil)
+	}
+}
+
+func (m *machine) enterWidget(e *lineEdit, context string) func() {
+	saved := map[string]savedLocal{}
 	// Shadow existing parameters, including exported and typed names.
 	// The input itself never becomes shell source during dispatch.
 	for k, v := range map[string]string{
@@ -309,14 +353,9 @@ func (m *machine) runWidget(e *lineEdit, context string) {
 	m.types["CURSOR"] = integerKind(10)
 	m.editing = e
 	e.sync(m)
-	if w, _ := m.widgets.lookup(e.name); w.Completion != "" {
-		e.completeWidget(m, w, nil)
-	} else if e.function == "" {
-		if err := e.action(m, []string{e.name}); err != nil {
-			m.fail(err)
-		}
-	} else {
-		m.callWidget(e.function, nil)
+	return func() {
+		m.editing = nil
+		m.restoreLocals(saved)
 	}
 }
 

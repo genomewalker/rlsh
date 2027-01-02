@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 	syncatomic "sync/atomic"
+	"time"
 
 	"github.com/chzyer/readline"
 	"golang.org/x/sys/unix"
@@ -59,6 +60,7 @@ type editorInput struct {
 	ready           func() bool
 	widget          syncatomic.Pointer[widgetKey]
 	resume          syncatomic.Int32
+	deadline        syncatomic.Int64
 }
 
 func newEditorInput() *editorInput {
@@ -216,6 +218,23 @@ func (r *editorInput) Read(p []byte) (int, error) {
 		}
 	}
 	for len(r.output) == 0 {
+		// Only wake between keys. Like a bound widget, the synthetic key
+		// pauses the terminal reader until the shell has handled the event.
+		if when := r.deadline.Load(); when != 0 && r.pending == "" && r.raw.Buffered() == 0 {
+			wait := time.Until(time.Unix(when, 0))
+			if wait <= 0 {
+				r.widget.Store(&scheduleWake)
+				p[0] = readline.CharDelete
+				return 1, nil
+			}
+			n, err := unix.Poll([]unix.PollFd{{Fd: 0, Events: unix.POLLIN}}, int(min(wait/time.Millisecond+1, 60000)))
+			if err == unix.EINTR || err == nil && n == 0 {
+				continue
+			}
+			if err != nil {
+				return 0, err
+			}
+		}
 		c, err := r.take()
 		if err != nil {
 			return 0, err
