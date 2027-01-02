@@ -111,7 +111,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		special = true
 	case "HISTSIZE", "SAVEHIST", "SHLVL", "OPTIND":
 		kind, special = "integer", true
-	case "status", "?", "#", "$", "!", subshellLevel:
+	case "ARGC", "PPID", "status", "?", "#", "$", "!", subshellLevel:
 		kind, special, readonly = "integer", true, true
 	case "argv":
 		kind, special = "array", true
@@ -270,7 +270,7 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 		k, _, _ := strings.Cut(pair, "=")
 		add(k)
 	}
-	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv status pipestatus zsh_scheduled_events reswords dis_reswords funcstack funcfiletrace funcsourcetrace functrace aliases galiases saliases dis_aliases dis_galiases dis_saliases builtins dis_builtins commands functions functions_source options widgets termcap terminfo history HISTCMD HISTSIZE SAVEHIST modules parameters COLUMNS LINES LINENO OPTIND OPTARG") {
+	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv ARGC PPID status pipestatus zsh_scheduled_events reswords dis_reswords funcstack funcfiletrace funcsourcetrace functrace aliases galiases saliases dis_aliases dis_galiases dis_saliases builtins dis_builtins commands functions functions_source options widgets termcap terminfo history HISTCMD HISTSIZE SAVEHIST modules parameters COLUMNS LINES LINENO OPTIND OPTARG") {
 		add(k)
 	}
 	return table

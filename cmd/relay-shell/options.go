@@ -243,6 +243,7 @@ func (m *machine) childProgram(body *bytes.Buffer, start int, zero string, args 
 	if m.loadedModules != nil || len(m.aliasText)+len(m.globalAliases)+len(m.suffixAliases)+len(m.lazyParams) > 0 || m.aliasOrder.Buckets > aliasBuckets || m.suffixOrder.Buckets > suffixBuckets {
 		prelude = "@aliases:" + m.childAliases() + "\n" + prelude
 	}
+	header = "@ppid:" + strconv.Itoa(m.parentPID) + "\n" + header
 	argv := append(m.nativeCommand(), "--child", strconv.Itoa(m.shellPID), strconv.Itoa(m.status), header+prelude, "-c", text[start:], zero)
 	return append(argv, args...)
 }

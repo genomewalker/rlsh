@@ -98,11 +98,13 @@ func (m *machine) markPending(k string) {
 type readonlyError string
 
 func (k readonlyError) Error() string { return "read-only variable: " + string(k) }
+func processInteger(k string) bool    { return k == "ARGC" || k == "PPID" }
+
 func (m *machine) checkWritable(k string) error {
 	if m.privateWithoutOuter(k) {
 		return declarationError{"", k + ": can't change parameter attribute"}
 	}
-	if m.readonly[k] || (k == "modules" || k == "parameters" || k == "history" || k == "HISTCMD" || m.widgetParameter(k) || k == "termcap" || k == "terminfo") && !m.localParameter(k) || m.functionSourceParameter(k) || m.dynamicArrayParameter(k) {
+	if processInteger(k) || m.readonly[k] || (k == "modules" || k == "parameters" || k == "history" || k == "HISTCMD" || m.widgetParameter(k) || k == "termcap" || k == "terminfo") && !m.localParameter(k) || m.functionSourceParameter(k) || m.dynamicArrayParameter(k) {
 		return readonlyError(k)
 	}
 	return nil
@@ -348,7 +350,7 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 			}
 			continue
 		}
-		if k == contextScalar || k == contextArray || k == subshellLevel {
+		if processInteger(k) || k == contextScalar || k == contextArray || k == subshellLevel {
 			if opts.readonly < 0 {
 				return declarationError{variant, k + ": can't change type of a special parameter"}
 			}
@@ -1184,7 +1186,7 @@ func (m *machine) loadShellVars(child bool) {
 			}
 		}
 	}
-	for _, k := range []string{contextScalar, contextArray, subshellLevel} {
+	for _, k := range []string{contextScalar, contextArray, subshellLevel, "ARGC", "PPID"} {
 		if flag, ok := in.ContextLocals[k]; ok {
 			if m.contextLocals == nil {
 				m.contextLocals = map[string]bool{}

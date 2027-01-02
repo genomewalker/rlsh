@@ -91,7 +91,7 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 			}
 			continue
 		}
-		if (name == "modules" || name == "parameters" || name == "history" || name == "HISTCMD" || m.widgetParameter(name) || name == "termcap" || name == "terminfo") && !m.localParameter(name) || m.functionSourceParameter(name) || m.dynamicArrayParameter(name) {
+		if processInteger(name) || (name == "modules" || name == "parameters" || name == "history" || name == "HISTCMD" || m.widgetParameter(name) || name == "termcap" || name == "terminfo") && !m.localParameter(name) || m.functionSourceParameter(name) || m.dynamicArrayParameter(name) {
 			if indexed {
 				m.reportCommandError("", readonlyError(strings.TrimSuffix(sub, "]")))
 				m.interrupted = true

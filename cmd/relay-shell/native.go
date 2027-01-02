@@ -88,7 +88,7 @@ type machine struct {
 	descriptors                      [descriptorLimit]*os.File
 	stdoutFailed                     bool
 	streamCopies                     []<-chan error
-	shellPID, lastBG                 int
+	shellPID, parentPID, lastBG      int
 	background                       scriptJobs
 	allowUnmatched, nullGlob, noGlob bool
 	arrays                           map[string][]string
@@ -326,6 +326,7 @@ func native(home string, args []string) error {
 	stageLine := -1
 	var stageLines []int
 	m.shellPID = os.Getpid()
+	m.parentPID = os.Getppid()
 	if len(args) >= 6 && args[0] == "--child" && args[4] == "-c" {
 		pid, err := strconv.Atoi(args[1])
 		if err != nil || pid <= 0 {
@@ -336,6 +337,16 @@ func native(home string, args []string) error {
 			return err
 		}
 		m.shellPID = pid
+		// PPID, like $$, refers to the original shell across internal stages.
+		if header, ok := strings.CutPrefix(args[3], "@ppid:"); ok {
+			raw, prelude, found := strings.Cut(header, "\n")
+			parent, err := strconv.Atoi(raw)
+			if !found || err != nil || parent < 0 {
+				return errors.New("invalid shell parent pid")
+			}
+			m.parentPID = parent
+			args[3] = prelude
+		}
 		m.preparsed = true
 		// The first n arguments after $0 are the already-expanded builtin
 		// words. Leave the caller's positional parameters for eval/source.
@@ -1699,8 +1710,13 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 		value = e.optionFlags()
 	case "0":
 		value = e.zero
-	case "#":
+	case "#", "ARGC":
 		value = strconv.Itoa(len(e.args))
+	case "PPID":
+		if e.machine == nil {
+			return shellString(strconv.Itoa(os.Getppid()))
+		}
+		value = strconv.Itoa(e.machine.parentPID)
 	case "@", "*", "argv":
 		return expand.Variable{Set: true, Kind: expand.Indexed, List: e.args}
 	case "?", "status":

@@ -436,5 +436,5 @@ func (m *machine) declarationAttributes(k string, st varState, filter string) (s
 }
 
 func (m *machine) skipReplay(k string) bool {
-	return m.privateParameter(k) || k == contextScalar || k == contextArray || k == subshellLevel || (k == "HISTCMD" || k == "history") && !m.localParameter(k)
+	return processInteger(k) || m.privateParameter(k) || k == contextScalar || k == contextArray || k == subshellLevel || (k == "HISTCMD" || k == "history") && !m.localParameter(k)
 }
