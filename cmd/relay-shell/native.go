@@ -72,6 +72,7 @@ type machine struct {
 	preparsed                        bool
 	commandAliases                   aliasSnapshot
 	lazyParams                       map[string]lazyParamState
+	groupOrder                       []string
 	scheduled                        []scheduledEvent
 	watchState                       loginWatch
 	loadedModules                    moduleState

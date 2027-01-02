@@ -95,6 +95,10 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		if v.Kind == expand.Associative && e.assoc[name] == nil {
 			special, hidden, readonly = true, true, name == "builtins" || name == "dis_builtins" || name == "history" || name == "widgets" || name == "termcap" || name == "terminfo" || name == "modules" || name == "parameters" || name == "functions_source" || name == "dis_functions_source"
 		}
+	case "userdirs", "usergroups":
+		if m != nil && m.accountParameter(name) {
+			special, hidden, readonly = true, true, true
+		}
 	case "dirstack", "nameddirs":
 		special, hidden = true, true
 	case "keymaps", "zsh_scheduled_events", "patchars", "dis_patchars", "reswords", "dis_reswords", "funcstack", "funcfiletrace", "funcsourcetrace", "functrace":
@@ -164,7 +168,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	} else if m != nil && m.tiedPeer(name) != "" {
 		out.WriteString("-tied")
 	}
-	if m != nil && (kind == "scalar" || kind == "float" || kind == "integer" || m.pending[name]) {
+	if m != nil && (kind == "scalar" || kind == "float" || kind == "integer" || m.accountParameter(name) || m.pending[name]) {
 		if st := m.varState(name); st.exported || st.pending || (name == contextScalar || name == subshellLevel || name == "TTYIDLE") && (contextExported(name) || m.contextLocals[name]) {
 			out.WriteString("-export")
 		}
@@ -237,8 +241,8 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 			} else {
 				v = e.rawVariable(k)
 			}
-		case "functions_source", "dis_functions_source":
-			if !single && e.machine.functionSourceParameter(k) {
+		case "functions_source", "dis_functions_source", "usergroups", "userdirs":
+			if !single && e.machine.readonlyTable(k) {
 				v = expand.Variable{Set: true, Kind: expand.Associative}
 			} else {
 				v = e.rawVariable(k)
@@ -279,7 +283,7 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 		k, _, _ := strings.Cut(pair, "=")
 		add(k)
 	}
-	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv ARGC PPID status pipestatus TRY_BLOCK_ERROR TRY_BLOCK_INTERRUPT WATCH watch keymaps zsh_scheduled_events patchars dis_patchars reswords dis_reswords funcstack funcfiletrace funcsourcetrace functrace aliases galiases saliases dis_aliases dis_galiases dis_saliases builtins dis_builtins commands functions dis_functions functions_source dis_functions_source options widgets termcap terminfo history HISTCMD HISTSIZE SAVEHIST modules parameters COLUMNS LINES LINENO OPTIND OPTARG") {
+	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv ARGC PPID status pipestatus TRY_BLOCK_ERROR TRY_BLOCK_INTERRUPT WATCH watch keymaps zsh_scheduled_events patchars dis_patchars reswords dis_reswords funcstack funcfiletrace funcsourcetrace functrace aliases galiases saliases dis_aliases dis_galiases dis_saliases builtins dis_builtins commands functions dis_functions functions_source dis_functions_source usergroups userdirs options widgets termcap terminfo history HISTCMD HISTSIZE SAVEHIST modules parameters COLUMNS LINES LINENO OPTIND OPTARG") {
 		add(k)
 	}
 	return table

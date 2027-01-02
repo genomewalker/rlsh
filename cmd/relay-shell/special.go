@@ -101,6 +101,19 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 		}
 		m.modules().load(mod)["p:widgets"] = true
 		return m.widgets.parameters(), true
+	case "userdirs", "usergroups":
+		if !m.accountParameter(name) {
+			return nil, false
+		}
+		m.loadParameter(name)
+		if name == "userdirs" {
+			// The system Zsh on macOS leaves this table empty, including after
+			// tilde expansion. Explicit hash -d entries belong to nameddirs.
+			return map[string]string{}, true
+		}
+		table, keys := membership()
+		m.groupOrder = keys
+		return table, true
 	case "history":
 		if m.localParameter(name) {
 			return nil, false

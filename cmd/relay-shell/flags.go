@@ -515,11 +515,14 @@ func (f paramFlags) entries(env expand.Environ, name string, a map[string]string
 		buckets *= 4
 	}
 	historyOrder := false
+	var groupOrder []string
 	var order assocOrder
 	if e, ok := env.(wordEnv); ok && e.machine != nil {
 		historyOrder = name == "history" && !e.machine.localParameter(name)
 		m := e.machine
-		if m.aliasParameter(name) {
+		if name == "usergroups" && m.accountParameter(name) && len(keys) == len(m.groupOrder) {
+			groupOrder = m.groupOrder
+		} else if m.aliasParameter(name) {
 			order = m.aliasOrder
 			if name == "saliases" || name == "dis_saliases" {
 				order = m.suffixOrder
@@ -530,7 +533,9 @@ func (f paramFlags) entries(env expand.Environ, name string, a map[string]string
 			order = o
 		}
 	}
-	if historyOrder {
+	if groupOrder != nil {
+		copy(keys, groupOrder)
+	} else if historyOrder {
 		sort.Slice(keys, func(i, j int) bool {
 			a, _ := strconv.Atoi(keys[i])
 			b, _ := strconv.Atoi(keys[j])
