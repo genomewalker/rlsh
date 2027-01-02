@@ -79,7 +79,12 @@ const (
 	sliceArithmetic
 	parameterIndex
 	assignmentIndex
+	quotedAssignmentIndex
 )
+
+func (m indexMode) assignment() bool {
+	return m == assignmentIndex || m == quotedAssignmentIndex
+}
 
 func (m indexMode) restricted() bool {
 	return m == restrictedIndex || m == elementIndex || m.slice()
@@ -304,29 +309,33 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 				f, _ := strconv.ParseFloat(raw, 64)
 				return formatValue{f: f, real: true}, nil
 			}
-			if mode == assignmentIndex {
+			if mode.assignment() {
 				if head, tail, ok := strings.Cut(raw, `\ `); ok && head != "" && strings.Trim(tail, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") == "" {
 					raw = head
 				}
 			}
 		case *syntax.SglQuoted:
-			if mode != assignmentIndex || p.Dollar {
+			if !mode.assignment() || p.Dollar {
 				return zero, errIndex
 			}
 			return zero, declarationError{"", "bad math expression: operand expected at " + string(rune(96)) + mathErrorTail("'"+p.Value+"'") + "'"}
 		case *syntax.DblQuoted:
-			if mode != assignmentIndex || p.Dollar || len(p.Parts) != 1 {
+			if !mode.assignment() || p.Dollar || len(p.Parts) != 1 {
 				return zero, errIndex
 			}
 			lit, ok := p.Parts[0].(*syntax.Lit)
-			if !ok || len(lit.Value) > 4096 || strings.Trim(lit.Value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789. +-*/%\t") != "" {
+			if !ok || len(lit.Value) > 4096 || strings.Trim(lit.Value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789. +-*/%\t!=?:()<>&|^~") != "" {
 				return zero, errIndex
 			}
 			sub, err := parseZshArithmetic(lit.Value, false)
 			if err != nil || sub == nil || int(sub.End().Offset()) != len(strings.TrimRight(lit.Value, " \t")) {
 				return zero, invalidIndexText(cfg, lit.Value, true)
 			}
-			return eval(sub)
+			sub, err = orderArithmetic(sub, depth+1, nil, useCPrecedences(cfg))
+			if err != nil {
+				return zero, err
+			}
+			return evalIndex(cfg, sub, depth+1, false, quotedAssignmentIndex)
 		case *syntax.ParamExp:
 			positional = p.Param.Value != "" && strings.Trim(p.Param.Value, "0123456789") == ""
 			if p.Index != nil || p.Exp != nil || p.Repl != nil || p.Slice != nil || p.Excl || !positional && !namePattern.MatchString(p.Param.Value) {
@@ -362,7 +371,7 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 					return checkedIndex(formatValue{i: utf8.RuneCountInString(v.Str)})
 				}
 			}
-			if mode == assignmentIndex && v.Kind == expand.Indexed {
+			if mode.assignment() && v.Kind == expand.Indexed {
 				return zero, arrayIndexError(v.List)
 			}
 			if v.Kind == expand.Indexed || v.Kind == expand.Associative {
@@ -383,7 +392,7 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 					if !next.IsSet() && cfg.NoUnset {
 						return zero, unsetParameter(raw)
 					}
-					if mode == assignmentIndex && next.Kind == expand.Indexed {
+					if mode.assignment() && next.Kind == expand.Indexed {
 						return zero, arrayIndexError(next.List)
 					}
 					if next.Kind == expand.Indexed || next.Kind == expand.Associative {
@@ -416,7 +425,7 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 				return checkedIndex(formatValue{f: f, real: true})
 			}
 		}
-		if mode == assignmentIndex {
+		if mode.assignment() {
 			return zero, invalidIndexText(cfg, raw, false)
 		}
 		return zero, errIndex
@@ -445,12 +454,13 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 			return numericTruth(a.number() == 0), nil
 		}
 	case *syntax.BinaryArithm:
-		// Slices and arithmetic element targets allow comparisons and
-		// branches without permitting writes to their operands.
+		// Assignment subscripts can contain equality and conditional
+		// expressions without granting write access to their operands.
 		op := x.Op.String()
 		switch op {
 		case "&&", "||", "?", "<", "<=", ">", ">=", "==", "!=":
-			if !direct && !mode.slice() && mode != elementIndex {
+			plain := mode == assignmentIndex && (op == "==" || op == "!=" || op == "?")
+			if !direct && !mode.slice() && mode != elementIndex && mode != quotedAssignmentIndex && !plain {
 				return zero, errIndex
 			}
 		case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "**":
@@ -519,7 +529,7 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 		n, err := numericBinary(op, a, b)
 		if err != nil {
 			if (op == "/" || op == "%") && !a.real && !b.real && b.i == 0 {
-				if mode == assignmentIndex || mode.slice() {
+				if mode.assignment() || mode.slice() {
 					return zero, errExpansionDivision
 				}
 				return zero, err
