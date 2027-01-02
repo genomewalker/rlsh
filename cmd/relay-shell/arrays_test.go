@@ -113,6 +113,26 @@ func TestPositionalSlices(t *testing.T) {
 	}
 }
 
+func TestSliceModifiers(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`h=2; v=a/b/c; print -r -- "${v:h}" "${v: h}" "${v:1:h}" "${v:1: h}"`, "a/b b/c /b /b\n"},
+		{`a=(a/b c/d e/f); printf "<%s>" "${a:1:t}" "${a[@]:1:t}"`, "<c/d e/f><d><f>"},
+		{`f() { print -r -- "${1: i:t}"; }; i=1; f a/b; f c/d`, "b\nd\n"},
+		{`if false; then print "${v:i}"; fi; print ok`, "ok\n"},
+	} {
+		out, status, err := runCaseProgram(t, tc.src)
+		if err != nil || status != 0 || out != tc.want {
+			t.Errorf("%s: got %q status %d err %v", tc.src, out, status, err)
+		}
+	}
+	for _, expr := range []string{"${@:i++}", "${v:1:i}", "${a[@]:t:2}"} {
+		out, status, err := runCaseProgram(t, `i=1; a=(a/b); v=abc; print "`+expr+`" || print failed; print continued`)
+		if status != 1 || out != "" {
+			t.Errorf("%s: got %q status %d err %v", expr, out, status, err)
+		}
+	}
+}
+
 func TestArraySliceGuards(t *testing.T) {
 	for _, stmt := range []string{"a[i++]=(x)", "a[1,2,3]=(x)", "a[1,v]=()", "a[65536]=(x y)", "a[65536]+=(x)", "a[1,65537]=()"} {
 		src := "i=1; v='1+1'; a=(a b); " + stmt + " || print rejected; print $a $i"

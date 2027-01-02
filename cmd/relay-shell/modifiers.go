@@ -102,26 +102,45 @@ func scanModifiers(s string, braced bool) ([]parameterModifier, int) {
 	return mods, i
 }
 
-func pathModifiers(p *syntax.ParamExp, suffix string) ([]parameterModifier, int) {
-	if p.Short {
-		return parseModifiers(suffix, false)
+func modifierStart(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '&'
+}
+
+// A modifier can follow an offset in the slot normally used for length.
+// Split off the modifier without changing the parsed slice on later calls.
+func bracedModifiers(slice *syntax.Slice) (*syntax.Slice, []parameterModifier, error) {
+	if slice == nil {
+		return nil, nil, nil
 	}
-	if p.Slice == nil {
-		return nil, 0
-	}
-	var s string
-	for _, x := range []syntax.ArithmExpr{p.Slice.Offset, p.Slice.Length} {
-		if x == nil {
-			break
-		}
+	for i, x := range []syntax.ArithmExpr{slice.Offset, slice.Length} {
 		w, ok := x.(*syntax.Word)
-		if !ok || w.Lit() == "" {
-			return nil, 0
+		if !ok {
+			continue
 		}
-		s += ":" + w.Lit()
+		raw := w.Lit()
+		if raw == "" || !modifierStart(raw[0]) {
+			continue
+		}
+		chain := ":" + raw
+		mods, used := scanModifiers(chain, true)
+		if used != len(chain) {
+			msg := "unrecognized modifier"
+			if chain[used] == ':' && used+1 < len(chain) {
+				c := chain[used+1]
+				if c == 's' {
+					msg = "bad substitution"
+				} else {
+					msg += " `" + string(c) + "'"
+				}
+			}
+			return nil, nil, declarationError{"", msg}
+		}
+		if i == 0 {
+			return nil, mods, nil
+		}
+		return &syntax.Slice{Offset: slice.Offset}, mods, nil
 	}
-	mods, _ := parseModifiers(s, true)
-	return mods, 0
+	return slice, nil, nil
 }
 
 var errNoSub = errors.New("no previous substitution")
@@ -268,26 +287,44 @@ func restoreModifiers(p *syntax.ParamExp, src string, masked map[int]bool) error
 	if p.Short || p.Slice == nil || p.Slice.Offset == nil {
 		return nil
 	}
-	start := p.Slice.Offset.Pos()
-	i, j := int(start.Offset()), int(p.End().Offset())-1
-	if i < 1 || j <= i || j >= len(src) || src[i-1] != ':' || src[j] != '}' {
+	j := int(p.End().Offset()) - 1
+	if j < 1 || j >= len(src) || src[j] != '}' {
 		return nil
 	}
-	raw := src[i-1 : j]
-	mods, used := scanModifiers(raw, true)
-	if used != len(raw) {
-		if startsSubstitution(raw[used:]) {
-			return errors.New("bad substitution")
+	for _, field := range []*syntax.ArithmExpr{&p.Slice.Offset, &p.Slice.Length} {
+		if *field == nil {
+			continue
 		}
-		for _, mod := range mods {
-			if mod.kind == 's' {
-				return errors.New("unrecognized modifier")
+		start := (*field).Pos()
+		i := int(start.Offset())
+		if i < 1 || i >= j || !modifierStart(src[i]) {
+			continue
+		}
+		if src[i-1] != ':' {
+			// Preserve a space before a named arithmetic operand when the
+			// printer regenerates a function or a native child's source.
+			*field = groupedArithmetic(*field)
+			continue
+		}
+		raw := src[i-1 : j]
+		mods, used := scanModifiers(raw, true)
+		if used != len(raw) {
+			if startsSubstitution(raw[used:]) {
+				return errors.New("bad substitution")
+			}
+			for _, mod := range mods {
+				if mod.kind == 's' {
+					return errors.New("unrecognized modifier")
+				}
 			}
 		}
-		return nil
+		*field = &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{ValuePos: start, ValueEnd: p.Rbrace, Value: src[i:j]}}}
+		if field == &p.Slice.Offset {
+			p.Slice.Length = nil
+		}
+		delete(masked, i)
+		break
 	}
-	p.Slice = &syntax.Slice{Offset: &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{ValuePos: start, ValueEnd: p.Rbrace, Value: src[i:j]}}}}
-	delete(masked, i)
 	return nil
 }
 

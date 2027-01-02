@@ -696,8 +696,12 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			v = expand.Variable{Kind: expand.Indexed, Set: true, List: paramFlags{}.entries(env, name, v.Map)}
 		}
 	}
-	mods, consumed := pathModifiers(p, suffix)
-	used += consumed
+	slice, mods, modErr := bracedModifiers(p.Slice)
+	if p.Short {
+		var consumed int
+		mods, consumed = parseModifiers(suffix, false)
+		used += consumed
+	}
 	assoc := v.Kind == expand.Associative
 	scalar := !assoc && v.Kind != expand.Indexed
 	transform := p.Repl != nil || removesPattern(p.Exp)
@@ -870,7 +874,8 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	// A short parameter can take path modifiers after its subscript.
 	// used also counts the name in $#name, but suffix excludes it.
 	if p.Short && next != nil && strings.HasPrefix(suffix, "[") && used <= len(next.Value) {
-		mods, consumed = pathModifiers(p, next.Value[used:])
+		var consumed int
+		mods, consumed = parseModifiers(next.Value[used:], false)
 		used += consumed
 	}
 	if p.Excl || p.Names != 0 {
@@ -1029,10 +1034,13 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		count = padLength(value, bytes)
 		list = []string{value}
 	}
-	if p.Slice != nil && len(mods) == 0 {
+	if modErr != nil {
+		return nil, 0, false, modErr
+	}
+	if slice != nil {
 		var err error
 		positionalArray := !scalar && !single && (name == "@" || name == "*" || name == "argv")
-		list, count, err = sliceParameter(cfg, p.Slice, list, count, scalar || single, bytes, positionalArray)
+		list, count, err = sliceParameter(cfg, slice, list, count, scalar || single, bytes, positionalArray)
 		if err != nil {
 			return nil, 0, false, err
 		}
@@ -1241,6 +1249,11 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		}
 	}
 	// Apply colon modifiers before the outer parameter flags.
+	// A quoted array slice retains its joined text. Only an explicit
+	// field selection (e.g. "${a[@]:1:t}") modifies each sliced element.
+	if slice != nil && quotedArray && !flags.splits() {
+		mods = nil
+	}
 	if len(mods) > 0 {
 		context, _ := cfg.Env.(wordEnv)
 		if err := resolveSubstitutions(mods, context.machine); err != nil {
