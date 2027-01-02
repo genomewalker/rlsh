@@ -148,7 +148,7 @@ func (m *machine) printDeclarations(q declQuery) int {
 	status := 0
 	for _, k := range names {
 		// Zsh suppresses the dynamic context in replayable declarations.
-		if m.skipReplay(k) {
+		if m.skipReplay(k) || m.dynamicArrayParameter(k) && k != "keymaps" && k != "zsh_scheduled_events" {
 			continue
 		}
 		if m.watchParameter(k) && m.lazyParams[k] != paramLoaded {

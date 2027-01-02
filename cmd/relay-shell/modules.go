@@ -23,7 +23,7 @@ var moduleFeatures = map[string][]string{
 	"zsh/complete":      {"b:compadd", "b:compset"},
 	"zsh/rlimits":       {"b:limit", "b:ulimit", "b:unlimit"},
 	"zsh/zutil":         {"b:zformat", "b:zparseopts", "b:zregexparse", "b:zstyle"},
-	"zsh/parameter":     strings.Fields("p:aliases p:builtins p:commands p:dirstack p:dis_aliases p:dis_builtins p:dis_functions p:dis_functions_source p:dis_galiases p:dis_reswords p:dis_saliases p:funcfiletrace p:funcsourcetrace p:funcstack p:functions p:functions_source p:functrace p:galiases p:modules p:nameddirs p:options p:parameters p:reswords p:saliases"),
+	"zsh/parameter":     strings.Fields("p:aliases p:builtins p:commands p:dirstack p:dis_aliases p:dis_builtins p:dis_functions p:dis_functions_source p:dis_galiases p:dis_patchars p:dis_reswords p:dis_saliases p:funcfiletrace p:funcsourcetrace p:funcstack p:functions p:functions_source p:functrace p:galiases p:modules p:nameddirs p:options p:parameters p:patchars p:reswords p:saliases"),
 }
 
 var moduleDependency = map[string]string{

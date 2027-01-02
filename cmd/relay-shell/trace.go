@@ -60,7 +60,7 @@ func (m *machine) dynamicArrayParameter(k string) bool {
 		return !m.localParameter(k) && m.lazyParams[k] != paramRemoved && !m.loadedModules.removed("zsh/zleparameter", "p:keymaps")
 	case "zsh_scheduled_events":
 		return !m.localParameter(k) && m.lazyParams[k] != paramRemoved && !m.loadedModules.removed("zsh/sched", "p:"+k)
-	case "reswords", "dis_reswords", "funcstack", "funcfiletrace", "funcsourcetrace", "functrace":
+	case "patchars", "dis_patchars", "reswords", "dis_reswords", "funcstack", "funcfiletrace", "funcsourcetrace", "functrace":
 		return !m.localParameter(k) && m.lazyParams[k] != paramRemoved
 	}
 	return false
@@ -77,6 +77,9 @@ func (m *machine) dynamicArrayValues(k string) []string {
 	}
 	if k == "zsh_scheduled_events" {
 		return m.scheduledValues()
+	}
+	if k == "patchars" || k == "dis_patchars" {
+		return m.patternNames(k == "dis_patchars")
 	}
 	if k == "reswords" || k == "dis_reswords" {
 		return m.reservedNames(k == "dis_reswords")

@@ -12,14 +12,22 @@ var patternOperators = []string{"|", "~", "(", "?", "*", "[", "<", "^", "#", "?(
 
 type patternMask uint16
 
+func (m *machine) patternNames(disabled bool) []string {
+	var names []string
+	for i, name := range patternOperators {
+		if (m.extra.disabledPatterns&(1<<i) != 0) == disabled {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 func (m *machine) changePatterns(cmd string, args []string) int {
 	disable := cmd == "disable"
 	if len(args) == 0 {
-		var names []string
-		for i, name := range patternOperators {
-			if (m.extra.disabledPatterns&(1<<i) != 0) == disable {
-				names = append(names, "'"+name+"'")
-			}
+		names := m.patternNames(disable)
+		for i, name := range names {
+			names[i] = "'" + name + "'"
 		}
 		if len(names) > 0 {
 			fmt.Println(strings.Join(names, " "))
