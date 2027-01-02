@@ -364,15 +364,15 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) 
 			}
 			value := strings.Join(vals, " ")
 			value = strings.TrimSpace(value)
-			if value == "" || strings.ContainsAny(value, " \t\n") {
+			if v := numericLiteral(value); v != nil {
+				return v, nil
+			}
+			if value == "" || strings.ContainsAny(value, " \t\n,+-*/%") {
 				if irregular == nil {
 					irregular = make(map[*syntax.Word]string)
 				}
 				irregular[x] = value
 				return x, nil
-			}
-			if v := numericLiteral(value); v != nil {
-				return v, nil
 			}
 		}
 		if v, err := arithmeticLength(cfg, x); err != nil || v != x {
@@ -635,87 +635,197 @@ func (m *machine) arithmeticNumber(cfg *expand.Config, expr syntax.ArithmExpr) (
 	return formatValue{i: n}, err
 }
 
-// Empty expansions can leave an operator without an operand. Two
-// adjacent numeric fields lack an operator, even in a skipped arm.
-// Read the source operators and gaps for diagnostics only. No expanded
-// string is ever submitted to a parser.
-func resolveMathFields(expr syntax.ArithmExpr, fields map[*syntax.Word]string) (syntax.ArithmExpr, error) {
-	var tail strings.Builder
-	var end uint
-	missing, extra := false, false
-	emit := func(at uint, s string) {
-		if tail.Len() > 10 || !missing && !extra {
+// A slice can supply several operands to the surrounding expression.
+// For example, 2 * <12 -3> + 1 means 2*12 - 3 + 1. Recompute precedence
+// using only placeholders, source operators and fixed arithmetic tokens.
+// Expanded words never become source, identifiers or write operators.
+type mathFields struct {
+	shape    strings.Builder
+	words    map[string]*syntax.Word
+	need     bool
+	then     bool
+	err      error
+	expected string
+	tail     strings.Builder
+	end      uint
+}
+
+func (f *mathFields) token(s string) {
+	if f.shape.Len() > 16384 {
+		f.err = errInteger
+		return
+	}
+	f.shape.WriteString(s)
+	f.shape.WriteByte(' ')
+}
+
+func (f *mathFields) word(w *syntax.Word) {
+	name := "v" + strconv.Itoa(len(f.words))
+	f.words[name] = w
+	f.token(name)
+	f.need = false
+}
+
+func (f *mathFields) diagnostic(at uint, s string) {
+	if f.tail.Len() > 10 {
+		return
+	}
+	if at > f.end {
+		f.tail.WriteString(strings.Repeat(" ", int(min(at-f.end, 11))))
+	}
+	f.tail.WriteString(s[:min(len(s), 14)])
+	f.end = at + uint(len(s))
+}
+
+func (f *mathFields) operator(at uint, op string, post bool) {
+	if f.expected != "" {
+		f.diagnostic(at, op)
+		return
+	}
+	prefix := op == "+" || op == "-" || op == "(" || op == "~" || op == "!" || (!post && (op == "++" || op == "--"))
+	if f.need && !prefix {
+		f.expected = "operand"
+		f.end = at
+		f.diagnostic(at, op)
+		return
+	}
+	if f.then && op == "," {
+		f.err = fmt.Errorf("bad math expression: ':' expected")
+		return
+	}
+	f.token(op)
+	f.need = !post && op != ")"
+}
+
+func (f *mathFields) expand(value string) {
+	if len(value) > 4096 {
+		f.err = errInteger
+		return
+	}
+	for value = strings.TrimLeft(value, " \t\n"); value != "" && f.err == nil; value = strings.TrimLeft(value, " \t\n") {
+		switch value[0] {
+		case '+', '-', '*', '/', '%', ',':
+			f.operator(0, string(value[0]), false)
+			if f.expected != "" {
+				f.diagnostic(1, value[1:])
+				return
+			}
+			value = value[1:]
+			continue
+		}
+		if !f.need {
+			f.expected = "operator"
+			f.diagnostic(0, value)
 			return
 		}
-		if at > end {
-			tail.WriteString(strings.Repeat(" ", int(min(at-end, 11))))
+		end := 0
+		for end < len(value) {
+			c := value[end]
+			if (c == '+' || c == '-') && end > 0 && (value[end-1] == 'e' || value[end-1] == 'E') {
+				end++
+				continue
+			}
+			if strings.IndexByte(" \t\n+-*/%,", c) >= 0 {
+				break
+			}
+			end++
 		}
-		tail.WriteString(s[:min(len(s), 14)])
-		end = at + uint(len(s))
+		v := numericLiteral(value[:end])
+		if v == nil {
+			f.err = errInteger
+			return
+		}
+		f.word(v)
+		value = value[end:]
 	}
+}
+
+func resolveMathFields(expr syntax.ArithmExpr, fields map[*syntax.Word]string) (syntax.ArithmExpr, error) {
+	f := mathFields{words: make(map[string]*syntax.Word), need: true}
+	var adjacent string
+	var after uint
 	var walk func(syntax.ArithmExpr)
 	walk = func(n syntax.ArithmExpr) {
-		if tail.Len() > 10 {
+		if f.err != nil || f.tail.Len() > 10 {
 			return
 		}
 		switch x := n.(type) {
 		case *syntax.BinaryArithm:
+			prev := f.then
+			if x.Op.String() == ":" {
+				f.then = true
+			}
 			walk(x.X)
-			emit(x.OpPos.Offset(), x.Op.String())
+			f.then = prev
+			op, at := x.Op.String(), x.OpPos.Offset()
+			// Removing a missing field can join two signs into a
+			// postfix operator. Diagnose the next operand without
+			// synthesizing a write from expanded data.
+			if adjacent == op && at == after && f.expected == "" {
+				f.expected = "operator"
+				f.end = at + 1
+			} else {
+				f.operator(at, op, false)
+			}
+			adjacent = ""
+			if w, ok := x.Y.(*syntax.Word); ok && (op == "+" || op == "-") && w.Pos().Offset() == at+1 {
+				if val, found := fields[w]; found && val == "" {
+					adjacent, after = op, w.End().Offset()
+				}
+			}
 			walk(x.Y)
 		case *syntax.UnaryArithm:
 			if !x.Post {
-				emit(x.OpPos.Offset(), x.Op.String())
+				f.operator(x.OpPos.Offset(), x.Op.String(), false)
 			}
 			walk(x.X)
 			if x.Post {
-				emit(x.OpPos.Offset(), x.Op.String())
+				f.operator(x.OpPos.Offset(), x.Op.String(), true)
 			}
 		case *syntax.ParenArithm:
-			emit(x.Lparen.Offset(), "(")
+			prev := f.then
+			f.then = false
+			f.operator(x.Lparen.Offset(), "(", false)
 			walk(x.X)
-			emit(x.Rparen.Offset(), ")")
+			f.operator(x.Rparen.Offset(), ")", false)
+			f.then = prev
 		case *syntax.Word:
 			value, ok := fields[x]
-			if missing || extra {
+			if f.expected != "" {
 				if !ok {
 					value = x.Lit()
 				}
-				emit(x.Pos().Offset(), value)
-				end = x.End().Offset()
-				return
-			}
-			if !ok {
-				return
-			}
-			if value == "" {
-				missing = true
+				f.diagnostic(x.Pos().Offset(), value)
+			} else if ok {
+				f.expand(value)
 			} else {
-				extra = true
-				rest := strings.TrimLeft(value[strings.IndexAny(value, " \t\n"):], " \t\n")
-				tail.WriteString(rest[:min(len(rest), 14)])
+				f.word(x)
 			}
-			end = x.End().Offset()
+			f.end = x.End().Offset()
 		}
 	}
 	walk(expr)
-	if extra {
-		return nil, fmt.Errorf("bad math expression: operator expected at %c%s'", 96, mathErrorTail(tail.String()))
+	if f.err != nil {
+		return nil, f.err
 	}
-	rest := strings.TrimLeft(tail.String(), " ")
-	if _, standalone := expr.(*syntax.Word); rest == "" && !standalone {
+	if f.expected != "" {
+		return nil, fmt.Errorf("bad math expression: %s expected at %c%s'", f.expected, 96, mathErrorTail(strings.TrimLeft(f.tail.String(), " ")))
+	}
+	if f.shape.Len() == 0 {
+		return mathLiteral("0"), nil
+	}
+	if f.need {
 		return nil, fmt.Errorf("bad math expression: operand expected at end of string")
 	}
-	if rest != "" && rest[0] != '+' && rest[0] != '-' {
-		return nil, fmt.Errorf("bad math expression: operand expected at %c%s'", 96, mathErrorTail(rest))
+	tree, err := syntax.NewParser().Arithmetic(strings.NewReader(f.shape.String()))
+	if err != nil || tree == nil {
+		return nil, errInteger
 	}
-	return mapArithmeticWords(expr, func(w *syntax.Word) (syntax.ArithmExpr, error) {
-		if v, ok := fields[w]; ok {
-			if v != "" {
-				return nil, errInteger
-			}
-			return mathLiteral("0"), nil
+	return mapArithmeticWords(tree, func(w *syntax.Word) (syntax.ArithmExpr, error) {
+		v := f.words[w.Lit()]
+		if v == nil {
+			return nil, errInteger
 		}
-		return w, nil
+		return v, nil
 	})
 }

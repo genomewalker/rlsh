@@ -155,6 +155,44 @@ cases = [
     ('arithmetic length 145', 'a=(12 345 67); str=12345; i=1; print $((1+$a[1,1]))'),
     ('arithmetic length 146', 'a=(12 345 67); str=12345; i=1; print $(((a[1]=7)+a[1]))'),
     ('arithmetic length 147', 'a=(12 345 67); str=12345; i=1; print $(((i=2)+a[i]))'),
+    ('arithmetic length 148', 'a=(12 -3); print $((2*$a[1,3]+1))'),
+    ('arithmetic length 149', 'a=(12 -3); print $(($a[1,3]*3))'),
+    ('arithmetic length 150', 'IFS=,; a=(12 -3); print $((2*$a[1,3]+1))'),
+    ('arithmetic length 151', 'IFS=,; a=(12 -3); print $(($a[1,3]*3))'),
+    ('arithmetic length 152', 'IFS=; a=(12 -3); print $((2*$a[1,3]+1))'),
+    ('arithmetic length 153', 'IFS=; a=(12 -3); print $(($a[1,3]*3))'),
+    ('arithmetic length 154', 'a=(12 +3); print $((2*$a[1,3]+1))'),
+    ('arithmetic length 155', 'a=(12 +3); print $(($a[1,3]*3))'),
+    ('arithmetic length 156', 'IFS=,; a=(12 +3); print $((2*$a[1,3]+1))'),
+    ('arithmetic length 157', 'IFS=,; a=(12 +3); print $(($a[1,3]*3))'),
+    ('arithmetic length 158', 'IFS=; a=(12 +3); print $((2*$a[1,3]+1))'),
+    ('arithmetic length 159', 'IFS=; a=(12 +3); print $(($a[1,3]*3))'),
+    ('arithmetic length 160', "a=(12 '*' 2); print $((2*$a[1,3]+1))"),
+    ('arithmetic length 161', "a=(12 '*' 2); print $(($a[1,3]*3))"),
+    ('arithmetic length 162', "IFS=,; a=(12 '*' 2); print $((2*$a[1,3]+1))"),
+    ('arithmetic length 163', "IFS=,; a=(12 '*' 2); print $(($a[1,3]*3))"),
+    ('arithmetic length 164', "IFS=; a=(12 '*' 2); print $((2*$a[1,3]+1))"),
+    ('arithmetic length 165', "IFS=; a=(12 '*' 2); print $(($a[1,3]*3))"),
+    ('arithmetic length 166', 'a=(2 -4 5); print $((2*$a[1,3]+1))'),
+    ('arithmetic length 167', 'a=(2 -4 5); print $(($a[1,3]*3))'),
+    ('arithmetic length 168', 'IFS=,; a=(2 -4 5); print $((2*$a[1,3]+1))'),
+    ('arithmetic length 169', 'IFS=,; a=(2 -4 5); print $(($a[1,3]*3))'),
+    ('arithmetic length 170', 'IFS=; a=(2 -4 5); print $((2*$a[1,3]+1))'),
+    ('arithmetic length 171', 'IFS=; a=(2 -4 5); print $(($a[1,3]*3))'),
+    ('arithmetic length 172', 'IFS=,; a=(1 2.5); print $((2*$a[1,2]+1))'),
+    ('arithmetic length 173', 'a=(1.25 -2.5); print $((2*$a[1,2]+1))'),
+    ('arithmetic length 174', 'IFS=,; a=(1 2); print $((0 ? $a[1,2] : 1))'),
+    ('arithmetic length 175', "IFS=,; a=(1 '' 2); print $((1+$a[1,3]))"),
+    ('arithmetic length 176', 'a=(12 -3); print $((0 ? $a[1,2] : 1))'),
+    ('arithmetic length 177', 'a=(12 -3); j=2; print $((++j+$a[1,2])) $j'),
+    ('arithmetic length 178', 'a=(12 -3); j=2; print $((j=$a[1,2])) $j'),
+    ('arithmetic length 179', 'a=(12 -3); print $(($a[1,2]+$a[1,2]))'),
+    ('arithmetic length 180', 'a=(); print $((1+$a[9]+3))'),
+    ('arithmetic length 181', 'a=(); print $((1-${a[9]}-3))'),
+    ('arithmetic length 182', 'a=(); print $((1+ $a[9]+3))'),
+    ('arithmetic length 183', 'a=(); print $((1+$a[9] +3))'),
+    ('arithmetic length 184', 'a=(); print $((2*$a[9]+3))'),
+    ('arithmetic length 185', 'a=(); print $((1-${a[9]}+3))'),
     ('nested arithmetic timing 0', 'integer i=2; (( j=i++ + $((i)) )); print $j; print $i'),
     ('nested arithmetic timing 1', 'integer i=2; print $(( i++ + $((i+0.5)) )); print $i'),
     ('nested arithmetic timing 2', 'integer i=2; (( j=i++ + $((i+0.5)) )); print $j; print $i'),
@@ -19209,6 +19247,12 @@ with tempfile.TemporaryDirectory() as d:
         p=sp.run([exe,'-c','sh -c "sleep .12; echo hi" >a >b &','job','two words','','$(echo injected)'],env=env,cwd=cwd,timeout=10,capture_output=True,input=b'input\n')
         files={f.name:f.read_bytes() for f in Path(cwd).iterdir() if f.is_file()}
         assert (p.returncode,p.stdout,p.stderr,files)==(0,b'',b'',{'a':b'hi\n','b':b'hi\n'}),(p,files)
+    # Arithmetic slice operands cannot inject commands or write operators.
+    for value in ('$(touch marker)', 'v=6', 'v++', 'v[$(touch marker)]', '1;touch marker'):
+        with tempfile.TemporaryDirectory(dir=d) as cwd:
+            script = "v=7; IFS=,; a=(1 '"+value+"'); print $((2*$a[1,2]+1))"
+            p = sp.run([exe,'-c',script],env=env,cwd=cwd,timeout=5,capture_output=True)
+            assert p.returncode != 0 and not p.stdout and p.stderr and not (Path(cwd)/'marker').exists(), p
     # Never expand untrusted scalar assignment indices as commands.
     for idx in ('$(touch marker)', 'i', '2,i', '1,2147483648', '1,2,3', 'i++'):
         with tempfile.TemporaryDirectory(dir=d) as cwd:
