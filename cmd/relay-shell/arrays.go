@@ -764,6 +764,8 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	} else if p.Index != nil {
 		var err error
 		if assoc {
+			// Only a literal [*] or [@] selects the whole table.
+			literalKey = !wholeArrayIndex(p.Index)
 			idx, err = assocKey(cfg, p.Index)
 		} else if key, ok := p.Index.(*syntax.Word); missingTest && ok && namePattern.MatchString(key.Lit()) {
 			idx = "0"
@@ -793,6 +795,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		used += len(idx) + 2
 		if assoc {
 			if key, ok := strings.CutPrefix(idx, "$"); ok {
+				literalKey = true
 				if name, _, indexed := strings.Cut(key, "["); indexed {
 					sub := nestedKeyIndex(suffix, len(name)+2)
 					if sub == "" {
@@ -969,6 +972,9 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		// An unset-only default must leave the scalar intact.
 		if !indirectIndex && scalar && v.IsSet() && idx != "0" && search == "" {
 			set = true
+		}
+		if assoc && set && flags.has("k") && !flags.has("v") {
+			value = idx
 		}
 		if indirectIndex && flags.has("k") && !scalar && search == "" {
 			value, set = idx, true
