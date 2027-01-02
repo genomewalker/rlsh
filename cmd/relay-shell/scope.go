@@ -1236,7 +1236,9 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 			if f[0] == '+' {
 				on = -1
 			}
-			if strings.Contains(f, "x") {
+			// export implies -x but rejects an explicit -x or +x. Leave
+			// it for invalidDeclOption to diagnose in the original order.
+			if variant != "export" && strings.Contains(f, "x") {
 				opts.export, opts.clearExport = on > 0, on < 0
 				f = f[:1] + strings.ReplaceAll(f[1:], "x", "")
 			}

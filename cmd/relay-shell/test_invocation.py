@@ -251,6 +251,9 @@ with tempfile.TemporaryDirectory() as d:
                                   ("print -u", "print", "argument expected: -u"),
                                   ("typeset -iabc", "typeset", "bad option: -b"),
                                   ("export -Qx", "export", "bad option: -Q"),
+                                  ("export -xQ", "export", "bad option: -x"),
+                                  ("export +x", "export", "bad option: +x"),
+                                  ("export -ax", "export", "bad option: -x"),
                                   ("float +Q", "float", "bad option: +Q")):
         src = "true\n" + command + " 2>&1\nprint status:$?\n"
         Path(d, "bad-option").write_text(src)
