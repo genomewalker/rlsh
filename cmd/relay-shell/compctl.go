@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // Definitions are data, including when inherited by an internal child.
@@ -583,6 +585,28 @@ func (m *machine) controlNames(flags, prefix string, add func(string)) {
 	}
 }
 
+// Only the registered -s template is shell syntax. Never parse the
+// buffer, a match, or an expansion result as a command. Validate the
+// complete word list before running any explicit command substitutions.
+func (m *machine) controlExpansion(template string) []string {
+	var words []*syntax.Word
+	err := syntax.NewParser().Words(strings.NewReader(template), func(w *syntax.Word) bool {
+		words = append(words, w)
+		return true
+	})
+	if err != nil {
+		return nil
+	}
+	var env wordEnv
+	var status int
+	var substituted bool
+	values, err := arrayFields(m.expansionConfig(&env, &status, &substituted), words...)
+	if err != nil {
+		return nil
+	}
+	return values
+}
+
 func (m *machine) addControl(c *widgetCompletion, r ctlSpec, matcher string, skip int) {
 	var words []string
 	add := func(v string) { words = append(words, v) }
@@ -621,6 +645,9 @@ func (m *machine) addControl(c *widgetCompletion, r ctlSpec, matcher string, ski
 		} else {
 			words = append(words, m.arrays[v]...)
 		}
+	}
+	if template := r.Args["s"]; template != "" {
+		words = append(words, m.controlExpansion(template)...)
 	}
 	if fn := r.Args["K"]; fn != "" {
 		saved := map[string]savedLocal{}

@@ -1764,6 +1764,59 @@ func (m *machine) negateStatus(bare bool) {
 	}
 }
 
+// The command's preceding assignments and status change as its words
+// expand. Keep that state local to each expansion, including completion.
+func (m *machine) expansionConfig(preceding *wordEnv, subStatus *int, hasSubstitution *bool) *expand.Config {
+	env := wordEnv{machine: m, opts: m.options(), assignDefault: func(name, value string) error {
+		return m.assign(name, value, m.types[name])
+	}, pid: m.shellPID, allowUnmatched: m.allowUnmatched, arrays: m.arrays, assoc: m.assoc, status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args, liveArgs: &m.args, shell: m.vars}
+	cfg := &expand.Config{ProcSubst: unsupportedProcessSubstitution, Env: env, ReadDir2: os.ReadDir, GlobStar: true, NullGlob: m.nullGlob, NoUnset: m.nounset}
+	if m.noGlob {
+		cfg.ReadDir2 = nil
+	}
+	*preceding = env
+	cfg.CmdSubst = func(w io.Writer, sub *syntax.CmdSubst) error {
+		*hasSubstitution = true
+		// A single input redirect in command substitution reads the file
+		// directly, without running a pager or looking anything up on PATH.
+		if word := substitutionFile(sub); word != nil {
+			input := *cfg
+			input.Env = *preceding
+			name, err := arrayLiteral(&input, word)
+			if err != nil {
+				return err
+			}
+			*subStatus = 0
+			if err := readSubstitution(w, name); err != nil {
+				*subStatus = 1
+				m.reportCommandError("", err)
+			}
+			return nil
+		}
+		argv, err := m.subshellCommand(sub.Stmts, false, *preceding, m.extra.ignoreBraces)
+		if err != nil {
+			return err
+		}
+		_, argv = m.limitStage(m.exe, argv, nil)
+		c := exec.Command(m.exe, argv[1:]...)
+		c.ExtraFiles = withProcessPipes(m.descriptors[:], m.functionPipes)[3:]
+		c.Env = append(os.Environ(), m.substitutionEnv("cmdsubst", *preceding)...)
+		c.Env = append(c.Env, preceding.assigned...)
+		c.Stdin = os.Stdin
+		c.Stdout = w
+		c.Stderr = os.Stderr
+		err = c.Run()
+		if c.ProcessState != nil {
+			*subStatus = c.ProcessState.ExitCode()
+			if *subStatus >= 0 {
+				return nil
+			}
+		}
+		return err
+	}
+	return cfg
+}
+
 func (m *machine) eval(s *syntax.Stmt, src string) {
 	// Nested eval, source and function calls propagate a handled failure
 	// through their callers until the next statement starts.
@@ -1852,56 +1905,12 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	if m.vars == nil {
 		m.vars = map[string]string{}
 	}
-	env := wordEnv{machine: m, opts: m.options(), assignDefault: func(name, value string) error {
-		return m.assign(name, value, m.types[name])
-	}, pid: m.shellPID, allowUnmatched: m.allowUnmatched, arrays: m.arrays, assoc: m.assoc, status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args, liveArgs: &m.args, shell: m.vars}
+	var preceding wordEnv
+	var subStatus int
+	var hasSubstitution bool
+	cfg := m.expansionConfig(&preceding, &subStatus, &hasSubstitution)
+	env := preceding
 	m.pipe = nil
-	cfg := &expand.Config{ProcSubst: unsupportedProcessSubstitution, Env: env, ReadDir2: os.ReadDir, GlobStar: true, NullGlob: m.nullGlob, NoUnset: m.nounset}
-	if m.noGlob {
-		cfg.ReadDir2 = nil
-	}
-	subStatus := 0
-	hasSubstitution := false
-	preceding := env
-	cfg.CmdSubst = func(w io.Writer, sub *syntax.CmdSubst) error {
-		hasSubstitution = true
-		// A single input redirect in command substitution reads the file
-		// directly, without running a pager or looking anything up on PATH.
-		if word := substitutionFile(sub); word != nil {
-			input := *cfg
-			input.Env = preceding
-			name, err := arrayLiteral(&input, word)
-			if err != nil {
-				return err
-			}
-			subStatus = 0
-			if err := readSubstitution(w, name); err != nil {
-				subStatus = 1
-				m.reportCommandError("", err)
-			}
-			return nil
-		}
-		argv, err := m.subshellCommand(sub.Stmts, false, preceding, m.extra.ignoreBraces)
-		if err != nil {
-			return err
-		}
-		_, argv = m.limitStage(m.exe, argv, nil)
-		c := exec.Command(m.exe, argv[1:]...)
-		c.ExtraFiles = withProcessPipes(m.descriptors[:], m.functionPipes)[3:]
-		c.Env = append(os.Environ(), m.substitutionEnv("cmdsubst", preceding)...)
-		c.Env = append(c.Env, preceding.assigned...)
-		c.Stdin = os.Stdin
-		c.Stdout = w
-		c.Stderr = os.Stderr
-		err = c.Run()
-		if c.ProcessState != nil {
-			subStatus = c.ProcessState.ExitCode()
-			if subStatus >= 0 {
-				return nil
-			}
-		}
-		return err
-	}
 	if count != nil {
 		m.pipe = env.pipeline
 		m.repeatLoop(count, body, cfg, src)

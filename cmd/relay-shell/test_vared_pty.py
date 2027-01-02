@@ -382,6 +382,14 @@ for rule, initial in [
     ("compctl -r fruit", "slee"),
     ("compctl -z fruit", "slee"),
     ("wait; compctl -j fruit", "slee"),
+    ("ctlarr=(one two); compctl -s '$ctlarr' fruit", "t"),
+    ("compctl -s '" + '"$ctlarr"' + "' fruit", "o"),
+    ("compctl -s '$ctlarr[2]' fruit", "t"),
+    ("compctl -s 'one{two,three}' fruit", "o"),
+    ("compctl -s '$(print one two)' fruit", "t"),
+    ("compctl -s '$((1+2))' fruit", "3"),
+    ("compctl -s 'ctldi*' fruit", "ctld"),
+    ("ctlval='one$(touch bad)'; compctl -s '$ctlval' fruit", "o"),
 ]:
     cases.append((rule+"; "+completion % ("compcall", "fruit "+initial), "a", "\x18cX"))
 
