@@ -26,8 +26,8 @@ const literalNameChars = `\p{L}\p{M}\p{N}_.:@+%,!^~#=-`
 
 // Quoted operators are data in a declaration. Autoload still uses
 // the narrower filename grammar, independently of declaration quoting.
-const quotedNameChars = "$" + doubleNameChars
-const doubleNameChars = ` \t\p{So};&|()<>*?\[\]{}` + literalNameChars
+const quotedNameChars = "$\"`\\\\\\r" + doubleNameChars
+const doubleNameChars = ` \t'\p{So};&|()<>*?\[\]{}` + literalNameChars
 
 var copyFunctionName = regexp.MustCompile(`^[` + literalNameChars + `]+$`)
 var literalFunctionName = regexp.MustCompile(`^[\r\n` + quotedNameChars + `]+$`)

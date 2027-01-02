@@ -68,13 +68,12 @@ func (m *machine) setFunctionFile(name string, origin functionOrigin) {
 // No expansions in double quotes, including a literal dollar sign.
 // Escaped and single-quoted characters cannot introduce substitutions.
 const dollarNamePart = `\$'(?:[^'\\\n]|\\[^\n])*'`
-const literalNamePart = `(?:` + dollarNamePart + `|[` + literalNameChars + `]|\\[` + quotedNameChars + `]|'[` + quotedNameChars + `]*'|"[` + doubleNameChars + `]*")`
+const literalNamePart = `(?:` + dollarNamePart + `|[` + literalNameChars + `]|\\[` + quotedNameChars + `]|'[^'\n]*'|"[` + doubleNameChars + `]*")`
 
 var nameFragment = regexp.MustCompile(literalNamePart)
 var nameField = regexp.MustCompile(literalNamePart + `+`)
 
 var multiHeader = regexp.MustCompile(`(?:^|[;{}&|(\n])[ \t]*(?:(?:then|else|do)[ \t]+)?(function[ \t]+)?(` + literalNamePart + `+(?:[ \t]+` + literalNamePart + `+)*)[ \t]*(\([ \t]*\)|\{)`)
-var nameQuotes = strings.NewReplacer(`'`, "", `"`, "", `\`, "")
 
 func (in *commandInput) maskFunctionNames(buf []byte) {
 	for pos, names := range in.multiNames {
@@ -210,17 +209,22 @@ func functionFields(raw string) []string {
 // dollars cannot start an ANSI-C quote. The raw spelling stays in the AST.
 // Apply the current locale to Unicode escapes only when declaring the name.
 func decodeFunctionName(field string, byteMode bool) string {
-	if !strings.Contains(field, "$'") {
-		return nameQuotes.Replace(field)
+	if !strings.ContainsAny(field, "'\"\\") {
+		return field
 	}
 	out := parameterEscapeWriter{byteMode: byteMode}
 	for _, part := range nameFragment.FindAllString(field, -1) {
-		if strings.HasPrefix(part, "$'") {
+		switch part[0] {
+		case '$':
 			if !decodeEscapes(&out, part[2:len(part)-1], false, false, true) {
 				return ""
 			}
-		} else {
-			out.WriteString(nameQuotes.Replace(part))
+		case '\'', '"':
+			out.WriteString(part[1 : len(part)-1])
+		case '\\':
+			out.WriteString(part[1:])
+		default:
+			out.WriteString(part)
 		}
 	}
 	return out.String()
