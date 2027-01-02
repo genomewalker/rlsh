@@ -95,6 +95,24 @@ func TestReadIndexGuards(t *testing.T) {
 	}
 }
 
+func TestPositionalSlices(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`set -- a "b c" "" d; printf "<%s>" "${@:2:2}"`, "<b c><>"},
+		{`f() { printf "<%s>" "${@:0:2}" "${@: -8:1}"; }; f a b`, "<f><a><a>"},
+		{`set -- a b c; IFS=:; print -r -- "${*:2}" "${argv:1:-1}"`, "b:c a:b\n"},
+		{`set -- abc xyz; a=(a b c); print -r -- "${1:1}" "${a:1:1}" "${argv[2]:1}"`, "bc b yz\n"},
+	} {
+		out, status, err := runCaseProgram(t, tc.src)
+		if err != nil || status != 0 || out != tc.want {
+			t.Errorf("%s: got %q status %d err %v", tc.src, out, status, err)
+		}
+	}
+	out, status, err := runCaseProgram(t, `set -- a b; print "${@:2:-2}" || print unexpected; print continued`)
+	if status != 1 || out != "" {
+		t.Errorf("invalid length: got %q status %d err %v", out, status, err)
+	}
+}
+
 func TestArraySliceGuards(t *testing.T) {
 	for _, stmt := range []string{"a[i++]=(x)", "a[1,2,3]=(x)", "a[1,v]=()", "a[65536]=(x y)", "a[65536]+=(x)", "a[1,65537]=()"} {
 		src := "i=1; v='1+1'; a=(a b); " + stmt + " || print rejected; print $a $i"

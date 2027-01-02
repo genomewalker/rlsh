@@ -609,7 +609,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	// A selected default consumes its fields here, before the ordinary
 	// argument pass can preserve positional boundaries.
 	positional := c.mode != ordinaryWord && plainPositional(p, true)
-	if !positional && !namePattern.MatchString(name) && !flagged && !inner && !command && !(name == "" && hasDefault) && !((p.Index != nil || hasDefault || nested != nil || filter != "") && positionalName(name)) {
+	if !positional && !namePattern.MatchString(name) && !flagged && !inner && !command && !(name == "" && hasDefault) && !((p.Index != nil || p.Slice != nil || hasDefault || nested != nil || filter != "") && positionalName(name)) {
 		return nil, 0, false, nil
 	}
 	var patterns []defaultPattern
@@ -1030,11 +1030,12 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		list = []string{value}
 	}
 	if p.Slice != nil && len(mods) == 0 {
-		start, end, err := sliceBounds(cfg, p.Slice, count)
+		var err error
+		positionalArray := !scalar && !single && (name == "@" || name == "*" || name == "argv")
+		list, count, err = sliceParameter(cfg, p.Slice, list, count, scalar || single, bytes, positionalArray)
 		if err != nil {
 			return nil, 0, false, err
 		}
-		list, count = subsequence(list, scalar || single, bytes, count, start, end)
 	}
 	preserveFields := false
 	// In quotes, ordinary arrays become scalar subjects before defaults

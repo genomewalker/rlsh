@@ -61,9 +61,10 @@ func subsequence(values []string, scalar, bytes bool, count, start, end int) ([]
 	return values[start:end], end - start
 }
 
-// Colon slices have a zero-based offset and a length. Negative lengths
-// count back from the end. Bounds use the same arithmetic as subscripts.
-func sliceBounds(cfg *expand.Config, s *syntax.Slice, count int) (int, int, error) {
+// A positional array starts at argument 1. Only an explicit zero offset
+// includes $0, even when a negative offset clamps to the first argument.
+// Strings and ordinary arrays always use zero-based offsets.
+func sliceParameter(cfg *expand.Config, s *syntax.Slice, list []string, count int, scalar, bytes, positional bool) ([]string, int, error) {
 	number := func(expr syntax.ArithmExpr) (int, error) {
 		if expr == nil {
 			return 0, nil
@@ -73,25 +74,33 @@ func sliceBounds(cfg *expand.Config, s *syntax.Slice, count int) (int, int, erro
 	}
 	start, err := number(s.Offset)
 	if err != nil {
-		return 0, 0, err
+		return nil, 0, err
 	}
-	if start < 0 {
+	switch {
+	case start < 0:
 		start = max(0, count+start)
+	case positional && start == 0:
+		list = append([]string{cfg.Env.Get("0").Str}, list...)
+		count++
+	case positional:
+		start--
 	}
-	if s.Length == nil {
-		return start, count, nil
-	}
-	length, err := number(s.Length)
-	if err != nil {
-		return 0, 0, err
-	}
-	if length < 0 {
-		if count+length < start {
-			return 0, 0, fmt.Errorf("substring expression: %d < %d", count+length, start)
+	end := count
+	if s.Length != nil {
+		length, err := number(s.Length)
+		if err != nil {
+			return nil, 0, err
 		}
-		return start, count + length, nil
+		end = start + length
+		if length < 0 {
+			end = count + length
+			if end < start {
+				return nil, 0, declarationError{"", fmt.Sprintf("substring expression: %d < %d", end, start)}
+			}
+		}
 	}
-	return start, start + length, nil
+	list, count = subsequence(list, scalar, bytes, count, start, end)
+	return list, count, nil
 }
 
 func removesPattern(e *syntax.Expansion) bool {
