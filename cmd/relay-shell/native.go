@@ -2633,7 +2633,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				v = local.rawVariable(a.Name.Value).Str + v
 			}
 			if c.variant != "" {
-				c.decls = append(c.decls, declItem{name: a.Name.Value, value: v, literal: !a.Append && declarationLiteral(a.Value, v)})
+				c.decls = append(c.decls, declItem{name: a.Name.Value, value: v, literal: !a.Append && declarationLiteral(literalEscapes(a.Value), v)})
 			}
 			if posIndex >= 0 {
 				if err := c.positions.update(&local, posIndex, []string{v}, false); err != nil {
@@ -2658,11 +2658,15 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		var e error
 		preceding = env
 		if len(args) > 0 && (args[0].Lit() == "integer" || args[0].Lit() == "float" || listed("export local readonly typeset declare", args[0].Lit())) {
-			if args[0].Lit() == "integer" || args[0].Lit() == "float" {
-				c.numericWords = args[1:]
-			}
+			numeric := args[0].Lit() == "integer" || args[0].Lit() == "float"
 			// Declaration values do not undergo pathname expansion.
-			for _, arg := range args {
+			for i, arg := range args {
+				if numeric && i > 0 {
+					// Remove source escapes before expansion and use the same
+					// quoted parts to distinguish literal math from data.
+					arg = literalEscapes(arg)
+					c.numericWords = append(c.numericWords, arg)
+				}
 				value, err := arrayLiteral(cfg, arg)
 				if err != nil {
 					return err

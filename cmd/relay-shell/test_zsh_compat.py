@@ -7,6 +7,18 @@ exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 glob_fixture = "mkdir abc def; touch xN xy x. abcd abc- abc+; ln -s abc link; "
 cases = [
+    ('escaped declaration 0', 'integer i=x\\(2\\); print $? $i'),
+    ('escaped declaration 1', 'integer i=1+\\(3\\); print $? $i'),
+    ('escaped declaration 2', 'integer i=0\\&\\&x\\(3\\); print $? $i'),
+    ('escaped declaration 3', 'float i=\\(1.5+2.25\\); print $? $i'),
+    ('escaped declaration 4', 'a=5; integer i=x\\($a\\); print $? $i $a'),
+    ('escaped declaration 5', 'a=5; float i=\\(a++\\); print $? $i $a'),
+    ('escaped declaration 6', 'a=5; typeset -i i=\\(a+=2\\); print $? $i $a'),
+    ('escaped declaration 7', 'a=5; typeset -F i=\\(a\\+\\+\\); print $? $i $a'),
+    ('escaped declaration 8', 'integer -i 10 v=\\(2+1\\) i=\\(v+2\\); print $? $i $v'),
+    ('escaped declaration 9', 'a=5; integer i=\\(a\\*2\\); print $? $i'),
+    ('escaped declaration 10', 'integer i=2\\ +\\ 3; print $? $i'),
+    ('escaped declaration 11', 'a=5; integer i=\\(a++\\) j=\\(a++\\); print $? $i $j $a'),
     ('arithmetic function consumer 0', "integer i='0&&f(2)'; print $? $i"),
     ('arithmetic function consumer 1', "typeset -i i='1?2:f(2)'; print $? $i"),
     ('arithmetic function consumer 2', "float i='0?f(1):1.5'; print $? $i"),
