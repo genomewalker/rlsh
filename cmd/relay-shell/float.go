@@ -891,6 +891,11 @@ func resolveMathFields(expr syntax.ArithmExpr, fields map[*syntax.Word]string) (
 // Other expanded text is used here for diagnostics only.
 func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText map[*syntax.Word]string) (syntax.ArithmExpr, error) {
 	f := mathFields{words: make(map[string]*syntax.Word), need: true}
+	// Subscripts restrict which fields can contribute operators.
+	starFields := indexText
+	if starFields == nil {
+		starFields = fields
+	}
 	var adjacent string
 	var after uint
 	// Track literal signs across empty operands. A sign from data
@@ -937,14 +942,14 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText map[*synt
 			// A single expanded star immediately after a source star
 			// completes the power token. Keep the same bounded evaluator,
 			// and never parse the expansion as an expression.
-			if indexText != nil && op == "*" {
+			if op == "*" {
 				// A following power binds more tightly than multiply.
 				// When the intervening field disappears or contributes
 				// a star, Zsh pairs stars from the left before reporting
 				// the leftover operator.
 				if pow, ok := x.Y.(*syntax.BinaryArithm); ok && pow.Op.String() == "**" {
 					if w, ok := pow.X.(*syntax.Word); ok && at+1 == w.Pos().Offset() && w.End().Offset() == pow.OpPos.Offset() {
-						if v, expanded := indexText[w]; expanded && (v == "" || v == "*") {
+						if v, expanded := starFields[w]; expanded && (v == "" || v == "*") {
 							walk(left)
 							f.then = prev
 							emit(at, "**", false)
@@ -955,12 +960,18 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText map[*synt
 						}
 					}
 				}
-				if w, ok := x.Y.(*syntax.Word); ok && indexText[w] == "*" && at+1 == w.Pos().Offset() {
-					walk(left)
-					f.then = prev
-					emit(at, "**", false)
-					adjacent = ""
-					return
+				if w, ok := x.Y.(*syntax.Word); ok && at+1 == w.Pos().Offset() {
+					v := starFields[w]
+					if v == "*" || indexText == nil && strings.HasPrefix(v, "*") && len(v) <= 4096 {
+						walk(left)
+						f.then = prev
+						emit(at, "**", false)
+						adjacent = ""
+						// Only the leading star joins the source token.
+						// Keep the remainder in the numeric field parser.
+						f.expand(v[1:], false)
+						return
+					}
 				}
 			}
 			// A missing operand between adjacent stars leaves a power.
