@@ -40,6 +40,16 @@ func TestZshArithmeticPrecedence(t *testing.T) {
 	}
 }
 
+func TestArithmeticElementBound(t *testing.T) {
+	for _, expr := range []string{"1 ? key : 2", "key == 1", "1 && key", "1 ? (i=2) : 1", "1 ? i++ : 1", "1 ? 1<<32 : 1"} {
+		src := "a=(4 5); i=1; key='i++'; ((a[" + expr + "]=9)); print -r -- \"$i\" \"$a[@]\""
+		out, status, err := runCaseProgram(t, src)
+		if err != nil || status != 0 || out != "1 4 5\n" {
+			t.Errorf("%s: got %q status %d err %v", src, out, status, err)
+		}
+	}
+}
+
 func TestArithmeticExpansionGuards(t *testing.T) {
 	m := &machine{vars: map[string]string{"n": "3"}}
 	if err := m.program("print $((n=2#99)) || n=9", false); err != nil || m.status != 1 || m.vars["n"] != "3" {

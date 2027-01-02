@@ -74,6 +74,7 @@ type indexMode uint8
 
 const (
 	restrictedIndex indexMode = iota
+	elementIndex
 	sliceIndex
 	sliceArithmetic
 	parameterIndex
@@ -81,7 +82,7 @@ const (
 )
 
 func (m indexMode) restricted() bool {
-	return m == restrictedIndex || m.slice()
+	return m == restrictedIndex || m == elementIndex || m.slice()
 }
 
 func (m indexMode) slice() bool {
@@ -444,12 +445,12 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 			return numericTruth(a.number() == 0), nil
 		}
 	case *syntax.BinaryArithm:
-		// Reject assignments before evaluating either operand. Slices
-		// support comparisons and branches without enabling updates.
+		// Slices and arithmetic element targets allow comparisons and
+		// branches without permitting writes to their operands.
 		op := x.Op.String()
 		switch op {
 		case "&&", "||", "?", "<", "<=", ">", ">=", "==", "!=":
-			if !direct && !mode.slice() {
+			if !direct && !mode.slice() && mode != elementIndex {
 				return zero, errIndex
 			}
 		case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "**":

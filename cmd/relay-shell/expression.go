@@ -605,10 +605,11 @@ func (e arithmeticEnv) updateElement(p *syntax.ParamExp, op string, post bool, e
 		if err != nil {
 			return zero, err
 		}
-		idx, err := arrayIndexText(cfg, p.Index)
+		bound, err := evalIndex(cfg, p.Index, 0, false, elementIndex)
 		if err != nil {
 			return zero, err
 		}
+		idx := strconv.Itoa(bound.integer())
 		if _, err = arrayOffset(idx, 0); err != nil {
 			return zero, err
 		}
