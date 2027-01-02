@@ -15,19 +15,19 @@ import (
 // evaluate the command being edited to get its words, or parse a candidate
 // as shell source while inserting it.
 type widgetCompletion struct {
-	tags         completionTags
-	arguments    *argumentCompletion
-	loadFailed   bool
-	word         completionWord
-	end, current int
-	words        []string
-	closed       bool
-	prefix       string
-	groups       []*completionGroup
-	positions    map[groupKey]int
-	descriptions []descriptionBatch
-	count        int
-	common       string
+	tags                completionTags
+	arguments           *argumentCompletion
+	loadFailed          bool
+	word                completionWord
+	end, current        int
+	words               []string
+	closed              bool
+	prefix              string
+	groups              []*completionGroup
+	positions           map[groupKey]int
+	descriptions        []descriptionBatch
+	count, placeholders int
+	common              string
 }
 
 func completionAt(line []rune, pos int) *widgetCompletion {
@@ -137,7 +137,13 @@ func (e *lineEdit) completeWidget(m *machine, w widget, args []string) {
 	if strings.TrimPrefix(w.Completion, ".") == "list-choices" || m.assoc["compstate"]["insert"] == "" {
 		return
 	}
-	value, space, pending := c.insertion(m.assoc["compstate"]["insert"])
+	mode := m.assoc["compstate"]["insert"]
+	// Multiple empty slots have no common word to insert. Leave the
+	// original editor buffer intact unless a selection was requested.
+	if c.count > 1 && c.count == c.placeholders && mode == "automenu-unambiguous" {
+		return
+	}
+	value, space, pending := c.insertion(mode)
 	if q := c.word.quote; q != 0 {
 		quote := string(q)
 		value = quote + value
@@ -181,9 +187,18 @@ type completionMatch struct {
 	space                bool
 }
 
+type duplicateMode uint8
+
+const (
+	uniqueMatches duplicateMode = iota
+	uniqueAdjacent
+	keepDuplicates
+)
+
 type groupKey struct {
-	name     string
-	unsorted bool
+	duplicates duplicateMode
+	name       string
+	unsorted   bool
 }
 
 // Reserve positions independently of actual matches. Empty groups must not
@@ -197,8 +212,8 @@ func (c *widgetCompletion) reserveGroups(names []string) {
 		}
 	}
 	for _, name := range names {
-		c.reserveGroup(groupKey{name, true})
-		c.reserveGroup(groupKey{name, false})
+		c.reserveGroup(groupKey{name: name, unsorted: true})
+		c.reserveGroup(groupKey{name: name, unsorted: false})
 	}
 }
 
@@ -214,13 +229,12 @@ type completionGroup struct {
 	seen  map[completionMatch]bool
 }
 
-func (c *widgetCompletion) group(name string, unsorted bool) *completionGroup {
+func (c *widgetCompletion) group(key groupKey) *completionGroup {
 	for _, g := range c.groups {
-		if g.name == name && g.unsorted == unsorted {
+		if g.groupKey == key {
 			return g
 		}
 	}
-	key := groupKey{name, unsorted}
 	if c.positions != nil {
 		c.reserveGroup(key)
 	}
@@ -232,12 +246,27 @@ func (c *widgetCompletion) group(name string, unsorted bool) *completionGroup {
 // Keep the shared prefix separate from explicit suffixes. The latter
 // only appear after a match has been selected.
 func (c *widgetCompletion) add(g *completionGroup, item completionMatch) {
-	if g.seen[item] {
+	switch {
+	case g.duplicates == keepDuplicates:
+	case g.duplicates == uniqueAdjacent && g.unsorted:
+		if n := len(g.items); n > 0 && g.items[n-1] == item {
+			return
+		}
+	default:
+		// In sorted groups all identical matches become adjacent.
+		if g.seen[item] {
+			return
+		}
+		g.seen[item] = true
+	}
+	g.items = append(g.items, item)
+	c.count++
+	// Empty -E slots take part in insertion but not prefix calculation.
+	if item.text == "" && item.suffix == "" {
+		c.placeholders++
 		return
 	}
-	g.seen[item] = true
-	g.items = append(g.items, item)
-	if c.count == 0 {
+	if c.count == c.placeholders+1 {
 		c.common = item.text
 	} else {
 		for i, r := range c.common {
@@ -252,7 +281,6 @@ func (c *widgetCompletion) add(g *completionGroup, item completionMatch) {
 			}
 		}
 	}
-	c.count++
 }
 
 func (c *widgetCompletion) insertion(mode string) (string, bool, string) {
@@ -277,11 +305,14 @@ func (c *widgetCompletion) insertion(mode string) (string, bool, string) {
 		index = c.count
 	}
 	index = (index - 1) % c.count
-	if c.positions != nil {
-		sort.Slice(c.groups, func(i, j int) bool {
-			return c.positions[c.groups[i].groupKey] < c.positions[c.groups[j].groupKey]
-		})
-	}
+	sort.SliceStable(c.groups, func(i, j int) bool {
+		a, b := c.groups[i].groupKey, c.groups[j].groupKey
+		// The implicit group already exists when the widget starts.
+		if a.name == "" || b.name == "" {
+			return a.name == "" && b.name != ""
+		}
+		return c.positions[a] < c.positions[b]
+	})
 	var items []string
 	var space bool
 	for _, g := range c.groups {
@@ -304,12 +335,17 @@ func (c *widgetCompletion) insertion(mode string) (string, bool, string) {
 	return strings.Join(items, " "), space, ""
 }
 
+// Bound placeholder allocation across all compadd calls in one widget.
+const maxCompletionPlaceholders = 1 << 16
+
 type compaddOptions struct {
-	filters                                   []string
-	array, keys, unmatched, literal, unsorted bool
-	file, removable                           bool
-	group                                     string
-	args                                      map[byte]string
+	filters                         []string
+	array, keys, unmatched, literal bool
+	file, removable                 bool
+	groupKey
+	empty int
+	named bool
+	args  map[byte]string
 }
 
 func parseCompadd(args []string) (compaddOptions, []string, error) {
@@ -343,8 +379,12 @@ func parseCompadd(args []string) (compaddOptions, []string, error) {
 				} else if len(args) > 0 && (args[0] == "nosort" || args[0] == "reverse" || args[0] == "match" || args[0] == "display") {
 					args = args[1:]
 				}
-			case 'n', 'l', '2': // Only affect list display.
-			case 'P', 'S', 'p', 's', 'i', 'I', 'J', 'V', 'X', 'd', 'W', 'D', 'A', 'O', 'M':
+			case '1':
+				o.duplicates = uniqueAdjacent
+			case '2':
+				o.duplicates = keepDuplicates
+			case 'n', 'l': // Only affect list display.
+			case 'E', 'P', 'S', 'p', 's', 'i', 'I', 'J', 'V', 'X', 'd', 'W', 'D', 'A', 'O', 'M':
 				v := flags
 				flags = ""
 				if v == "" {
@@ -352,6 +392,21 @@ func parseCompadd(args []string) (compaddOptions, []string, error) {
 						return o, nil, fmt.Errorf("compadd: missing argument: -%c", opt)
 					}
 					v, args = args[0], args[1:]
+				}
+				if opt == 'E' {
+					// Like atoi, consume only the initial signed decimal.
+					v = strings.TrimLeft(v, " \t\n\r\v\f")
+					n := 0
+					if v != "" && (v[0] == '-' || v[0] == '+') {
+						n++
+					}
+					for n < len(v) && v[n] >= '0' && v[n] <= '9' {
+						n++
+					}
+					o.empty, _ = strconv.Atoi(v[:n])
+					if o.empty < 0 || o.empty > maxCompletionPlaceholders {
+						return o, nil, fmt.Errorf("compadd: invalid number of matches: %s", v)
+					}
 				}
 				if opt == 'M' {
 					o.args[opt] += " " + v
@@ -362,13 +417,19 @@ func parseCompadd(args []string) (compaddOptions, []string, error) {
 				if _, set := o.args[opt]; !set {
 					o.args[opt] = v
 					if opt == 'J' || opt == 'V' {
-						o.group, o.unsorted = v, opt == 'V'
+						o.name, o.unsorted, o.named = v, opt == 'V', true
 					}
 				}
 			default:
 				return o, nil, fmt.Errorf("compadd: unsupported option: -%c", opt)
 			}
 		}
+	}
+	if !o.named {
+		o.duplicates = uniqueMatches
+	} else if _, ok := o.args['E']; ok {
+		// Named groups with -E use the same ordering as -2V.
+		o.unsorted, o.duplicates = true, keepDuplicates
 	}
 	return o, args, nil
 }
@@ -381,6 +442,16 @@ func (m *machine) compadd(args []string) error {
 	o, args, err := parseCompadd(args)
 	if err != nil {
 		return err
+	}
+	if !o.named {
+		if len(args) == 0 {
+			o.empty = 0
+		} else if o.empty > 1 {
+			o.empty = 1
+		}
+	}
+	if o.empty > maxCompletionPlaceholders-c.placeholders {
+		return fmt.Errorf("compadd: too many empty matches")
 	}
 	prefix, _ := m.lookupVar("PREFIX")
 	suffix, _ := m.lookupVar("SUFFIX")
@@ -447,7 +518,7 @@ func (m *machine) compadd(args []string) error {
 		// Success means a candidate matched, even if it was already added.
 		m.status = 0
 		if group == nil {
-			group = c.group(o.group, o.unsorted)
+			group = c.group(o.groupKey)
 		}
 		c.add(group, item)
 	}
@@ -470,6 +541,13 @@ func (m *machine) compadd(args []string) error {
 			}
 		}
 	}
+	if o.empty > 0 {
+		group = c.group(o.groupKey)
+		m.status = 0
+		for i := 0; i < o.empty; i++ {
+			c.add(group, completionMatch{space: true})
+		}
+	}
 	if filter {
 		for _, name := range o.filters {
 			original := m.arrays[name]
@@ -490,7 +568,9 @@ func (m *machine) compadd(args []string) error {
 				}
 			}
 		}
-		return nil
+		if group == nil {
+			return nil
+		}
 	}
 	if state := m.assoc["compstate"]; state != nil {
 		state["nmatches"] = strconv.Itoa(c.count)

@@ -237,6 +237,16 @@ for cmd, initial, edit in [
     ("local -A kv=(alpha 1 beta 2); compadd -k kv", "print a", "X"),
     ("local -A kv=(x alpha y beta); compadd -a kv", "print a", "X"),
     ("compadd -J list alpha alpine", "print a", "X"),
+    ("compadd -1V g a a b a; compadd -1V g a c; compstate[insert]=all", "print ", "X"),
+    ("compadd -2J g b a b a; compstate[insert]=all", "print ", "X"),
+    ("compadd -E2 -J g abc; print -r -- $compstate[unambiguous] >>trace", "print ", "X"),
+    ("compadd -E2 alpha beta; compstate[insert]=all", "print ", "X"),
+    ("compadd -E2", "print ", "X"),
+    ("compadd -E2 -J g xyz", "print a", "X"),
+    ("local -a names=(a:one b:one c:other) opts=(-J old) aa mm dd; local ll; "
+     'compdescribe -I "" 10 / opts -g names; repeat 10; do compdescribe -g ll aa mm dd || break; '
+     'compadd "$aa[@]" -d dd -a mm; print -r -- "$aa $? $compstate[nmatches]" >>trace; '
+     'done; compstate[insert]=all', "print ", "X"),
     ("compgroups unused b a; compadd -J a apple; compadd -J b berry; compstate[insert]=1", "print ", "X"),
     ("compgroups a; compadd -J a apple; compadd -V a apricot; compstate[insert]=all", "print ", "X"),
     ("compadd -J a apple; compgroups b a; compadd -J b berry; compstate[insert]=all", "print ", "X"),
