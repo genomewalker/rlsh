@@ -129,7 +129,7 @@ func bracedModifiers(slice *syntax.Slice) (*syntax.Slice, []parameterModifier, e
 		if !modifierStart(raw[0]) {
 			// Keep each masked bound with its original suffix so a child
 			// can print and reparse it. Evaluate only the bound as math.
-			bound, suffix, found := strings.Cut(raw, ":")
+			bound, suffix, found := cutSliceBound(raw)
 			if !found {
 				continue
 			}
@@ -266,10 +266,48 @@ func nestedModifier(src string, start int) (int, string) {
 	return 0, ""
 }
 
-// Only simple arithmetic text can share a placeholder with modifiers.
-// Reject command substitutions, quoted syntax and ambiguous ternaries.
-var sliceBoundText = regexp.MustCompile(`^[a-zA-Z0-9_.$() +*/%&|^~!<>=\t-]*$`)
+// Reserve ternary colons for the arithmetic parser. Bare ternaries
+// still get Zsh's missing-colon diagnostic at expansion time.
+func cutSliceBound(s string) (string, string, bool) {
+	pending := 0
+	for i, c := range s {
+		switch c {
+		case '?':
+			pending++
+		case ':':
+			if pending == 0 {
+				return s[:i], s[i+1:], true
+			}
+			pending--
+		}
+	}
+	return s, "", false
+}
+
+var plainBoundParam = regexp.MustCompile(`\$\{#?(?:[a-zA-Z_][a-zA-Z0-9_]*|[0-9]+)\}`)
+var sliceBoundText = regexp.MustCompile(`^[a-zA-Z0-9_.$() +*/%&|^~!<>=\t?:\[\]-]*$`)
 var commandInBound = regexp.MustCompile(`\$\((?:[^(]|$)`)
+
+// Locate the enclosing expansion across simple parameter reads in
+// either bound. Keep all offsets relative to the original source.
+func modifierBody(src string, at int) (int, string) {
+	lo := max(0, at-16386)
+	hi := min(len(src), at+16385)
+	window := src[lo:hi]
+	if strings.Contains(window, "}") {
+		window = plainBoundParam.ReplaceAllStringFunc(window, func(s string) string { return strings.Repeat("_", len(s)) })
+	}
+	start := strings.LastIndex(window[:at-lo], "${")
+	if start < 0 {
+		return 0, ""
+	}
+	start += 2
+	end := strings.IndexByte(window[start:], '}')
+	if end < 0 || end > 16384 || lo+start+end < at || strings.ContainsAny(window[start:start+end], "{}\r\n") {
+		return 0, ""
+	}
+	return lo + start, src[lo+start : lo+start+end]
+}
 
 var incompleteSubstitution = regexp.MustCompile(`^:g?s/[a-zA-Z0-9_ .-]*$`)
 var simpleModifierText = regexp.MustCompile(`^[a-zA-Z0-9_ :&\t]*$`)
@@ -277,21 +315,15 @@ var simpleModifierText = regexp.MustCompile(`^[a-zA-Z0-9_ :&\t]*$`)
 // Mask a modifier chain or the length field containing it. Check
 // the parser offset and require an exact AST match during restoration.
 func modifierMask(src string, at int) (int, string) {
-	start := strings.LastIndex(src[:at], "$"+"{")
-	if start < 0 {
+	start, body := modifierBody(src, at)
+	if body == "" {
 		return 0, ""
 	}
-	start += 2
-	end := strings.IndexByte(src[start:], '}')
-	if end < 0 || end > 16384 || start+end < at {
-		return 0, ""
-	}
-	body := src[start : start+end]
 	skip := len(flagPrefix(body))
 	start += skip
 	body = body[skip:]
 	name, tail, ok := strings.Cut(body, ":")
-	if !ok || strings.ContainsAny(tail, "\r\n{}") {
+	if !ok || strings.ContainsAny(name, "{}") {
 		return 0, ""
 	}
 	base, sub, has := strings.Cut(strings.TrimPrefix(name, "#"), "[")
@@ -302,17 +334,17 @@ func modifierMask(src string, at int) (int, string) {
 	if pos > at {
 		return 0, ""
 	}
-	if mods, _ := parseModifiers(":"+tail, true); len(mods) > 0 {
+	if mods, _ := parseModifiers(":"+tail, true); len(mods) > 0 && !strings.ContainsAny(tail, "{}") {
 		return pos, tail
 	}
 	// Leave the offset to the normal parser when possible. A colon after a length
 	// (or a second modifier after an offset) is outside Bash syntax.
-	offset, field, ok := strings.Cut(tail, ":")
+	offset, field, ok := cutSliceBound(tail)
 	if !ok || offset == "" || modifierStart(offset[0]) || pos+len(offset) > at ||
-		strings.Contains(offset, "?") || strings.ContainsRune(field, 96) {
+		strings.ContainsRune(field, 96) {
 		return 0, ""
 	}
-	if strings.TrimSpace(field) == "" && sliceBoundText.MatchString(offset) && !commandInBound.MatchString(offset) {
+	if strings.TrimSpace(field) == "" && sliceBoundText.MatchString(plainBoundParam.ReplaceAllString(offset, "x")) && !commandInBound.MatchString(offset) {
 		return pos, tail
 	}
 	pos += len(offset) + 1
@@ -321,13 +353,13 @@ func modifierMask(src string, at int) (int, string) {
 	}
 	chain := field
 	if field != "" && !modifierStart(field[0]) {
-		length, rest, more := strings.Cut(field, ":")
-		if !more || !sliceBoundText.MatchString(length) || commandInBound.MatchString(length) {
+		length, rest, more := cutSliceBound(field)
+		if !more || !sliceBoundText.MatchString(plainBoundParam.ReplaceAllString(length, "x")) || commandInBound.MatchString(length) {
 			return 0, ""
 		}
 		chain = rest
 	}
-	if strings.Contains(chain, "$(") {
+	if strings.Contains(chain, "$(") || strings.ContainsAny(chain, "{}") {
 		return 0, ""
 	}
 	// Keep simple invalid modifiers for expansion-time diagnostics,
@@ -377,8 +409,8 @@ func restoreModifiers(p *syntax.ParamExp, src string, masked map[int]bool) error
 		}
 		raw := src[i-1 : j]
 		if masked[i] && field == &p.Slice.Length && !modifierStart(src[i]) {
-			if colon := strings.IndexByte(src[i:j], ':'); colon >= 0 {
-				raw = src[i+colon : j]
+			if bound, _, ok := cutSliceBound(src[i:j]); ok {
+				raw = src[i+len(bound) : j]
 			}
 		}
 		mods, used := scanModifiers(raw, true)

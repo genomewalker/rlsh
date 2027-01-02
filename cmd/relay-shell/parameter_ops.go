@@ -69,6 +69,10 @@ func sliceParameter(cfg *expand.Config, s *syntax.Slice, list []string, count in
 		if expr == nil {
 			return 0, nil
 		}
+		expr, err := sliceExpansions(cfg, expr, 0)
+		if err != nil {
+			return 0, err
+		}
 		v, err := evalIndex(cfg, expr, 0, false, sliceIndex)
 		return v.integer(), err
 	}

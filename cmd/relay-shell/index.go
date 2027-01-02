@@ -75,12 +75,17 @@ type indexMode uint8
 const (
 	restrictedIndex indexMode = iota
 	sliceIndex
+	sliceArithmetic
 	parameterIndex
 	assignmentIndex
 )
 
 func (m indexMode) restricted() bool {
-	return m == restrictedIndex || m == sliceIndex
+	return m == restrictedIndex || m.slice()
+}
+
+func (m indexMode) slice() bool {
+	return m == sliceIndex || m == sliceArithmetic
 }
 
 func writeBound(cfg *expand.Config, expr syntax.ArithmExpr) (int64, error) {
@@ -206,6 +211,71 @@ func indexFields(cfg *expand.Config, expr syntax.ArithmExpr) (syntax.ArithmExpr,
 	return tree, err
 }
 
+// Arithmetic expansions run before the surrounding bound, including
+// expansions inside unselected branches. Substitute only checked numbers
+// and copy the path to each replacement so function bodies stay reusable.
+func sliceExpansions(cfg *expand.Config, expr syntax.ArithmExpr, depth int) (syntax.ArithmExpr, error) {
+	if depth > 64 {
+		return nil, errIndex
+	}
+	child := func(e syntax.ArithmExpr) (syntax.ArithmExpr, error) {
+		return sliceExpansions(cfg, e, depth+1)
+	}
+	switch x := expr.(type) {
+	case *syntax.Word:
+		if len(x.Parts) != 1 {
+			return nil, errIndex
+		}
+		switch p := x.Parts[0].(type) {
+		case *syntax.Lit, *syntax.ParamExp:
+			return expr, nil
+		case *syntax.ArithmExp:
+			inner, err := child(p.X)
+			if err != nil {
+				return nil, err
+			}
+			v, err := evalIndex(cfg, inner, depth+1, false, sliceArithmetic)
+			if err != nil {
+				return nil, err
+			}
+			if v.real {
+				// Keep integral-valued floats real for subsequent division.
+				return mathLiteral(strconv.FormatFloat(v.f, 'e', -1, 64)), nil
+			}
+			return mathLiteral(strconv.Itoa(v.i)), nil
+		}
+	case *syntax.ParenArithm:
+		v, err := child(x.X)
+		if err != nil || v == x.X {
+			return expr, err
+		}
+		y := *x
+		y.X = v
+		return &y, nil
+	case *syntax.UnaryArithm:
+		v, err := child(x.X)
+		if err != nil || v == x.X {
+			return expr, err
+		}
+		y := *x
+		y.X = v
+		return &y, nil
+	case *syntax.BinaryArithm:
+		a, err := child(x.X)
+		if err != nil {
+			return nil, err
+		}
+		b, err := child(x.Y)
+		if err != nil || a == x.X && b == x.Y {
+			return expr, err
+		}
+		y := *x
+		y.X, y.Y = a, b
+		return &y, nil
+	}
+	return nil, errIndex
+}
+
 // Only direct parameter expansions opt into counter updates. Assignment
 // bounds, indirect names and arithmetic from stored text stay restricted.
 func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct bool, mode indexMode) (formatValue, error) {
@@ -258,13 +328,6 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 				return zero, invalidIndexText(cfg, lit.Value, true)
 			}
 			return eval(sub)
-		case *syntax.ArithmExp:
-			// A slice bound can contain $((...)). Reuse the read-only
-			// evaluator and its depth limit, even for nested expansions.
-			if mode != sliceIndex || p.X == nil {
-				return zero, errIndex
-			}
-			return eval(p.X)
 		case *syntax.ParamExp:
 			positional = p.Param.Value != "" && strings.Trim(p.Param.Value, "0123456789") == ""
 			if p.Index != nil || p.Exp != nil || p.Repl != nil || p.Slice != nil || p.Excl || !positional && !namePattern.MatchString(p.Param.Value) {
@@ -380,12 +443,12 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 			return numericTruth(a.number() == 0), nil
 		}
 	case *syntax.BinaryArithm:
-		// Reject assignments before evaluating either operand. Keep
-		// conditionals specific to direct parameter syntax.
+		// Reject assignments before evaluating either operand. Slices
+		// support comparisons and branches without enabling updates.
 		op := x.Op.String()
 		switch op {
 		case "&&", "||", "?", "<", "<=", ">", ">=", "==", "!=":
-			if !direct {
+			if !direct && !mode.slice() {
 				return zero, errIndex
 			}
 		case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "**":
@@ -413,6 +476,16 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 			if !ok || arms.Op != syntax.TernColon {
 				return zero, errIndex
 			}
+			// A literal colon separates slice fields. Only inside a
+			// nested arithmetic expansion can it complete the ternary.
+			if mode == sliceIndex {
+				if a.number() != 0 {
+					if _, err := eval(arms.X); err != nil {
+						return zero, err
+					}
+				}
+				return zero, errConditionalColon
+			}
 			return conditionalValue(a.number() != 0, arms, eval, skippedConditional)
 		}
 		b, err := eval(x.Y)
@@ -433,7 +506,7 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 		n, err := numericBinary(op, a, b)
 		if err != nil {
 			if (op == "/" || op == "%") && !a.real && !b.real && b.i == 0 {
-				if mode == assignmentIndex {
+				if mode == assignmentIndex || mode.slice() {
 					return zero, errExpansionDivision
 				}
 				return zero, err
