@@ -384,6 +384,9 @@ func (tail missingMathOperator) Error() string {
 
 func rejectedGroup(w *syntax.Word) error {
 	if missingOperand(w) {
+		if tail := w.Lit(); tail != "" {
+			return fmt.Errorf("bad math expression: operand expected at %c%s'", 96, mathErrorTail(tail))
+		}
 		return fmt.Errorf("bad math expression: operand expected at end of string")
 	}
 	if len(w.Parts) == 2 {

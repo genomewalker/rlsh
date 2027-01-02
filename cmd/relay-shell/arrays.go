@@ -1437,8 +1437,12 @@ func shellLocale(env expand.Environ, category string) string {
 	return "C"
 }
 
-// Only division errors from an arithmetic word abort the surrounding
-// list. A failing let command or an invalid index can still be handled.
+// Arithmetic expansion errors abort the surrounding list. A failing
+// let command or an invalid index can still be handled.
+type mathExpansionError struct{ error }
+
+func (e mathExpansionError) Unwrap() error { return e.error }
+
 var errExpansionDivision = errors.New("division by zero")
 
 var errCharacterRange = errors.New("character not in range")
@@ -1527,6 +1531,9 @@ func (result *wordResult) expandWords(cfg *expand.Config, fields bool, mode oper
 					if err != nil {
 						if err.Error() == errExpansionDivision.Error() {
 							return errExpansionDivision
+						}
+						if !arithmeticDiagnostic(err) && strings.HasPrefix(err.Error(), "bad math expression: ") {
+							return mathExpansionError{err}
 						}
 						return err
 					}

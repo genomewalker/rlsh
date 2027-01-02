@@ -355,9 +355,16 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr, 
 	}
 	var excerpts groupExcerpts
 	var irregular, display map[*syntax.Word]string
+	var pastMissing bool
 	// Only explicit expansions contribute fields to surrounding math.
 	// Keep bare names as reads at evaluation time, including after writes.
 	fields := func(w *syntax.Word, value string) *syntax.Word {
+		// Once a closing parenthesis has exposed a missing operand, a
+		// later field can affect the excerpt but cannot supply an earlier
+		// operator or supersede the failure. Keep it as a placeholder.
+		if pastMissing {
+			return mathLiteral("0")
+		}
 		if irregular == nil {
 			irregular = make(map[*syntax.Word]string)
 		}
@@ -366,6 +373,18 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr, 
 	}
 	var visit func(*syntax.Word) (syntax.ArithmExpr, error)
 	visit = func(x *syntax.Word) (syntax.ArithmExpr, error) {
+		if missingOperand(x) {
+			pastMissing = true
+			tail := *x.Parts[0].(*syntax.Lit)
+			if strings.Contains(tail.Value, "$") {
+				if excerpts.parameters == nil {
+					excerpts.parameters = make(map[uint]groupParameter)
+				}
+				excerpts.tails = append(excerpts.tails, &tail)
+				return &syntax.Word{Parts: []syntax.WordPart{&tail}}, nil
+			}
+			return x, nil
+		}
 		if result, ok, err := excerpts.parameterGroup(cfg, x); ok {
 			return result, err
 		}
@@ -435,6 +454,9 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr, 
 		}
 		if name, explicit := numericName(x); explicit {
 			v := cfg.Env.Get(name)
+			if excerpts.parameters != nil {
+				excerpts.parameters[x.Pos().Offset()] = groupParameter{x.End().Offset() - x.Pos().Offset(), v.Str}
+			}
 			if !v.IsSet() {
 				if cfg.NoUnset {
 					return nil, unsetParameter(name)
@@ -933,14 +955,14 @@ func arithmeticSuffix(op string) bool {
 	return ok
 }
 
-// A zero-width empty literal with a real source position marks a
-// missing right operand. Ordinary generated numbers have no position.
+// A zero-width literal at a source position marks a missing operand.
+// Its optional diagnostic starts at the unmatched closing parenthesis.
 func missingOperand(w *syntax.Word) bool {
 	if len(w.Parts) != 1 {
 		return false
 	}
 	l, ok := w.Parts[0].(*syntax.Lit)
-	return ok && l.Value == "" && l.ValuePos.IsValid() && l.ValuePos == l.ValueEnd
+	return ok && l.ValuePos.IsValid() && l.ValuePos == l.ValueEnd && (l.Value == "" || strings.HasPrefix(l.Value, ")"))
 }
 
 func mathSuffix(w *syntax.Word) string {
@@ -1145,6 +1167,11 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText, display 
 			emit(x.Rparen.Offset(), ")", false)
 			f.then = prev
 		case *syntax.Word:
+			// The closing parenthesis will be emitted by the group itself.
+			// Its diagnostic marker must not repeat the rest of the input.
+			if f.expected != "" && missingOperand(x) {
+				return
+			}
 			value, ok := fields[x]
 			wantName = false
 			at := x.Pos().Offset()

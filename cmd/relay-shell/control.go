@@ -1083,7 +1083,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	}
 	if err == nil && len(operators) > 0 {
 		for _, st := range result {
-			operators.restore(st)
+			operators.restore(st, in.source.String())
 		}
 		for _, mask := range operators {
 			return nil, in.source.String(), mask.original

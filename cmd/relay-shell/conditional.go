@@ -15,7 +15,8 @@ var (
 func arithmeticDiagnostic(err error) bool {
 	_, unknown := err.(unknownMathFunction)
 	_, missing := err.(missingMathOperator)
-	return unknown || missing || err == errConditionalColon || err == errConditionalTarget
+	_, expansion := err.(mathExpansionError)
+	return expansion || unknown || missing || err == errConditionalColon || err == errConditionalTarget
 }
 
 // mvdan requires a bare name before an assignment. Mask the operator
@@ -495,7 +496,7 @@ func elementOperator(x *syntax.BinaryArithm) string {
 // Keep the missing operand at the end of the arithmetic input. The
 // field pass rebuilds precedence before evaluation, so j=4+ fails
 // before the store but j=3,4+ retains the first assignment.
-func (m operatorMasks) restoreEnd(expr *syntax.ArithmExpr) {
+func (m operatorMasks) restoreEnd(expr *syntax.ArithmExpr, close syntax.Pos, src string) {
 	if *expr == nil {
 		return
 	}
@@ -511,12 +512,47 @@ func (m operatorMasks) restoreEnd(expr *syntax.ArithmExpr) {
 	pos := mask.original.Pos
 	width := uint(len(mask.op))
 	end := syntax.NewPos(pos.Offset()+width, pos.Line(), pos.Col()+width)
-	missing := &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{ValuePos: end, ValueEnd: end}}}
+	// Inside a group the error begins at the closing parenthesis.
+	// Keep the excerpt out of the parsed expression and retain its
+	// position so later expansions can be displayed without re-reading.
+	marker := &syntax.Lit{ValuePos: end, ValueEnd: end}
+	if close.IsValid() {
+		if int(close.Offset()) >= len(src) || src[close.Offset()] != ')' {
+			return
+		}
+		marker.ValuePos, marker.ValueEnd = close, close
+		marker.Value = src[close.Offset():]
+	}
+	missing := &syntax.Word{Parts: []syntax.WordPart{marker}}
 	*expr = &syntax.BinaryArithm{Op: op, OpPos: pos, X: *expr, Y: missing}
 	delete(m, at)
 }
 
-func (m operatorMasks) restore(node syntax.Node) {
+func (m operatorMasks) restore(node syntax.Node, src string) {
+	// Only arithmetic commands and expansions own these delimiters.
+	// Do not descend into subscripts or reinterpret another word.
+	syntax.Walk(node, func(n syntax.Node) bool {
+		var expr syntax.ArithmExpr
+		var right uint
+		switch x := n.(type) {
+		case *syntax.ArithmExp:
+			expr, right = x.X, x.Right.Offset()
+		case *syntax.ArithmCmd:
+			expr, right = x.X, x.Right.Offset()
+		}
+		if expr != nil && int(right) <= len(src) {
+			syntax.Walk(expr, func(part syntax.Node) bool {
+				switch x := part.(type) {
+				case *syntax.Word:
+					return false
+				case *syntax.ParenArithm:
+					m.restoreEnd(&x.X, x.Rparen, src[:right])
+				}
+				return len(m) > 0
+			})
+		}
+		return len(m) > 0
+	})
 	syntax.Walk(node, func(n syntax.Node) bool {
 		if w, ok := n.(*syntax.Word); ok && len(w.Parts) == 1 {
 			if p, ok := w.Parts[0].(*syntax.ParamExp); ok && p.Param != nil && p.Dollar != p.Param.ValuePos {
@@ -662,15 +698,14 @@ func (m operatorMasks) restore(node syntax.Node) {
 		delete(m, at)
 		return true
 	})
-	// Give explicit fields first chance to consume the suffix.
-	// Only arithmetic roots can recover an outstanding end marker.
+	// Give explicit fields first chance to consume a root suffix.
 	if len(m) > 0 {
 		syntax.Walk(node, func(n syntax.Node) bool {
 			switch x := n.(type) {
 			case *syntax.ArithmExp:
-				m.restoreEnd(&x.X)
+				m.restoreEnd(&x.X, syntax.Pos{}, "")
 			case *syntax.ArithmCmd:
-				m.restoreEnd(&x.X)
+				m.restoreEnd(&x.X, syntax.Pos{}, "")
 			}
 			return len(m) > 0
 		})
@@ -701,7 +736,7 @@ func parseZshArithmetic(src string, assignments bool) (syntax.ArithmExpr, error)
 			return nil, original
 		}
 		if len(masks) > 0 {
-			masks.restore(expr)
+			masks.restore(expr, src)
 		}
 		for _, mask := range masks {
 			return nil, mask.original
