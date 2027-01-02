@@ -33,6 +33,8 @@ var errBareBackground = errors.New("parse error near `&'")
 // for unfinished syntax. Keep the original text for jobs and the journal.
 type commandInput struct {
 	docCollision, retryDoc   bool
+	joinedStops              []joinedStop
+	joinCandidate            string
 	literalDocs, pendingDocs []literalDoc
 	commandBudget            *int
 	commandLines             map[int]int
@@ -84,6 +86,9 @@ func (in *commandInput) readLine() error {
 	}
 	in.source.WriteByte('\n')
 	in.source.WriteString(line)
+	if err := in.joinedStopLine(line); err != nil {
+		return err
+	}
 	if len(in.pendingDocs) > 0 {
 		revised, err := in.docLine(line)
 		if err != nil {
@@ -373,6 +378,10 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		}
 		in.testWords = nil
 		in.wordCost = 0
+		in.joinCandidate = ""
+		for _, stop := range in.joinedStops {
+			copy(buf[stop.start:stop.end], stop.revised)
+		}
 		in.maskDocWords(buf)
 		in.replayed = string(buf)
 		in.rest = in.replayed + "\n"
@@ -1044,6 +1053,11 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				break
 			}
 			empty[pos] = true
+		}
+	}
+	for _, stop := range in.joinedStops {
+		if err == nil {
+			err = stop.restore(result)
 		}
 	}
 	for _, doc := range in.literalDocs {

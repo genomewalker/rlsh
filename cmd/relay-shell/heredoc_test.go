@@ -36,6 +36,12 @@ func TestHeredoc(t *testing.T) {
 		name, program, want string
 		fail                bool
 	}{
+		{"plain empty continuation", "cat <<A\n\\\nA\nprint after\n", "after\n", false},
+		{"joined stop after prior doc", "cat <<A <<BC\nx\\\nA\nA\ny\\\nz\nB\\\nC\nprint after\n", "xA\nyz\nafter\n", false},
+		{"joined stop", "cat <<END\n$V\nE\\\nN\\\nD\nprint after\n", "two words\nafter\n", false},
+		{"indented joined stop", "cat <<-END\n\tbody\n\tEN\\\nD\nprint after\n", "body\nafter\n", false},
+		{"mixed quote continuation", "cat <<E'N'D\n\\\nEND\nprint after\n", "\\\nafter\n", false},
+		{"mask lookalike", "cat <<$V\nA\\\nA\n$V\nprint after\n", "AA\nafter\n", false},
 		{"prior stop", "cat <<A <<$V\n$V\nA\nhello\n$V\nprint after\n", "two words\nhello\nafter\n", false},
 		{"command stop", "cat <<$(print hi)\n$V\n$(print hi)\nprint after\n", "two words\nafter\n", false},
 		{"mixed literal stop", "cat <<x'$V'y\n$V\nx$Vy\nprint after\n", "$V\nafter\n", false},

@@ -589,7 +589,7 @@ func failedDocument(first, stop string, tabs bool, lines []string, grammar parse
 // resembling a redirect never changes how the next line is parsed.
 func (in *commandInput) prepareDocHeader() {
 	line := strings.TrimSuffix(in.rest, "\n")
-	if !strings.Contains(line, "<<") || !strings.ContainsAny(line, "$`") || !strings.ContainsAny(line, "'\"") {
+	if !strings.Contains(line, "<<") || !strings.ContainsAny(line, "'\"") {
 		return
 	}
 	src := in.source.String()
@@ -602,11 +602,16 @@ func (in *commandInput) prepareDocHeader() {
 	} else {
 		src = line
 	}
-	probe := src + "\n"
+	// EOF recovery may supply the entire command, including an
+	// appended delimiter. Probe the header before that synthetic
+	// stop hides a mixed quoted word.
+	header, _, _ := strings.Cut(line, "\n")
+	limit := base + len(header)
+	probe := src[:limit] + "\n"
 	for range 64 {
 		_, err := syntax.NewParser().Parse(strings.NewReader(probe), "")
 		pe, ok := err.(syntax.ParseError)
-		if !ok || int(pe.Pos.Offset()) < base || int(pe.Pos.Offset()) >= len(src) {
+		if !ok || int(pe.Pos.Offset()) < base || int(pe.Pos.Offset()) >= limit {
 			return
 		}
 		word, ok := strings.CutPrefix(pe.Text, "unclosed here-document '")
@@ -621,7 +626,7 @@ func (in *commandInput) prepareDocHeader() {
 			src = string(buf)
 			in.rest = src[base:] + "\n"
 			in.replayed = src
-			probe = src + probe[len(src):]
+			probe = src[:limit] + probe[limit:]
 			word = d.marker
 			if d.marker != d.stop {
 				in.pendingDocs = append(in.pendingDocs, d)
@@ -724,7 +729,7 @@ func literalDocWord(src string, e syntax.ParseError) (literalDoc, bool) {
 		}
 		if mixed {
 			_, plain := w.Parts[len(w.Parts)-1].(*syntax.Lit)
-			if !quoted || (e.Text == "unclosed here-document '"+stop.String()+"'" && (!plain || !strings.ContainsAny(stop.String(), "$`"))) {
+			if !quoted || (e.Text == "unclosed here-document '"+stop.String()+"'" && (!plain || len(w.Parts) == 1 && !strings.ContainsAny(stop.String(), "$`"))) {
 				return literalDoc{}, false
 			}
 		}
@@ -932,6 +937,115 @@ func (d literalDoc) restore(src string, list []*syntax.Stmt, err error) error {
 	})
 	if !found {
 		return d.err
+	}
+	return nil
+}
+
+// Zsh compares the logical line, so even EN\<newline>D can end
+// <<END. mvdan does not check stops after an escaped newline. Move
+// the joins into temporary blank lines, keeping the byte and line
+// offsets of all subsequent commands and the original source intact.
+type joinedStop struct {
+	start, end, word int
+	revised, pad     string
+}
+
+func (in *commandInput) joinedStopLine(line string) error {
+	// Until this document ends, remember its expected stop.
+	// Avoid reparsing an ever longer prefix for every pair
+	// of continued body lines. Recheck the parser on a possible match.
+	src := in.source.String()
+	end := len(src)
+	at := end - len(line)
+	if stop := in.joinCandidate; stop != "" && strings.TrimLeft(line, "\t") == stop {
+		prev := src[:at-1]
+		if (len(prev)-len(strings.TrimRight(prev, "\\")))%2 == 0 {
+			in.joinCandidate = ""
+		}
+	}
+	if at < 2 || src[at-2] != '\\' || strings.HasSuffix(line, "\\") || !strings.Contains(src[:at], "<<") {
+		return nil
+	}
+	count := 0
+	for at >= 2 {
+		prev := src[:at-1]
+		if (len(prev)-len(strings.TrimRight(prev, "\\")))%2 == 0 {
+			break
+		}
+		count++
+		at = strings.LastIndexByte(prev, '\n') + 1
+	}
+	if count == 0 || at == 0 || at < len(in.replayed) {
+		return nil
+	}
+	if stop := in.joinCandidate; stop != "" && strings.ReplaceAll(strings.TrimLeft(src[at:], "\t"), "\\\n", "") != stop {
+		return nil
+	}
+	prefix := in.replayed + src[len(in.replayed):at]
+	_, err := syntax.NewParser().Parse(strings.NewReader(prefix), "")
+	pe, ok := err.(syntax.ParseError)
+	if !ok || !strings.HasPrefix(pe.Text, "unclosed here-document '") {
+		return nil
+	}
+	pos := int(pe.Pos.Offset())
+	if pos >= at {
+		return nil
+	}
+	tail := strings.TrimLeft(prefix[pos:], "0123456789")
+	tail, ok = strings.CutPrefix(tail, "<<")
+	if !ok {
+		return nil
+	}
+	tail, tabs := strings.CutPrefix(tail, "-")
+	tail = strings.TrimLeft(tail, " \t")
+	word := at - len(tail)
+	raw := src[at:]
+	if tabs {
+		raw = strings.TrimLeft(raw, "\t")
+	}
+	value := strings.ReplaceAll(raw, "\\\n", "")
+	// A masked header must still match its original literal stop.
+	expected := value
+	in.joinCandidate = strings.TrimSuffix(strings.TrimPrefix(pe.Text, "unclosed here-document '"), "'")
+	for _, d := range in.literalDocs {
+		if d.start == word {
+			in.joinCandidate = d.stop
+			if d.quoted || d.stop != value {
+				return nil
+			}
+			expected = d.marker
+			break
+		}
+	}
+	if expected == "" || strings.ContainsAny(expected, "\\'\"\t ") || !strings.HasPrefix(tail, expected) || pe.Text != "unclosed here-document '"+expected+"'" {
+		return nil
+	}
+
+	// Keep indentation off the stop line and include the padding
+	// in the first blank line instead.
+	pad := strings.Repeat(" ", end-at-len(raw)) + strings.Repeat(" \n", count)
+	revised := pad + value
+	in.joinedStops = append(in.joinedStops, joinedStop{at, end, word, revised, pad})
+	in.retryDoc = true
+	return pe
+}
+
+func (s joinedStop) restore(list []*syntax.Stmt) error {
+	found := false
+	syntax.Walk(&syntax.File{Stmts: list}, func(n syntax.Node) bool {
+		r, ok := n.(*syntax.Redirect)
+		if !ok || r.Hdoc == nil || int(r.Word.Pos().Offset()) != s.word || quotedDelimiter(r) || len(r.Hdoc.Parts) == 0 {
+			return true
+		}
+		last, ok := r.Hdoc.Parts[len(r.Hdoc.Parts)-1].(*syntax.Lit)
+		if ok && strings.HasSuffix(last.Value, s.pad) {
+			last.Value = strings.TrimSuffix(last.Value, s.pad)
+			found = true
+		}
+		return false
+	})
+	if !found {
+		return errors.New("invalid continued here-document delimiter")
 	}
 	return nil
 }
