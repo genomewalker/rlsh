@@ -223,7 +223,7 @@ func sliceOperand(cfg *expand.Config, x *syntax.Word, depth int) (syntax.ArithmE
 	case *syntax.Lit, *syntax.ParamExp:
 		return x, nil
 	case *syntax.ArithmExp:
-		inner, err := orderArithmetic(p.X, depth+1, cfg)
+		inner, err := orderArithmetic(p.X, depth+1, cfg, useCPrecedences(cfg))
 		if err != nil {
 			return nil, err
 		}
@@ -281,7 +281,7 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 	}
 	if depth == 0 && !mode.slice() {
 		var err error
-		expr, err = orderArithmetic(expr, 0, nil)
+		expr, err = orderArithmetic(expr, 0, nil, useCPrecedences(cfg))
 		if err != nil {
 			return zero, err
 		}

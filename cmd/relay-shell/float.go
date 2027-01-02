@@ -356,7 +356,7 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr, 
 		if err != nil || !reorder {
 			return tree, err
 		}
-		return orderArithmetic(tree, -1, nil)
+		return orderArithmetic(tree, -1, nil, m.extra.cPrecedences)
 	}
 	if !writes && !nested && !params && !incomplete {
 		return ordered(expr, nil)

@@ -204,7 +204,7 @@ func parseIntegerValue(env wordEnv, raw string, coerceReal bool) (int, int, erro
 		val, err := (numericEvaluator{machine: env.machine}).formatNode(expr, 0)
 		return int(val.number()), 0, err
 	}
-	expr, err = orderArithmetic(expr, 0, nil)
+	expr, err = orderArithmetic(expr, 0, nil, env.cPrecedences())
 	if err != nil || !integerOperands(env, expr, 0) {
 		return 0, 0, errInteger
 	}

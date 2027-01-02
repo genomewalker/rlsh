@@ -27,6 +27,8 @@ func TestRejectedBackgroundArithmetic(t *testing.T) {
 func TestZshArithmeticPrecedence(t *testing.T) {
 	const ten = "+1+1+1+1+1+1+1+1+1+1"
 	for _, tc := range []struct{ src, want string }{
+		{`f() { print $((1+2<<1)) $((2**2<<1)) $((2*1e+1>>2)); }; f; setopt C_PRECEDENCES; f; unsetopt cprecedences; f`, "5 16 4\n6 8 5\n5 16 4\n"},
+		{`f() { setopt localoptions cprecedences; print $((1+2<<1)); }; f; print $((1+2<<1))`, "6\n5\n"},
 		{"print $((1" + ten + ten + ten + ten + ten + ten + ten + "<<1))", "72\n"},
 		{`print $((1+1<<1)) $(((1+1)<<1)) $((2**2<<1)) $((2*1e+1>>2))`, "3 4 16 4\n"},
 		{`a=(a b c d); ((a[1+1<<1]=17)); print "$a" "${a[1+1<<1]}"`, "a b 17 d 17\n"},

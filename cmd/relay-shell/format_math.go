@@ -48,7 +48,7 @@ func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatV
 	// Writable expressions have already been ordered by prepareArithmetic.
 	if depth == 0 && !m.writable {
 		var err error
-		expr, err = orderArithmetic(expr, 0, nil)
+		expr, err = orderArithmetic(expr, 0, nil, m.extra.cPrecedences)
 		if err != nil {
 			return zero, errInteger
 		}

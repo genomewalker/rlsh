@@ -1038,9 +1038,21 @@ func joinZshInfix(x *syntax.BinaryArithm, a, b syntax.ArithmExpr, depth int) (sy
 	return &y, nil
 }
 
+func (env wordEnv) cPrecedences() bool {
+	if env.machine != nil {
+		return env.machine.extra.cPrecedences
+	}
+	return env.opts.cPrecedences
+}
+
+func useCPrecedences(cfg *expand.Config) bool {
+	env, ok := cfg.Env.(interface{ cPrecedences() bool })
+	return ok && env.cPrecedences()
+}
+
 // Order the final expression after parameter expansion has supplied any
 // additional operands. Keep words opaque outside slice expansion.
-func orderArithmetic(expr syntax.ArithmExpr, depth int, slice *expand.Config) (syntax.ArithmExpr, error) {
+func orderArithmetic(expr syntax.ArithmExpr, depth int, slice *expand.Config, cPrecedences bool) (syntax.ArithmExpr, error) {
 	if depth > 64 {
 		return nil, errIndex
 	}
@@ -1048,9 +1060,9 @@ func orderArithmetic(expr syntax.ArithmExpr, depth int, slice *expand.Config) (s
 		// Ordinary integer arithmetic permits long chains. Preserve the
 		// existing depth budget for indices and read-only evaluators.
 		if depth < 0 {
-			return orderArithmetic(e, depth, slice)
+			return orderArithmetic(e, depth, slice, cPrecedences)
 		}
-		return orderArithmetic(e, depth+1, slice)
+		return orderArithmetic(e, depth+1, slice, cPrecedences)
 	}
 	switch x := expr.(type) {
 	case *syntax.Word:
@@ -1078,7 +1090,7 @@ func orderArithmetic(expr syntax.ArithmExpr, depth int, slice *expand.Config) (s
 		// A decimal exponent sign is part of the operand. Reconnect it
 		// before moving shifts or bitwise operators across that token.
 		if joined, ok := signedExponent(x); ok {
-			return orderArithmetic(joined, depth, slice)
+			return orderArithmetic(joined, depth, slice, cPrecedences)
 		}
 		a, err := child(x.X)
 		if err != nil {
@@ -1087,6 +1099,16 @@ func orderArithmetic(expr syntax.ArithmExpr, depth int, slice *expand.Config) (s
 		b, err := child(x.Y)
 		if err != nil {
 			return nil, err
+		}
+		// The parser already uses C_PRECEDENCES order. Keep any
+		// changes to operands made during expansion.
+		if cPrecedences {
+			if a == x.X && b == x.Y {
+				return x, nil
+			}
+			y := *x
+			y.X, y.Y = a, b
+			return &y, nil
 		}
 		return joinZshInfix(x, a, b, max(0, depth))
 	}
