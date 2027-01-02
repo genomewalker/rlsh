@@ -16,7 +16,9 @@ import (
 
 // These names may also be printed in a child shell's declaration prelude.
 // Never admit arbitrary argument text or path components as program text.
-var functionName = regexp.MustCompile("^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+// A leading dot is valid in a name, but neither "." nor ".." may
+// become a lookup key. Keep flags and shell operators out of the prelude.
+var functionName = regexp.MustCompile(`^(?:[A-Za-z0-9_@]|\.[A-Za-z0-9_])[A-Za-z0-9_.:@+%,-]*$`)
 
 // A relative path is an fpath lookup key, including any leading ./.
 // A final slash leaves an unresolved entry even for an absolute operand.

@@ -141,6 +141,10 @@ func (m *machine) childOptionsWith(body *bytes.Buffer, opts optionState) error {
 		// An ordinary name may have been declared with a keyword disabled.
 		if listed(reservedWords, name) {
 			body.WriteString("function ")
+		} else if name[0] == '@' {
+			// An unindented @pathfunc: or similar prefix at the start
+			// of a child prelude is reserved for metadata.
+			body.WriteByte(' ')
 		}
 		body.WriteString(name + "() ")
 		if err := printChild(body, stmt); err != nil {

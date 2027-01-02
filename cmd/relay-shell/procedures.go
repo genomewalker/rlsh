@@ -65,7 +65,7 @@ func (m *machine) setFunctionFile(name string, origin functionOrigin) {
 // Fold literal names into a single token of the same width. Check command
 // position before masking and require an actual declaration on restoration.
 // In particular, text in quotes and heredocs must remain data.
-const literalNamePart = `(?:[A-Za-z0-9_.-]|\\[A-Za-z0-9_.-]|'[A-Za-z0-9_.-]*'|"[A-Za-z0-9_.-]*")`
+const literalNamePart = `(?:[A-Za-z0-9_.:@+%,-]|\\[A-Za-z0-9_.:@+%,-]|'[A-Za-z0-9_.:@+%,-]*'|"[A-Za-z0-9_.:@+%,-]*")`
 
 var multiHeader = regexp.MustCompile(`(?:^|[;{}&|])[ \t]*(?:(?:then|else|do)[ \t]+)?(function[ \t]+)?(` + literalNamePart + `+(?:[ \t]+` + literalNamePart + `+)*)[ \t]*(\([ \t]*\)|\{)`)
 var nameQuotes = strings.NewReplacer(`'`, "", `"`, "", `\`, "")
