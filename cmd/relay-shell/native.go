@@ -2836,7 +2836,13 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 				if a.Index != nil && a.Array == nil && !isIntegerKind(m.types[a.Name.Value]) {
 					if old := local.rawVariable(a.Name.Value); old.Kind == expand.String && old.IsSet() {
-						v, err := scalarAssignment(&values, a, old.Str)
+						target := *a
+						index, indexErr := escapedWriteIndex(a, src)
+						if indexErr != nil {
+							return indexErr
+						}
+						target.Index = index
+						v, err := scalarAssignment(&values, &target, old.Str)
 						if err != nil {
 							return err
 						}
@@ -2879,7 +2885,13 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				v = val
 			}
 			if numericIndex {
-				if err := checkNumericIndex(&values, a); err != nil {
+				target := *a
+				index, indexErr := escapedWriteIndex(a, src)
+				if indexErr != nil {
+					return indexErr
+				}
+				target.Index = index
+				if err := checkNumericIndex(&values, &target); err != nil {
 					return err
 				}
 			}

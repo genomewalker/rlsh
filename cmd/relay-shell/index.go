@@ -94,6 +94,59 @@ func (m indexMode) slice() bool {
 	return m == sliceIndex || m == sliceArithmetic
 }
 
+// A backslash ends arithmetic in a Zsh assignment bound. A comma still
+// separates bounds, even after the backslash. Work from the exact source
+// span, never a variable value. Only ordinary numeric writes use this path:
+// associative keys retain the complete spelling, including backslashes.
+var escapedBoundText = regexp.MustCompile(`^([a-zA-Z0-9_.,+*/%?:!^=~-]|\$[a-zA-Z_][a-zA-Z_0-9]*|\\[a-zA-Z0-9_.,+*/%?:!^=~<>|&);# \\-])+$`)
+
+func escapedWriteIndex(a *syntax.Assign, src string) (syntax.ArithmExpr, error) {
+	x := a.Index
+	if a.Name == nil || x == nil || !a.Name.Pos().IsValid() {
+		return x, nil
+	}
+	start, end := int(a.Name.End().Offset())+1, int(x.End().Offset())
+	if start < 1 || end <= start || end >= len(src) || end-start > 4096 || int(x.Pos().Offset()) != start || src[start-1] != '[' || src[end] != ']' {
+		return x, nil
+	}
+	raw := src[start:end]
+	if !strings.Contains(raw, `\`) || !escapedBoundText.MatchString(raw) {
+		return x, nil
+	}
+	left, right, pair := strings.Cut(raw, ",")
+	if strings.Contains(right, ",") {
+		return nil, errIndex
+	}
+	bound := func(text string) (syntax.ArithmExpr, error) {
+		prefix, _, _ := strings.Cut(text, `\`)
+		if prefix == "" {
+			if text == "" {
+				return nil, errEmptyIndex
+			}
+			return nil, declarationError{"", "bad math expression: operand expected at " + string(rune(96)) + mathErrorTail(text) + "'"}
+		}
+		// Keep updates out of the scalar counter path. The ordinary
+		// read-only evaluator checks all operands and intermediate sizes.
+		if strings.Contains(prefix, "++") || strings.Contains(prefix, "--") {
+			return nil, errIndex
+		}
+		tree, err := parseZshArithmetic(prefix, false)
+		if err != nil || tree == nil || int(tree.End().Offset()) != len(prefix) {
+			return nil, errIndex
+		}
+		return tree, nil
+	}
+	lo, err := bound(left)
+	if err != nil || !pair {
+		return lo, err
+	}
+	hi, err := bound(right)
+	if err != nil {
+		return nil, err
+	}
+	return &syntax.BinaryArithm{Op: syntax.Comma, X: lo, Y: hi}, nil
+}
+
 func writeBound(cfg *expand.Config, expr syntax.ArithmExpr) (int64, error) {
 	n, err := evalIndex(cfg, expr, 0, false, assignmentIndex)
 	return int64(n.integer()), err
@@ -793,6 +846,12 @@ func literalBracketKey(src string, at int) (int, string) {
 // Leave valid ternaries, quoted text and substitutions to the parser.
 var punctuatedKey = regexp.MustCompile(`^[a-zA-Z0-9_./-]+[:!?~][a-zA-Z0-9_./:!?~-]+$`)
 
+// Recover only literal assignment keys when the arithmetic parser
+// rejects punctuation after an escape. Exclude shell expansions.
+func escapedWriteKey(key string) bool {
+	return strings.Contains(key, `\`) && !strings.Contains(key, "$") && escapedBoundText.MatchString(key)
+}
+
 func literalPunctuatedKey(src string, at int) (int, string) {
 	if at < len(src) && src[at] == '[' {
 		at++
@@ -804,7 +863,11 @@ func literalPunctuatedKey(src string, at int) (int, string) {
 	}
 	start += open + 1
 	n := strings.IndexByte(src[start:min(len(src), start+4097)], ']')
-	if n < 1 || at > start+n || !punctuatedKey.MatchString(src[start:start+n]) {
+	if n < 1 || at > start+n {
+		return 0, ""
+	}
+	key := src[start : start+n]
+	if !punctuatedKey.MatchString(key) && !(escapedWriteKey(key) && (strings.HasPrefix(src[start+n:], "]=") || strings.HasPrefix(src[start+n:], "]+="))) {
 		return 0, ""
 	}
 	return start, src[start : start+n]
@@ -895,7 +958,7 @@ func restoreKeyIndex(expr *syntax.ArithmExpr, indexes map[int]string) {
 				return
 			}
 			*expr = tree
-		} else if dashedKey.MatchString(key) || jobSelectorKey.MatchString(key) || punctuatedKey.MatchString(key) || bracketKey.MatchString(key) || spacedKey.MatchString(key) {
+		} else if dashedKey.MatchString(key) || jobSelectorKey.MatchString(key) || punctuatedKey.MatchString(key) || escapedWriteKey(key) || bracketKey.MatchString(key) || spacedKey.MatchString(key) {
 			lit.Value = key
 		} else {
 			return

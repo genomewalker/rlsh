@@ -315,7 +315,11 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string
 			}
 		}
 	} else {
-		idx, err = writeIndex(cfg, a.Index)
+		expr, e := escapedWriteIndex(a, src)
+		if e != nil {
+			return nil, e
+		}
+		idx, err = writeIndex(cfg, expr)
 	}
 	if err != nil {
 		return nil, err
