@@ -459,6 +459,7 @@ func (m *machine) aliasEntries(k string) map[string]string {
 }
 
 type aliasSnapshot struct {
+	Controls                 *compctlTable
 	Widgets                  widgetChanges
 	Keys                     *keyMaps
 	LoadedModules            moduleState
@@ -478,7 +479,7 @@ func (m *machine) snapshotAliases() aliasSnapshot {
 
 // Internal children inherit definitions as data for future reads and eval.
 func (m *machine) childAliases() string {
-	b, _ := json.Marshal(aliasSnapshot{Regular: m.aliasText, Global: m.globalAliases, Suffix: m.suffixAliases, Disabled: m.disabledAliases, DisabledSuffix: m.disabledSuffixes, Params: m.lazyParams, LoadedModules: m.loadedModules, Keys: m.keys, Widgets: m.widgets, Order: m.aliasOrder, SuffixOrder: m.suffixOrder})
+	b, _ := json.Marshal(aliasSnapshot{Regular: m.aliasText, Global: m.globalAliases, Suffix: m.suffixAliases, Disabled: m.disabledAliases, DisabledSuffix: m.disabledSuffixes, Params: m.lazyParams, LoadedModules: m.loadedModules, Keys: m.keys, Widgets: m.widgets, Controls: m.compctls, Order: m.aliasOrder, SuffixOrder: m.suffixOrder})
 	return string(b)
 }
 
@@ -492,6 +493,7 @@ func (m *machine) loadAliases(raw string) error {
 	m.loadedModules = aliases.LoadedModules
 	m.keys = aliases.Keys
 	m.widgets = aliases.Widgets
+	m.compctls = aliases.Controls
 	m.aliasText, m.globalAliases, m.suffixAliases = aliases.Regular, aliases.Global, aliases.Suffix
 	// Profile argv aliases are deliberately not inherited as shell text.
 	for _, t := range []struct {

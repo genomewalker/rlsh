@@ -339,6 +339,27 @@ for cmd, initial, edit in [
     cases.append((completion % (cmd, initial), "a",
                   "\x02"*edit.count("\x02") + "\x18c" + edit.lstrip("\x02")))
 
+# Legacy command rules must work through both the compcall widget and Tab.
+for rule, initial in [
+    ("compctl -k '(apple banana)' fruit", "fruit ap"),
+    ("compctl -k '(apple banana)' fruit", "fruit zz"),
+    ("compctl -k '(apple\\ pie berry)' fruit", "fruit ap"),
+    ("compctl -k '(\"apple pie\" berry)' fruit", "fruit ap"),
+    ("reply=(peach); nofruit(){ :; }; compctl -K nofruit fruit", "fruit pe"),
+    ("compctl + fruit", "fruit ap"),
+    ("typeset -a fruitset=(apricot berry); compctl -k fruitset fruit", "fruit ap"),
+    ("compctl -k '(apple banana)' -S: fruit", "fruit ba"),
+    ("compctl -k '(apple banana)' -P + fruit", "fruit ap"),
+    ("compctl -k '(berry)' + -k '(apple)' fruit", "fruit ap"),
+    ("compctl -x 'p[1]' -k '(apple)' - 'p[2]' -k '(pear)' -- fruit", "fruit a p"),
+    ("pickfruit(){ reply=(peach berry); }; compctl -K pickfruit fruit", "fruit pe"),
+    ("compctl -k '(peach)' 'fr*'", "frost pe"),
+    ("compctl + 'fr*'; compctl -k '(apple)' fruit", "/bin/fruit ap"),
+]:
+    cases.append((rule+"; "+completion % ("compcall", initial), "a", "\x18cX"))
+    cases.append((rule+"; a='"+initial+"'", "a", "\tX"))
+
+
 def run(shell):
     with tempfile.TemporaryDirectory() as home:
         pid, fd = pty.fork()

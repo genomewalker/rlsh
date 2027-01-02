@@ -213,7 +213,7 @@ func (m *machine) editLine(b *widgetBridge, draft, context, initName, finishName
 		b.initial.Store(start)
 		b.input.resume.Store(readline.CharBell)
 	}
-	b.editor.SetVimMode(b.input.configure(m.keys, m.widgets))
+	b.editor.SetVimMode(b.input.configure(m.keys, m.widgets, m.compctls.active()))
 	var err error
 	line := draft
 	pos := start.pos
@@ -424,6 +424,9 @@ func (e *lineEdit) action(m *machine, args []string) error {
 				return fmt.Errorf("bad option: -%c", c)
 			}
 		}
+	}
+	if m.compctls.active() && controlWidget(w.Builtin) {
+		w.Completion = w.Builtin
 	}
 	if w.Completion != "" {
 		e.completeWidget(m, w, args)

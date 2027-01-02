@@ -15,6 +15,7 @@ import (
 // evaluate the command being edited to get its words, or parse a candidate
 // as shell source while inserting it.
 type widgetCompletion struct {
+	inControl           bool
 	tags                completionTags
 	arguments           *argumentCompletion
 	values              *valueCompletion
@@ -180,6 +181,10 @@ func (e *lineEdit) runCompletion(m *machine, c *widgetCompletion, w widget, args
 		os.Stdin, m.descriptors[0] = input, owned
 	}()
 	m.status = 0
+	if w.Function == "" {
+		m.useControls(c, "TD")
+		return
+	}
 	m.callWidget(w.Function, args)
 }
 

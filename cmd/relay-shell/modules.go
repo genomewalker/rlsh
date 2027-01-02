@@ -15,6 +15,7 @@ var moduleFeatures = map[string][]string{
 	"zsh/terminfo":     {"b:echoti", "p:terminfo"},
 	"zsh/zle":          {"b:bindkey", "b:vared", "b:zle"},
 	"zsh/zleparameter": {"p:widgets"},
+	"zsh/compctl":      {"b:compcall", "b:compctl"},
 	"zsh/computil":     {"b:comptags", "b:comptry", "b:compfiles", "b:compquote", "b:comparguments", "b:compvalues", "b:compgroups", "b:compdescribe"},
 	"zsh/complete":     {"b:compadd", "b:compset"},
 	"zsh/rlimits":      {"b:limit", "b:ulimit", "b:unlimit"},
@@ -24,6 +25,7 @@ var moduleFeatures = map[string][]string{
 
 var moduleDependency = map[string]string{
 	"zsh/zleparameter": "zsh/zle",
+	"zsh/compctl":      "zsh/complete",
 	"zsh/computil":     "zsh/complete",
 	"zsh/zutil":        "zsh/complete",
 	"zsh/complete":     "zsh/zle",
@@ -105,6 +107,9 @@ func (m *machine) unloadModule(mod string) error {
 	if mod == "zsh/zle" {
 		m.keys = nil
 		m.widgets = nil
+	}
+	if mod == "zsh/compctl" {
+		m.compctls = nil
 	}
 	if mod == "zsh/zutil" {
 		m.styles = nil

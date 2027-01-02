@@ -76,7 +76,10 @@ func newEditorInput() *editorInput {
 
 // Publish an immutable snapshot between prompts. In particular, a second
 // command pasted with the first must see the first command's bindings.
-func (r *editorInput) configure(keys *keyMaps, widgets widgetChanges) bool {
+func (r *editorInput) configure(keys *keyMaps, widgets widgetChanges, controls bool) bool {
+	dispatch := func(w widget) bool {
+		return w.Function != "" || historyAction(w.Builtin) || controls && controlWidget(w.Builtin)
+	}
 	var root *keyNode
 	var vi bool
 	base := "emacs"
@@ -102,7 +105,7 @@ func (r *editorInput) configure(keys *keyMaps, widgets widgetChanges) bool {
 				for k, v := range t.Changes {
 					if !v.Macro {
 						w, _ := widgets.lookup(v.Widget)
-						if !vi && (w.Function != "" || historyAction(w.Builtin)) {
+						if !vi && dispatch(w) {
 							n := root.add(keyBytes(k), v)
 							n.function, n.dispatch = w.Function, true
 							continue
@@ -128,7 +131,7 @@ func (r *editorInput) configure(keys *keyMaps, widgets widgetChanges) bool {
 			}
 			v := defaultKeys[base][k]
 			w, _ := widgets.lookup(v.Widget)
-			if historyAction(w.Builtin) || w.Function != "" {
+			if dispatch(w) {
 				n := root.add(k, v)
 				n.function, n.dispatch = w.Function, true
 			}
