@@ -795,6 +795,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		} else if pos, sub := modifierMask(src, at); sub != "" && masks[pos] == "" {
 			at, mask = pos, sub
 			modifierMasks[pos] = true
+		} else if pos, key := literalPunctuatedKey(src, at); key != "" && masks[pos] == "" {
+			at, mask = pos, key
+			keyIndexes[at] = mask
 		} else if key := literalJobSelector(src, at); key != "" && masks[at] == "" {
 			mask = key
 			keyIndexes[at] = mask

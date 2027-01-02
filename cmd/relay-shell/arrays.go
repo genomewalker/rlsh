@@ -805,9 +805,9 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		}
 		used += len(idx) + 2
 		if assoc {
-			if key, ok := strings.CutPrefix(idx, "$"); ok {
+			if strings.Contains(idx, "$") {
 				literalKey = true
-				if name, _, indexed := strings.Cut(key, "["); indexed {
+				if name, _, indexed := strings.Cut(idx[1:], "["); indexed && idx[0] == '$' {
 					sub := nestedKeyIndex(suffix, len(name)+2)
 					if sub == "" {
 						return nil, 0, false, errIndex
@@ -820,14 +820,13 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 					}
 					used++ // outer closing bracket
 				} else {
-					if !namePattern.MatchString(key) {
-						return nil, 0, false, errIndex
+					// Expand each name once, keeping the surrounding punctuation
+					// and all bytes of the substituted value as key text.
+					var err error
+					idx, err = searchPattern(cfg, p, idx)
+					if err != nil {
+						return nil, 0, false, err
 					}
-					ref := env.Get(key)
-					if !ref.IsSet() && cfg.NoUnset {
-						return nil, 0, false, expand.UnsetParameterError{Node: p, Message: "unbound key"}
-					}
-					idx = ref.Str
 				}
 			}
 		} else if missingTest && namePattern.MatchString(idx) {

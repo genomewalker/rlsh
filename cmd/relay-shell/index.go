@@ -381,6 +381,27 @@ func literalJobSelector(src string, at int) string {
 	return src[at : at+end]
 }
 
+// Only recover an entire plain key after an arithmetic parse failure.
+// Leave valid ternaries, quoted text and substitutions to the parser.
+var punctuatedKey = regexp.MustCompile(`^[a-zA-Z0-9_./-]+[:!?~][a-zA-Z0-9_./:!?~-]+$`)
+
+func literalPunctuatedKey(src string, at int) (int, string) {
+	if at < len(src) && src[at] == '[' {
+		at++
+	}
+	start := max(0, at-4096)
+	open := strings.LastIndexByte(src[start:at], '[')
+	if open < 0 {
+		return 0, ""
+	}
+	start += open + 1
+	n := strings.IndexByte(src[start:min(len(src), start+4097)], ']')
+	if n < 1 || at > start+n || !punctuatedKey.MatchString(src[start:start+n]) {
+		return 0, ""
+	}
+	return start, src[start : start+n]
+}
+
 var dashedKey = regexp.MustCompile(`^-?[a-zA-Z_][a-zA-Z0-9_-]*-$`)
 
 // Restore a complete literal key or the suffix of a single short
@@ -395,7 +416,7 @@ func restoreKeyIndex(expr syntax.ArithmExpr, indexes map[int]string) {
 	}
 	if lit, ok := w.Parts[0].(*syntax.Lit); ok {
 		at := int(lit.Pos().Offset())
-		if key := indexes[at]; key != "" && (dashedKey.MatchString(key) || jobSelectorKey.MatchString(key)) && lit.Value == strings.Repeat("_", len(key)) {
+		if key := indexes[at]; key != "" && (dashedKey.MatchString(key) || jobSelectorKey.MatchString(key) || punctuatedKey.MatchString(key)) && lit.Value == strings.Repeat("_", len(key)) {
 			lit.Value = key
 			delete(indexes, at)
 		}

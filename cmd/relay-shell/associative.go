@@ -7,6 +7,7 @@ import (
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 	"slices"
+	"strings"
 )
 
 var errMissingPair = errors.New("missing associative value")
@@ -78,27 +79,70 @@ func (m *machine) setOrderedAssoc(name string, pairs map[string]string, order as
 // An associative key is text. In particular a bare name does not reference
 // another variable, and a dollar expansion is never evaluated as arithmetic.
 func assocKey(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
+	if w, ok := expr.(*syntax.Word); ok {
+		return arrayLiteral(cfg, w)
+	}
+	var key strings.Builder
+	if err := appendAssocKey(cfg, &key, expr, 0); err != nil {
+		return "", err
+	}
+	return key.String(), nil
+}
+
+// The parser represents punctuation between words as arithmetic. Rebuild
+// the key in source order without assigning variables or updating counters.
+func appendAssocKey(cfg *expand.Config, key *strings.Builder, expr syntax.ArithmExpr, depth int) error {
+	if depth > 64 || key.Len() > 1<<20 {
+		return errIndex
+	}
 	switch x := expr.(type) {
 	case *syntax.Word:
-		return arrayLiteral(cfg, x)
+		s, err := arrayLiteral(cfg, x)
+		if err != nil {
+			return err
+		}
+		if key.Len()+len(s) > 1<<20 {
+			return errIndex
+		}
+		key.WriteString(s)
 	case *syntax.UnaryArithm:
-		// Option names such as -v and --verbose are literal keys, never
-		// negation or a pre-decrement of the variable after the dashes.
-		if !x.Post && (x.Op.String() == "-" || x.Op.String() == "--") {
-			key, err := assocKey(cfg, x.X)
-			return x.Op.String() + key, err
+		if !x.Post {
+			key.WriteString(x.Op.String())
+		}
+		if err := appendAssocKey(cfg, key, x.X, depth+1); err != nil {
+			return err
+		}
+		if x.Post {
+			key.WriteString(x.Op.String())
 		}
 	case *syntax.BinaryArithm:
-		if x.Op.String() == "-" || x.Op.String() == "/" || x.Op.String() == "." {
-			a, err := assocKey(cfg, x.X)
-			if err != nil {
-				return "", err
-			}
-			b, err := assocKey(cfg, x.Y)
-			return a + x.Op.String() + b, err
+		if err := appendAssocKey(cfg, key, x.X, depth+1); err != nil {
+			return err
 		}
+		key.WriteString(x.Op.String())
+		return appendAssocKey(cfg, key, x.Y, depth+1)
+	default:
+		return errors.New("use a literal or variable associative key")
 	}
-	return "", errors.New("use a literal or variable associative key")
+	return nil
+}
+
+func joinedAssocIndex(expr syntax.ArithmExpr, depth int) bool {
+	if depth > 64 {
+		return false
+	}
+	switch x := expr.(type) {
+	case *syntax.BinaryArithm:
+		op := x.Op.String()
+		if strings.ContainsAny(op, "&|<>") {
+			return false
+		}
+		return x.X.End().Offset() == x.OpPos.Offset() && x.OpPos.Offset()+uint(len(op)) == x.Y.Pos().Offset() &&
+			joinedAssocIndex(x.X, depth+1) && joinedAssocIndex(x.Y, depth+1)
+	case *syntax.UnaryArithm:
+		return joinedAssocIndex(x.X, depth+1)
+	}
+	return true
 }
 
 // Build a new map so failed updates never change the previous binding.
@@ -135,6 +179,11 @@ func assocAssignment(cfg *expand.Config, a *syntax.Assign, src string, order *as
 		v, err := arrayLiteral(cfg, a.Value)
 		if err != nil {
 			return nil, err
+		}
+		// Unquoted shell separators and blanks break a Zsh assignment.
+		// Do not silently write a different (whitespace-stripped) key.
+		if !joinedAssocIndex(a.Index, 0) {
+			return nil, errors.New("invalid associative assignment subscript")
 		}
 		key, err := assocWriteKey(cfg, a)
 		if err != nil {
@@ -210,6 +259,11 @@ func aliasAssignment(cfg *expand.Config, a *syntax.Assign, src string, order *as
 	value, err := arrayLiteral(cfg, a.Value)
 	if err != nil {
 		return nil, err
+	}
+	// Unquoted shell separators and blanks break a Zsh assignment.
+	// Do not silently write a different (whitespace-stripped) key.
+	if !joinedAssocIndex(a.Index, 0) {
+		return nil, errors.New("invalid associative assignment subscript")
 	}
 	key, err := assocWriteKey(cfg, a)
 	if err != nil {
