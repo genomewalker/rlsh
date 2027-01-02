@@ -308,10 +308,20 @@ func searchAt(src string, at int) (int, string) {
 
 // A named pattern contributes pattern text, never shell source.
 func searchPattern(cfg *expand.Config, p *syntax.ParamExp, raw string) (string, error) {
+	return expandKeyText(cfg, p, raw, "")
+}
+
+// Consume only source escapes. Bytes contributed by a parameter are
+// literal data, even when they contain backslashes or dollar signs.
+func expandKeyText(cfg *expand.Config, p *syntax.ParamExp, raw, escapes string) (string, error) {
 	var b strings.Builder
 	for i := 0; i < len(raw); {
 		if raw[i] == '\\' && i+1 < len(raw) {
-			b.WriteString(raw[i : i+2])
+			if strings.IndexByte(escapes, raw[i+1]) >= 0 {
+				b.WriteByte(raw[i+1])
+			} else {
+				b.WriteString(raw[i : i+2])
+			}
 			i += 2
 			continue
 		}

@@ -817,7 +817,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		}
 		used += len(idx) + 2
 		if assoc {
-			if strings.Contains(idx, "$") {
+			if strings.ContainsAny(idx, "$\\") {
 				literalKey = true
 				if name, _, indexed := strings.Cut(idx[1:], "["); indexed && idx[0] == '$' {
 					sub := nestedKeyIndex(suffix, len(name)+2)
@@ -835,7 +835,11 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 					// Expand each name once, keeping the surrounding punctuation
 					// and all bytes of the substituted value as key text.
 					var err error
-					idx, err = searchPattern(cfg, p, idx)
+					escapes := `$\`
+					if quoted {
+						escapes += `"`
+					}
+					idx, err = expandKeyText(cfg, p, idx, escapes)
 					if err != nil {
 						return nil, 0, false, err
 					}
@@ -1519,7 +1523,26 @@ func (result *wordResult) expandWords(cfg *expand.Config, fields bool, mode oper
 					continue
 				}
 				if q, ok := part.(*syntax.DblQuoted); ok && len(q.Parts) > 0 {
-					if err := visit(q.Parts, true); err != nil {
+					inner := q.Parts
+					joined := false
+					// A quote inside "$a["key"]" ends one parsed quote
+					// and starts another. Join adjacent reads in one pass.
+					for len(inner) >= 2 && i+1 < len(in) {
+						n := len(inner)
+						param, _ := inner[n-2].(*syntax.ParamExp)
+						open, _ := inner[n-1].(*syntax.Lit)
+						tail, used := quotedAssocTail(cfg, param, open, in[i+1:], true)
+						if used == 0 {
+							break
+						}
+						if !joined {
+							inner = slices.Clone(inner)
+							joined = true
+						}
+						inner = append(inner[:n-1], tail...)
+						i += used
+					}
+					if err := visit(inner, true); err != nil {
 						return err
 					}
 					continue
@@ -1562,7 +1585,14 @@ func (result *wordResult) expandWords(cfg *expand.Config, fields bool, mode oper
 					skip := 0
 					if p.Short && next != nil && strings.HasPrefix(next.Value, "[") && !strings.Contains(next.Value, "]") && namePattern.MatchString(p.Param.Value) {
 						var err error
-						next, skip, err = shortIndex(cfg, in[i+1:])
+						if tail, used := quotedAssocTail(cfg, p, next, in[i+2:], false); used > 0 {
+							next, skip = tail[0].(*syntax.Lit), used
+						} else {
+							next, skip, err = shortIndex(cfg, in[i+1:])
+						}
+						if err == errIndex && cfg.Env.Get(p.Param.Value).Kind == expand.Associative {
+							return declarationError{"", "invalid subscript"}
+						}
 						if err != nil {
 							return err
 						}

@@ -436,3 +436,54 @@ func (o assocOrder) validFor(a map[string]string, initial uint32) bool {
 	}
 	return false
 }
+
+// Rejoin only an exact source span containing simple quoted text and
+// parameter names. Keep the closing literal's suffix in the original
+// quoting context. searchPattern expands names once after locating ].
+func quotedAssocTail(cfg *expand.Config, p *syntax.ParamExp, open *syntax.Lit, rest []syntax.WordPart, outer bool) ([]syntax.WordPart, int) {
+	if p == nil || !p.Short || open == nil || !strings.HasPrefix(open.Value, "[") || strings.Contains(open.Value, "]") || !open.Pos().IsValid() || p.Param.End() != open.Pos() {
+		return nil, 0
+	}
+	env, ok := cfg.Env.(wordEnv)
+	if !ok || env.machine == nil {
+		return nil, 0
+	}
+	src := env.machine.statementSource
+	start := int(open.Pos().Offset())
+	if start >= len(src) || !strings.HasPrefix(src[start:], open.Value) {
+		return nil, 0
+	}
+	for i, part := range rest {
+		if i >= 128 {
+			break
+		}
+		parts := []syntax.WordPart{part}
+		if outer {
+			q, ok := part.(*syntax.DblQuoted)
+			if !ok || len(q.Parts) == 0 {
+				continue
+			}
+			parts = q.Parts
+		}
+		lit, ok := parts[0].(*syntax.Lit)
+		if !ok {
+			continue
+		}
+		close := strings.IndexByte(lit.Value, ']')
+		if close < 0 {
+			continue
+		}
+		at := int(lit.Pos().Offset())
+		if at <= start || at+close-start > 4096 || at >= len(src) || !strings.HasPrefix(src[at:], lit.Value) {
+			break
+		}
+		raw := src[start+1 : at+close]
+		const keyChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_ .-'\"${}\\"
+		if !strings.ContainsAny(raw, "'\"") || strings.Trim(raw, keyChars) != "" || cfg.Env.Get(p.Param.Value).Kind != expand.Associative {
+			break
+		}
+		joined := &syntax.Lit{Value: src[start:at] + lit.Value}
+		return append([]syntax.WordPart{joined}, parts[1:]...), i + 1
+	}
+	return nil, 0
+}
