@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -74,7 +75,8 @@ func sliceParameter(cfg *expand.Config, s *syntax.Slice, list []string, count in
 			return 0, err
 		}
 		v, err := evalIndex(cfg, expr, 0, false, sliceIndex)
-		return v.integer(), err
+		// Clamp positive infinity before adding the offset and length.
+		return min(sliceInteger(v), math.MaxInt32), err
 	}
 	start, err := number(s.Offset)
 	if err != nil {
@@ -96,7 +98,14 @@ func sliceParameter(cfg *expand.Config, s *syntax.Slice, list []string, count in
 			return nil, 0, err
 		}
 		end = start + length
-		if length < 0 {
+		if length == math.MinInt {
+			// Zsh reports the narrowed endpoint at offset zero. For
+			// later offsets the remaining text is selected.
+			if start == 0 {
+				return nil, 0, declarationError{"", fmt.Sprintf("substring expression: %d < 0", count)}
+			}
+			end = count
+		} else if length < 0 {
 			end = count + length
 			if end < start {
 				return nil, 0, declarationError{"", fmt.Sprintf("substring expression: %d < %d", end, start)}

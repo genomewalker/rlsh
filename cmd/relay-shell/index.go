@@ -346,6 +346,29 @@ func sliceExpansions(cfg *expand.Config, expr syntax.ArithmExpr, depth int) (syn
 	return nil, errIndex
 }
 
+// Floating division and remainder by zero can produce infinities
+// and NaN in a read-only slice. Preserve them through comparisons.
+// Never allow them in array subscripts, writes or stored index text.
+func nonfiniteSlice(n formatValue) bool {
+	return n.real && (math.IsInf(n.f, 0) || math.IsNaN(n.f))
+}
+
+// Zsh on arm64 saturates at integer conversion. Make the conversion
+// explicit so NaN and infinity are independent of the Go target.
+func sliceInteger(n formatValue) int {
+	if n.real {
+		switch {
+		case math.IsNaN(n.f):
+			return 0
+		case math.IsInf(n.f, 1):
+			return math.MaxInt
+		case math.IsInf(n.f, -1):
+			return math.MinInt
+		}
+	}
+	return n.integer()
+}
+
 // Only direct parameter expansions opt into counter updates. Assignment
 // bounds, indirect names and arithmetic from stored text stay restricted.
 func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct bool, mode indexMode) (formatValue, error) {
@@ -375,6 +398,11 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 		switch p := x.Parts[0].(type) {
 		case *syntax.Lit:
 			raw = p.Value
+			// Only sliceExpansions emits positionless numeric tokens.
+			if mode.slice() && !p.Pos().IsValid() && (raw == "+Inf" || raw == "-Inf" || raw == "NaN") {
+				f, _ := strconv.ParseFloat(raw, 64)
+				return formatValue{f: f, real: true}, nil
+			}
 			if mode == assignmentIndex {
 				if head, tail, ok := strings.Cut(raw, `\ `); ok && head != "" && strings.Trim(tail, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") == "" {
 					raw = head
@@ -506,9 +534,12 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 			return a, nil
 		case "-":
 			a.i, a.f = -a.i, -a.f
+			if mode.slice() && nonfiniteSlice(a) {
+				return a, nil
+			}
 			return checkedIndex(a)
 		case "~":
-			return checkedIndex(formatValue{i: ^a.integer()})
+			return checkedIndex(formatValue{i: ^sliceInteger(a)})
 		case "!":
 			return numericTruth(a.number() == 0), nil
 		}
@@ -534,11 +565,11 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 		}
 		switch op {
 		case "&&":
-			if a.integer() == 0 {
+			if sliceInteger(a) == 0 {
 				return zero, skippedConditional(x.Y)
 			}
 		case "||":
-			if a.integer() != 0 {
+			if sliceInteger(a) != 0 {
 				return formatValue{i: 1}, skippedConditional(x.Y)
 			}
 		case "?":
@@ -573,6 +604,17 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 				return zero, errIndex
 			}
 		}
+		special := mode.slice() && (nonfiniteSlice(a) || nonfiniteSlice(b))
+		if special {
+			switch op {
+			case "&&", "||":
+				return numericTruth(sliceInteger(b) != 0), nil
+			case "&", "|", "^":
+				a, b = formatValue{i: sliceInteger(a)}, formatValue{i: sliceInteger(b)}
+			case "<<", ">>", "**":
+				return zero, errIndex
+			}
+		}
 		n, err := numericBinary(op, a, b)
 		if err != nil {
 			if (op == "/" || op == "%") && !a.real && !b.real && b.i == 0 {
@@ -582,6 +624,9 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 				return zero, err
 			}
 			return zero, errIndex
+		}
+		if mode.slice() && nonfiniteSlice(n) && (special || (op == "/" || op == "%") && b.number() == 0) {
+			return n, nil
 		}
 		return checkedIndex(n)
 	}

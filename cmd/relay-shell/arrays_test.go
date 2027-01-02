@@ -219,6 +219,24 @@ func TestSlicePrecedence(t *testing.T) {
 	}
 }
 
+func TestSliceFloatingZero(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`v=abcdef; print -r -- "${v:1:(1.0/0):u}" "<${v:$((1/0.0)):2}>" "${v:$((-1.0/0)):2}"`, "BCDEF <> ab\n"},
+		{`v=abcdef; print -r -- "<${v:1:$[0.0/0]}>" "${v:1:((1.0/0)>2)}" "${v:1:((1.0%0)!=0)}"`, "<> b b\n"},
+	} {
+		out, status, err := runCaseProgram(t, tc.src)
+		if err != nil || status != 0 || out != tc.want {
+			t.Errorf("%s: got %q status %d err %v", tc.src, out, status, err)
+		}
+	}
+	for _, src := range []string{`print "${v:1:($bad)}"`, `print "${v:1:$(((1.0/0)<<1))}"`, `print "${v:1:$((2**40))}"`, `a[1.0/0>3]=no`, `a[0.0/0!=0]=no`} {
+		out, _, _ := runCaseProgram(t, `a=(one two); v=abcdef; bad=+Inf; `+src+` || print rejected; print $a`)
+		if out != "rejected\none two\n" {
+			t.Errorf("%s: got %q", src, out)
+		}
+	}
+}
+
 func TestArraySliceGuards(t *testing.T) {
 	for _, stmt := range []string{"a[i++]=(x)", "a[1,2,3]=(x)", "a[1,v]=()", "a[65536]=(x y)", "a[65536]+=(x)", "a[1,65537]=()"} {
 		src := "i=1; v='1+1'; a=(a b); " + stmt + " || print rejected; print $a $i"
