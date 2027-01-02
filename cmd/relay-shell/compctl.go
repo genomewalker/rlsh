@@ -28,7 +28,7 @@ type ctlSpec struct {
 	Conditions []ctlCase
 }
 type ctlCase struct {
-	Test string
+	Test ctlCondition
 	Spec ctlSpec
 }
 
@@ -92,7 +92,7 @@ func (p *ctlParser) parse(spec *ctlSpec, nested bool) error {
 				switch k {
 				case "x":
 					for {
-						test, err := ctlCondition(v)
+						test, err := parseCtlCondition(v)
 						if err != nil {
 							return err
 						}
@@ -142,19 +142,6 @@ func (p *ctlParser) parse(spec *ctlSpec, nested bool) error {
 	return nil
 }
 
-func ctlCondition(v string) (string, error) {
-	if len(v) == 0 || !strings.Contains("pwnNcCsSrRmW", v[:1]) {
-		return "", fmt.Errorf("unknown condition code: %.1s", v)
-	}
-	if !strings.HasSuffix(v, "]") || len(v) < 3 || v[1] != '[' {
-		return "", fmt.Errorf("invalid condition: %s", v)
-	}
-	if v[0] == 'p' && !strings.ContainsAny(v[2:len(v)-1], ",]") {
-		v = v[:len(v)-1] + "," + v[2:]
-	}
-	return v, nil
-}
-
 func (s ctlSpec) String() string {
 	var opts []string
 	flags := s.Flags
@@ -187,7 +174,7 @@ func (s ctlSpec) String() string {
 		if i == 0 {
 			sep = "-x"
 		}
-		opts = append(opts, sep, styleQuote(c.Test))
+		opts = append(opts, sep, styleQuote(c.Test.String()))
 		if child := c.Spec.String(); child != "" {
 			opts = append(opts, child)
 		}
@@ -384,13 +371,15 @@ func (m *machine) useControls(c *widgetCompletion, flags string) error {
 		}
 		for _, matcher := range matchers {
 			for _, r := range rules {
+				skip := 0
 				for _, branch := range r.Conditions {
-					if branch.matches(c) {
+					if n, ok := branch.Test.matches(c); ok {
+						skip = n
 						r = branch.Spec
 						break
 					}
 				}
-				m.addControl(c, r, matcher)
+				m.addControl(c, r, matcher, skip)
 				if r.Args["t"] == "n" {
 					return true
 				}
@@ -434,40 +423,6 @@ func (m *machine) useControls(c *widgetCompletion, flags string) error {
 	return nil
 }
 
-func (b ctlCase) matches(c *widgetCompletion) bool {
-	if len(b.Test) < 3 {
-		return false
-	}
-	a, z, _ := strings.Cut(b.Test[2:len(b.Test)-1], ",")
-	n, _ := strconv.Atoi(a)
-	switch b.Test[0] {
-	case 'p':
-		last, _ := strconv.Atoi(z)
-		if last < 0 {
-			last += len(c.words)
-		}
-		if n < 0 {
-			n += len(c.words)
-		}
-		return c.current-1 >= n && c.current-1 <= last
-	case 's', 'S':
-		return strings.HasPrefix(c.word.text, a)
-	case 'c', 'C', 'w', 'W':
-		if b.Test[0] == 'c' || b.Test[0] == 'C' {
-			n += c.current
-		}
-		if n < 1 || n > len(c.words) {
-			return false
-		}
-		if b.Test[0] == 'C' || b.Test[0] == 'W' {
-			ok, _ := filepath.Match(z, c.words[n-1])
-			return ok
-		}
-		return c.words[n-1] == z
-	}
-	return false
-}
-
 // Parenthesized -k lists use backslashes to protect blanks. Quotes are
 // literal characters here. Never evaluate this text as a command.
 func controlWords(list string) []string {
@@ -499,10 +454,20 @@ func controlWords(list string) []string {
 	return words
 }
 
-func (m *machine) addControl(c *widgetCompletion, r ctlSpec, matcher string) {
+func (m *machine) addControl(c *widgetCompletion, r ctlSpec, matcher string, skip int) {
 	var words []string
 	add := func(v string) { words = append(words, v) }
 	prefix := c.word.text
+	if skip != 0 {
+		ignored := prefix[:skip]
+		prefix = prefix[skip:]
+		old, _ := m.lookupVar("PREFIX")
+		prev, _ := m.lookupVar("IPREFIX")
+		m.setShell("PREFIX", prefix)
+		m.setShell("IPREFIX", prev+ignored)
+		defer m.setShell("PREFIX", old)
+		defer m.setShell("IPREFIX", prev)
+	}
 	files := false
 	for _, f := range r.Flags {
 		switch f {

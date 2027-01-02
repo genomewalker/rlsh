@@ -758,6 +758,8 @@ cases = [
     ('redirected indexed assignment 3', 'a=(old); { a=(new) 2>missing/out; print $? $a; } 2>/dev/null'),
     ('redirected indexed assignment 4', 'touch apple; a=( "app*" ); a=( $~a ) 2>/dev/null; print $? $a'),
     ('completion group module 0', 'whence -w compgroups compdescribe; compgroups --; compdescribe -i x; compgroups foo; compdescribe -g a b c d'),
+    ('completion group module control conditions', "compctl -x 'p[1][3] s[a][b],m[3] c[-1,opt]' -f -- foo; compctl -L foo"),
+    ('completion group module control errors', "compctl -x 'p1' -f -- foo; compctl -x 's[abc' -f -- foo; compctl -x 'c[1]' -f -- foo"),
     ('completion group module control features', 'compctl -L; zmodload -FL zsh/compctl; zmodload zsh/compctl; zmodload -FL zsh/compctl'),
     ('completion group module control listing', "compctl -k '(apple pear)' fruit 'fr*'; compctl -L; compctl + fruit; compctl -L fruit; print $?"),
     ('completion group module control branch', "compctl -x 'p[1]' -f - 'p[2]' -c -- foo; compctl -L foo; compctl -K; compcall -T"),

@@ -360,6 +360,24 @@ for rule, initial in [
     cases.append((rule+"; a='"+initial+"'", "a", "\tX"))
 
 
+# Extended conditions select a branch and can exclude a literal prefix.
+for condition, initial in [
+    ("p[1][3],m[3] w[1,opt]", "fruit opt ap"),
+    ("p[2] c[-1,opt]", "fruit opt ap"),
+    ("w[-2,opt]", "fruit opt ap"),
+    ("W[1,o*]", "fruit opt ap"),
+    ("r[op,stop]", "fruit opt stop ap"),
+    ("R[o*,stop]", "fruit opt ap"),
+    ("s[--]", "fruit --ap"),
+    ("S[ap]", "fruit ap"),
+    ("n[-1,:]", "fruit opt:foo:ap"),
+    ("N[2,:=]", "fruit opt:foo=ap"),
+    ("q[d]", 'fruit "ap'),
+]:
+    rule = "compctl -k '(apricot)' -x '"+condition+"' -k '(apple)' -- fruit"
+    cases.append((rule+"; "+completion % ("compcall", initial), "a", "\x18cX"))
+
+
 def run(shell):
     with tempfile.TemporaryDirectory() as home:
         pid, fd = pty.fork()
