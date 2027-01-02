@@ -44,6 +44,9 @@ func parameterHash(s string) uint32 {
 
 func (m *machine) declarationNames() []string {
 	set := map[string]bool{}
+	for _, name := range identityNames {
+		set[name] = true
+	}
 	for k := range m.arrays {
 		set[k] = true
 	}
@@ -72,9 +75,21 @@ func (m *machine) declarationNames() []string {
 	return names
 }
 
+func (m *machine) declarationKind(k string) string {
+	for _, name := range identityNames {
+		if k == name {
+			return integerKind(10)
+		}
+	}
+	return m.types[k]
+}
+
 // A scalar assignment invalidates the cached array. Inspect its live
 // view without materializing it in the scope saved for restoration.
 func (m *machine) declarationState(k string) varState {
+	if value, ok := processIdentity(k); ok {
+		return varState{value: value, set: true}
+	}
 	if k == "argv" {
 		return varState{indexed: true, array: m.args}
 	}
@@ -259,9 +274,9 @@ func (m *machine) declarationParts(k string, st varState) (string, string) {
 	case isFloatKind(m.types[k]):
 		flags = string(m.types[k][len(floatPrefix)])
 		value = floatDisplay(m.types[k], st.value)
-	case isIntegerKind(m.types[k]):
+	case isIntegerKind(m.declarationKind(k)):
 		flags = "i"
-		if base := integerBase(m.types[k]); base != 0 {
+		if base := integerBase(m.declarationKind(k)); base != 0 {
 			flags += strconv.Itoa(base)
 		}
 		value = declarationQuote(st.value)
@@ -381,7 +396,7 @@ func (m *machine) declarationAttributes(k string, st varState, filter string) (s
 		add('a', "array")
 	case st.assoc != nil:
 		add('A', "association")
-	case isIntegerKind(m.types[k]):
+	case isIntegerKind(m.declarationKind(k)):
 		add('i', "integer")
 	case isFloatKind(m.types[k]):
 		add(m.types[k][len(floatPrefix)], "float")

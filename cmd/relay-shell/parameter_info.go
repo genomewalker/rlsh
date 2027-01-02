@@ -109,7 +109,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		kind, special, readonly = "integer", true, true
 	case "OPTARG":
 		special = true
-	case "HISTSIZE", "SAVEHIST", "SHLVL", "OPTIND":
+	case "HISTSIZE", "SAVEHIST", "SHLVL", "OPTIND", "UID", "GID", "EUID", "EGID":
 		kind, special = "integer", true
 	case "ARGC", "PPID", "status", "?", "#", "$", "!", subshellLevel:
 		kind, special, readonly = "integer", true, true

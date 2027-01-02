@@ -7,6 +7,22 @@ exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 glob_fixture = "mkdir abc def; touch xN xy x. abcd abc- abc+; ln -s abc link; "
 cases = [
+    ('identity integer 0', 'typeset -p UID GID EUID EGID; print $?'),
+    ('identity integer 1', 'typeset -i | grep -E "^(E?[UG]ID)=" | sort'),
+    ('identity integer 2', 'typeset -pm UID; typeset -pm EUID'),
+    ('identity integer 3', 'print $UID $GID $EUID $EGID; (print $UID $GID $EUID $EGID)'),
+    ('identity integer 4', 'print $UID $((UID+1)) ${(t)UID} $parameters[UID]'),
+    ('identity integer 5', 'print ${(k)parameters[(I)UID]} ${+UID}; [[ -v UID ]]; print $?'),
+    ('identity integer 6', 'f(){ typeset -p UID; }; f | cat'),
+    ('identity integer 7', 'print $GID $((GID+1)) ${(t)GID} $parameters[GID]'),
+    ('identity integer 8', 'print ${(k)parameters[(I)GID]} ${+GID}; [[ -v GID ]]; print $?'),
+    ('identity integer 9', 'f(){ typeset -p GID; }; f | cat'),
+    ('identity integer 10', 'print $EUID $((EUID+1)) ${(t)EUID} $parameters[EUID]'),
+    ('identity integer 11', 'print ${(k)parameters[(I)EUID]} ${+EUID}; [[ -v EUID ]]; print $?'),
+    ('identity integer 12', 'f(){ typeset -p EUID; }; f | cat'),
+    ('identity integer 13', 'print $EGID $((EGID+1)) ${(t)EGID} $parameters[EGID]'),
+    ('identity integer 14', 'print ${(k)parameters[(I)EGID]} ${+EGID}; [[ -v EGID ]]; print $?'),
+    ('identity integer 15', 'f(){ typeset -p EGID; }; f | cat'),
     ('process integer 0', 'print $ARGC $# ${+ARGC} ${+PPID} $((PPID>0))'),
     ('process integer 1', 'set -- a b; print $ARGC $((ARGC*2)) ${(t)ARGC} ${(t)PPID} $parameters[ARGC] $parameters[PPID]'),
     ('process integer 2', 'set -- a b; f(){ print $ARGC $#; shift; print $ARGC $#; }; f l m n; print $ARGC $#'),

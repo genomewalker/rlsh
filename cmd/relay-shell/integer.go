@@ -483,12 +483,12 @@ func integerListFlag(f string) bool {
 // As with typeset -p, list the parameters held by the native shell.
 func (m *machine) listIntegers() {
 	for _, k := range m.declarationNames() {
-		if isIntegerKind(m.types[k]) {
+		if isIntegerKind(m.declarationKind(k)) {
 			if m.hideValue[k] {
 				fmt.Println(k)
 				continue
 			}
-			if n, err := integerNumber(m.varState(k).value); err == nil {
+			if n, err := integerNumber(m.declarationState(k).value); err == nil {
 				fmt.Printf("%s=%d\n", k, n)
 			}
 		}

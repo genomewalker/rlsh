@@ -228,6 +228,11 @@ func native(home string, args []string) error {
 	// Native children inherit the parent's shell variables, including
 	// deliberately unset redirection defaults.
 	if !child {
+		for _, name := range identityNames {
+			if err := os.Unsetenv(name); err != nil {
+				return err
+			}
+		}
 		// Only a fresh shell supplies an absent HOME. A subshell
 		// must preserve an explicit unset, even with a state directory.
 		if _, present := os.LookupEnv("HOME"); !present {
@@ -1658,6 +1663,24 @@ func (e wordEnv) Get(name string) expand.Variable {
 	return v
 }
 
+// These values describe the running process, even when an inherited
+// environment or a shell variable contains a different number.
+var identityNames = [...]string{"UID", "EUID", "GID", "EGID"}
+
+func processIdentity(name string) (string, bool) {
+	switch name {
+	case "UID":
+		return strconv.Itoa(os.Getuid()), true
+	case "EUID":
+		return strconv.Itoa(os.Geteuid()), true
+	case "GID":
+		return strconv.Itoa(os.Getgid()), true
+	case "EGID":
+		return strconv.Itoa(os.Getegid()), true
+	}
+	return "", false
+}
+
 func (e wordEnv) rawVariable(name string) expand.Variable {
 	if e.machine != nil && watchName(name) {
 		e.machine.activateWatch()
@@ -1673,6 +1696,9 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 			return expand.Variable{Set: true, Kind: expand.Indexed, List: w.list}
 		}
 		return shellString(w.value)
+	}
+	if value, ok := processIdentity(name); ok {
+		return shellString(value)
 	}
 	var value string
 	if e.machine != nil && e.machine.loadedModules.removed("zsh/parameter", "p:"+name) && !e.machine.localParameter(name) {
@@ -1726,14 +1752,6 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 		if e.machine != nil {
 			value = strconv.Itoa(e.machine.lastBG)
 		}
-	case "UID":
-		value = strconv.Itoa(os.Getuid())
-	case "EUID":
-		value = strconv.Itoa(os.Geteuid())
-	case "GID":
-		value = strconv.Itoa(os.Getgid())
-	case "EGID":
-		value = strconv.Itoa(os.Getegid())
 	case "$":
 		value = strconv.Itoa(e.pid)
 	case "pipestatus", "PIPESTATUS":
