@@ -171,7 +171,10 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 					attr.LastDimension, _ = integerNumber(raw)
 					m.setAttributes(k, attr)
 				}
-			} else if !specialInteger(k) {
+			} else if m.attributes[k].Plain {
+				// An unset local still shadows its outer special parameter.
+				m.setAttributes(k, parameterAttributes{Plain: true})
+			} else if !specialInteger(k) && !localeParameter(k) {
 				delete(m.attributes, k)
 			}
 			if k == "FUNCNEST" {
@@ -184,7 +187,7 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 					m.optPosition, m.optOffset = m.optionCursor(raw)
 				}
 			}
-			if specialString(k) || k == "SECONDS" || k == "HOME" || k == "SHLVL" || k == "OPTIND" || specialInteger(k) || k == "OPTARG" {
+			if specialString(k) && !m.attributes[k].Plain || k == "SECONDS" || k == "HOME" || k == "SHLVL" || k == "OPTIND" || specialInteger(k) || k == "OPTARG" {
 				state := m.varState(k)
 				keepExport = state.exported || state.pending
 			} else {

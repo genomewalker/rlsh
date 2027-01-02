@@ -126,8 +126,10 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 			kind, special = "array", true
 		}
 	}
-	if m != nil && dimension(name) && m.attributes[name].Plain {
+	if m != nil && m.attributes[name].Plain && dimension(name) {
 		kind, special = "scalar", false
+	} else if m != nil && m.attributes[name].Plain {
+		special = false
 	}
 	if m != nil && (m.types[name] == "int" || isIntegerKind(m.types[name])) {
 		kind = "integer"

@@ -350,7 +350,20 @@ func (m *machine) editorCharacters(k, v string) string {
 
 const defaultWordChars = "*?_-.[]~=/&;!#$%^(){}<>"
 
+// Zsh reserves these locale categories even when they are unset.
+// Other LC_* names (including LC_MONETARY) are ordinary variables.
+func localeParameter(k string) bool {
+	switch k {
+	case "LANG", "LC_ALL", "LC_COLLATE", "LC_CTYPE", "LC_MESSAGES", "LC_NUMERIC", "LC_TIME":
+		return true
+	}
+	return false
+}
+
 func specialString(k string) bool {
+	if localeParameter(k) {
+		return true
+	}
 	switch k {
 	case "_", "USERNAME", "KEYBOARD_HACK", "WORDCHARS", "SPROMPT", "NULLCMD", "READNULLCMD":
 		return true
@@ -362,7 +375,7 @@ func specialString(k string) bool {
 // including local capture variables declared with integer. Native bind
 // contracts and the shell's own numeric parameters keep their types.
 func (m *machine) canAssignArray(k string) bool {
-	if specialString(k) {
+	if specialString(k) && !m.attributes[k].Plain {
 		return false
 	}
 	switch k {
@@ -568,8 +581,15 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 			}
 		}
 
+		attrs := m.attributes[k]
+		if fresh {
+			attrs = parameterAttributes{Plain: (dimension(k) || localeParameter(k)) && (attrs.Plain || attrs.Hide || opts.hide > 0)}
+		}
+		if opts.hide != 0 {
+			attrs.Hide = opts.hide > 0
+		}
 		// Reject conversions before evaluating an arithmetic initializer.
-		if specialString(k) {
+		if specialString(k) && !attrs.Plain {
 			if !it.naked && (it.indexed || it.assoc != nil) {
 				return declarationError{variant, k + ": can't assign array value to non-array special"}
 			}
@@ -580,17 +600,17 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 				if _, set := m.lookupVar(k); !set {
 					if export {
 						m.markPending(k)
+					} else if opts.clearExport {
+						delete(m.pending, k)
 					}
+					m.setAttributes(k, attrs)
 					continue
 				}
 			}
 		}
-		attrs := m.attributes[k]
-		if fresh {
-			attrs = parameterAttributes{Plain: dimension(k) && (attrs.Plain || attrs.Hide || opts.hide > 0)}
-		}
-		if opts.hide != 0 {
-			attrs.Hide = opts.hide > 0
+		if fresh && attrs.Plain && it.indexed {
+			m.saveLocal(k)
+			m.setAttributes(k, attrs)
 		}
 		itemOpts := opts
 		if (opts.integer || opts.floatMode != 0) && !it.indexed && it.assoc == nil {

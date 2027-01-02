@@ -30,7 +30,7 @@ func (m *machine) setArray(name string, list []string) error {
 	if err := m.checkWritable(name); err != nil {
 		return err
 	}
-	if specialString(name) || name == "WATCH" && m.watchParameter(name) {
+	if specialString(name) && !m.attributes[name].Plain || name == "WATCH" && m.watchParameter(name) {
 		return declarationError{"", name + ": attempt to assign array value to non-array"}
 	}
 	if !m.canAssignArray(name) {

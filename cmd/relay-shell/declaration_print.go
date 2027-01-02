@@ -158,6 +158,9 @@ func (m *machine) printDeclarations(q declQuery) int {
 			continue
 		}
 		st := m.declarationState(k)
+		if localeParameter(k) && !m.attributes[k].Plain && !st.set {
+			continue
+		}
 		if !namePattern.MatchString(k) || (!st.indexed && st.assoc == nil && !st.set && !st.pending) {
 			// Unset special parameters still exist, with nothing to print.
 			if k == "SECONDS" || pathPeer(k) != "" {
