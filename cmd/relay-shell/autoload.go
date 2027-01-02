@@ -250,7 +250,7 @@ func (m *machine) autoload(argv []string) error {
 			spec.dir = dir
 		}
 		if resolve && !eager && (spec.dir == "" || require) {
-			dir, err := m.functionDir(name, spec.dir)
+			dir, _, err := m.functionDir(name, spec.dir)
 			if err == nil && spec.dir == "" {
 				spec.dir, err = filepath.Abs(dir)
 			}
@@ -330,7 +330,7 @@ func (m *machine) functionFile(name, text string, ksh bool, origin *functionOrig
 	return body, nil
 }
 
-func (m *machine) functionDir(name, dir string) (string, error) {
+func (m *machine) functionDir(name, dir string) (string, *zwcProgram, error) {
 	dirs, ok := m.arrays["fpath"]
 	if !ok {
 		if v, set := m.lookupVar("FPATH"); set {
@@ -346,17 +346,22 @@ func (m *machine) functionDir(name, dir string) (string, error) {
 		}
 		path := dir + "/" + name
 		info, err := os.Stat(path)
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-			continue
+		if err == nil || errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			if e := compiledEntry(dir, name, info); e != nil {
+				return dir, e, nil
+			}
+			if err != nil {
+				continue
+			}
 		}
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if info.Mode().IsRegular() {
-			return dir, nil
+			return dir, nil, nil
 		}
 	}
-	return "", fmt.Errorf("%s: function definition file not found", name)
+	return "", nil, fmt.Errorf("%s: function definition file not found", name)
 }
 
 // Zsh keeps the undefined entry after a failed +X or functions -c
@@ -384,29 +389,40 @@ func (m *machine) loadFunction(name string) error {
 }
 
 func (m *machine) prepareFunction(name string, eager, copying bool) error {
-	dir, err := m.functionDir(name, m.lazy[name].dir)
+	dir, compiled, err := m.functionDir(name, m.lazy[name].dir)
 	if err != nil {
 		if eager || copying {
 			m.markFailedLoad(name)
 		}
 		return err
 	}
-	data, err := os.ReadFile(dir + "/" + name)
+	var data []byte
+	if compiled == nil {
+		data, err = os.ReadFile(dir + "/" + name)
+	}
 	if err != nil {
 		return err
 	}
 	spec := m.lazy[name]
 	ksh := spec.mode == "k" || spec.mode == "" && m.extra.kshAutoload
+	if compiled != nil && compiled.mode != 0 {
+		ksh = compiled.mode == 1
+	}
 	spec.init, spec.eager, spec.copyFailed = ksh && !eager, nil, false
 	if ksh && eager {
 		spec.eager = &eager
 	}
 	origin := functionOrigin{Autoload: true, IgnoreBraces: m.extra.ignoreBraces}
-	body, err := m.functionFile(name, string(data), ksh, &origin)
+	var body *syntax.Stmt
+	if compiled != nil {
+		body, origin.Lines, err = compiled.body, compiled.lines, compiled.err
+	} else {
+		body, err = m.functionFile(name, string(data), ksh, &origin)
+	}
 	if err != nil {
 		return err
 	}
-	if !spec.unalias {
+	if compiled == nil && !spec.unalias {
 		if err := m.expandAliases([]*syntax.Stmt{body}); err != nil {
 			return err
 		}

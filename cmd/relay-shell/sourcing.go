@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // A source owns return, but shares locals with the enclosing function.
@@ -34,9 +36,21 @@ func (m *machine) returning() bool {
 
 // A source file need not be executable. Only source implicitly tries
 // the current directory before PATH. Preserve explicit ./ and ../ paths.
-func readSource(command, name string) ([]byte, error) {
+func readSource(command, name string, compiled **zwcProgram) ([]byte, error) {
+	read := func(path string) ([]byte, error) {
+		if path != "" && !strings.HasSuffix(path, "/") {
+			info, err := os.Stat(path)
+			if err == nil || errors.Is(err, os.ErrNotExist) {
+				if entry := compiledEntry("", path, info); entry != nil {
+					*compiled = entry
+					return nil, nil
+				}
+			}
+		}
+		return os.ReadFile(path)
+	}
 	if strings.ContainsRune(name, '/') || name == "" {
-		data, err := os.ReadFile(name)
+		data, err := read(name)
 		// Explicit directories open successfully and yield no commands.
 		if errors.Is(err, syscall.EISDIR) {
 			return nil, nil
@@ -50,7 +64,7 @@ func readSource(command, name string) ([]byte, error) {
 	}
 	if command == "source" {
 		// This preliminary lookup is distinct from an explicit PATH entry.
-		if data, err := os.ReadFile(name); err == nil {
+		if data, err := read(name); err == nil {
 			return data, nil
 		} else if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, os.ErrPermission) && !errors.Is(err, syscall.EISDIR) && !errors.Is(err, syscall.ELOOP) {
 			return nil, err
@@ -61,7 +75,7 @@ func readSource(command, name string) ([]byte, error) {
 		if dir != "" {
 			candidate = dir + "/" + name
 		}
-		data, err := os.ReadFile(candidate)
+		data, err := read(candidate)
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.EISDIR) {
 			continue
 		}
@@ -142,7 +156,8 @@ func (m *machine) runContextText(argv []string, frame string) error {
 			return errors.New("not enough arguments")
 		}
 		name := args[0]
-		data, err := readSource(cmd, name)
+		var compiled *zwcProgram
+		data, err := readSource(cmd, name, &compiled)
 		if err != nil {
 			var pathErr *os.PathError
 			if errors.As(err, &pathErr) {
@@ -185,6 +200,16 @@ func (m *machine) runContextText(argv []string, frame string) error {
 			defer func() { m.args = saved }()
 		}
 		cmd = name
+		if compiled != nil {
+			if compiled.err != nil {
+				return fmt.Errorf("%s: %w", name, compiled.err)
+			}
+			base := m.sourceBase
+			defer func() { m.sourceBase = base }()
+			m.sourceBase = 0
+			m.runBody(compiled.body.Cmd.(*syntax.Block).Stmts, "")
+			return nil
+		}
 	}
 	// Preserve the incoming $? for the first command. Empty input succeeds.
 	for line := range strings.SplitSeq(text, "\n") {

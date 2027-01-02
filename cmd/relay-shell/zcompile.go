@@ -36,65 +36,88 @@ func zwcPath(name string) string {
 	return name + ".zwc"
 }
 
-// Inspect only the directory. All offsets are in words except the byte
+type zwcDirectory struct {
+	names []string
+	kind  string
+	entry *zwcEntry
+}
+
+// Inspect the directory and optionally read one named entry from the same
+// open descriptor. All offsets are in words except the byte
 // lengths of the program and the instruction section.
-func zwcIndex(file string) ([]string, string, error) {
+func zwcIndex(file, want string) (*zwcDirectory, error) {
 	f, err := os.Open(file)
 	if err != nil {
-		return nil, "", errors.New("can't open zwc file")
+		return nil, errors.New("can't open zwc file")
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() < 152 {
-		return nil, "", errZwc
+		return nil, errZwc
 	}
 	var head [52]byte
 	if _, err = io.ReadFull(f, head[:]); err != nil {
-		return nil, "", errZwc
+		return nil, errZwc
 	}
 	order := binary.ByteOrder(binary.LittleEndian)
 	if order.Uint32(head[:]) != zwcMagic {
 		order = binary.BigEndian
 	}
 	if order.Uint32(head[:]) != zwcMagic || !bytes.Equal(head[8:12], []byte("5.9\x00")) {
-		return nil, "", errZwc
+		return nil, errZwc
 	}
 	size := int(binary.LittleEndian.Uint32(head[4:]) >> 8)
 	start := int(order.Uint32(head[48:]))
 	if int64(size)*2 != info.Size() || size%4 != 0 || start < 19 || start > size/4 {
-		return nil, "", errZwc
+		return nil, errZwc
 	}
 	data := make([]byte, start*4-48)
 	if _, err = f.ReadAt(data, 48); err != nil {
-		return nil, "", errZwc
+		return nil, errZwc
 	}
-	var names []string
+	index := &zwcDirectory{kind: "read"}
 	for len(data) > 0 {
 		if len(data) < 28 {
-			return nil, "", errZwc
+			return nil, errZwc
 		}
 		length := int(order.Uint32(data[4:]))
 		ops := int(order.Uint32(data[12:]))
 		words := int(order.Uint32(data[16:]))
 		if int(order.Uint32(data)) != start || words < 7 || words > len(data)/4 || ops < 4 || ops%4 != 0 || ops > length || length > size-start*4 {
-			return nil, "", errZwc
+			return nil, errZwc
 		}
 		end := bytes.IndexByte(data[24:words*4], 0)
 		if end <= 0 {
-			return nil, "", errZwc
+			return nil, errZwc
 		}
-		names = append(names, string(data[24:24+end]))
+		name := string(data[24 : 24+end])
+		index.names = append(index.names, name)
+		if want != "" && index.entry == nil && filepath.Base(name) == want {
+			flags := order.Uint32(data[20:])
+			if int(flags>>2) != strings.LastIndexByte(name, '/')+1 || flags&3 == 3 {
+				return nil, errZwc
+			}
+			raw := make([]byte, length)
+			if _, err = f.ReadAt(raw, int64(start*4)); err != nil {
+				return nil, errZwc
+			}
+			entry := &zwcEntry{name: name, mode: int(flags & 3), code: make([]uint32, ops/4), pool: raw[ops:]}
+			for i := range entry.code {
+				entry.code[i] = order.Uint32(raw[4*i:])
+			}
+			index.entry = entry
+		}
 		data = data[words*4:]
 		start += (length + 3) / 4
 	}
 	if start*4 != size {
-		return nil, "", errZwc
+		return nil, errZwc
 	}
-	kind := "read"
+
 	if head[4]&1 != 0 {
-		kind = "mapped"
+		index.kind = "mapped"
 	}
-	return names, kind, nil
+	return index, nil
 }
 
 func (e *zwcEntry) word(data []byte, token bool) uint32 {
@@ -365,19 +388,19 @@ func (m *machine) zcompile(args []string) int {
 	file := zwcPath(args[0])
 	names := args[1:]
 	if opts['t'] {
-		list, kind, err := zwcIndex(file)
+		index, err := zwcIndex(file, "")
 		if err != nil {
 			return fail("%s: %s", err, file)
 		}
 		if len(names) == 0 {
-			fmt.Printf("zwc file (%s) for zsh-5.9\n", kind)
-			for _, n := range list {
+			fmt.Printf("zwc file (%s) for zsh-5.9\n", index.kind)
+			for _, n := range index.names {
 				fmt.Println(n)
 			}
 			return 0
 		}
 		seen := map[string]bool{}
-		for _, n := range list {
+		for _, n := range index.names {
 			seen[filepath.Base(n)] = true
 		}
 		for _, n := range names {
@@ -438,9 +461,15 @@ func (m *machine) zcompile(args []string) int {
 				if !opts['a'] {
 					return fail("function is not loaded: %s", n)
 				}
-				dir, err := m.functionDir(n, m.lazy[n].dir)
+				dir, compiled, err := m.functionDir(n, m.lazy[n].dir)
 				if err != nil {
 					return fail("can't load function: %s", n)
+				}
+				if compiled != nil {
+					body, origin.Lines, err = compiled.body, compiled.lines, compiled.err
+					if err != nil {
+						return fail("can't load function: %s", n)
+					}
 				}
 				path = dir + "/" + n
 			}

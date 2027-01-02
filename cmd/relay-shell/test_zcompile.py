@@ -44,6 +44,47 @@ with tempfile.TemporaryDirectory() as work:
     check(native, "zcompile -R values")
     Path("values").unlink()
     check(zsh, "source ./values", b"one two\n")
+    for lib in ("output", "bundle"):
+        check(native, f'fpath=($PWD/{lib}.zwc); autoload greet values empty note; greet "a b" c; values; empty; note',
+              "hello a b\na b\nc\none two\na*b árvíz あ\n".encode())
+    check(native, "source ./values", b"one two\n")
+    check(native, 'fpath=($PWD/lib.zwc); autoload +X f; f "a b"', b"hi a b\n")
+    Path("sub/run").write_text("print digest\n")
+    check(zsh, "zcompile sub sub/run")
+    Path("sub/run").write_text("print single\n")
+    check(zsh, "zcompile sub/run")
+    Path("sub/run").write_text("print newest\n")
+    code = "fpath=($PWD/sub); autoload run; run; source ./sub/run"
+    for times in ((100,100,100),(102,100,100),(100,102,100),(100,100,102)):
+        for path, stamp in zip(("sub/run","sub/run.zwc","sub.zwc"),times):
+            os.utime(path, (stamp, stamp))
+        result = run(zsh, code)
+        assert result[0] == 0 and result == run(native, code), (times, result, run(native, code))
+    Path("conditional").write_text("print once\nif true; then print ok; fi\n")
+    check(zsh, "zcompile conditional")
+    os.utime("conditional", (100, 100))
+    check(native, "source ./conditional; fpath=($PWD); autoload conditional; conditional",
+          b"once\nok\nonce\nok\n")
+    Path("conditional").unlink()
+    for code in ("source ./conditional", "fpath=($PWD); autoload conditional; conditional"):
+        status, out, err = run(native, code)
+        assert status and not out and b"unsupported wordcode" in err, (code, status, out, err)
+    Path("ret").write_text('print -r -- "$1"\nreturn 7\nprint skipped\n')
+    check(zsh, "zcompile ret")
+    Path("ret").unlink()
+    check(native, 'source ./ret "a b"; print $?', b"a b\n7\n")
+    Path("broken").write_text("print prefix\nprint suffix\n")
+    check(native, "zcompile broken")
+    Path("broken").unlink()
+    raw = bytearray(Path("broken.zwc").read_bytes())
+    start = int.from_bytes(raw[48:52],"little")*4
+    for pos in (start+24, start+44, start+48):
+        damaged = raw.copy()
+        damaged[pos:pos+4] = b"\xff"*4
+        os.unlink("broken.zwc")
+        Path("broken.zwc").write_bytes(damaged)
+        status, out, err = run(native, "source ./broken")
+        assert status and not out and b"panic" not in err, (pos, status, out, err)
     original = Path("output.zwc").read_bytes()
     Path("broken").write_text("if then\n")
     for args in ("output broken", "output note missing"):
