@@ -1205,6 +1205,10 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	for _, st := range result {
 		syntax.Walk(st, func(n syntax.Node) bool {
 			switch b := n.(type) {
+			case *syntax.CaseItem:
+				if err == nil {
+					err = caseBodySeparator(b, in.source.String())
+				}
 			case *syntax.CallExpr:
 				if len(splitCommands) > 0 && len(b.Args) > 0 {
 					// Only the first command word can replace an assignment.

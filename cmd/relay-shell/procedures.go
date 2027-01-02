@@ -73,7 +73,7 @@ const literalNamePart = `(?:` + dollarNamePart + `|[` + literalNameChars + `]|\\
 var nameFragment = regexp.MustCompile(literalNamePart)
 var nameField = regexp.MustCompile(literalNamePart + `+`)
 
-var multiHeader = regexp.MustCompile(`(?:^|[;{}&|(\n])[ \t]*(?:(?:then|else|do)[ \t]+)?(function[ \t]+)?(` + literalNamePart + `+(?:[ \t]+` + literalNamePart + `+)*)[ \t]*(\([ \t]*\)|\{)`)
+var multiHeader = regexp.MustCompile(`(?:^|[;{}&|()\n])[ \t]*(?:(?:then|else|do)[ \t]+)?(function[ \t]+)?(` + literalNamePart + `+(?:[ \t]+` + literalNamePart + `+)*)[ \t]*(\([ \t]*\)|\{)`)
 
 func (in *commandInput) maskFunctionNames(buf []byte) {
 	for pos, names := range in.multiNames {

@@ -10,6 +10,29 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
+// Without an opening parenthesis, ')' ends the pattern even when
+// the command immediately follows. In '(x)word', Zsh keeps scanning
+// the pattern word and expects another ')' before the branch body.
+func caseBodySeparator(item *syntax.CaseItem, src string) error {
+	if len(item.Stmts) == 0 || len(item.Patterns) == 0 {
+		return nil
+	}
+	at := int(item.Stmts[0].Pos().Offset())
+	first := int(item.Pos().Offset())
+	if at <= first || at >= len(src) || src[at-1] != ')' ||
+		strings.ContainsRune("<>(", rune(src[at])) ||
+		!strings.HasSuffix(strings.TrimRight(src[:first], " \t"), "(") {
+		return nil
+	}
+	next := at + len(diagnosticWord(src[at:]))
+	tail := strings.TrimLeft(src[next:], " \t")
+	token := diagnosticWord(tail)
+	if strings.HasPrefix(tail, "()") {
+		token = "()"
+	}
+	return conditionNear(src, len(src)-len(tail), token)
+}
+
 // ;& skips the next pattern test. ;| resumes ordinary pattern matching.
 func (m *machine) caseClause(c *syntax.CaseClause, cfg *expand.Config, src string) {
 	for _, item := range c.Items {
