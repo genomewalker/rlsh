@@ -32,12 +32,14 @@ var errBareBackground = errors.New("parse error near `&'")
 // Feed exactly one physical line per read. The parser requests more only
 // for unfinished syntax. Keep the original text for jobs and the journal.
 type commandInput struct {
-	commandBudget *int
-	commandLines  map[int]int
-	rest          string
-	source        strings.Builder
-	next          func() (string, error)
-	apostrophes   map[int]bool
+	docCollision, retryDoc   bool
+	literalDocs, pendingDocs []literalDoc
+	commandBudget            *int
+	commandLines             map[int]int
+	rest                     string
+	source                   strings.Builder
+	next                     func() (string, error)
+	apostrophes              map[int]bool
 	parseGrammar
 	reserved       map[int]string
 	multiNames     map[int]string
@@ -82,7 +84,15 @@ func (in *commandInput) readLine() error {
 	}
 	in.source.WriteByte('\n')
 	in.source.WriteString(line)
+	if len(in.pendingDocs) > 0 {
+		revised, err := in.docLine(line)
+		if err != nil {
+			return err
+		}
+		line = revised
+	}
 	in.rest = in.parserLine(line) + "\n"
+	in.prepareDocHeader()
 	return nil
 }
 
@@ -194,6 +204,7 @@ func parsePreparedInput(first string, next func() (string, error), short bool, g
 }
 
 func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, error) {
+	in.prepareDocHeader()
 	var parser *syntax.Parser
 	var result []*syntax.Stmt
 	empty := map[int]bool{}
@@ -362,13 +373,26 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		}
 		in.testWords = nil
 		in.wordCost = 0
+		in.maskDocWords(buf)
 		in.replayed = string(buf)
 		in.rest = in.replayed + "\n"
+		in.prepareDocHeader()
 		result = nil
 		return parse(lang)
 	}
 
 	for attempts := 0; attempts < 128; attempts++ {
+		if in.docCollision || in.retryDoc {
+			if attempts == 127 {
+				return nil, in.source.String(), errors.New("too many here-document collisions")
+			}
+			if in.docCollision {
+				in.literalDocs = nil
+			}
+			in.docCollision, in.retryDoc = false, false
+			err = replay(syntax.LangBash)
+			continue
+		}
 		if e, ok := err.(syntax.ParseError); ok && e.Text == heredocParamError && attempts < 127 {
 			src := in.source.String()
 			if pos := incompleteDocParam(in.replayed+src[len(in.replayed):], e, probe); pos >= 0 {
@@ -472,6 +496,13 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		src := in.source.String()
 		if at < 0 || at >= len(src) || masks[at] != "" {
 			break
+		}
+		if e.Text == "expansions not allowed in heredoc words" && attempts < 127 {
+			if d, ok := literalDocWord(in.replayed+src[len(in.replayed):], e); ok {
+				in.literalDocs = append(in.literalDocs, d)
+				err = replay(syntax.LangBash)
+				continue
+			}
 		}
 		// Zsh recognizes ]] only inside a test. Replay a rejected command
 		// word as a literal, preserving its exact spelling in the AST.
@@ -1014,6 +1045,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 			empty[pos] = true
 		}
+	}
+	for _, doc := range in.literalDocs {
+		err = doc.restore(in.source.String(), result, err)
 	}
 	if err == nil && !probe && strings.Contains(in.source.String(), "<<") {
 		if invalid := checkHeredocStops(result, in.source.String()); invalid != nil {

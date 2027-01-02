@@ -36,6 +36,16 @@ func TestHeredoc(t *testing.T) {
 		name, program, want string
 		fail                bool
 	}{
+		{"prior stop", "cat <<A <<$V\n$V\nA\nhello\n$V\nprint after\n", "two words\nhello\nafter\n", false},
+		{"command stop", "cat <<$(print hi)\n$V\n$(print hi)\nprint after\n", "two words\nafter\n", false},
+		{"mixed literal stop", "cat <<x'$V'y\n$V\nx$Vy\nprint after\n", "$V\nafter\n", false},
+		{"marker collision", "cat <<$V\nAA\n$V.\n$V\nprint after\n", "AA\ntwo words.\nafter\n", false},
+		{"dollar stop", "cat <<$V\n$V\nprint after\n", "after\n", false},
+		{"continued text line", "cat <<$V\nbefore\\\n$V\n$V\nprint after\n", "beforetwo words\nafter\n", false},
+		{"continued empty line", "cat <<$V\nbefore\n\\\n\\\n$V\nprint after\n", "before\nafter\n", false},
+		{"quoted escape stop", "if true; then\ncat <<\"\\$V\"\n$V.\n$V\nfi\nprint after\n", "$V.\nafter\n", false},
+		{"decoded stop", "cat <<$'\\x41'\n$V\nA\nprint after\n", "$V\nafter\n", false},
+		{"mixed stop after prior document", "cat <<A <<x'$V'y\nA\n$V\nx$Vy\nprint after\n", "$V\nafter\n", false},
 		{"python", "python3 - <<'PY' | cat\nprint('$V $(print bad)')\nPY\nprint after\n", "$V $(print bad)\nafter\n", false},
 		{"quoted", "cat <<\"END\"\n\\$V \\\\ $V \" *\nEND\n", "\\$V \\\\ $V \" *\n", false},
 		{"escaped", "cat <<\\END\n$V\nEND\n", "$V\n", false},

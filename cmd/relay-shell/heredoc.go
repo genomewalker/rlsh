@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"os"
@@ -580,4 +581,357 @@ func failedDocument(first, stop string, tabs bool, lines []string, grammar parse
 		return true
 	})
 	return found
+}
+
+// A partly quoted stop can look like an expansion in the body.
+// Ask the parser which redirects are pending before reading another
+// physical line. Close earlier documents only in the probe, so data
+// resembling a redirect never changes how the next line is parsed.
+func (in *commandInput) prepareDocHeader() {
+	line := strings.TrimSuffix(in.rest, "\n")
+	if !strings.Contains(line, "<<") || !strings.ContainsAny(line, "$`") || !strings.ContainsAny(line, "'\"") {
+		return
+	}
+	src := in.source.String()
+	base := len(src) - len(line)
+	if base < 0 || (base != 0 && base < len(in.replayed)) {
+		return
+	}
+	if base > 0 {
+		src = in.replayed + src[len(in.replayed):base] + line
+	} else {
+		src = line
+	}
+	probe := src + "\n"
+	for range 64 {
+		_, err := syntax.NewParser().Parse(strings.NewReader(probe), "")
+		pe, ok := err.(syntax.ParseError)
+		if !ok || int(pe.Pos.Offset()) < base || int(pe.Pos.Offset()) >= len(src) {
+			return
+		}
+		word, ok := strings.CutPrefix(pe.Text, "unclosed here-document '")
+		if !ok || !strings.HasSuffix(word, "'") {
+			return
+		}
+		word = strings.TrimSuffix(word, "'")
+		if d, ok := literalDocWord(src, pe); ok {
+			in.literalDocs = append(in.literalDocs, d)
+			buf := []byte(src)
+			d.maskHeader(buf)
+			src = string(buf)
+			in.rest = src[base:] + "\n"
+			in.replayed = src
+			probe = src + probe[len(src):]
+			word = d.marker
+			if d.marker != d.stop {
+				in.pendingDocs = append(in.pendingDocs, d)
+			}
+		}
+		probe += word + "\n"
+	}
+}
+
+func docUnescape(raw string, double bool) string {
+	var b strings.Builder
+	for i := 0; i < len(raw); i++ {
+		if raw[i] == '\\' && i+1 < len(raw) && (!double || strings.IndexByte("$`\"\\", raw[i+1]) >= 0) {
+			i++
+		}
+		b.WriteByte(raw[i])
+	}
+	return b.String()
+}
+
+// Words supplies the extent of the rejected word, including spaces
+// inside $(...), without evaluating any part of it.
+type literalDoc struct {
+	start, end   int
+	stop, marker string
+	quoted, tabs bool
+	err          syntax.ParseError
+	joins        int
+}
+
+func literalDocWord(src string, e syntax.ParseError) (literalDoc, bool) {
+	at := int(e.Pos.Offset())
+	line := strings.LastIndexByte(src[:at], '\n') + 1
+	// When a quoted part is followed by a plain literal, mvdan
+	// uses only the last part to decide whether to expand the body.
+	// It may then miss the stop and report the redirect itself.
+	mixed := strings.HasPrefix(e.Text, "unclosed here-document ")
+	if mixed {
+		line = at
+		tail := strings.TrimLeft(src[at:], "0123456789")
+		if !strings.HasPrefix(tail, "<<") {
+			return literalDoc{}, false
+		}
+		at = len(src) - len(strings.TrimLeft(strings.TrimPrefix(tail[2:], "-"), " \t"))
+		if at >= len(src) {
+			return literalDoc{}, false
+		}
+	}
+	for i := line; i < at; {
+		j := strings.Index(src[i:at], "<<")
+		if j < 0 {
+			break
+		}
+		i += j + 2
+		tail, tabs := strings.CutPrefix(src[i:], "-")
+		tail = strings.TrimLeft(tail, " \t")
+		start := len(src) - len(tail)
+		if start > at {
+			continue
+		}
+		var w *syntax.Word
+		_ = syntax.NewParser().Words(strings.NewReader(tail), func(word *syntax.Word) bool { w = word; return false })
+		if w == nil || w.Pos().Offset() != 0 {
+			continue
+		}
+		end := start + int(w.End().Offset())
+		if end <= at || end > len(src) || strings.ContainsAny(src[start:end], "\r\n") {
+			continue
+		}
+		var stop strings.Builder
+		quoted := false
+		for _, p := range w.Parts {
+			lo, hi := int(p.Pos().Offset()), int(p.End().Offset())
+			if lo >= hi || hi > end-start {
+				return literalDoc{}, false
+			}
+			raw := tail[lo:hi]
+			switch part := p.(type) {
+			case *syntax.SglQuoted:
+				quoted = true
+				raw = part.Value
+				if part.Dollar {
+					var decoded strings.Builder
+					decodeEscapes(&decoded, raw, false, false, true)
+					raw = decoded.String()
+				}
+			case *syntax.DblQuoted:
+				if len(raw) < 2 || raw[0] == '$' {
+					return literalDoc{}, false
+				}
+				quoted = true
+				raw = docUnescape(raw[1:len(raw)-1], true)
+			case *syntax.Lit:
+				if strings.Contains(raw, "\\") {
+					quoted = true
+					raw = docUnescape(raw, false)
+				}
+			}
+			stop.WriteString(raw)
+		}
+		if mixed {
+			_, plain := w.Parts[len(w.Parts)-1].(*syntax.Lit)
+			if !quoted || (e.Text == "unclosed here-document '"+stop.String()+"'" && (!plain || !strings.ContainsAny(stop.String(), "$`"))) {
+				return literalDoc{}, false
+			}
+		}
+		if stop.Len() == 0 || strings.ContainsAny(stop.String(), "\x00\r\n") || quoted && stop.Len()+1 > end-start {
+			return literalDoc{}, false
+		}
+		// A single-quoted spelling needs no body rewrite. This also
+		// avoids marker collisions with one-byte decoded stops.
+		if quoted && stop.Len()+2 <= end-start && !strings.Contains(stop.String(), "'") && stop.String()[0] < utf8.RuneSelf {
+			return literalDoc{start, end, stop.String(), stop.String(), quoted, tabs, e, 0}, true
+		}
+		// Keep embedded apostrophes inside the original double quotes
+		// when printing a child program. Never build an invalid quoted AST.
+		if quoted && strings.Contains(stop.String(), "'") && tail[:end-start] != "\""+stop.String()+"\"" {
+			return literalDoc{}, false
+		}
+		for c := byte('A'); c <= 'Z'; c++ {
+			marker := strings.Repeat(string(c), stop.Len())
+			if marker != stop.String() && !strings.Contains(src, marker) {
+				return literalDoc{start, end, stop.String(), marker, quoted, tabs, e, 0}, true
+			}
+		}
+		return literalDoc{}, false
+	}
+	return literalDoc{}, false
+}
+
+// Probe only candidate lines. A matching line can belong to a prior
+// document or to a continued command header.
+func (d *literalDoc) match(line string, prefix func() string) (string, bool) {
+	value := line
+	if d.tabs {
+		value = strings.TrimLeft(value, "\t")
+	}
+	if value != d.stop {
+		return line, false
+	}
+	src := prefix()
+	joins := 0
+	if !d.quoted {
+		// A bare continuation contributes no text to the logical
+		// line. Zsh still accepts the stop after any number of them.
+		for strings.HasSuffix(src, "\n\\\n") {
+			src = src[:len(src)-2]
+			joins++
+		}
+		prev := strings.TrimSuffix(src, "\n")
+		if (len(prev)-len(strings.TrimRight(prev, "\\")))%2 != 0 {
+			return line, false
+		}
+	}
+	_, err := syntax.NewParser().Parse(strings.NewReader(src), "")
+	if pe, ok := err.(syntax.ParseError); ok && pe.Text == "unclosed here-document '"+d.marker+"'" {
+		d.joins = joins
+		return line[:len(line)-len(value)] + d.marker, true
+	}
+	return line, false
+}
+
+func (d literalDoc) maskHeader(buf []byte) {
+	header := d.marker
+	if d.quoted {
+		header = "'" + header + "'"
+		if len(header) > d.end-d.start {
+			header = "\\" + d.marker
+		}
+	}
+	copy(buf[d.start:d.end], header+strings.Repeat(" ", d.end-d.start-len(header)))
+}
+
+func (in *commandInput) maskDocWords(buf []byte) {
+	in.pendingDocs = nil
+	for _, d := range in.literalDocs {
+		d.maskHeader(buf)
+	}
+	for i := range in.literalDocs {
+		d := &in.literalDocs[i]
+		d.joins = 0
+		if d.marker == d.stop {
+			continue
+		}
+		closed := false
+		for pos := d.end; pos < len(buf); {
+			i := bytes.IndexByte(buf[pos:], '\n')
+			if i < 0 {
+				break
+			}
+			pos += i + 1
+			end := pos
+			for end < len(buf) && buf[end] != '\n' {
+				end++
+			}
+			if line, ok := d.match(string(buf[pos:end]), func() string { return string(buf[:pos]) }); ok {
+				// mvdan never ends a document after an escaped
+				// newline. Use same-width padding for this parse only.
+				for j := 1; j <= d.joins; j++ {
+					buf[pos-2*j] = ' '
+				}
+				copy(buf[pos:], line)
+				closed = true
+				break
+			}
+			pos = end
+		}
+		if !closed {
+			in.pendingDocs = append(in.pendingDocs, *d)
+		}
+	}
+}
+
+func (in *commandInput) docLine(line string) (string, error) {
+	for i, d := range in.pendingDocs {
+		value := line
+		if d.tabs {
+			value = strings.TrimLeft(value, "\t")
+		}
+		if value == d.marker {
+			in.docCollision = true
+			return "", d.err
+		}
+		if revised, ok := d.match(line, func() string {
+			src := in.source.String()
+			return in.replayed + src[len(in.replayed):len(src)-len(line)]
+		}); ok {
+			if d.joins > 0 {
+				in.retryDoc = true
+				return "", d.err
+			}
+			src := in.source.String()
+			in.replayed = in.replayed + src[len(in.replayed):len(src)-len(line)] + revised
+			in.pendingDocs = append(in.pendingDocs[:i], in.pendingDocs[i+1:]...)
+			return revised, nil
+		}
+	}
+	return line, nil
+}
+
+func (d literalDoc) restore(src string, list []*syntax.Stmt, err error) error {
+	if err != nil {
+		if pe, ok := err.(syntax.ParseError); ok && pe.Text == "unclosed here-document '"+d.marker+"'" {
+			pe.Text = "unclosed here-document '" + d.stop + "'"
+			return pe
+		}
+		return err
+	}
+	found := false
+	syntax.Walk(&syntax.File{Stmts: list}, func(n syntax.Node) bool {
+		r, ok := n.(*syntax.Redirect)
+		if !ok || (r.Op != syntax.Hdoc && r.Op != syntax.DashHdoc) || int(r.Word.Pos().Offset()) != d.start || len(r.Word.Parts) != 1 {
+			return true
+		}
+		// Fail closed if a prefix probe missed a stop in this body.
+		// Never allow text following it to run as a substitution.
+		if r.Hdoc != nil {
+			start, end := int(r.Hdoc.Pos().Offset()), int(r.Hdoc.End().Offset())
+			if start > end || end > len(src) {
+				return false
+			}
+			continued := false
+			// The parser includes the delimiter line in the source span.
+			raw := src[start:end]
+			raw = raw[:strings.LastIndexByte(raw, '\n')+1]
+			for line := range strings.SplitSeq(raw, "\n") {
+				if d.tabs {
+					line = strings.TrimLeft(line, "\t")
+				}
+				if !continued && line == d.stop {
+					return false
+				}
+				continued = !d.quoted && (len(line)-len(strings.TrimRight(line, "\\")))%2 != 0
+			}
+		}
+		if d.joins > 0 {
+			if r.Hdoc == nil || len(r.Hdoc.Parts) == 0 {
+				return false
+			}
+			last, ok := r.Hdoc.Parts[len(r.Hdoc.Parts)-1].(*syntax.Lit)
+			pad := strings.Repeat(" \n", d.joins)
+			if !ok || !strings.HasSuffix(last.Value, pad) {
+				return false
+			}
+			last.Value = strings.TrimSuffix(last.Value, pad)
+		}
+		switch p := r.Word.Parts[0].(type) {
+		case *syntax.Lit:
+			if d.quoted && p.Value == "\\"+d.marker {
+				r.Word.Parts[0] = &syntax.SglQuoted{Left: p.Pos(), Right: conditionPos(src, d.end-1), Value: d.stop}
+				found = true
+			} else if !d.quoted && p.Value == d.marker {
+				p.Value = d.stop
+				found = true
+			}
+		case *syntax.SglQuoted:
+			if d.quoted && p.Value == d.marker {
+				if strings.Contains(d.stop, "'") {
+					q := &syntax.DblQuoted{Left: p.Left, Right: p.Right, Parts: []syntax.WordPart{&syntax.Lit{ValuePos: conditionPos(src, d.start+1), Value: d.stop}}}
+					r.Word.Parts[0] = q
+				} else {
+					p.Value = d.stop
+				}
+				found = true
+			}
+		}
+		return false
+	})
+	if !found {
+		return d.err
+	}
+	return nil
 }
