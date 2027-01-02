@@ -94,6 +94,9 @@ func (m *machine) declarationState(k string) varState {
 		return varState{indexed: true, array: m.args}
 	}
 	st := m.varState(k)
+	if k == "TTYIDLE" {
+		st.value = m.ttyIdle()
+	}
 	if k == "SECONDS" && st.set {
 		st.value = m.secondsValue(st.value)
 	}

@@ -92,6 +92,7 @@ type machine struct {
 	descriptors                      [descriptorLimit]*os.File
 	stdoutFailed                     bool
 	streamCopies                     []<-chan error
+	ttyDevice                        string
 	shellPID, parentPID, lastBG      int
 	background                       scriptJobs
 	allowUnmatched, nullGlob, noGlob bool
@@ -243,6 +244,19 @@ func native(home string, args []string) error {
 		}
 	}
 	m.loadShellVars(child)
+	if !child {
+		m.ttyDevice = initialTTY()
+		if err := m.storeScalar("TTY", m.ttyDevice); err != nil {
+			return err
+		}
+	}
+	idle := m.ttyIdle()
+	if !child && contextExported("TTYIDLE") {
+		if err := os.Setenv("TTYIDLE", idle); err != nil {
+			return err
+		}
+	}
+	m.setShell("TTYIDLE", idle)
 	// SHLVL remains a decimal integer even while unset or local.
 	if m.types == nil {
 		m.types = make(map[string]string)
@@ -1833,6 +1847,11 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 		value = e.zero
 	case "#", "ARGC":
 		value = strconv.Itoa(len(e.args))
+	case "TTYIDLE":
+		if e.machine == nil {
+			return shellString("-1")
+		}
+		value = e.machine.ttyIdle()
 	case "PPID":
 		if e.machine == nil {
 			return shellString(strconv.Itoa(os.Getppid()))

@@ -100,7 +100,7 @@ func tieName(k string) bool {
 		return false
 	}
 	switch k {
-	case shellVarsKey, subshellLevel, "ARGC", "PPID", "UID", "GID", "EUID", "EGID", "HOME", "TERM", "IFS", "SHLVL", "SECONDS", "FUNCNEST", "OPTIND", "OPTARG", "PWD", "OLDPWD", "LINENO", "status", "argv", "pipestatus", "PIPESTATUS", "keymaps", "zsh_scheduled_events", "reswords", "dis_reswords", "funcstack", "funcfiletrace", "funcsourcetrace", "functrace", "dirstack", "nameddirs", "options", "commands", "galiases", "saliases", "aliases", "dis_aliases", "dis_galiases", "dis_saliases", "functions", "dis_functions", "functions_source", "dis_functions_source", "builtins", "dis_builtins", "history", "HISTSIZE", "SAVEHIST", "HISTCMD", "widgets", "termcap", "terminfo", "modules", "parameters":
+	case shellVarsKey, subshellLevel, "ARGC", "PPID", "TTYIDLE", "UID", "GID", "EUID", "EGID", "HOME", "TERM", "IFS", "SHLVL", "SECONDS", "FUNCNEST", "OPTIND", "OPTARG", "PWD", "OLDPWD", "LINENO", "status", "argv", "pipestatus", "PIPESTATUS", "keymaps", "zsh_scheduled_events", "reswords", "dis_reswords", "funcstack", "funcfiletrace", "funcsourcetrace", "functrace", "dirstack", "nameddirs", "options", "commands", "galiases", "saliases", "aliases", "dis_aliases", "dis_galiases", "dis_saliases", "functions", "dis_functions", "functions_source", "dis_functions_source", "builtins", "dis_builtins", "history", "HISTSIZE", "SAVEHIST", "HISTCMD", "widgets", "termcap", "terminfo", "modules", "parameters":
 		return false
 	}
 	return true

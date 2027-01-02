@@ -33,6 +33,9 @@ type varState struct {
 }
 
 func (m *machine) lookupVar(k string) (string, bool) {
+	if k == "TTYIDLE" {
+		return m.ttyIdle(), true
+	}
 	v, ok := m.vars[k]
 	if !ok {
 		v, ok = m.rawEnv(k)
@@ -147,7 +150,7 @@ func (m *machine) markPending(k string) {
 type readonlyError string
 
 func (k readonlyError) Error() string { return "read-only variable: " + string(k) }
-func processInteger(k string) bool    { return k == "ARGC" || k == "PPID" }
+func processInteger(k string) bool    { return k == "ARGC" || k == "PPID" || k == "TTYIDLE" }
 
 func (m *machine) checkWritable(k string) error {
 	if m.privateWithoutOuter(k) {
@@ -460,7 +463,7 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 			continue
 		}
 		if processInteger(k) || k == contextScalar || k == contextArray || k == subshellLevel {
-			if opts.readonly < 0 {
+			if opts.readonly < 0 || processInteger(k) && (opts.clearInteger || opts.floatMode != 0 || opts.indexed || opts.associative) {
 				return declarationError{variant, k + ": can't change type of a special parameter"}
 			}
 			if !it.naked {
@@ -469,7 +472,7 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 			if scoped {
 				m.localContext(k, export)
 			} else if (variant == "export" || export) && k != contextArray && !contextExported(k) {
-				if err := os.Setenv(k, m.vars[k]); err != nil {
+				if err := os.Setenv(k, m.contextValue(k)); err != nil {
 					return err
 				}
 			} else if !scoped && variant == "typeset" && opts == (declOptions{}) {
@@ -1318,9 +1321,10 @@ func (m *machine) stageVarsWith(increment bool, staged map[string]declItem) []st
 		HideValue      []string            `json:"hideValue,omitempty"`
 		Unique         []string            `json:"unique,omitempty"`
 
-		HiddenFuncNest  int  `json:"hiddenFuncNest,omitempty"`
-		SunKeyboardHack bool `json:"sunKeyboardHack,omitempty"`
-	}{start, m.trace, m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, m.stagePrivate(), sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, assoc, orders, m.cmdHash.snapshot(), m.detachedDirs, arrays, vars, sortedKeys(m.pending), sortedKeys(m.hideValue), sortedKeys(m.unique), m.hiddenFuncNest, m.extra.sunKeyboardHack})
+		TTYDevice       string `json:"ttyDevice,omitempty"`
+		HiddenFuncNest  int    `json:"hiddenFuncNest,omitempty"`
+		SunKeyboardHack bool   `json:"sunKeyboardHack,omitempty"`
+	}{start, m.trace, m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, m.stagePrivate(), sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, assoc, orders, m.cmdHash.snapshot(), m.detachedDirs, arrays, vars, sortedKeys(m.pending), sortedKeys(m.hideValue), sortedKeys(m.unique), m.ttyDevice, m.hiddenFuncNest, m.extra.sunKeyboardHack})
 	if err != nil {
 		return nil
 	}
@@ -1335,6 +1339,7 @@ func (m *machine) loadShellVars(child bool) {
 	_ = os.Unsetenv(shellVarsKey)
 	var in struct {
 		SecondsStart           time.Time
+		TTYDevice              string
 		HiddenFuncNest         int
 		SunKeyboardHack        bool
 		Trace                  shellTrace
@@ -1367,6 +1372,7 @@ func (m *machine) loadShellVars(child bool) {
 	}
 	if child {
 		m.secondsStart = in.SecondsStart
+		m.ttyDevice = in.TTYDevice
 		m.hiddenFuncNest = in.HiddenFuncNest
 		m.extra.sunKeyboardHack = in.SunKeyboardHack
 		m.restoreAutoloads(in.Autoloads)
@@ -1394,7 +1400,7 @@ func (m *machine) loadShellVars(child bool) {
 			}
 		}
 	}
-	for _, k := range []string{contextScalar, contextArray, subshellLevel, "ARGC", "PPID"} {
+	for _, k := range []string{contextScalar, contextArray, subshellLevel, "ARGC", "PPID", "TTYIDLE"} {
 		if flag, ok := in.ContextLocals[k]; ok {
 			if m.contextLocals == nil {
 				m.contextLocals = map[string]bool{}

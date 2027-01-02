@@ -111,7 +111,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		special = true
 	case "TRY_BLOCK_ERROR", "TRY_BLOCK_INTERRUPT", "SECONDS", "HISTSIZE", "SAVEHIST", "SHLVL", "OPTIND", "FUNCNEST", "UID", "GID", "EUID", "EGID":
 		kind, special = "integer", true
-	case "ARGC", "PPID", "status", "?", "#", "$", "!", subshellLevel:
+	case "ARGC", "PPID", "TTYIDLE", "status", "?", "#", "$", "!", subshellLevel:
 		kind, special, readonly = "integer", true, true
 	case "argv":
 		kind, special = "array", true
@@ -165,7 +165,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		out.WriteString("-tied")
 	}
 	if m != nil && (kind == "scalar" || kind == "float" || kind == "integer" || m.pending[name]) {
-		if st := m.varState(name); st.exported || st.pending || (name == contextScalar || name == subshellLevel) && (contextExported(name) || m.contextLocals[name]) {
+		if st := m.varState(name); st.exported || st.pending || (name == contextScalar || name == subshellLevel || name == "TTYIDLE") && (contextExported(name) || m.contextLocals[name]) {
 			out.WriteString("-export")
 		}
 	}

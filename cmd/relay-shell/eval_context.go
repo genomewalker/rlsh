@@ -88,6 +88,13 @@ func (m *machine) localContext(name string, export bool) {
 	}
 }
 
+func (m *machine) contextValue(name string) string {
+	if name == "TTYIDLE" {
+		return m.ttyIdle()
+	}
+	return m.vars[name]
+}
+
 func (m *machine) restoreContexts() {
 	for name, old := range m.frame.contexts {
 		if old.local {
@@ -97,7 +104,7 @@ func (m *machine) restoreContexts() {
 		}
 		// Zsh re-exports the live value in the returning scope.
 		if old.exported || old.exportFlag {
-			_ = os.Setenv(name, m.vars[name])
+			_ = os.Setenv(name, m.contextValue(name))
 		} else {
 			_ = os.Unsetenv(name)
 		}

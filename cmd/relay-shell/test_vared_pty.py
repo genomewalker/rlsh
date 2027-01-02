@@ -1,5 +1,5 @@
 """Compare parameter values after real terminal edits with local Zsh."""
-import errno, os, pty, select, signal, sys, tempfile, time
+import errno, os, pty, select, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 
 cases = [
@@ -562,6 +562,34 @@ def run(shell):
             return results, command_result
         finally:
             os.close(fd)
+
+def check_tty(shell):
+    # Keep one terminal descriptor at startup. The visible TTY can
+    # change without changing the device used by TTYIDLE.
+    with tempfile.TemporaryDirectory() as home:
+        env = dict(HOME=home, TERM="xterm", PATH="/usr/bin:/bin",
+                   RLSH_NO_PROFILE="1", TTY="inherited", TTYIDLE="999")
+        for descriptor in (0, 1):
+            master, slave = pty.openpty()
+            try:
+                script = ('{ print -r -- "$TTY"; print $TTYIDLE; TTY=/; '
+                          'sleep 1.1; print $TTYIDLE; unset TTY; '
+                          'print $(print $TTYIDLE); } >&2')
+                result = subprocess.run([*shell, "-c", script], env=env, timeout=15,
+                                        stdin=slave if descriptor == 0 else subprocess.DEVNULL,
+                                        stdout=slave if descriptor == 1 else subprocess.DEVNULL,
+                                        stderr=subprocess.PIPE, text=True, check=True)
+                name, before, after, child = result.stderr.splitlines()
+                assert name == os.ttyname(slave), result.stderr
+                assert 0 <= int(before) < int(after) <= int(child), result.stderr
+            finally:
+                os.close(master)
+                os.close(slave)
+
+
+for shell in (["/bin/zsh", "-f"], [os.path.abspath(sys.argv[1])]):
+    check_tty(shell)
+print("terminal name and idle time passed")
 
 expected, commands = run(["/bin/zsh", "-f"])
 actual, native_commands = run([os.path.abspath(sys.argv[1])])
