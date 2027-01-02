@@ -335,6 +335,15 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) 
 		return expr, nil
 	}
 	var irregular map[*syntax.Word]string
+	// Only explicit expansions contribute fields to surrounding math.
+	// Keep bare names as reads at evaluation time, including after writes.
+	fields := func(w *syntax.Word, value string) *syntax.Word {
+		if irregular == nil {
+			irregular = make(map[*syntax.Word]string)
+		}
+		irregular[w] = value
+		return w
+	}
 	var visit func(*syntax.Word) (syntax.ArithmExpr, error)
 	visit = func(x *syntax.Word) (syntax.ArithmExpr, error) {
 		if p := arithmeticElement(x); p != nil && p.Short && p.Dollar == p.Param.ValuePos {
@@ -368,19 +377,25 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) 
 				return v, nil
 			}
 			if value == "" || strings.ContainsAny(value, " \t\n,+-*/%") {
-				if irregular == nil {
-					irregular = make(map[*syntax.Word]string)
-				}
-				irregular[x] = value
-				return x, nil
+				return fields(x, value), nil
 			}
 		}
 		if v, err := arithmeticLength(cfg, x); err != nil || v != x {
 			return v, err
 		}
-		if cfg.NoUnset {
-			if name, explicit := numericName(x); explicit && !cfg.Env.Get(name).IsSet() {
-				return nil, unsetParameter(name)
+		if name, explicit := numericName(x); explicit {
+			v := cfg.Env.Get(name)
+			if !v.IsSet() {
+				if cfg.NoUnset {
+					return nil, unsetParameter(name)
+				}
+				return fields(x, ""), nil
+			}
+			if v.Kind == expand.String {
+				value := v.Str
+				if value == "" || strings.ContainsAny(value, " \t\n,+-*/%") {
+					return fields(x, value), nil
+				}
 			}
 		}
 		if writes {
@@ -635,7 +650,7 @@ func (m *machine) arithmeticNumber(cfg *expand.Config, expr syntax.ArithmExpr) (
 	return formatValue{i: n}, err
 }
 
-// A slice can supply several operands to the surrounding expression.
+// An explicit parameter can supply several operands to the surrounding expression.
 // For example, 2 * <12 -3> + 1 means 2*12 - 3 + 1. Recompute precedence
 // using only placeholders, source operators and fixed arithmetic tokens.
 // Expanded words never become source, identifiers or write operators.
@@ -705,12 +720,16 @@ func (f *mathFields) expand(value string) {
 	for value = strings.TrimLeft(value, " \t\n"); value != "" && f.err == nil; value = strings.TrimLeft(value, " \t\n") {
 		switch value[0] {
 		case '+', '-', '*', '/', '%', ',':
-			f.operator(0, string(value[0]), false)
+			size := 1
+			if strings.HasPrefix(value, "**") {
+				size = 2
+			}
+			f.operator(0, value[:size], false)
 			if f.expected != "" {
-				f.diagnostic(1, value[1:])
+				f.diagnostic(uint(size), value[size:])
 				return
 			}
-			value = value[1:]
+			value = value[size:]
 			continue
 		}
 		if !f.need {
@@ -755,12 +774,21 @@ func resolveMathFields(expr syntax.ArithmExpr, fields map[*syntax.Word]string) (
 			if x.Op.String() == ":" {
 				f.then = true
 			}
-			walk(x.X)
-			f.then = prev
 			op, at := x.Op.String(), x.OpPos.Offset()
-			// Removing a missing field can join two signs into a
-			// postfix operator. Diagnose the next operand without
-			// synthesizing a write from expanded data.
+			left := x.X
+			// A missing operand between adjacent stars leaves a power.
+			if mul, ok := left.(*syntax.BinaryArithm); ok && op == "*" && mul.Op.String() == "*" {
+				if w, ok := mul.Y.(*syntax.Word); ok && mul.OpPos.Offset()+1 == w.Pos().Offset() && w.End().Offset() == at {
+					if val, found := fields[w]; found && val == "" {
+						left, op = mul.X, "**"
+					}
+				}
+			}
+			walk(left)
+			f.then = prev
+			// A sign on either side of an expansion can form ++ or --.
+			// Diagnose the following operand without manufacturing a
+			// write from expanded text.
 			if adjacent == op && at == after && f.expected == "" {
 				f.expected = "operator"
 				f.end = at + 1
@@ -769,8 +797,15 @@ func resolveMathFields(expr syntax.ArithmExpr, fields map[*syntax.Word]string) (
 			}
 			adjacent = ""
 			if w, ok := x.Y.(*syntax.Word); ok && (op == "+" || op == "-") && w.Pos().Offset() == at+1 {
-				if val, found := fields[w]; found && val == "" {
-					adjacent, after = op, w.End().Offset()
+				if val, found := fields[w]; found {
+					if val == "" {
+						adjacent, after = op, w.End().Offset()
+					} else if strings.HasPrefix(val, op) && f.expected == "" {
+						f.expected = "operator"
+						f.diagnostic(0, val[1:])
+						f.end = w.End().Offset()
+						return
+					}
 				}
 			}
 			walk(x.Y)
@@ -798,6 +833,9 @@ func resolveMathFields(expr syntax.ArithmExpr, fields map[*syntax.Word]string) (
 				f.diagnostic(x.Pos().Offset(), value)
 			} else if ok {
 				f.expand(value)
+				if strings.HasSuffix(value, "+") || strings.HasSuffix(value, "-") {
+					adjacent, after = value[len(value)-1:], x.End().Offset()
+				}
 			} else {
 				f.word(x)
 			}

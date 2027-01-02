@@ -193,6 +193,42 @@ cases = [
     ('arithmetic length 183', 'a=(); print $((1+$a[9] +3))'),
     ('arithmetic length 184', 'a=(); print $((2*$a[9]+3))'),
     ('arithmetic length 185', 'a=(); print $((1-${a[9]}+3))'),
+    ('arithmetic length 186', "v='12 -3'; print $((2*$v+1))"),
+    ('arithmetic length 187', "v='12 +3'; print $((2*$v+1))"),
+    ('arithmetic length 188', "v='1+2'; print $((2*$v+1))"),
+    ('arithmetic length 189', "v='2*3'; print $((2*$v+1))"),
+    ('arithmetic length 190', "v='1 + 2 * 3'; print $((2*$v+1))"),
+    ('arithmetic length 191', "v='1,5'; print $((2*$v+1))"),
+    ('arithmetic length 192', "v='1e-2'; print $((2*$v+1))"),
+    ('arithmetic length 193', "v='2 -3.2'; print $((2*$v+1))"),
+    ('arithmetic length 194', "v='12 3'; print $((2*$v+1))"),
+    ('arithmetic length 195', "v='3 * -2'; print $((2*$v+1))"),
+    ('arithmetic length 196', "v='2+'; print $((2*$v+1))"),
+    ('arithmetic length 197', "v='2**3'; print $((2*$v+1))"),
+    ('arithmetic length 198', "v='-2'; print $((2*$v+1))"),
+    ('arithmetic length 199', "v=''; print $((2*$v+1))"),
+    ('arithmetic length 200', "v=' '; print $((2*$v+1))"),
+    ('arithmetic length 201', "v='12 -3'; print $((1.5*${v}+2))"),
+    ('arithmetic length 202', "v='12 -3'; print $((k=$v)) $k"),
+    ('arithmetic length 203', "v='12 -3'; print $((v=9,$v+v)) $v"),
+    ('arithmetic length 204', "v='12 -3'; print $((2*($v)+1))"),
+    ('arithmetic length 205', "v='12 -3'; print $(($v+$v))"),
+    ('arithmetic length 206', "v='-2'; print $((1-$v))"),
+    ('arithmetic length 207', "v='-2'; print $((1- $v))"),
+    ('arithmetic length 208', "v='+2.5'; print $((1+${v}))"),
+    ('arithmetic length 209', 'unset varzz; print $((3*$varzz+2))'),
+    ('arithmetic length 210', 'unset varzz; setopt nounset; print $((0?$varzz:1))'),
+    ('arithmetic length 211', "v='12 3'; print $((0?$v:1))"),
+    ('arithmetic length 212', "v='12 -3'; (( a=2*$v+1 )); print $a"),
+    ('arithmetic length 213', "v='1 + 2'; j=2; print $((j++,$v+j)) $j"),
+    ('arithmetic length 214', "v='12 -3'; print $((${v}**2))"),
+    ('arithmetic length 215', "v=''; print $((1+$v+2))"),
+    ('arithmetic length 216', "v='2-'; print $((${v}-2))"),
+    ('arithmetic length 217', "v='2.5 + 2'; print $((4*$v+3))"),
+    ('arithmetic length 218', 'a=(); print $((3*${a[9]}*2))'),
+    ('arithmetic length 219', "v=''; print $((2*3*$v*2+1))"),
+    ('arithmetic length 220', "v=''; print $((2* $v*2))"),
+    ('arithmetic length 221', "v=''; print $((2*$v *2))"),
     ('nested arithmetic timing 0', 'integer i=2; (( j=i++ + $((i)) )); print $j; print $i'),
     ('nested arithmetic timing 1', 'integer i=2; print $(( i++ + $((i+0.5)) )); print $i'),
     ('nested arithmetic timing 2', 'integer i=2; (( j=i++ + $((i+0.5)) )); print $j; print $i'),
@@ -19247,12 +19283,13 @@ with tempfile.TemporaryDirectory() as d:
         p=sp.run([exe,'-c','sh -c "sleep .12; echo hi" >a >b &','job','two words','','$(echo injected)'],env=env,cwd=cwd,timeout=10,capture_output=True,input=b'input\n')
         files={f.name:f.read_bytes() for f in Path(cwd).iterdir() if f.is_file()}
         assert (p.returncode,p.stdout,p.stderr,files)==(0,b'',b'',{'a':b'hi\n','b':b'hi\n'}),(p,files)
-    # Arithmetic slice operands cannot inject commands or write operators.
+    # Expanded operands cannot inject commands or write operators.
     for value in ('$(touch marker)', 'v=6', 'v++', 'v[$(touch marker)]', '1;touch marker'):
         with tempfile.TemporaryDirectory(dir=d) as cwd:
-            script = "v=7; IFS=,; a=(1 '"+value+"'); print $((2*$a[1,2]+1))"
-            p = sp.run([exe,'-c',script],env=env,cwd=cwd,timeout=5,capture_output=True)
-            assert p.returncode != 0 and not p.stdout and p.stderr and not (Path(cwd)/'marker').exists(), p
+            for script in ("v=7; IFS=,; a=(1 '"+value+"'); print $((2*$a[1,2]+1))",
+                           "v=7; x='1,"+value+"'; print $((2*$x+1))"):
+                p = sp.run([exe,'-c',script],env=env,cwd=cwd,timeout=5,capture_output=True)
+                assert p.returncode != 0 and not p.stdout and p.stderr and not (Path(cwd)/'marker').exists(), p
     # Never expand untrusted scalar assignment indices as commands.
     for idx in ('$(touch marker)', 'i', '2,i', '1,2147483648', '1,2,3', 'i++'):
         with tempfile.TemporaryDirectory(dir=d) as cwd:
