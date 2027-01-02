@@ -210,6 +210,9 @@ func (m *machine) setVar(k, v string) error {
 			return err
 		}
 	}
+	if k == "USERNAME" {
+		v = processUsername()
+	}
 	if k == "HISTCHARS" || k == "histchars" || k == "KEYBOARD_HACK" {
 		v = m.editorCharacters(k, v)
 	}
@@ -349,7 +352,7 @@ const defaultWordChars = "*?_-.[]~=/&;!#$%^(){}<>"
 
 func specialString(k string) bool {
 	switch k {
-	case "_", "KEYBOARD_HACK", "WORDCHARS", "SPROMPT", "NULLCMD", "READNULLCMD":
+	case "_", "USERNAME", "KEYBOARD_HACK", "WORDCHARS", "SPROMPT", "NULLCMD", "READNULLCMD":
 		return true
 	}
 	return len(sharedScalarNames(k)) != 0
@@ -930,7 +933,11 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 		if err := m.unsetVar(k); err != nil {
 			return err
 		}
-		m.setShell(k, "")
+		if k == "USERNAME" {
+			m.setShell(k, processUsername())
+		} else {
+			m.setShell(k, "")
+		}
 		if it.naked {
 			if err := m.shareScalar(k, ""); err != nil {
 				return err

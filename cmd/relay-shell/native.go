@@ -338,13 +338,16 @@ func native(home string, args []string) error {
 		if err := os.Setenv("OLDPWD", dir); err != nil {
 			return err
 		}
-		// Populate the login name only at shell startup. An explicit
-		// empty value or an unset in a parent shell must survive.
-		if _, ok := os.LookupEnv("LOGNAME"); !ok {
-			if account, err := user.Current(); err == nil && account.Username != "" {
-				if err := os.Setenv("LOGNAME", account.Username); err != nil {
-					return err
-				}
+		// USERNAME follows the real UID. LOGNAME, in contrast, keeps
+		// an inherited value, including an explicit empty string.
+		if err := os.Unsetenv("USERNAME"); err != nil {
+			return err
+		}
+		name := processUsername()
+		m.setShell("USERNAME", name)
+		if _, ok := os.LookupEnv("LOGNAME"); !ok && name != "" {
+			if err := os.Setenv("LOGNAME", name); err != nil {
+				return err
 			}
 		}
 		// Replace inherited platform values, retaining their export flags.
@@ -1795,6 +1798,14 @@ func (e wordEnv) Get(name string) expand.Variable {
 	return v
 }
 
+// Native mode never changes credentials on parameter assignment.
+func processUsername() string {
+	if account, err := user.LookupId(strconv.Itoa(os.Getuid())); err == nil {
+		return account.Username
+	}
+	return ""
+}
+
 // These values describe the running process, even when an inherited
 // environment or a shell variable contains a different number.
 var identityNames = [...]string{"UID", "EUID", "GID", "EGID"}
@@ -2782,6 +2793,9 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 						if err != nil {
 							return err
 						}
+						if a.Name.Value == "USERNAME" {
+							v = processUsername()
+						}
 						item := declItem{name: a.Name.Value, value: v}
 						if len(args) == 0 {
 							c.env = append(c.env, a.Name.Value+"="+v)
@@ -2904,6 +2918,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					}
 				}
 				v = old.Str + v
+			}
+			// A command prefix can go straight to exec, and subsequent
+			// assignments can see this value before setVar runs.
+			if c.variant == "" && a.Name.Value == "USERNAME" {
+				v = processUsername()
 			}
 			if c.variant != "" {
 				c.decls = append(c.decls, declItem{name: a.Name.Value, value: v, literal: !a.Append && declarationLiteral(literalEscapes(a.Value), v)})
