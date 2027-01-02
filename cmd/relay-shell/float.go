@@ -879,6 +879,12 @@ func mathSuffix(w *syntax.Word) string {
 }
 
 func resolveMathFields(expr syntax.ArithmExpr, fields map[*syntax.Word]string) (syntax.ArithmExpr, error) {
+	return resolveArithmeticFields(expr, fields, nil)
+}
+
+// Index diagnostics may quote expanded text, but only empty index
+// fields can disappear. Never turn a stored operator into source.
+func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText map[*syntax.Word]string) (syntax.ArithmExpr, error) {
 	f := mathFields{words: make(map[string]*syntax.Word), need: true}
 	var adjacent string
 	var after uint
@@ -963,6 +969,31 @@ func resolveMathFields(expr syntax.ArithmExpr, fields map[*syntax.Word]string) (
 			if f.expected == "" && !f.need && (!ok || value != "") {
 				f.expected, f.end = "operator", at
 			}
+			if text, expanded := indexText[x]; expanded {
+				if f.expected != "" {
+					f.diagnostic(at, text)
+					f.end = x.End().Offset()
+					break
+				}
+				// An @ immediately inside a group closes an empty operand.
+				if text == "@" && bytes.HasSuffix(f.shape.Bytes(), []byte("( ")) {
+					f.err = fmt.Errorf("bad math expression: ')' expected")
+					return
+				}
+				if text == "*" || text == "@" {
+					f.expected = "operand"
+				} else if len(text) <= 4096 {
+					if m := adjacentIndexOperands.FindStringSubmatch(text); m != nil {
+						f.expected = "operator"
+						text = m[1]
+					}
+				}
+				if f.expected != "" {
+					f.diagnostic(0, text)
+					f.end = x.End().Offset()
+					break
+				}
+			}
 			if f.expected != "" {
 				if !ok {
 					value = x.Lit()
@@ -1000,6 +1031,11 @@ func resolveMathFields(expr syntax.ArithmExpr, fields map[*syntax.Word]string) (
 	}
 	walk(expr)
 	tree, err := f.tree()
+	// Joining source signs across an empty field must not create
+	// a writable counter in a subscript.
+	if joined && indexText != nil && err == nil {
+		return nil, errConditionalTarget
+	}
 	if joined && err == nil {
 		// Only bare source names and subscripts can be counter targets.
 		syntax.Walk(tree, func(n syntax.Node) bool {

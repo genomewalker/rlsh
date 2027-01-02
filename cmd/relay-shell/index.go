@@ -128,12 +128,83 @@ func arrayIndexError(list []string) error {
 	return errIndex
 }
 
+// A missing explicit operand vanishes before arithmetic parsing. A bare
+// name still denotes zero. Limit reconstruction to pure arithmetic and
+// leave counters, conditionals and special parameters to the evaluator.
+func indexFields(cfg *expand.Config, expr syntax.ArithmExpr) (syntax.ArithmExpr, error) {
+	var empty, text map[*syntax.Word]string
+	needed := false
+	budget := 512
+	var visit func(syntax.ArithmExpr, int) bool
+	visit = func(n syntax.ArithmExpr, depth int) bool {
+		budget--
+		if depth > 64 || budget < 0 {
+			return false
+		}
+		switch x := n.(type) {
+		case *syntax.BinaryArithm:
+			switch x.Op.String() {
+			case "+", "-", "*", "/", "%", "**", "&", "|", "^", "<<", ">>":
+				return visit(x.X, depth+1) && visit(x.Y, depth+1)
+			}
+		case *syntax.UnaryArithm:
+			return !arithmeticWrite(x) && visit(x.X, depth+1)
+		case *syntax.ParenArithm:
+			return visit(x.X, depth+1)
+		case *syntax.Word:
+			if x.Lit() != "" {
+				return true
+			}
+			name, explicit := numericName(x)
+			if !explicit || name == "RANDOM" || !namePattern.MatchString(name) {
+				return false
+			}
+			v := cfg.Env.Get(name)
+			if (!v.IsSet() && cfg.NoUnset) || v.IsSet() && v.Kind != expand.String {
+				return false
+			}
+			if text == nil {
+				text = make(map[*syntax.Word]string)
+			}
+			text[x] = v.Str
+			if v.Str == "" {
+				if empty == nil {
+					empty = make(map[*syntax.Word]string)
+				}
+				empty[x] = ""
+				needed = true
+			} else if v.Str == "*" || v.Str == "@" || len(v.Str) <= 4096 && adjacentIndexOperands.MatchString(v.Str) {
+				needed = true
+			}
+			return true
+		}
+		return false
+	}
+	if !visit(expr, 0) || !needed {
+		return expr, nil
+	}
+	tree, err := resolveArithmeticFields(expr, empty, text)
+	if err != nil && strings.HasPrefix(err.Error(), "bad math expression: ") {
+		return nil, declarationError{"", err.Error()}
+	}
+	return tree, err
+}
+
 // Only direct parameter expansions opt into counter updates. Assignment
 // bounds, indirect names and arithmetic from stored text stay restricted.
 func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct bool, mode indexMode) (formatValue, error) {
 	var zero formatValue
 	if depth > 64 {
 		return zero, errIndex
+	}
+	if depth == 0 && mode != restrictedIndex {
+		if _, word := expr.(*syntax.Word); !word {
+			var err error
+			expr, err = indexFields(cfg, expr)
+			if err != nil {
+				return zero, err
+			}
+		}
 	}
 	eval := func(child syntax.ArithmExpr) (formatValue, error) {
 		return evalIndex(cfg, child, depth+1, direct, mode)
@@ -235,6 +306,11 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 					}
 					raw = next.Str
 					bare = true
+				}
+				if len(raw) <= 4096 {
+					if m := adjacentIndexOperands.FindStringSubmatch(raw); m != nil {
+						return zero, missingMathOperator(m[1])
+					}
 				}
 				if bare && raw == "@" {
 					return zero, declarationError{"", "bad math expression: illegal character: @"}
