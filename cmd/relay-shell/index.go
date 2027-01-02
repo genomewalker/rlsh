@@ -1105,11 +1105,17 @@ func forcedIndex(raw string) syntax.ArithmExpr {
 	return expr
 }
 
-// The Bash parser consumes blanks inside assignment subscripts as
-// arithmetic whitespace. In Zsh an unquoted blank ends the word. Let
-// ordinary word expansion handle the resulting pattern (including
-// NO_BAD_PATTERN and NO_GLOB) before evaluating any assignment RHS.
+// The Bash parser treats unquoted blanks and shell operators inside
+// assignment subscripts as arithmetic. In Zsh they terminate the word.
+// Reparse the command so normal expansion (including NO_BAD_PATTERN and
+// NO_GLOB) runs before opening redirections or evaluating the RHS.
 var splitAssignment = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z_0-9]*\[([a-zA-Z_0-9,+.*/%\[\]-]|\$[a-zA-Z_][a-zA-Z_0-9]*)*[ \t]([a-zA-Z_0-9,+.*/%\[\] \t-]|\$[a-zA-Z_][a-zA-Z_0-9]*)*\]\+?=`)
+
+// Only split plain source. Quoted and escaped operators, nested indices,
+// and operators inside expansions are not shell token boundaries here.
+const splitOperand = `([a-zA-Z_0-9,+.*/%!?^~:= \t-]|\$[a-zA-Z_][a-zA-Z_0-9]*)*`
+
+var operatorAssignment = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z_0-9]*\[` + splitOperand + `(<<|>>|&&|\|\||[<>;&|])` + splitOperand + `\]\+?=`)
 
 func maskSplitAssignments(stmts []*syntax.Stmt, src string, err error, masks, groups map[int]string, split map[int]int) bool {
 	changed := false
@@ -1117,7 +1123,11 @@ func maskSplitAssignments(stmts []*syntax.Stmt, src string, err error, masks, gr
 		if start < 0 || start >= len(src) {
 			return
 		}
-		token := splitAssignment.FindString(src[start:min(len(src), start+4096)])
+		source := src[start:min(len(src), start+4096)]
+		token := splitAssignment.FindString(source)
+		if token == "" {
+			token = operatorAssignment.FindString(source)
+		}
 		if token == "" {
 			return
 		}

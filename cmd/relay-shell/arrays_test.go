@@ -49,7 +49,8 @@ func TestNativeArrayFields(t *testing.T) {
 }
 
 func TestInvalidIndexArithmeticPreservesArray(t *testing.T) {
-	for _, idx := range []string{"1.0/0", "0.0/0", "2.5%0", "1.0e300", "1.2e999", "1.5**32", "(65536.0*65536)+1", "65537.1", "1.9+i++", "1<<33", "65536+1", "2**999", "0**-1", "2**63", "2**64", "2**32+1", "2**32,2", "1,2**32", "65536**2+1", "(-65536)**2+1", "2**-1+i++", "i++", "1,2,3", "1,65537", "1,v", "1,i++", "(65536*65536)+1", "i=2", "v"} {
+	// Quote shifts to exercise the index evaluator. An unquoted << starts a here-document.
+	for _, idx := range []string{"1.0/0", "0.0/0", "2.5%0", "1.0e300", "1.2e999", "1.5**32", "(65536.0*65536)+1", "65537.1", "1.9+i++", `"1<<33"`, "65536+1", "2**999", "0**-1", "2**63", "2**64", "2**32+1", "2**32,2", "1,2**32", "65536**2+1", "(-65536)**2+1", "2**-1+i++", "i++", "1,2,3", "1,65537", "1,v", "1,i++", "(65536*65536)+1", "i=2", "v"} {
 		src := "i=1; v='1+1'; a=(a b); a[" + idx + "]=x || print rejected; print $a $i"
 		out, status, err := runCaseProgram(t, src)
 		if err != nil || status != 0 || out != "rejected\na b 1\n" {
@@ -265,7 +266,7 @@ func TestSliceFloatingZero(t *testing.T) {
 			t.Errorf("%s: got %q status %d err %v", tc.src, out, status, err)
 		}
 	}
-	for _, src := range []string{`print "${v:1:($bad)}"`, `print "${v:1:$(((1.0/0)<<1))}"`, `print "${v:1:$((2**40))}"`, `a[1.0/0>3]=no`, `a[0.0/0!=0]=no`} {
+	for _, src := range []string{`print "${v:1:($bad)}"`, `print "${v:1:$(((1.0/0)<<1))}"`, `print "${v:1:$((2**40))}"`, `a["1.0/0>3"]=no`, `a[0.0/0!=0]=no`} {
 		out, _, _ := runCaseProgram(t, `a=(one two); v=abcdef; bad=+Inf; `+src+` || print rejected; print $a`)
 		if out != "rejected\none two\n" {
 			t.Errorf("%s: got %q", src, out)
