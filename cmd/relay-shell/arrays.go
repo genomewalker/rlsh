@@ -778,6 +778,13 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			// Only a literal [*] or [@] selects the whole table.
 			literalKey = !wholeArrayIndex(p.Index)
 			idx, err = assocKey(cfg, p.Index)
+			if err == nil && !p.Short && p.Param.End().IsValid() && p.Index.Pos().IsValid() {
+				start, end := p.Index.Pos().Offset(), p.Index.End().Offset()
+				idx = assocBlanks(cfg, p.Param.End().Offset()+1, start) + idx
+				if p.Exp == nil && p.Repl == nil && p.Slice == nil && p.Rbrace.IsValid() {
+					idx += assocBlanks(cfg, end, p.Rbrace.Offset()-1)
+				}
+			}
 		} else if key, ok := p.Index.(*syntax.Word); missingTest && ok && namePattern.MatchString(key.Lit()) {
 			idx = "0"
 		} else {
@@ -802,6 +809,11 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		idx, _, found = strings.Cut(suffix[1:], "]")
 		if !found || idx == "" {
 			return nil, 0, false, errors.New("invalid array subscript")
+		}
+		if assoc && strings.Contains(idx, "[") && !strings.HasPrefix(idx, "$") {
+			if end := assocBracketEnd(suffix); end > 0 {
+				idx = suffix[1:end]
+			}
 		}
 		used += len(idx) + 2
 		if assoc {

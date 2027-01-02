@@ -381,6 +381,30 @@ func literalJobSelector(src string, at int) string {
 	return src[at : at+end]
 }
 
+// A second bracket pair or trailing identifier can make a text key
+// invalid as arithmetic. Only mask complete, literal source spans, with
+// no expansion, quoting, command separator or unbalanced bracket.
+var bracketKey = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*(\[[a-zA-Z0-9_ \t]+\])+[a-zA-Z0-9_]*$`)
+
+func literalBracketKey(src string, at int) (int, string) {
+	start := max(0, at-4096)
+	end := min(len(src), at+4096)
+	for i, count := at, 0; i >= start && count < 4; i-- {
+		if i >= len(src) || src[i] != '[' {
+			continue
+		}
+		count++
+		if n := assocBracketEnd(src[i:end]); n > 1 && i+n >= at && bracketKey.MatchString(src[i+1:i+n]) {
+			key := src[i+1 : i+n]
+			if strings.ContainsAny(key, " \t") && (i+n+1 >= len(src) || src[i+n+1] != '}') {
+				continue
+			}
+			return i + 1, key
+		}
+	}
+	return 0, ""
+}
+
 // Only recover an entire plain key after an arithmetic parse failure.
 // Leave valid ternaries, quoted text and substitutions to the parser.
 var punctuatedKey = regexp.MustCompile(`^[a-zA-Z0-9_./-]+[:!?~][a-zA-Z0-9_./:!?~-]+$`)
@@ -416,7 +440,7 @@ func restoreKeyIndex(expr syntax.ArithmExpr, indexes map[int]string) {
 	}
 	if lit, ok := w.Parts[0].(*syntax.Lit); ok {
 		at := int(lit.Pos().Offset())
-		if key := indexes[at]; key != "" && (dashedKey.MatchString(key) || jobSelectorKey.MatchString(key) || punctuatedKey.MatchString(key)) && lit.Value == strings.Repeat("_", len(key)) {
+		if key := indexes[at]; key != "" && (dashedKey.MatchString(key) || jobSelectorKey.MatchString(key) || punctuatedKey.MatchString(key) || bracketKey.MatchString(key)) && lit.Value == strings.Repeat("_", len(key)) {
 			lit.Value = key
 			delete(indexes, at)
 		}
@@ -559,4 +583,62 @@ func forcedIndex(raw string) syntax.ArithmExpr {
 		}
 	}
 	return expr
+}
+
+// The Bash parser consumes blanks inside assignment subscripts as
+// arithmetic whitespace. In Zsh an unquoted blank ends the word. Let
+// ordinary word expansion handle the resulting pattern (including
+// NO_BAD_PATTERN and NO_GLOB) before evaluating any assignment RHS.
+var splitAssignment = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z_0-9]*\[([a-zA-Z_0-9,+.*/%\[\]-]|\$[a-zA-Z_][a-zA-Z_0-9]*)*[ \t]([a-zA-Z_0-9,+.*/%\[\] \t-]|\$[a-zA-Z_][a-zA-Z_0-9]*)*\]\+?=`)
+
+func maskSplitAssignments(stmts []*syntax.Stmt, src string, err error, masks, groups map[int]string, split map[int]int) bool {
+	changed := false
+	mask := func(start, at int) {
+		if start < 0 || start >= len(src) {
+			return
+		}
+		token := splitAssignment.FindString(src[start:min(len(src), start+4096)])
+		if token == "" {
+			return
+		}
+		open := strings.IndexByte(token, '[')
+		end := assocBracketEnd(token[open:])
+		if end < 0 || open+end != strings.LastIndexByte(token, ']') || at >= 0 && (at < start+open || at > start+open+end) {
+			return
+		}
+		pos := start + open
+		if masks[pos] == "" {
+			masks[pos], groups[pos] = "[", "["
+			split[start] = pos
+			changed = true
+		}
+	}
+	if err == nil {
+		for _, st := range stmts {
+			syntax.Walk(st, func(n syntax.Node) bool {
+				if call, ok := n.(*syntax.CallExpr); ok {
+					for _, a := range call.Assigns {
+						if a.Index != nil && a.Name != nil {
+							start := int(a.Name.Pos().Offset())
+							mask(start, -1)
+							if _, found := split[start]; found {
+								break
+							}
+						}
+					}
+				}
+				return true
+			})
+		}
+	} else if e, ok := err.(syntax.ParseError); ok {
+		// Empty or adjacent operands may fail before an AST exists.
+		// Only recover a plain command at the start of a statement.
+		at := int(e.Pos.Offset())
+		if at <= len(src) {
+			start := strings.LastIndexAny(src[:at], ";\n") + 1
+			start += len(src[start:at]) - len(strings.TrimLeft(src[start:at], " \t"))
+			mask(start, at)
+		}
+	}
+	return changed
 }

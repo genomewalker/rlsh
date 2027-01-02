@@ -28,6 +28,7 @@ import (
 // The native evaluator owns process creation, terminal control and the journal.
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
+	statementSource                  string // original bytes for source-positioned expansions
 	hiddenFuncNest                   int
 	attributes                       map[string]parameterAttributes
 	secondsStart                     time.Time
@@ -2109,6 +2110,10 @@ func (m *machine) rememberArgument(value string) {
 }
 
 func (m *machine) eval(s *syntax.Stmt, src string) {
+	oldSource := m.statementSource
+	m.statementSource = src
+	defer func() { m.statementSource = oldSource }()
+
 	// Nested eval, source and function calls propagate a handled failure
 	// through their callers until the next statement starts.
 	m.errorHandled = false

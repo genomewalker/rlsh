@@ -79,12 +79,12 @@ func (m *machine) setOrderedAssoc(name string, pairs map[string]string, order as
 // An associative key is text. In particular a bare name does not reference
 // another variable, and a dollar expansion is never evaluated as arithmetic.
 func assocKey(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
-	if w, ok := expr.(*syntax.Word); ok {
-		return arrayLiteral(cfg, w)
-	}
 	var key strings.Builder
 	if err := appendAssocKey(cfg, &key, expr, 0); err != nil {
 		return "", err
+	}
+	if key.Len() > 1<<20 {
+		return "", errIndex
 	}
 	return key.String(), nil
 }
@@ -97,6 +97,20 @@ func appendAssocKey(cfg *expand.Config, key *strings.Builder, expr syntax.Arithm
 	}
 	switch x := expr.(type) {
 	case *syntax.Word:
+		// In arithmetic syntax a bare foo[1] is a short parameter
+		// whose name starts at the same byte as its implicit dollar.
+		// It is literal key text here. An explicit $foo still expands.
+		if len(x.Parts) == 1 {
+			if p, ok := x.Parts[0].(*syntax.ParamExp); ok && p.Short && p.Index != nil && p.Dollar == p.Param.Pos() {
+				key.WriteString(p.Param.Value)
+				key.WriteByte('[')
+				if err := appendAssocKey(cfg, key, p.Index, depth+1); err != nil {
+					return err
+				}
+				key.WriteByte(']')
+				return nil
+			}
+		}
 		s, err := arrayLiteral(cfg, x)
 		if err != nil {
 			return err
@@ -119,12 +133,50 @@ func appendAssocKey(cfg *expand.Config, key *strings.Builder, expr syntax.Arithm
 		if err := appendAssocKey(cfg, key, x.X, depth+1); err != nil {
 			return err
 		}
-		key.WriteString(x.Op.String())
+		op := x.Op.String()
+		key.WriteString(assocBlanks(cfg, x.X.End().Offset(), x.OpPos.Offset()))
+		key.WriteString(op)
+		key.WriteString(assocBlanks(cfg, x.OpPos.Offset()+uint(len(op)), x.Y.Pos().Offset()))
 		return appendAssocKey(cfg, key, x.Y, depth+1)
 	default:
 		return errors.New("use a literal or variable associative key")
 	}
 	return nil
+}
+
+// Only recover whitespace the arithmetic parser discarded. Never take
+// tokens or substitutions from the surrounding command or a synthetic AST.
+func assocBlanks(cfg *expand.Config, start, end uint) string {
+	if end <= start || end-start > 1<<20 {
+		return ""
+	}
+	if env, ok := cfg.Env.(wordEnv); ok && env.machine != nil {
+		src := env.machine.statementSource
+		if end <= uint(len(src)) && strings.Trim(src[start:end], " \t") == "" {
+			return src[start:end]
+		}
+	}
+	return ""
+}
+
+// Find the closing bracket in a short associative read before expanding
+// variables. A bracket in a variable value cannot close the subscript.
+func assocBracketEnd(s string) int {
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 func joinedAssocIndex(expr syntax.ArithmExpr, depth int) bool {

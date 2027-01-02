@@ -248,6 +248,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	// Require the corresponding parameter node before accepting the input.
 	filters := map[int]string{}
 	groups := map[int]string{}
+	splitCommands := map[int]int{}
 	commandFlags := map[int]string{}
 	searches := map[int]bool{}
 	writeSearches := map[int]bool{}
@@ -398,6 +399,10 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				return nil, in.source.String(), errors.New("too many parameter delimiters")
 			}
 			braces[at] = true
+			err = replay(syntax.LangBash)
+			continue
+		}
+		if src := in.source.String(); (strings.Contains(src, "]=") || strings.Contains(src, "]+=")) && maskSplitAssignments(result, src, err, masks, groups, splitCommands) {
 			err = replay(syntax.LangBash)
 			continue
 		}
@@ -795,6 +800,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		} else if pos, sub := modifierMask(src, at); sub != "" && masks[pos] == "" {
 			at, mask = pos, sub
 			modifierMasks[pos] = true
+		} else if pos, key := literalBracketKey(src, at); key != "" && masks[pos] == "" {
+			at, mask = pos, key
+			keyIndexes[at] = mask
 		} else if pos, key := literalPunctuatedKey(src, at); key != "" && masks[pos] == "" {
 			at, mask = pos, key
 			keyIndexes[at] = mask
@@ -1104,6 +1112,16 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	for _, st := range result {
 		syntax.Walk(st, func(n syntax.Node) bool {
 			switch b := n.(type) {
+			case *syntax.CallExpr:
+				if len(splitCommands) > 0 && len(b.Args) > 0 {
+					// Only the first command word can replace an assignment.
+					start := int(b.Args[0].Pos().Offset())
+					if pos, ok := splitCommands[start]; ok {
+						if lit, ok := b.Args[0].Parts[0].(*syntax.Lit); ok && pos-start < len(lit.Value) && lit.Value[pos-start] == '.' {
+							delete(splitCommands, start)
+						}
+					}
+				}
 			case *syntax.ArithmExp:
 				if w, ok := b.X.(*syntax.Word); ok && len(w.Parts) == 3 && len(offsets) > 0 {
 					mid, lit := w.Parts[1].(*syntax.Lit)
@@ -1427,6 +1445,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	}
 	if len(mathNames) > 0 && err == nil {
 		err = errors.New("invalid arithmetic subscript")
+	}
+	if len(splitCommands) > 0 && err == nil {
+		return nil, in.source.String(), errors.New("invalid split assignment")
 	}
 	if len(keyIndexes) > 0 && err == nil {
 		err = errors.New("invalid nested subscript")
