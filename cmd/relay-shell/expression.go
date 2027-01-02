@@ -965,6 +965,133 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 	return expand.Arithm(cfg, expr)
 }
 
+// The parser uses Bash precedence. By default Zsh puts shifts and
+// bitwise operators above exponentiation. Logical operators, conditional
+// arms and parentheses already delimit these chains in both grammars.
+func zshInfixRank(op string) int {
+	switch op {
+	case "<<", ">>":
+		return 9
+	case "&":
+		return 8
+	case "^":
+		return 7
+	case "|":
+		return 6
+	case "**":
+		return 5
+	case "*", "/", "%":
+		return 4
+	case "+", "-":
+		return 3
+	case "<", "<=", ">", ">=":
+		return 2
+	case "==", "!=":
+		return 1
+	}
+	return 0
+}
+
+// Join two already ordered subtrees. Promote the weakest operator to
+// the root, choosing the rightmost on ties except for right-associative
+// power. Only copy changed paths, never rotate a shared function body.
+func joinZshInfix(x *syntax.BinaryArithm, a, b syntax.ArithmExpr, depth int) (syntax.ArithmExpr, error) {
+	if depth > 64 {
+		return nil, errIndex
+	}
+	rank := zshInfixRank(x.Op.String())
+	if rank != 0 {
+		left, lok := a.(*syntax.BinaryArithm)
+		right, rok := b.(*syntax.BinaryArithm)
+		l, r := 0, 0
+		if lok {
+			l = zshInfixRank(left.Op.String())
+		}
+		if rok {
+			r = zshInfixRank(right.Op.String())
+		}
+		if r > 0 && r < rank && (l == 0 || r < l || r == l && right.Op.String() != "**") {
+			v, err := joinZshInfix(x, a, right.X, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			y := *right
+			y.X = v
+			return &y, nil
+		}
+		if l > 0 && l < rank {
+			v, err := joinZshInfix(x, left.Y, b, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			y := *left
+			y.Y = v
+			return &y, nil
+		}
+	}
+	if a == x.X && b == x.Y {
+		return x, nil
+	}
+	y := *x
+	y.X, y.Y = a, b
+	return &y, nil
+}
+
+// Order the final expression after parameter expansion has supplied any
+// additional operands. Keep words opaque outside slice expansion.
+func orderArithmetic(expr syntax.ArithmExpr, depth int, slice *expand.Config) (syntax.ArithmExpr, error) {
+	if depth > 64 {
+		return nil, errIndex
+	}
+	child := func(e syntax.ArithmExpr) (syntax.ArithmExpr, error) {
+		// Ordinary integer arithmetic permits long chains. Preserve the
+		// existing depth budget for indices and read-only evaluators.
+		if depth < 0 {
+			return orderArithmetic(e, depth, slice)
+		}
+		return orderArithmetic(e, depth+1, slice)
+	}
+	switch x := expr.(type) {
+	case *syntax.Word:
+		if slice == nil {
+			return expr, nil
+		}
+		return sliceOperand(slice, x, depth)
+	case *syntax.ParenArithm:
+		v, err := child(x.X)
+		if err != nil || v == x.X {
+			return expr, err
+		}
+		y := *x
+		y.X = v
+		return &y, nil
+	case *syntax.UnaryArithm:
+		v, err := child(x.X)
+		if err != nil || v == x.X {
+			return expr, err
+		}
+		y := *x
+		y.X = v
+		return &y, nil
+	case *syntax.BinaryArithm:
+		// A decimal exponent sign is part of the operand. Reconnect it
+		// before moving shifts or bitwise operators across that token.
+		if joined, ok := signedExponent(x); ok {
+			return orderArithmetic(joined, depth, slice)
+		}
+		a, err := child(x.X)
+		if err != nil {
+			return nil, err
+		}
+		b, err := child(x.Y)
+		if err != nil {
+			return nil, err
+		}
+		return joinZshInfix(x, a, b, max(0, depth))
+	}
+	return nil, errIndex
+}
+
 // Visit operands in source order. Copy changed paths so a loop can
 // expand the same parsed expression afresh on each iteration.
 func mapArithmeticWords(expr syntax.ArithmExpr, visit func(*syntax.Word) (syntax.ArithmExpr, error)) (syntax.ArithmExpr, error) {

@@ -45,6 +45,14 @@ func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatV
 	if depth > 64 {
 		return zero, errInteger
 	}
+	// Writable expressions have already been ordered by prepareArithmetic.
+	if depth == 0 && !m.writable {
+		var err error
+		expr, err = orderArithmetic(expr, 0, nil)
+		if err != nil {
+			return zero, errInteger
+		}
+	}
 	child := func(x syntax.ArithmExpr) (formatValue, error) { return m.formatNode(x, depth+1) }
 	if arithmeticWrite(expr) {
 		if !m.writable {

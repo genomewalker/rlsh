@@ -24,6 +24,22 @@ func TestRejectedBackgroundArithmetic(t *testing.T) {
 	}
 }
 
+func TestZshArithmeticPrecedence(t *testing.T) {
+	const ten = "+1+1+1+1+1+1+1+1+1+1"
+	for _, tc := range []struct{ src, want string }{
+		{"print $((1" + ten + ten + ten + ten + ten + ten + ten + "<<1))", "72\n"},
+		{`print $((1+1<<1)) $(((1+1)<<1)) $((2**2<<1)) $((2*1e+1>>2))`, "3 4 16 4\n"},
+		{`a=(a b c d); ((a[1+1<<1]=17)); print "$a" "${a[1+1<<1]}"`, "a b 17 d 17\n"},
+		{`f() { print $((1+$1<<1)); }; f 1; f 2`, "3\n5\n"},
+		{`i=0; print $((0 && (++i+1<<2))) "$i"`, "0 0\n"},
+	} {
+		out, status, err := runCaseProgram(t, tc.src)
+		if err != nil || status != 0 || out != tc.want {
+			t.Errorf("%s: got %q status %d err %v", tc.src, out, status, err)
+		}
+	}
+}
+
 func TestArithmeticExpansionGuards(t *testing.T) {
 	m := &machine{vars: map[string]string{"n": "3"}}
 	if err := m.program("print $((n=2#99)) || n=9", false); err != nil || m.status != 1 || m.vars["n"] != "3" {

@@ -70,7 +70,7 @@ func sliceParameter(cfg *expand.Config, s *syntax.Slice, list []string, count in
 		if expr == nil {
 			return 0, nil
 		}
-		expr, err := sliceExpansions(cfg, expr, 0)
+		expr, err := orderArithmetic(expr, 0, cfg)
 		if err != nil {
 			return 0, err
 		}

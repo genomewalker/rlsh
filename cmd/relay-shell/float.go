@@ -336,22 +336,30 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr, 
 	if expr == nil {
 		return nil, nil
 	}
-	writes, nested, params, incomplete := false, false, false, false
+	var writes, nested, params, incomplete, reorder bool
 	syntax.Walk(expr, func(node syntax.Node) bool {
 		writes = writes || arithmeticWrite(node)
 		if _, ok := node.(*syntax.ArithmExp); ok {
 			nested = true
 		}
 		switch x := node.(type) {
+		case *syntax.BinaryArithm:
+			reorder = reorder || zshInfixRank(x.Op.String()) >= 6
 		case *syntax.Word:
 			incomplete = incomplete || missingOperand(x)
 		case *syntax.ParamExp, *syntax.CmdSubst:
 			params = true
 		}
-		return !writes || !nested || !params || !incomplete
+		return !writes || !nested || !params || !incomplete || !reorder
 	})
+	ordered := func(tree syntax.ArithmExpr, err error) (syntax.ArithmExpr, error) {
+		if err != nil || !reorder {
+			return tree, err
+		}
+		return orderArithmetic(tree, -1, nil)
+	}
 	if !writes && !nested && !params && !incomplete {
-		return expr, nil
+		return ordered(expr, nil)
 	}
 	var excerpts groupExcerpts
 	var irregular, display map[*syntax.Word]string
@@ -480,9 +488,9 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr, 
 	prepared, err := mapArithmeticWords(expr, visit)
 	excerpts.finish()
 	if err != nil || len(irregular) == 0 && !incomplete {
-		return prepared, err
+		return ordered(prepared, err)
 	}
-	return resolveArithmeticFields(prepared, irregular, nil, display, right)
+	return ordered(resolveArithmeticFields(prepared, irregular, nil, display, right))
 }
 
 func (m *machine) arithmeticParam(x *syntax.Word) *syntax.Word {
