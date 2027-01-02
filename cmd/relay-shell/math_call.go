@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 
+	"mvdan.cc/sh/v3/expand"
+
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -22,9 +24,19 @@ func mathCallError(s string) error {
 const mathChars = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_#.+-*/%&|^~<>() \t!=?:,[]"
 
 func callEnd(s string, open int) int {
+	return findCallEnd(s, open, false)
+}
+
+// Only source operands can contain shell expansions. Re-parsing stored
+// numeric data must never create a parameter or command substitution.
+func findCallEnd(s string, open int, source bool) int {
 	depth := 0
 	for i := open; i < len(s) && i-open < 4096; i++ {
 		switch s[i] {
+		case '$', '{', '}':
+			if !source {
+				return -1
+			}
 		case '(':
 			depth++
 		case ')':
@@ -41,7 +53,11 @@ func callEnd(s string, open int) int {
 	return -1
 }
 
-type mathCalls map[int]string
+type mathCall struct {
+	raw  string
+	word *syntax.Word
+}
+type mathCalls map[int]mathCall
 
 // The Bash parser stops at the opening parenthesis, or reports the
 // enclosing arithmetic command or incomplete ternary instead.
@@ -49,7 +65,7 @@ func (calls mathCalls) recover(src string, e syntax.ParseError) bool {
 	at := int(e.Pos.Offset())
 	switch e.Text {
 	case "not a valid arithmetic operator: (":
-		return calls.add(src, at)
+		return calls.add(src, at, true)
 	case "reached ( without matching (( with ))":
 		if !strings.HasPrefix(src[at:], "((") {
 			return false
@@ -60,10 +76,10 @@ func (calls mathCalls) recover(src string, e syntax.ParseError) bool {
 	default:
 		return false
 	}
-	return calls.scan(src, at)
+	return calls.scan(src, at, true)
 }
 
-func (calls mathCalls) scan(src string, at int) bool {
+func (calls mathCalls) scan(src string, at int, source bool) bool {
 	found := false
 	depth := 0
 	for i := at; i < len(src) && i-at < 4096; i++ {
@@ -72,9 +88,9 @@ func (calls mathCalls) scan(src string, at int) bool {
 		}
 		switch src[i] {
 		case '(':
-			if calls.add(src, i) {
+			if calls.add(src, i, source) {
 				found = true
-				i = callEnd(src, i) - 1
+				i = findCallEnd(src, i, source) - 1
 				continue
 			}
 			depth++
@@ -88,7 +104,7 @@ func (calls mathCalls) scan(src string, at int) bool {
 	return found
 }
 
-func (calls mathCalls) add(src string, open int) bool {
+func (calls mathCalls) add(src string, open int, source bool) bool {
 	if open >= len(src) || src[open] != '(' {
 		return false
 	}
@@ -96,20 +112,27 @@ func (calls mathCalls) add(src string, open int) bool {
 	for start > 0 && strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_", rune(src[start-1])) {
 		start--
 	}
-	if !syntax.ValidName(src[start:open]) || start > 0 && src[start-1] == '$' || calls[start] != "" {
+	if !syntax.ValidName(src[start:open]) || start > 0 && src[start-1] == '$' || calls[start].raw != "" {
 		return false
 	}
-	end := callEnd(src, open)
+	end := findCallEnd(src, open, source)
 	if end < 0 {
 		return false
 	}
-	calls[start] = src[start:end]
+	call := mathCall{raw: src[start:end]}
+	if strings.ContainsAny(call.raw, "${}") {
+		call.word = sourceCall(call.raw)
+		if call.word == nil {
+			return false
+		}
+	}
+	calls[start] = call
 	return true
 }
 
 func (calls mathCalls) apply(buf []byte) {
 	for at, s := range calls {
-		copy(buf[at:], strings.Repeat("_", len(s)))
+		copy(buf[at:], strings.Repeat("_", len(s.raw)))
 	}
 }
 
@@ -124,8 +147,12 @@ func (calls mathCalls) restore(node syntax.Node) {
 			return
 		}
 		at := int(w.Pos().Offset())
-		if call := calls[at]; call != "" && w.Lit() == strings.Repeat("_", len(call)) {
-			w.Parts[0].(*syntax.Lit).Value = call
+		if call := calls[at]; call.raw != "" && w.Lit() == strings.Repeat("_", len(call.raw)) {
+			if call.word != nil {
+				w.Parts = call.word.Parts
+			} else {
+				w.Parts[0].(*syntax.Lit).Value = call.raw
+			}
 			delete(calls, at)
 		}
 	}
@@ -163,7 +190,7 @@ func parseCallExpression(s string, assignments bool) syntax.ArithmExpr {
 		return nil
 	}
 	calls := mathCalls{}
-	if !calls.scan(s, 0) {
+	if !calls.scan(s, 0, false) {
 		return nil
 	}
 	buf := []byte(s)
@@ -188,4 +215,64 @@ func (m *machine) readOnlyCall(s string) (formatValue, bool, error) {
 	}
 	n, err := (numericEvaluator{machine: m}).formatNode(expr, 0)
 	return n, true, err
+}
+
+// Parse a source call as a word to keep expansion before arithmetic
+// short-circuiting. Accept simple parameters and nested numeric expansions
+// only. In particular this recovery cannot introduce a command substitution.
+func sourceCall(raw string) *syntax.Word {
+	if len(raw) > 4096 || strings.Contains(strings.ReplaceAll(raw, "$((", ""), "$(") {
+		return nil
+	}
+	w, err := syntax.NewParser().Document(strings.NewReader(raw))
+	if err != nil || len(w.Parts) < 2 {
+		return nil
+	}
+	valid := true
+	syntax.Walk(w, func(n syntax.Node) bool {
+		switch x := n.(type) {
+		case *syntax.ParamExp:
+			valid = valid && x.Index == nil && x.Exp == nil && x.Repl == nil && x.Slice == nil && !x.Excl && !x.Length && !x.Width && (syntax.ValidName(x.Param.Value) || decimalToken(x.Param.Value))
+		case *syntax.CmdSubst, *syntax.ProcSubst:
+			valid = false
+		}
+		return valid
+	})
+	if !valid {
+		return nil
+	}
+	return w
+}
+
+// Arguments are expanded once, even for an unselected call. The resulting
+// data never becomes arithmetic source. Only the name is needed to diagnose it.
+func expandCallArgs(cfg *expand.Config, w *syntax.Word) (syntax.ArithmExpr, bool, error) {
+	if len(w.Parts) < 2 {
+		return nil, false, nil
+	}
+	first, ok := w.Parts[0].(*syntax.Lit)
+	if !ok {
+		return nil, false, nil
+	}
+	name, _, ok := strings.Cut(first.Value, "(")
+	if !ok || !syntax.ValidName(name) {
+		return nil, false, nil
+	}
+	last, ok := w.Parts[len(w.Parts)-1].(*syntax.Lit)
+	if !ok || !strings.HasSuffix(last.Value, ")") {
+		return nil, false, nil
+	}
+	for _, part := range w.Parts {
+		switch x := part.(type) {
+		case *syntax.ArithmExp:
+			if _, err := arithmeticText(cfg, x.X); err != nil {
+				return nil, true, err
+			}
+		case *syntax.ParamExp:
+			if _, err := expand.Literal(cfg, &syntax.Word{Parts: []syntax.WordPart{x}}); err != nil {
+				return nil, true, err
+			}
+		}
+	}
+	return mathLiteral(name + "()"), true, nil
 }

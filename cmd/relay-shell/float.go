@@ -362,6 +362,9 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) 
 	}
 	var visit func(*syntax.Word) (syntax.ArithmExpr, error)
 	visit = func(x *syntax.Word) (syntax.ArithmExpr, error) {
+		if result, ok, err := expandCallArgs(cfg, x); ok {
+			return result, err
+		}
 		// A sign recovered by operatorMasks belongs to the source,
 		// never to the expanded value. Expand the parameter just once.
 		if mathSuffix(x) != "" {
