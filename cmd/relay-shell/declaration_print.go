@@ -94,6 +94,9 @@ func (m *machine) declarationState(k string) varState {
 		return varState{indexed: true, array: m.args}
 	}
 	st := m.varState(k)
+	if k == "SECONDS" && st.set {
+		st.value = m.secondsValue(st.value)
+	}
 	if scalar := pathScalar(k); scalar != "" && !st.indexed {
 		if value, ok := m.lookupVar(scalar); ok {
 			return varState{indexed: true, array: strings.Split(value, ":")}
@@ -151,7 +154,7 @@ func (m *machine) printDeclarations(q declQuery) int {
 		st := m.declarationState(k)
 		if !namePattern.MatchString(k) || (!st.indexed && st.assoc == nil && !st.set && !st.pending) {
 			// Unset special parameters still exist, with nothing to print.
-			if pathPeer(k) != "" {
+			if k == "SECONDS" || pathPeer(k) != "" {
 				continue
 			}
 			source := m.sourceName

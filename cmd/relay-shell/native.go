@@ -28,6 +28,7 @@ import (
 // The native evaluator owns process creation, terminal control and the journal.
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
+	secondsStart                     time.Time
 	events                           eventHistory
 	eventInteractive                 bool
 	replayingEvent                   bool
@@ -216,6 +217,13 @@ func native(home string, args []string) error {
 	// SHLVL remains a decimal integer even while unset or local.
 	if m.types == nil {
 		m.types = make(map[string]string)
+	}
+	if !child {
+		m.types["SECONDS"] = integerKind(10)
+		// Import a numeric prefix only. Never evaluate inherited text.
+		if err := m.storeScalar("SECONDS", strconv.Itoa(inheritedShellLevel(os.Getenv("SECONDS")))); err != nil {
+			return err
+		}
 	}
 	m.types["SHLVL"] = integerKind(10)
 	m.types["OPTIND"] = integerKind(10)
@@ -1808,6 +1816,9 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 			return expand.Variable{}
 		}
 		value = v
+		if name == "SECONDS" && e.machine != nil {
+			value = e.machine.secondsValue(v)
+		}
 	}
 	return shellString(value)
 }

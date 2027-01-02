@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Scalars live in one of two places. Exported scalars stay in the process
@@ -19,6 +21,7 @@ import (
 const shellVarsKey = "RLSH_SHELL_VARS"
 
 type varState struct {
+	secondsStart           time.Time
 	assoc                  map[string]string
 	order                  assocOrder
 	array                  []string
@@ -28,13 +31,43 @@ type varState struct {
 }
 
 func (m *machine) lookupVar(k string) (string, bool) {
-	if v, ok := m.vars[k]; ok {
-		return v, true
+	v, ok := m.vars[k]
+	if !ok {
+		v, ok = m.rawEnv(k)
 	}
-	return m.rawEnv(k)
+	if k == "SECONDS" && ok {
+		v = m.secondsValue(v)
+	}
+	return v, ok
 }
 
-func (m *machine) varState(k string) varState {
+// Keep the assigned offset in normal scalar storage so exporting it
+// takes a snapshot. Only shell reads add elapsed time. Changing the
+// display type must preserve the fractional part of a running timer.
+func (m *machine) secondsValue(offset string) string {
+	if m.secondsStart.IsZero() {
+		return offset
+	}
+	elapsed := time.Since(m.secondsStart)
+	kind := m.types["SECONDS"]
+	if n, err := integerNumber(offset); err == nil {
+		if !isFloatKind(kind) {
+			return formatInteger(n+int(elapsed/time.Second), integerBase(kind))
+		}
+		return rawFloat(float64(n) + elapsed.Seconds())
+	}
+	f, _ := strconv.ParseFloat(offset, 64)
+	f += elapsed.Seconds()
+	if isFloatKind(kind) {
+		return rawFloat(f)
+	}
+	return formatInteger(int(math.Floor(f)), integerBase(kind))
+}
+
+func (m *machine) varState(k string) (state varState) {
+	if k == "SECONDS" {
+		defer func() { state.secondsStart = m.secondsStart }()
+	}
 	if a := m.assoc[k]; a != nil {
 		return varState{assoc: a, order: m.assocOrders[k], pending: m.pending[k]}
 	}
@@ -52,6 +85,9 @@ func (m *machine) varState(k string) varState {
 }
 
 func (m *machine) restoreVar(k string, st varState) {
+	if k == "SECONDS" {
+		m.secondsStart = st.secondsStart
+	}
 	m.unsetVar(k)
 	if st.pending {
 		m.markPending(k)
@@ -162,6 +198,9 @@ func (m *machine) setVar(k, v string) error {
 
 // A write through the array side uses its own -U attribute, not the scalar's.
 func (m *machine) storeScalar(k, v string) error {
+	if k == "SECONDS" {
+		m.secondsStart = time.Now()
+	}
 	if k == "WATCH" {
 		m.activateWatch()
 		delete(m.arrays, "watch")
@@ -207,9 +246,13 @@ func (m *machine) exportVar(k string) error {
 		return nil
 	}
 	if v, ok := m.vars[k]; ok {
+		snapshot := v
+		if k == "SECONDS" {
+			snapshot = m.secondsValue(v)
+		}
 		delete(m.vars, k)
 		delete(m.pending, k)
-		return m.storeEnv(k, v, m.caseScalar(k, floatDisplay(m.types[k], v)))
+		return m.storeEnv(k, v, m.caseScalar(k, floatDisplay(m.types[k], snapshot)))
 	}
 	if _, ok := os.LookupEnv(k); !ok {
 		// zsh: an exported name without a value is set but empty and
@@ -225,7 +268,7 @@ func (m *machine) exportVar(k string) error {
 // contracts and the shell's own numeric parameters keep their types.
 func (m *machine) canAssignArray(k string) bool {
 	switch k {
-	case "pipestatus", "PIPESTATUS", "SHLVL", "OPTIND", "HISTSIZE", "SAVEHIST":
+	case "pipestatus", "PIPESTATUS", "SECONDS", "SHLVL", "OPTIND", "HISTSIZE", "SAVEHIST":
 		return false
 	case "CURSOR", "CURRENT":
 		if m.editing != nil && !m.localParameter(k) {
@@ -480,6 +523,53 @@ var errDeclarationReported = errors.New("declaration failed")
 
 func (m *machine) declareItem(variant string, opts declOptions, it declItem, scoped, isLocal bool) error {
 	k, export := it.name, opts.export
+	if k == "SECONDS" {
+		if opts.indexed || opts.associative || opts.clearInteger || opts.clearFloat != 0 {
+			return declarationError{variant, k + ": can't change type of a special parameter"}
+		}
+		kind := m.types[k]
+		fresh := scoped && !isLocal
+		if it.naked && !fresh && opts.floatMode == 0 {
+			if _, ok := m.lookupVar(k); !ok {
+				if export {
+					m.markPending(k)
+				}
+				return nil
+			}
+		}
+		if fresh && !opts.integer && opts.floatMode == 0 && isFloatKind(kind) {
+			opts.floatMode, opts.precision = kind[len(floatPrefix)], floatDigits(kind)
+		}
+		if opts.floatMode == 0 && (fresh || opts.integer) {
+			opts.integer = true
+			if opts.base == 0 {
+				opts.base = integerBase(kind)
+				if opts.base == 0 {
+					opts.base = 10
+				}
+			}
+		}
+		if it.naked && !fresh && (opts.integer || opts.floatMode != 0) {
+			if _, ok := m.lookupVar(k); ok {
+				if opts.integer {
+					m.types[k] = integerKind(opts.base)
+				} else {
+					n := opts.precision
+					if n == 0 {
+						n = floatDigits(kind)
+					}
+					if n == 0 {
+						n = 10
+					}
+					m.types[k] = floatPrefix + string(opts.floatMode) + strconv.Itoa(n)
+				}
+				if export {
+					return m.exportVar(k)
+				}
+				return nil
+			}
+		}
+	}
 	if (k == "SHLVL" || k == "OPTIND") && (scoped && !isLocal || !it.naked || opts.integer) {
 		opts.integer, opts.base = true, 10
 	}
@@ -1090,7 +1180,12 @@ func (m *machine) stageVarsWith(increment bool, staged map[string]declItem) []st
 			}
 		}
 	}
+	start := m.secondsStart
+	if _, ok := staged["SECONDS"]; ok {
+		start = time.Now()
+	}
 	b, err := json.Marshal(struct {
+		SecondsStart   time.Time
 		Trace          shellTrace
 		DefinitionFile string                       `json:"definitionFile,omitempty"`
 		FunctionOrder  assocOrder                   `json:"functionOrder"`
@@ -1118,7 +1213,7 @@ func (m *machine) stageVarsWith(increment bool, staged map[string]declItem) []st
 		Pending        []string            `json:"pending,omitempty"`
 		HideValue      []string            `json:"hideValue,omitempty"`
 		Unique         []string            `json:"unique,omitempty"`
-	}{m.trace, m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, m.stagePrivate(), sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, assoc, orders, m.cmdHash.snapshot(), m.detachedDirs, arrays, vars, sortedKeys(m.pending), sortedKeys(m.hideValue), sortedKeys(m.unique)})
+	}{start, m.trace, m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, m.stagePrivate(), sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, assoc, orders, m.cmdHash.snapshot(), m.detachedDirs, arrays, vars, sortedKeys(m.pending), sortedKeys(m.hideValue), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
@@ -1132,6 +1227,7 @@ func (m *machine) loadShellVars(child bool) {
 	}
 	_ = os.Unsetenv(shellVarsKey)
 	var in struct {
+		SecondsStart           time.Time
 		Trace                  shellTrace
 		DefinitionFile         string
 		FunctionOrder          assocOrder
@@ -1161,6 +1257,7 @@ func (m *machine) loadShellVars(child bool) {
 		return
 	}
 	if child {
+		m.secondsStart = in.SecondsStart
 		m.restoreAutoloads(in.Autoloads)
 		m.functionOrder = in.FunctionOrder
 		m.trace = in.Trace
@@ -1260,7 +1357,14 @@ func (m *machine) loadShellVars(child bool) {
 		}
 	}
 	for k, raw := range in.Raw {
-		if v, ok := os.LookupEnv(k); ok && namePattern.MatchString(k) && (v == strings.ToLower(raw) || v == strings.ToUpper(raw) || v == byteCase(raw, 'L') || v == byteCase(raw, 'U')) {
+		// An exported timer snapshot can differ from its numeric offset.
+		timer := false
+		if child && k == "SECONDS" && !in.SecondsStart.IsZero() {
+			_, ierr := integerNumber(raw)
+			_, ferr := strconv.ParseFloat(raw, 64)
+			timer = ierr == nil || ferr == nil
+		}
+		if v, ok := os.LookupEnv(k); ok && namePattern.MatchString(k) && (timer || v == strings.ToLower(raw) || v == strings.ToUpper(raw) || v == byteCase(raw, 'L') || v == byteCase(raw, 'U')) {
 			if m.rawExports == nil {
 				m.rawExports = make(map[string]string)
 			}

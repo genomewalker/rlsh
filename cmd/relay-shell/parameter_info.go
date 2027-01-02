@@ -109,7 +109,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		kind, special, readonly = "integer", true, true
 	case "OPTARG":
 		special = true
-	case "HISTSIZE", "SAVEHIST", "SHLVL", "OPTIND", "UID", "GID", "EUID", "EGID":
+	case "SECONDS", "HISTSIZE", "SAVEHIST", "SHLVL", "OPTIND", "UID", "GID", "EUID", "EGID":
 		kind, special = "integer", true
 	case "ARGC", "PPID", "status", "?", "#", "$", "!", subshellLevel:
 		kind, special, readonly = "integer", true, true
@@ -127,7 +127,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	} else if m != nil && isFloatKind(m.types[name]) {
 		kind = "float"
 	}
-	if !v.IsSet() && !(m != nil && m.pending[name] && name != "HOME" && name != "SHLVL" && name != "OPTIND" && name != "OPTARG") {
+	if !v.IsSet() && !(m != nil && m.pending[name] && name != "HOME" && name != "SHLVL" && name != "OPTIND" && name != "OPTARG" && name != "SECONDS") {
 		switch name {
 		case "argv", "status", "IFS":
 		default:
