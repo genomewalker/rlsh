@@ -277,6 +277,10 @@ func testVariable(env wordEnv, word string) bool {
 		i, err := arrayOffset(strconv.Itoa(n), len(v.List))
 		return err == nil && i >= 0 && i < len(v.List)
 	case expand.Associative:
+		if name == "options" && env.assoc[name] == nil && (env.machine == nil || !env.machine.localParameter(name)) {
+			_, ok := env.optionSubscript(index)
+			return ok
+		}
 		_, ok := v.Map[index]
 		return ok
 	}

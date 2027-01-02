@@ -203,7 +203,31 @@ var inspectedOptions = func() map[string]bool {
 		key, neg := optionBase(name)
 		defaults[key] = neg
 	}
-	for _, name := range []string{"listtypes", "notify", "bgnice", "autolist"} {
+	// The parameter exposes inspection-only options as well as writable
+	// ones. Keep them out of setopt's list of mutable names.
+	for _, name := range strings.Fields(`
+        aliasfuncdef alwaystoend appendcreate autocontinue autonamedirs
+        bashautolist braceccl cbases cdsilent clobberempty combiningchars
+        completealiases completeinword continueonerror cprecedences
+        cshjunkiehistory cshjunkieloops cshnullcmd dvorak emacs
+        extendedhistory forcefloat globcomplete hashexecutablesonly
+        histallowclobber histexpiredupsfirst histfcntllock histfindnodups
+        histignorealldups histlexwords histnofunctions histnostore
+        histreduceblanks histsavenodups histverify incappendhistory
+        incappendhistorytime kshoptionprint kshzerosubscript listpacked
+        listrowsfirst localloops mailwarn onecmd overstrike pathscript
+        posixaliases posixargzero posixcd posixjobs posixstrings posixtraps
+        printeightbit promptsubst promptvars rcquotes rematchpcre rmstarwait
+        sharehistory shfileexpansion shnullcmd shoptionletters sourcetrace
+        transientrprompt trapsasync typesetsilent vi`) {
+		defaults[name] = false
+	}
+	for _, name := range strings.Fields(`
+        listtypes notify bgnice autolist alwayslastprompt appendhistory
+        automenu autoparamkeys autoparamslash autoremoveslash checkjobs
+        checkrunningjobs debugbeforecmd evallineno flowcontrol globalexport
+        hashlistall histappend histbeep histexpand histsavebycopy hup
+        listambiguous listbeep log promptsp`) {
 		defaults[name] = true
 	}
 	return defaults
@@ -244,21 +268,32 @@ func (e wordEnv) optionFlags() string {
 	return flags.String()
 }
 
+// Subscripts accept case, underscores and a leading NO. Neither those
+// spellings nor single-letter flags are keys in the enumerated table.
+func (e wordEnv) optionSubscript(name string) (string, bool) {
+	key := optionKey(name)
+	if len(key) <= 1 {
+		return "", false
+	}
+	on, known := e.optionValue(key)
+	if !known {
+		return "", false
+	}
+	if on {
+		return "on", true
+	}
+	return "off", true
+}
+
 func (e wordEnv) optionParameters() map[string]string {
-	result := map[string]string{}
+	result := make(map[string]string, len(optionNames)+len(inspectedOptions))
 	add := func(name string) {
-		on, _ := e.optionValue(name)
-		if on {
-			result[name], result["no"+name] = "on", "off"
-		} else {
-			result[name], result["no"+name] = "off", "on"
-		}
+		result[name], _ = e.optionSubscript(name)
 	}
 	for _, name := range optionNames {
 		add(name)
 	}
-	// Aliases are valid subscripts but setopt listings and -m patterns
-	// use only the canonical names in optionNames.
+	// Zsh also enumerates aliases for writable options.
 	for _, name := range []string{"braceexpand", "dotglob", "hashall", "physical", "trackall"} {
 		add(name)
 	}
@@ -312,5 +347,37 @@ func (m *machine) emulate(args []string) error {
 		return fmt.Errorf("use emulate [-LR] zsh")
 	}
 	m.applyOptions(optionState{login: m.extra.login, localOptions: local, localPatterns: local, localTraps: local})
+	return nil
+}
+
+func (m *machine) optionParameter(name string) bool {
+	return name == "options" && !m.localParameter(name) && !m.loadedModules.removed("zsh/parameter", "p:options")
+}
+
+func (m *machine) writeOption(name, value string) error {
+	opts := m.options()
+	current, known := (wordEnv{machine: m, opts: opts}).optionSubscript(name)
+	if !known {
+		m.reportCommandError("", fmt.Errorf("no such option: %s", name))
+		return nil
+	}
+	if value != "on" && value != "off" {
+		m.reportCommandError("", fmt.Errorf("invalid value: %s", value))
+		return nil
+	}
+	if current == value {
+		return nil
+	}
+	p, invert := opts.lookup(name)
+	if p == nil {
+		// Never continue a command list under an unsupported restriction.
+		switch optionKey(name) {
+		case "noexec", "exec", "restricted", "norestricted", "privileged", "noprivileged":
+			m.interrupted = true
+		}
+		return fmt.Errorf("can't change option: %s", name)
+	}
+	*p = (value == "on") != invert
+	m.applyOptions(opts)
 	return nil
 }

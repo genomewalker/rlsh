@@ -199,6 +199,15 @@ func (m *machine) unsetElement(cfg *expand.Config, name, sub string) error {
 		}
 		return nil
 	}
+	if m.optionParameter(name) {
+		if m.loadedModules["zsh/parameter"] == nil {
+			return invalidScalarIndex(name)
+		}
+		if _, ok := (wordEnv{machine: m, opts: m.options()}).optionSubscript(sub); !ok {
+			return nil
+		}
+		return m.writeOption(sub, "off")
+	}
 	if m.aliasParameter(name) {
 		return m.unsetAliasEntry(name, sub)
 	}

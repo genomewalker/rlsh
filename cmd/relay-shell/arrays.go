@@ -902,6 +902,11 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 				}
 			}
 			value, set = v.Map[idx]
+			if !set && name == "options" {
+				if e, ok := env.(wordEnv); ok && e.assoc[name] == nil && (e.machine == nil || !e.machine.localParameter(name)) {
+					value, set = e.optionSubscript(idx)
+				}
+			}
 			if name == "history" && !set {
 				if e, ok := env.(wordEnv); ok && e.machine != nil && !e.machine.localParameter(name) {
 					h := &e.machine.events

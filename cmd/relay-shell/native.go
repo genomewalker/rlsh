@@ -1459,7 +1459,31 @@ func (m *machine) prepareArrayWrite(cfg *expand.Config, a *syntax.Assign, src st
 	w := arrayWrite{declItem: declItem{name: a.Name.Value}, element: a.Index != nil}
 	if cfg.Env.Get(a.Name.Value).Kind == expand.Associative || m.aliasParameter(a.Name.Value) {
 		var err error
-		if m.aliasParameter(a.Name.Value) {
+		if m.optionParameter(w.name) {
+			// Only apply the requested keys, never a copy of the live option table.
+			if a.Index != nil && a.Array == nil {
+				v, e := arrayLiteral(cfg, a.Value)
+				if e != nil {
+					return w, e
+				}
+				key, e := assocWriteKey(cfg, a)
+				if e != nil {
+					return w, e
+				}
+				if a.Append {
+					if env, ok := cfg.Env.(wordEnv); ok {
+						old, _ := env.optionSubscript(key)
+						v = old + v
+					}
+				}
+				w.assoc = map[string]string{key: v}
+				w.order.insert(key)
+			} else {
+				assignment := *a
+				assignment.Append = false
+				w.assoc, err = assocAssignment(cfg, &assignment, src, &w.order)
+			}
+		} else if m.aliasParameter(a.Name.Value) {
 			w.aliasIndexed, w.aliasAppend = a.Index != nil, a.Append
 			w.assoc, err = aliasAssignment(cfg, a, src, &w.order)
 		} else {
@@ -1494,6 +1518,17 @@ func (m *machine) commitArray(w arrayWrite) error {
 			return m.setVar(w.name, w.value)
 		}
 		return m.setArray(w.name, w.list)
+	}
+	if m.optionParameter(w.name) {
+		if err := m.checkWritable(w.name); err != nil {
+			return err
+		}
+		for _, k := range w.order.Keys {
+			if err := m.writeOption(k, w.assoc[k]); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	if m.aliasParameter(w.name) {
 		if err := m.checkWritable(w.name); err != nil {
@@ -1660,8 +1695,6 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 		return expand.Variable{Set: true, Kind: expand.Indexed, List: e.machine.dynamicArrayValues(name)}
 	}
 	switch name {
-	case "options":
-		return expand.Variable{Set: true, Kind: expand.Associative, Map: e.optionParameters()}
 	case "-":
 		value = e.optionFlags()
 	case "0":
@@ -1711,6 +1744,9 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 		}
 		if list, ok := e.arrays[name]; ok {
 			return expand.Variable{Set: true, Kind: expand.Indexed, List: list}
+		}
+		if name == "options" && (e.machine == nil || !e.machine.localParameter(name)) {
+			return expand.Variable{Set: true, Kind: expand.Associative, Map: e.optionParameters()}
 		}
 		if table, ok := e.specialMap(name); ok {
 			return expand.Variable{Set: true, Kind: expand.Associative, Map: table}
@@ -2437,7 +2473,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				numericIndex = a.Array == nil
 			}
 			if !numericIndex && a.Name != nil && (a.Index != nil || a.Array != nil || a.Append && (values.Env.Get(a.Name.Value).Kind == expand.Indexed || values.Env.Get(a.Name.Value).Kind == expand.Associative)) {
-				if _, ok := st.Cmd.(*syntax.CallExpr); !ok || len(args) != 0 && (m.aliasParameter(a.Name.Value) || a.Name.Value == "commands" || a.Name.Value == "argv") {
+				if _, ok := st.Cmd.(*syntax.CallExpr); !ok || len(args) != 0 && (m.aliasParameter(a.Name.Value) || m.optionParameter(a.Name.Value) || a.Name.Value == "commands" || a.Name.Value == "argv") {
 					return errors.New("use a standalone array assignment")
 				}
 				if a.Index != nil && a.Array == nil && !isIntegerKind(m.types[a.Name.Value]) {
