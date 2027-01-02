@@ -455,7 +455,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			err = replay(syntax.LangBash)
 			continue
 		}
-		if err == nil && strings.Contains(in.source.String(), "<") && maskNumericRedirects(result, in.source.String(), masks, groups) {
+		if err == nil && strings.ContainsAny(in.source.String(), "<>") && maskNumericRedirects(result, in.source.String(), masks, groups) {
 			err = replay(syntax.LangBash)
 			continue
 		}

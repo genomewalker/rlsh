@@ -16,7 +16,21 @@ func maskNumericRedirects(stmts []*syntax.Stmt, src string, masks, groups map[in
 	changed := false
 	for _, st := range stmts {
 		syntax.Walk(st, func(n syntax.Node) bool {
-			if r, ok := n.(*syntax.Redirect); ok && r.Op == syntax.RdrIn {
+			r, ok := n.(*syntax.Redirect)
+			if !ok {
+				return true
+			}
+			// Zsh only treats a single digit as a descriptor. Mask the
+			// first digit of a longer number to parse it as a word. This
+			// also makes assignments after a numeric command arguments.
+			if r.N != nil && len(r.N.Value) > 1 {
+				pos := int(r.N.Pos().Offset())
+				if pos < len(src) && src[pos] >= '0' && src[pos] <= '9' && masks[pos] == "" {
+					masks[pos], groups[pos] = src[pos:pos+1], src[pos:pos+1]
+					changed = true
+				}
+			}
+			if r.Op == syntax.RdrIn {
 				at := int(r.OpPos.Offset())
 				if at < len(src) && masks[at] == "" {
 					if token := numericPattern.FindString(src[at:]); token != "" {
