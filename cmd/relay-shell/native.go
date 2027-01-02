@@ -1818,16 +1818,22 @@ func (m *machine) negateStatus(bare bool) {
 	}
 }
 
+func configureExpansionOptions(cfg *expand.Config, opts optionState) {
+	cfg.NullGlob, cfg.NoUnset = opts.nullGlob, opts.nounset
+	cfg.ReadDir2 = os.ReadDir
+	if opts.noGlob {
+		cfg.ReadDir2 = nil
+	}
+}
+
 // The command's preceding assignments and status change as its words
 // expand. Keep that state local to each expansion, including completion.
 func (m *machine) expansionConfig(preceding *wordEnv, subStatus *int, hasSubstitution *bool) *expand.Config {
 	env := wordEnv{machine: m, opts: m.options(), assignDefault: func(name, value string) error {
 		return m.assign(name, value, m.types[name])
 	}, pid: m.shellPID, allowUnmatched: m.allowUnmatched, arrays: m.arrays, assoc: m.assoc, status: m.status, pipeline: m.pipe, zero: m.zero, args: m.args, liveArgs: &m.args, shell: m.vars}
-	cfg := &expand.Config{ProcSubst: unsupportedProcessSubstitution, Env: env, ReadDir2: os.ReadDir, GlobStar: true, NullGlob: m.nullGlob, NoUnset: m.nounset}
-	if m.noGlob {
-		cfg.ReadDir2 = nil
-	}
+	cfg := &expand.Config{ProcSubst: unsupportedProcessSubstitution, Env: env, GlobStar: true}
+	configureExpansionOptions(cfg, env.opts)
 	*preceding = env
 	cfg.CmdSubst = func(w io.Writer, sub *syntax.CmdSubst) error {
 		*hasSubstitution = true
@@ -1836,6 +1842,7 @@ func (m *machine) expansionConfig(preceding *wordEnv, subStatus *int, hasSubstit
 		if word := substitutionFile(sub); word != nil {
 			input := *cfg
 			input.Env = *preceding
+			configureExpansionOptions(&input, preceding.opts)
 			name, err := arrayLiteral(&input, word)
 			if err != nil {
 				return err
@@ -1847,7 +1854,7 @@ func (m *machine) expansionConfig(preceding *wordEnv, subStatus *int, hasSubstit
 			}
 			return nil
 		}
-		argv, err := m.subshellCommand(sub.Stmts, false, *preceding, m.extra.ignoreBraces)
+		argv, err := m.subshellCommand(sub.Stmts, false, *preceding, preceding.opts.ignoreBraces)
 		if err != nil {
 			return err
 		}
@@ -2368,10 +2375,20 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		local := env
 		stage := func(w declItem) {
 			if len(assignments) > 1 && c.variant == "" {
-				if local.staged == nil {
-					local.staged = make(map[string]declItem)
+				if w.assoc != nil && m.optionParameter(w.name) {
+					// The write holds only changed keys. Rebuild aliases, flags
+					// and the full table from the private option snapshot.
+					for _, k := range w.order.Keys {
+						local.opts.setOptionValue(k, w.assoc[k])
+					}
+					local.allowUnmatched = local.opts.allowUnmatched
+					configureExpansionOptions(&values, local.opts)
+				} else {
+					if local.staged == nil {
+						local.staged = make(map[string]declItem)
+					}
+					local.staged[w.name] = w
 				}
-				local.staged[w.name] = w
 				values.Env = local
 				preceding = local
 			}

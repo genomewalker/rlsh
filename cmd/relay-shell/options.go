@@ -93,13 +93,16 @@ func (m *machine) setOptions(args []string) error {
 }
 
 func (m *machine) childOptions(body *bytes.Buffer) error {
+	return m.childOptionsWith(body, m.options())
+}
+
+func (m *machine) childOptionsWith(body *bytes.Buffer, opts optionState) error {
 	if m.freezeTTY {
 		body.WriteString("ttyctl -f\n")
 	}
 	if err := m.childPathBodies(body); err != nil {
 		return err
 	}
-	opts := m.options()
 	if m.testDepth > 0 {
 		opts.errexit = false
 	}
@@ -142,7 +145,7 @@ func (m *machine) childOptions(body *bytes.Buffer) error {
 // Keep argv out of the source and keep the body inside a single compound
 // command so line-level prompt shortcuts cannot reinterpret its words.
 func (m *machine) subshell(sub *syntax.Subshell, src string) {
-	argv, err := m.subshellCommand(sub.Stmts, sub == m.finalSub, wordEnv{zero: m.zero, args: m.args, pipeline: m.pipe}, m.grammar.ignoreBraces)
+	argv, err := m.subshellCommand(sub.Stmts, sub == m.finalSub, wordEnv{zero: m.zero, args: m.args, pipeline: m.pipe, opts: m.options()}, m.grammar.ignoreBraces)
 	if err != nil {
 		m.fail(err)
 		return
@@ -154,7 +157,7 @@ func (m *machine) subshell(sub *syntax.Subshell, src string) {
 // are parsed when expanded, using the options in effect at that point.
 func (m *machine) subshellCommand(stmts []*syntax.Stmt, final bool, env wordEnv, ignoreBraces bool) ([]string, error) {
 	var body bytes.Buffer
-	if err := m.childOptions(&body); err != nil {
+	if err := m.childOptionsWith(&body, env.opts); err != nil {
 		return nil, err
 	}
 	start := body.Len()

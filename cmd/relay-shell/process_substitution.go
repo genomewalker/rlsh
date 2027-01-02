@@ -19,7 +19,7 @@ type processPipe struct {
 }
 
 func (m *machine) processSubstitution(sub *syntax.ProcSubst, env wordEnv) (*processPipe, error) {
-	argv, err := m.subshellCommand(sub.Stmts, false, env, m.extra.ignoreBraces)
+	argv, err := m.subshellCommand(sub.Stmts, false, env, env.opts.ignoreBraces)
 	if err != nil {
 		return nil, err
 	}

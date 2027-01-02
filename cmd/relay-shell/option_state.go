@@ -354,6 +354,16 @@ func (m *machine) optionParameter(name string) bool {
 	return name == "options" && !m.localParameter(name) && !m.loadedModules.removed("zsh/parameter", "p:options")
 }
 
+// Preview writes without emitting diagnostics. The commit path reports errors.
+func (o *optionState) setOptionValue(name, value string) bool {
+	p, invert := o.lookup(name)
+	if p == nil || value != "on" && value != "off" {
+		return false
+	}
+	*p = (value == "on") != invert
+	return true
+}
+
 func (m *machine) writeOption(name, value string) error {
 	opts := m.options()
 	current, known := (wordEnv{machine: m, opts: opts}).optionSubscript(name)
@@ -368,8 +378,7 @@ func (m *machine) writeOption(name, value string) error {
 	if current == value {
 		return nil
 	}
-	p, invert := opts.lookup(name)
-	if p == nil {
+	if !opts.setOptionValue(name, value) {
 		// Never continue a command list under an unsupported restriction.
 		switch optionKey(name) {
 		case "noexec", "exec", "restricted", "norestricted", "privileged", "noprivileged":
@@ -377,7 +386,6 @@ func (m *machine) writeOption(name, value string) error {
 		}
 		return fmt.Errorf("can't change option: %s", name)
 	}
-	*p = (value == "on") != invert
 	m.applyOptions(opts)
 	return nil
 }
