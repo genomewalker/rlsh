@@ -385,7 +385,7 @@ func (m operatorMasks) mask(src string, err error) bool {
 		return false
 	}
 	// Defer trailing operators until parameter expansion. Match the
-	// parameter's exact end on restore, retaining the operator position
+	// operand's exact end on restore, retaining the operator position
 	// separately for whitespace and adjacent operator diagnostics.
 	token, ok := strings.CutSuffix(e.Text, " must be followed by an expression")
 	counter := at+1 < len(src) && (src[at] == '+' || src[at] == '-') && src[at] == src[at+1] &&
@@ -400,7 +400,9 @@ func (m operatorMasks) mask(src string, err error) bool {
 		if end == 0 || m[end].op != "" {
 			return false
 		}
-		if before[end-1] != '}' && before[end-1] != ']' {
+		// A counter can split only after an explicit parameter. For
+		// other operands defer only a genuine missing right operand.
+		if counter && before[end-1] != '}' && before[end-1] != ']' {
 			dollar := strings.LastIndexByte(before, '$')
 			if dollar < 0 || !syntax.ValidName(before[dollar+1:]) {
 				return false
@@ -488,6 +490,30 @@ func elementOperator(x *syntax.BinaryArithm) string {
 		}
 	}
 	return op
+}
+
+// Keep the missing operand at the end of the arithmetic input. The
+// field pass rebuilds precedence before evaluation, so j=4+ fails
+// before the store but j=3,4+ retains the first assignment.
+func (m operatorMasks) restoreEnd(expr *syntax.ArithmExpr) {
+	if *expr == nil {
+		return
+	}
+	at := int((*expr).End().Offset())
+	mask, ok := m[at]
+	if !ok || !strings.HasSuffix(mask.original.Text, " must be followed by an expression") {
+		return
+	}
+	op, ok := suffixOperators[mask.op]
+	if !ok {
+		return
+	}
+	pos := mask.original.Pos
+	width := uint(len(mask.op))
+	end := syntax.NewPos(pos.Offset()+width, pos.Line(), pos.Col()+width)
+	missing := &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{ValuePos: end, ValueEnd: end}}}
+	*expr = &syntax.BinaryArithm{Op: op, OpPos: pos, X: *expr, Y: missing}
+	delete(m, at)
 }
 
 func (m operatorMasks) restore(node syntax.Node) {
@@ -636,6 +662,19 @@ func (m operatorMasks) restore(node syntax.Node) {
 		delete(m, at)
 		return true
 	})
+	// Give explicit fields first chance to consume the suffix.
+	// Only arithmetic roots can recover an outstanding end marker.
+	if len(m) > 0 {
+		syntax.Walk(node, func(n syntax.Node) bool {
+			switch x := n.(type) {
+			case *syntax.ArithmExp:
+				m.restoreEnd(&x.X)
+			case *syntax.ArithmCmd:
+				m.restoreEnd(&x.X)
+			}
+			return len(m) > 0
+		})
+	}
 }
 
 func parseZshArithmetic(src string, assignments bool) (syntax.ArithmExpr, error) {

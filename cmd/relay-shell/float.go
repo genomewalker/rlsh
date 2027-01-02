@@ -336,19 +336,21 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr, 
 	if expr == nil {
 		return nil, nil
 	}
-	writes, nested, params := false, false, false
+	writes, nested, params, incomplete := false, false, false, false
 	syntax.Walk(expr, func(node syntax.Node) bool {
 		writes = writes || arithmeticWrite(node)
 		if _, ok := node.(*syntax.ArithmExp); ok {
 			nested = true
 		}
-		switch node.(type) {
+		switch x := node.(type) {
+		case *syntax.Word:
+			incomplete = incomplete || missingOperand(x)
 		case *syntax.ParamExp, *syntax.CmdSubst:
 			params = true
 		}
-		return !writes || !nested || !params
+		return !writes || !nested || !params || !incomplete
 	})
-	if !writes && !nested && !params {
+	if !writes && !nested && !params && !incomplete {
 		return expr, nil
 	}
 	var excerpts groupExcerpts
@@ -463,7 +465,7 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr, 
 	}
 	prepared, err := mapArithmeticWords(expr, visit)
 	excerpts.finish()
-	if err != nil || len(irregular) == 0 {
+	if err != nil || len(irregular) == 0 && !incomplete {
 		return prepared, err
 	}
 	return resolveArithmeticFields(prepared, irregular, nil, display, right)
@@ -921,12 +923,24 @@ func (f *mathFields) expand(value string, stored bool) {
 	}
 }
 
+var suffixOperators = map[string]syntax.BinAritOperator{
+	"+": syntax.Add, "-": syntax.Sub, "*": syntax.Mul, "**": syntax.Pow,
+	"/": syntax.Quo, "%": syntax.Rem, ",": syntax.Comma,
+}
+
 func arithmeticSuffix(op string) bool {
-	switch op {
-	case "+", "-", "*", "**", "/", "%", ",":
-		return true
+	_, ok := suffixOperators[op]
+	return ok
+}
+
+// A zero-width empty literal with a real source position marks a
+// missing right operand. Ordinary generated numbers have no position.
+func missingOperand(w *syntax.Word) bool {
+	if len(w.Parts) != 1 {
+		return false
 	}
-	return false
+	l, ok := w.Parts[0].(*syntax.Lit)
+	return ok && l.Value == "" && l.ValuePos.IsValid() && l.ValuePos == l.ValueEnd
 }
 
 func mathSuffix(w *syntax.Word) string {
@@ -1036,6 +1050,14 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText, display 
 		}
 		switch x := n.(type) {
 		case *syntax.BinaryArithm:
+			// A signed exponent relies on the original token positions.
+			// Join it before rebuilding the operator shape loses them.
+			if indexText == nil && f.expected == "" {
+				if number, ok := signedExponent(x); ok {
+					walk(number)
+					return
+				}
+			}
 			prev := f.then
 			if x.Op.String() == ":" {
 				f.then = true
