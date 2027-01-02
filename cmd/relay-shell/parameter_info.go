@@ -109,7 +109,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		kind, special, readonly = "integer", true, true
 	case "OPTARG":
 		special = true
-	case "TRY_BLOCK_ERROR", "TRY_BLOCK_INTERRUPT", "SECONDS", "HISTSIZE", "SAVEHIST", "SHLVL", "OPTIND", "FUNCNEST", "UID", "GID", "EUID", "EGID":
+	case "TRY_BLOCK_ERROR", "TRY_BLOCK_INTERRUPT", "SECONDS", "HISTSIZE", "SAVEHIST", "SHLVL", "OPTIND", "FUNCNEST", "RANDOM", "UID", "GID", "EUID", "EGID":
 		kind, special = "integer", true
 	case "ARGC", "PPID", "TTYIDLE", "status", "?", "#", "$", "!", subshellLevel:
 		kind, special, readonly = "integer", true, true
@@ -127,7 +127,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	} else if m != nil && isFloatKind(m.types[name]) {
 		kind = "float"
 	}
-	if !v.IsSet() && !(m != nil && m.pending[name] && !specialString(name) && name != "HOME" && name != "SHLVL" && name != "FUNCNEST" && name != "OPTIND" && name != "OPTARG" && name != "SECONDS") {
+	if !v.IsSet() && !(m != nil && m.pending[name] && !specialString(name) && name != "HOME" && name != "SHLVL" && name != "FUNCNEST" && name != "RANDOM" && name != "OPTIND" && name != "OPTARG" && name != "SECONDS") {
 		switch name {
 		case "argv", "status", "IFS":
 		default:

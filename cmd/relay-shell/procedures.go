@@ -523,8 +523,13 @@ func (m *machine) restoreLocals(locals map[string]savedLocal) {
 
 func (m *machine) captureLocal(k string) savedLocal {
 	kind, typed := m.types[k]
+	state := m.varState(k)
+	// Zsh restores a shadowed RANDOM by reseeding from one saved draw.
+	if k == "RANDOM" && state.set {
+		state.value = m.randomValue()
+	}
 	return savedLocal{
-		tie: m.ties[k], state: m.varState(k), kind: kind, typed: typed, unique: m.unique[k], hideValue: m.hideValue[k],
+		tie: m.ties[k], state: state, kind: kind, typed: typed, unique: m.unique[k], hideValue: m.hideValue[k],
 		justify: m.justifications[k], caseFlag: m.caseFlags[k], readonly: m.readonly[k],
 	}
 }

@@ -30,6 +30,7 @@ import (
 type machine struct {
 	hiddenFuncNest                   int
 	secondsStart                     time.Time
+	random                           shellRandom
 	events                           eventHistory
 	eventInteractive                 bool
 	defaultPrompts                   map[string]bool
@@ -270,6 +271,16 @@ func native(home string, args []string) error {
 	}
 	m.types["SHLVL"] = integerKind(10)
 	m.types["OPTIND"] = integerKind(10)
+	m.types["RANDOM"] = integerKind(10)
+	if !child {
+		seed := int(time.Now().UnixNano()) ^ os.Getpid()
+		if raw, ok := os.LookupEnv("RANDOM"); ok {
+			seed = inheritedInteger(raw)
+		}
+		if err := m.storeScalar("RANDOM", strconv.Itoa(seed)); err != nil {
+			return err
+		}
+	}
 	m.types["FUNCNEST"] = integerKind(10)
 	if !child {
 		if raw, ok := os.LookupEnv("FUNCNEST"); ok {
@@ -1764,6 +1775,9 @@ type wordEnv struct {
 
 func (e wordEnv) Get(name string) expand.Variable {
 	v := e.rawVariable(name)
+	if name == "RANDOM" && e.machine != nil && v.IsSet() {
+		v.Str = e.machine.randomValue()
+	}
 	if e.machine != nil && v.Kind == expand.String {
 		v.Str = e.machine.displayScalar(name, v.Str)
 	}
@@ -2188,6 +2202,12 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	}()
 	var add func(*syntax.Stmt) error
 	add = func(st *syntax.Stmt) (err error) {
+		// Non-final pipeline stages and asynchronous lists expand in a subshell.
+		if s.Background || (st != last && st != s) {
+			saved := m.random
+			defer func() { m.random = saved }()
+		}
+
 		if st.Negated || (st.Coprocess && !st.Background) {
 			return errors.New("unsupported stage")
 		}
@@ -2651,8 +2671,8 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				if a.Append {
 					key += "+"
 				}
-				if a.Name.Value == "FUNCNEST" && a.Array != nil && a.Index == nil {
-					message := "FUNCNEST: can't assign array value to non-array"
+				if (a.Name.Value == "FUNCNEST" || a.Name.Value == "RANDOM") && a.Array != nil && a.Index == nil {
+					message := a.Name.Value + ": can't assign array value to non-array"
 					if !c.integer && c.floatMode == 0 {
 						message += " special"
 					}
@@ -2708,7 +2728,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 				numericIndex = a.Array == nil
 			}
-			if !numericIndex && a.Name != nil && (a.Index != nil || a.Array != nil || a.Append && (values.Env.Get(a.Name.Value).Kind == expand.Indexed || values.Env.Get(a.Name.Value).Kind == expand.Associative)) {
+			if !numericIndex && a.Name != nil && (a.Index != nil || a.Array != nil || a.Append && (local.rawVariable(a.Name.Value).Kind == expand.Indexed || local.rawVariable(a.Name.Value).Kind == expand.Associative)) {
 				if _, ok := st.Cmd.(*syntax.CallExpr); !ok || len(args) != 0 && (m.aliasParameter(a.Name.Value) || m.optionParameter(a.Name.Value) || a.Name.Value == "commands" || a.Name.Value == "argv") {
 					return errors.New("use a standalone array assignment")
 				}
@@ -3333,6 +3353,19 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			c.argv = []string{m.exe, "native", printStage, "print", "-r", "--", dir}
 			c.env, c.arrayWrites = nil, nil
 			continue
+		}
+		// A builtin prefix restores RANDOM in this shell. External commands
+		// receive the exported draw without advancing the parent.
+		for j, pair := range c.env {
+			if value, ok := strings.CutPrefix(pair, "RANDOM="); ok {
+				if len(cmds) == 1 && !s.Background && (m.hasBuiltin(a[0]) || a[0] == "print" || a[0] == "echo" || a[0] == ":") {
+					m.random.seed(uint32(m.random.next()))
+				}
+				var child shellRandom
+				n, _ := integerNumber(value)
+				child.seed(uint32(n))
+				c.env[j] = "RANDOM=" + strconv.Itoa(child.next())
+			}
 		}
 		// These builtins use child execution for redirected commands,
 		// but their named descriptor bindings belong to the caller.

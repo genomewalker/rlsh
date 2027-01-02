@@ -97,6 +97,9 @@ func (m *machine) declarationState(k string) varState {
 	if k == "TTYIDLE" {
 		st.value = m.ttyIdle()
 	}
+	if k == "RANDOM" && st.set {
+		st.value = m.randomValue()
+	}
 	if k == "SECONDS" && st.set {
 		st.value = m.secondsValue(st.value)
 	}

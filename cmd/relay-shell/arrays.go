@@ -187,7 +187,7 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string
 	var items []string
 	insert := false
 	if a.Array != nil {
-		if a.Name.Value == "SECONDS" || a.Name.Value == "FUNCNEST" || a.Index != nil && prev.IsSet() && prev.Kind != expand.Indexed {
+		if a.Name.Value == "SECONDS" || a.Name.Value == "FUNCNEST" || a.Name.Value == "RANDOM" || a.Index != nil && prev.IsSet() && prev.Kind != expand.Indexed {
 			return nil, declarationError{"", a.Name.Value + ": attempt to assign array value to non-array"}
 		}
 		old := list
@@ -605,7 +605,12 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		return nil, 0, false, nil
 	}
 	var patterns []defaultPattern
-	v := env.Get(name)
+	var v expand.Variable
+	if raw, ok := env.(interface{ rawVariable(string) expand.Variable }); ok && name == "RANDOM" && flags.has("t") {
+		v = raw.rawVariable(name)
+	} else {
+		v = env.Get(name)
+	}
 	if name == "" {
 		v = expand.Variable{}
 	}
@@ -688,7 +693,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	assoc := v.Kind == expand.Associative
 	scalar := !assoc && v.Kind != expand.Indexed
 	transform := p.Repl != nil || removesPattern(p.Exp)
-	if scalar && name != "LINENO" && !transform && filter == "" && !inner && nested == nil && !(ordered && !p.Excl && p.Names == 0 && p.Slice == nil) && !flagged && !hasDefault && len(mods) == 0 && p.Index == nil && !strings.HasPrefix(suffix, "[") && !length && p.Slice == nil {
+	if scalar && name != "LINENO" && name != "RANDOM" && !transform && filter == "" && !inner && nested == nil && !(ordered && !p.Excl && p.Names == 0 && p.Slice == nil) && !flagged && !hasDefault && len(mods) == 0 && p.Index == nil && !strings.HasPrefix(suffix, "[") && !length && p.Slice == nil {
 		return nil, 0, false, nil
 	}
 	if !v.IsSet() && !flags.has("+") && cfg.NoUnset && p.Exp == nil {
@@ -836,6 +841,14 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	}
 	count := len(list)
 	single := literalKey || (p.Index != nil || idx != "" || strings.HasPrefix(suffix, "[")) && idx != "@" && idx != "*"
+	// A numeric subscript reads the special parameter for each bound
+	// before fetching the string to slice. A zero index selects nothing.
+	if single && name == "RANDOM" && v.IsSet() && !flags.has("t") && idx != "0" {
+		if strings.Contains(idx, ",") {
+			env.Get(name)
+		}
+		v = env.Get(name)
+	}
 	if assoc && (name == "commands" || name == "parameters") {
 		if e, ok := env.(interface {
 			lookupTable(string, string, bool) (map[string]string, bool)

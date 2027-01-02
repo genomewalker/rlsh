@@ -90,6 +90,10 @@ func (m *machine) varState(k string) (state varState) {
 }
 
 func (m *machine) restoreVar(k string, st varState) {
+	if k == "RANDOM" && st.set {
+		n, _ := integerNumber(st.value)
+		m.random.seed(uint32(n))
+	}
 	if k == "FUNCNEST" && !st.set {
 		m.hiddenFuncNest = st.hiddenFuncNest
 	}
@@ -217,6 +221,13 @@ func (m *machine) setVar(k, v string) error {
 
 // A write through the array side uses its own -U attribute, not the scalar's.
 func (m *machine) storeScalar(k, v string) error {
+	if k == "RANDOM" {
+		n, _ := integerNumber(v)
+		m.random.seed(uint32(n))
+		if _, ok := os.LookupEnv(k); ok || m.pending[k] {
+			v = m.randomValue()
+		}
+	}
 	if k == "SECONDS" {
 		m.secondsStart = time.Now()
 	}
@@ -269,6 +280,9 @@ func (m *machine) exportVar(k string) error {
 	}
 	if v, ok := m.vars[k]; ok {
 		snapshot := v
+		if k == "RANDOM" {
+			snapshot = m.randomValue()
+		}
 		if k == "SECONDS" {
 			snapshot = m.secondsValue(v)
 		}
@@ -334,7 +348,7 @@ func (m *machine) canAssignArray(k string) bool {
 		return false
 	}
 	switch k {
-	case "pipestatus", "PIPESTATUS", "SECONDS", "SHLVL", "OPTIND", "FUNCNEST", "HISTSIZE", "SAVEHIST":
+	case "pipestatus", "PIPESTATUS", "SECONDS", "SHLVL", "OPTIND", "FUNCNEST", "RANDOM", "HISTSIZE", "SAVEHIST":
 		return false
 	case "CURSOR", "CURRENT":
 		if m.editing != nil && !m.localParameter(k) {
@@ -663,15 +677,16 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 			}
 		}
 	}
-	if k == "FUNCNEST" && (opts.clearInteger || opts.floatMode != 0 || opts.indexed || opts.associative) {
+	specialInt := k == "FUNCNEST" || k == "RANDOM"
+	if specialInt && (opts.clearInteger || opts.floatMode != 0 || opts.indexed || opts.associative) {
 		return declarationError{variant, k + ": can't change type of a special parameter"}
 	}
-	if (k == "SHLVL" || k == "OPTIND" || k == "FUNCNEST") && (scoped && !isLocal || !it.naked || opts.integer) {
+	if (k == "SHLVL" || k == "OPTIND" || specialInt) && (scoped && !isLocal || !it.naked || opts.integer) {
 		opts.integer = true
-		if k == "FUNCNEST" && opts.base == 0 {
+		if specialInt && opts.base == 0 {
 			opts.base = integerBase(m.types[k])
 		}
-		if k != "FUNCNEST" || opts.base == 0 {
+		if !specialInt || opts.base == 0 {
 			opts.base = 10
 		}
 	}
@@ -865,6 +880,9 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 		return nil
 	}
 	if it.naked && (isLocal || !scoped) {
+		if export && k == "RANDOM" {
+			return m.exportVar(k)
+		}
 		st := m.declarationState(k)
 		if st.indexed || st.assoc != nil {
 			if export {
@@ -1293,6 +1311,7 @@ func (m *machine) stageVarsWith(increment bool, staged map[string]declItem) []st
 	}
 	b, err := json.Marshal(struct {
 		SecondsStart   time.Time
+		Random         shellRandom
 		Trace          shellTrace
 		DefinitionFile string                       `json:"definitionFile,omitempty"`
 		FunctionOrder  assocOrder                   `json:"functionOrder"`
@@ -1324,7 +1343,7 @@ func (m *machine) stageVarsWith(increment bool, staged map[string]declItem) []st
 		TTYDevice       string `json:"ttyDevice,omitempty"`
 		HiddenFuncNest  int    `json:"hiddenFuncNest,omitempty"`
 		SunKeyboardHack bool   `json:"sunKeyboardHack,omitempty"`
-	}{start, m.trace, m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, m.stagePrivate(), sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, assoc, orders, m.cmdHash.snapshot(), m.detachedDirs, arrays, vars, sortedKeys(m.pending), sortedKeys(m.hideValue), sortedKeys(m.unique), m.ttyDevice, m.hiddenFuncNest, m.extra.sunKeyboardHack})
+	}{start, m.random, m.trace, m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, m.stagePrivate(), sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, assoc, orders, m.cmdHash.snapshot(), m.detachedDirs, arrays, vars, sortedKeys(m.pending), sortedKeys(m.hideValue), sortedKeys(m.unique), m.ttyDevice, m.hiddenFuncNest, m.extra.sunKeyboardHack})
 	if err != nil {
 		return nil
 	}
@@ -1339,6 +1358,7 @@ func (m *machine) loadShellVars(child bool) {
 	_ = os.Unsetenv(shellVarsKey)
 	var in struct {
 		SecondsStart           time.Time
+		Random                 shellRandom
 		TTYDevice              string
 		HiddenFuncNest         int
 		SunKeyboardHack        bool
@@ -1372,6 +1392,7 @@ func (m *machine) loadShellVars(child bool) {
 	}
 	if child {
 		m.secondsStart = in.SecondsStart
+		m.random = in.Random
 		m.ttyDevice = in.TTYDevice
 		m.hiddenFuncNest = in.HiddenFuncNest
 		m.extra.sunKeyboardHack = in.SunKeyboardHack

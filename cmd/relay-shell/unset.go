@@ -173,7 +173,7 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 					m.optPosition, m.optOffset = m.optionCursor(raw)
 				}
 			}
-			if specialString(k) || k == "SECONDS" || k == "HOME" || k == "SHLVL" || k == "OPTIND" || k == "FUNCNEST" || k == "OPTARG" {
+			if specialString(k) || k == "SECONDS" || k == "HOME" || k == "SHLVL" || k == "OPTIND" || k == "FUNCNEST" || k == "RANDOM" || k == "OPTARG" {
 				state := m.varState(k)
 				keepExport = state.exported || state.pending
 			} else {

@@ -33,7 +33,7 @@ func (e arithmeticEnv) Set(name string, v expand.Variable) error {
 	if e.shell == nil || !syntax.ValidName(name) || v.Kind != expand.String {
 		return fmt.Errorf("invalid arithmetic variable %q", name)
 	}
-	if kind := e.Get(name).Kind; kind == expand.Indexed || kind == expand.Associative {
+	if kind := e.rawVariable(name).Kind; kind == expand.Indexed || kind == expand.Associative {
 		return fmt.Errorf("expected a scalar arithmetic variable %q", name)
 	}
 	if e.updatePending(name, v.Str) {
