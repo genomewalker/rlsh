@@ -386,6 +386,10 @@ func literalJobSelector(src string, at int) string {
 // no expansion, quoting, command separator or unbalanced bracket.
 var bracketKey = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*(\[[a-zA-Z0-9_ \t]+\])+[a-zA-Z0-9_]*$`)
 
+// A braced associative read can also contain several plain words.
+// Keep assignment splitting and other shell syntax outside this mask.
+var spacedKey = regexp.MustCompile(`^[ \t]*[a-zA-Z0-9_]+([ \t]+[a-zA-Z0-9_]+)+[ \t]*$`)
+
 func literalBracketKey(src string, at int) (int, string) {
 	start := max(0, at-4096)
 	end := min(len(src), at+4096)
@@ -394,8 +398,11 @@ func literalBracketKey(src string, at int) (int, string) {
 			continue
 		}
 		count++
-		if n := assocBracketEnd(src[i:end]); n > 1 && i+n >= at && bracketKey.MatchString(src[i+1:i+n]) {
+		if n := assocBracketEnd(src[i:end]); n > 1 && i+n >= at {
 			key := src[i+1 : i+n]
+			if !bracketKey.MatchString(key) && !spacedKey.MatchString(key) {
+				continue
+			}
 			if strings.ContainsAny(key, " \t") && (i+n+1 >= len(src) || src[i+n+1] != '}') {
 				continue
 			}
@@ -440,7 +447,7 @@ func restoreKeyIndex(expr syntax.ArithmExpr, indexes map[int]string) {
 	}
 	if lit, ok := w.Parts[0].(*syntax.Lit); ok {
 		at := int(lit.Pos().Offset())
-		if key := indexes[at]; key != "" && (dashedKey.MatchString(key) || jobSelectorKey.MatchString(key) || punctuatedKey.MatchString(key) || bracketKey.MatchString(key)) && lit.Value == strings.Repeat("_", len(key)) {
+		if key := indexes[at]; key != "" && (dashedKey.MatchString(key) || jobSelectorKey.MatchString(key) || punctuatedKey.MatchString(key) || bracketKey.MatchString(key) || spacedKey.MatchString(key)) && lit.Value == strings.Repeat("_", len(key)) {
 			lit.Value = key
 			delete(indexes, at)
 		}

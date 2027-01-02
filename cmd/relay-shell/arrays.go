@@ -779,7 +779,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 			literalKey = !wholeArrayIndex(p.Index)
 			idx, err = assocKey(cfg, p.Index)
 			if err == nil && !p.Short && p.Param.End().IsValid() && p.Index.Pos().IsValid() {
-				start, end := p.Index.Pos().Offset(), p.Index.End().Offset()
+				start, end := p.Index.Pos().Offset(), assocEnd(cfg, p.Index)
 				idx = assocBlanks(cfg, p.Param.End().Offset()+1, start) + idx
 				if p.Exp == nil && p.Repl == nil && p.Slice == nil && p.Rbrace.IsValid() {
 					idx += assocBlanks(cfg, end, p.Rbrace.Offset()-1)
