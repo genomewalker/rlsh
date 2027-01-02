@@ -778,6 +778,9 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 	}
 	switch x := expr.(type) {
 	case *syntax.Word:
+		if err := rejectedGroup(x); err != nil {
+			return 0, err
+		}
 		if raw := x.Lit(); raw != "" {
 			if err := mathCallError(raw); err != nil {
 				return 0, err

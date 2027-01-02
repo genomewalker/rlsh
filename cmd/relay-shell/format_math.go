@@ -66,6 +66,9 @@ func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatV
 	switch x := expr.(type) {
 	case *syntax.Word:
 		s, display := numericName(x)
+		if err := rejectedGroup(x); err != nil {
+			return zero, err
+		}
 		if err := mathCallError(s); err != nil {
 			return zero, err
 		}

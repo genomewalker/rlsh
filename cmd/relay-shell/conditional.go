@@ -14,7 +14,8 @@ var (
 
 func arithmeticDiagnostic(err error) bool {
 	_, unknown := err.(unknownMathFunction)
-	return unknown || err == errConditionalColon || err == errConditionalTarget
+	_, missing := err.(missingMathOperator)
+	return unknown || missing || err == errConditionalColon || err == errConditionalTarget
 }
 
 // mvdan requires a bare name before an assignment. Mask the operator
@@ -321,6 +322,7 @@ func skippedConditional(expr syntax.ArithmExpr) error {
 		}
 		switch x := n.(type) {
 		case *syntax.Word:
+			err = rejectedGroup(x)
 			return false
 		case *syntax.UnaryArithm:
 			if _, grouped := x.X.(*syntax.ParenArithm); grouped && arithmeticWrite(x) && counterAssignment(x) == nil {

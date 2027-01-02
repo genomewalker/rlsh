@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 
 	"mvdan.cc/sh/v3/expand"
@@ -54,8 +55,10 @@ func findCallEnd(s string, open int, source bool) int {
 }
 
 type mathCall struct {
-	raw  string
-	word *syntax.Word
+	raw     string
+	right   int // closing delimiter of the enclosing arithmetic expression
+	missing int // offset of a group without an operator
+	word    *syntax.Word
 }
 type mathCalls map[int]mathCall
 
@@ -108,18 +111,33 @@ func (calls mathCalls) add(src string, open int, source bool) bool {
 	if open >= len(src) || src[open] != '(' {
 		return false
 	}
-	start := open
-	for start > 0 && strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_", rune(src[start-1])) {
+	endName := open
+	if source {
+		for endName > 0 && (src[endName-1] == ' ' || src[endName-1] == '\t') {
+			endName--
+		}
+	}
+	start := endName
+	for start > 0 && strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.", rune(src[start-1])) {
 		start--
 	}
-	if !syntax.ValidName(src[start:open]) || start > 0 && src[start-1] == '$' || calls[start].raw != "" {
+	if start == endName || start > 0 && src[start-1] == '$' || calls[start].raw != "" {
 		return false
 	}
+	name := src[start:endName]
 	end := findCallEnd(src, open, source)
 	if end < 0 {
 		return false
 	}
 	call := mathCall{raw: src[start:end]}
+	if !syntax.ValidName(name) || endName != open {
+		// In source, f (1) and 2(1) are two operands. Keep the
+		// diagnostic until execution, including in skipped branches.
+		if !source || !syntax.ValidName(name) && numericLiteral(name) == nil || strings.ContainsAny(call.raw, "${}") {
+			return false
+		}
+		call.missing = open - start
+	}
 	if strings.ContainsAny(call.raw, "${}") {
 		call.word = sourceCall(call.raw)
 		if call.word == nil {
@@ -137,9 +155,18 @@ func (calls mathCalls) apply(buf []byte) {
 }
 
 // Only a complete arithmetic operand may consume a placeholder.
-func (calls mathCalls) restore(node syntax.Node) {
+func (calls mathCalls) restore(node syntax.Node, src string) {
 	if len(calls) == 0 {
 		return
+	}
+	// An inner arithmetic expansion has its own diagnostic boundary.
+	bound := func(left, right syntax.Pos) {
+		for at, call := range calls {
+			if call.missing != 0 && int(left.Offset()) < at && at < int(right.Offset()) {
+				call.right = int(right.Offset())
+				calls[at] = call
+			}
+		}
 	}
 	restore := func(expr syntax.ArithmExpr) {
 		w, ok := expr.(*syntax.Word)
@@ -148,7 +175,17 @@ func (calls mathCalls) restore(node syntax.Node) {
 		}
 		at := int(w.Pos().Offset())
 		if call := calls[at]; call.raw != "" && w.Lit() == strings.Repeat("_", len(call.raw)) {
-			if call.word != nil {
+			if call.missing != 0 {
+				// Keep the exact rejected suffix for Zsh's ten-byte excerpt.
+				// Each part is a literal, never a new expression to parse.
+				open, right := at+call.missing, call.right
+				if right < at+len(call.raw) || right > len(src) {
+					return
+				}
+				lit := w.Parts[0].(*syntax.Lit)
+				lit.Value = call.raw[:call.missing]
+				w.Parts = append(w.Parts, &syntax.Lit{Value: src[open:min(right, open+11)], ValuePos: lit.ValueEnd, ValueEnd: lit.ValueEnd})
+			} else if call.word != nil {
 				w.Parts = call.word.Parts
 			} else {
 				w.Parts[0].(*syntax.Lit).Value = call.raw
@@ -164,8 +201,10 @@ func (calls mathCalls) restore(node syntax.Node) {
 	syntax.Walk(node, func(n syntax.Node) bool {
 		switch x := n.(type) {
 		case *syntax.ArithmCmd:
+			bound(x.Left, x.Right)
 			restore(x.X)
 		case *syntax.ArithmExp:
+			bound(x.Left, x.Right)
 			restore(x.X)
 		case *syntax.ParenArithm:
 			restore(x.X)
@@ -199,7 +238,7 @@ func parseCallExpression(s string, assignments bool) syntax.ArithmExpr {
 	if err != nil || expr == nil || int(expr.End().Offset()) != len(s) {
 		return nil
 	}
-	calls.restore(expr)
+	calls.restore(expr, s)
 	if len(calls) != 0 {
 		return nil
 	}
@@ -275,4 +314,21 @@ func expandCallArgs(cfg *expand.Config, w *syntax.Word) (syntax.ArithmExpr, bool
 		}
 	}
 	return mathLiteral(name + "()"), true, nil
+}
+
+type missingMathOperator string
+
+func (tail missingMathOperator) Error() string {
+	return fmt.Sprintf("bad math expression: operator expected at %c%s'", 96, mathErrorTail(string(tail)))
+}
+
+func rejectedGroup(w *syntax.Word) error {
+	if len(w.Parts) == 2 {
+		left, a := w.Parts[0].(*syntax.Lit)
+		tail, b := w.Parts[1].(*syntax.Lit)
+		if a && b && left.ValueEnd == tail.ValuePos && tail.ValuePos == tail.ValueEnd && strings.HasPrefix(tail.Value, "(") {
+			return missingMathOperator(tail.Value)
+		}
+	}
+	return nil
 }

@@ -1049,7 +1049,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	}
 	if err == nil && len(calls) > 0 {
 		for _, st := range result {
-			calls.restore(st)
+			calls.restore(st, in.source.String())
 		}
 		if len(calls) > 0 {
 			return nil, in.source.String(), errors.New("invalid arithmetic call")
