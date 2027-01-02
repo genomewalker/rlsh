@@ -448,6 +448,10 @@ func addSignedOffset(cfg *expand.Config, n int, offset *syntax.ParamExp) (int, e
 	return n + d, nil
 }
 
+func arrayLengthKind(kind expand.ValueKind) bool {
+	return kind == expand.Indexed || kind == expand.Associative
+}
+
 func arithmeticElement(expr syntax.ArithmExpr) *syntax.ParamExp {
 	w, ok := expr.(*syntax.Word)
 	if !ok || len(w.Parts) != 1 {
@@ -807,7 +811,7 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 				// Resolve Zsh-specific numeric reads in the selected branch only.
 				// Keep the result as data, never parse it as arithmetic source.
 				flags, name := parseFlags(p.Param.Value)
-				if p.Index != nil || p.Length && cfg.Env.Get(name).Kind == expand.Indexed || flags.has("+") || (name != p.Param.Value && strings.HasPrefix(name, "#") && len(name) > 1) {
+				if p.Index != nil || p.Length && arrayLengthKind(cfg.Env.Get(name).Kind) || flags.has("+") || (name != p.Param.Value && strings.HasPrefix(name, "#") && len(name) > 1) {
 					vals, _, _, err := arrayParam(cfg, p, nil, false, false, nil)
 					if err != nil || len(vals) == 0 {
 						return 0, err
