@@ -7,6 +7,15 @@ exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 glob_fixture = "mkdir abc def; touch xN xy x. abcd abc- abc+; ln -s abc link; "
 cases = [
+    ('startup parameter 0', 'print -r -- "$HOST|$TMPPREFIX|$TIMEFMT|$KEYTIMEOUT|$LISTMAX|$MAILCHECK"'),
+    ('startup parameter 1', 'typeset -p HOST TIMEFMT TMPPREFIX KEYTIMEOUT LISTMAX MAILCHECK'),
+    ('startup parameter 2', 'unset HOST TIMEFMT TMPPREFIX KEYTIMEOUT LISTMAX MAILCHECK; (print $+HOST $+TIMEFMT $+TMPPREFIX $+KEYTIMEOUT $+LISTMAX $+MAILCHECK)'),
+    ('startup parameter 3', 'unset KEYTIMEOUT LISTMAX MAILCHECK; KEYTIMEOUT=1+1; LISTMAX=2+2; MAILCHECK=3+3; typeset -p KEYTIMEOUT LISTMAX MAILCHECK'),
+    ('startup parameter 4', 'KEYTIMEOUT=16#f; LISTMAX+=2; (( MAILCHECK-- )); print $KEYTIMEOUT $LISTMAX $MAILCHECK; typeset -p KEYTIMEOUT'),
+    ('startup parameter 5', 'print -r -- "$HOST|$TMPPREFIX|$TIMEFMT"; (typeset -p KEYTIMEOUT LISTMAX MAILCHECK; /usr/bin/env | grep "^KEYTIMEOUT=")'),
+    ('startup parameter 6', 'print $KEYTIMEOUT $LISTMAX $MAILCHECK | cat; print $(print $KEYTIMEOUT $LISTMAX $MAILCHECK)'),
+    ('startup parameter 7', 'f(){ local KEYTIMEOUT=5; print $KEYTIMEOUT; }; f; print $KEYTIMEOUT; /usr/bin/env | grep "^KEYTIMEOUT="'),
+    ('startup parameter 8', '(( KEYTIMEOUT++ )); /usr/bin/env | grep "^KEYTIMEOUT="'),
     ('math argument expansion 0', 'x=; n=1; print $(($x(n++))); print end $? $n'),
     ('math argument expansion 1', 'x=; n=1; print $((${x}(1)+n++)); print end $? $n'),
     ('math argument expansion 2', 'x=; n=1; print $(($x(1)+$x(2))); print end $? $n'),
@@ -19736,6 +19745,13 @@ with tempfile.TemporaryDirectory() as d:
                     run_env = dict(env, HOME='')
                 if k == 'option cursor 37':
                     run_env = dict(env, OPTIND='77', OPTARG='inherited')
+                if k.startswith('startup parameter '):
+                    run_env = dict(env)
+                    for name in ('HOST', 'TIMEFMT', 'TMPPREFIX', 'KEYTIMEOUT', 'LISTMAX', 'MAILCHECK'):
+                        run_env.pop(name, None)
+                    if int(k.split()[-1]) >= 5:
+                        run_env.update(HOST='', TMPPREFIX='/custom', TIMEFMT='time', KEYTIMEOUT='010',
+                                       LISTMAX='5+3', MAILCHECK='$(echo unsafe >&2)')
                 if k == 'shell level 0':
                     run_env = dict(env, PWD='/etc', OLDPWD='/tmp')
                 if k.startswith(("cdpath ", "tied declaration ")):

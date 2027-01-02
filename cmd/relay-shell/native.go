@@ -221,7 +221,7 @@ func native(home string, args []string) error {
 	if !child {
 		m.types["SECONDS"] = integerKind(10)
 		// Import a numeric prefix only. Never evaluate inherited text.
-		if err := m.storeScalar("SECONDS", strconv.Itoa(inheritedShellLevel(os.Getenv("SECONDS")))); err != nil {
+		if err := m.storeScalar("SECONDS", strconv.Itoa(inheritedInteger(os.Getenv("SECONDS")))); err != nil {
 			return err
 		}
 	}
@@ -259,7 +259,7 @@ func native(home string, args []string) error {
 		}
 		// Only a new shell increments SHLVL. Native child processes
 		// implement subshells, which retain the parent's level.
-		level := inheritedShellLevel(os.Getenv("SHLVL"))
+		level := inheritedInteger(os.Getenv("SHLVL"))
 		if err := os.Setenv("SHLVL", strconv.Itoa(level+1)); err != nil {
 			return err
 		}
@@ -302,11 +302,26 @@ func native(home string, args []string) error {
 				}
 			}
 		}
-		if _, ok := m.lookupVar("NULLCMD"); !ok {
-			m.setShell("NULLCMD", "cat")
+		host, _ := os.Hostname()
+		for name, value := range map[string]string{
+			"NULLCMD": "cat", "READNULLCMD": "more", "HOST": host,
+			"TMPPREFIX": "/tmp/zsh", "TIMEFMT": "%J  %U user %S system %P cpu %*E total",
+		} {
+			if _, ok := m.lookupVar(name); !ok {
+				m.setShell(name, value)
+			}
 		}
-		if _, ok := m.lookupVar("READNULLCMD"); !ok {
-			m.setShell("READNULLCMD", "more")
+		// These are ordinary integers. An explicit unset also removes
+		// the type. Preserve the inherited environment until a write.
+		for name, value := range startupIntegers {
+			m.types[name] = integerKind(0)
+			if inherited, ok := os.LookupEnv(name); ok {
+				if err := m.storeEnv(name, strconv.Itoa(inheritedInteger(inherited)), inherited); err != nil {
+					return err
+				}
+			} else {
+				m.setShell(name, value)
+			}
 		}
 	}
 	if !child && m.assoc["nameddirs"] == nil {

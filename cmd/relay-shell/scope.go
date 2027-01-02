@@ -111,6 +111,11 @@ func (m *machine) restoreVar(k string, st varState) {
 		return
 	}
 	if st.exported {
+		// Restoring a shadowed startup integer exports the parsed
+		// value, even if its original environment used another base.
+		if importedInteger(k, st.value, st.environment) {
+			st.environment = st.value
+		}
 		_ = m.storeEnv(k, st.value, st.environment)
 		return
 	}
@@ -1371,7 +1376,10 @@ func (m *machine) loadShellVars(child bool) {
 			_, ferr := strconv.ParseFloat(raw, 64)
 			timer = ierr == nil || ferr == nil
 		}
-		if v, ok := os.LookupEnv(k); ok && namePattern.MatchString(k) && (timer || v == strings.ToLower(raw) || v == strings.ToUpper(raw) || v == byteCase(raw, 'L') || v == byteCase(raw, 'U')) {
+		// A child can recover a numeric prefix only when it matches
+		// the inherited text. Never accept arbitrary replacement values.
+		imported := child && importedInteger(k, raw, os.Getenv(k))
+		if v, ok := os.LookupEnv(k); ok && namePattern.MatchString(k) && (timer || imported || v == strings.ToLower(raw) || v == strings.ToUpper(raw) || v == byteCase(raw, 'L') || v == byteCase(raw, 'U')) {
 			if m.rawExports == nil {
 				m.rawExports = make(map[string]string)
 			}

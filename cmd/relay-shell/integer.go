@@ -48,11 +48,18 @@ func formatInteger(n, base int) string {
 	return sign + strconv.Itoa(base) + "#" + strings.ToUpper(digits)
 }
 
-// Zsh imports SHLVL as a signed numeric prefix, with C-style octal
+var startupIntegers = map[string]string{"KEYTIMEOUT": "40", "LISTMAX": "100", "MAILCHECK": "60"}
+
+func importedInteger(name, value, environment string) bool {
+	_, startup := startupIntegers[name]
+	return startup && value == strconv.Itoa(inheritedInteger(environment))
+}
+
+// Zsh imports integers as a signed numeric prefix, with C-style octal
 // and binary and hexadecimal prefixes. Ignore any trailing expression.
 // A signed overflow drops the final digit. Stop at the preceding
 // prefix if another digit makes the unsigned accumulator decrease.
-func inheritedShellLevel(raw string) int {
+func inheritedInteger(raw string) int {
 	s := strings.TrimLeft(raw, " \t\n\v\f\r")
 	negative := strings.HasPrefix(s, "-")
 	if negative || strings.HasPrefix(s, "+") {
@@ -79,7 +86,7 @@ func inheritedShellLevel(raw string) int {
 		c := s[i]
 		var digit int
 		switch {
-		case c == '_' && i > 0:
+		case c == '_':
 			continue
 		case c >= '0' && c <= '9':
 			digit = int(c - '0')
