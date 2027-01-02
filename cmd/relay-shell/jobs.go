@@ -280,7 +280,7 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 			len(m.background.active) == 0 && len(m.jobs) == 0 && len(m.streamCopies) == 0 &&
 			len(c.processPipes) == 0 && len(copies) == 0 && len(m.functionPipes) == 0 &&
 			standardOnly(files[i]) && m.canReplaceFrames(c) &&
-			!usesScratch(c, scratch.Path)
+			!scratch.HasSubstitutions() && !usesScratch(c, scratch.Path)
 		env := m.commandEnvironment(&c)
 		if !direct {
 			env = scratch.Env(env)

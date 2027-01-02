@@ -3,6 +3,7 @@
 package housekeeping
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,9 +24,10 @@ type Owner struct {
 
 type Scratch struct {
 	Owner
-	Started time.Time `json:"started"`
-	Path    string    `json:"path"`
-	info    os.FileInfo
+	Started       time.Time `json:"started"`
+	Path          string    `json:"path"`
+	info          os.FileInfo
+	substitutions []substitutionFile
 }
 
 func root(home string) string { return filepath.Join(home, ".local", "state", "relay-scratch") }
@@ -62,7 +64,7 @@ func StartAt(home string, owner Owner) (*Scratch, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Scratch{owner, time.Now().UTC(), path, info}
+	s := &Scratch{Owner: owner, Started: time.Now().UTC(), Path: path, info: info}
 	f, err := os.OpenFile(path+".json", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		_ = syscall.Rmdir(path)
@@ -92,14 +94,60 @@ func (s *Scratch) Env(env []string) []string {
 	return append(out, "TMPDIR="+s.Path, "TMP="+s.Path, "TEMP="+s.Path)
 }
 
-// Finish only tries rmdir. Never walk, truncate or remove an output, even
+type substitutionFile struct {
+	*os.File
+	path string
+}
+
+// SubstitutionFile retains the original handle so that a replacement
+// cannot reuse its inode before the owning job finishes.
+func (s *Scratch) SubstitutionFile(prefix string) (*os.File, error) {
+	// TMPPREFIX may be relative and the command can change directory.
+	// Keep the original spelling for argv and an absolute cleanup path.
+	for range 100 {
+		name := prefix + rand.Text()[:6]
+		path := name
+		if !filepath.IsAbs(name) {
+			cwd, err := os.Getwd()
+			if err != nil {
+				return nil, err
+			}
+			path = cwd + "/" + name
+		}
+		f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		if os.IsExist(err) {
+			continue
+		}
+		if err == nil {
+			s.substitutions = append(s.substitutions, substitutionFile{f, path})
+		}
+		return f, err
+	}
+	return nil, os.ErrExist
+}
+func (s *Scratch) HasSubstitutions() bool { return len(s.substitutions) > 0 }
+
+// Finish unlinks only owned substitution files before trying rmdir.
+// Never walk, truncate or remove a replacement or other output, even
 // after a failed command. An interrupted or uncertain run remains visible.
 func (s *Scratch) Finish() {
 	if s == nil {
 		return
 	}
 	st, err := os.Lstat(s.Path)
-	if err != nil || !os.SameFile(st, s.info) {
+	sameDir := err == nil && os.SameFile(st, s.info)
+	for _, f := range s.substitutions {
+		if sameDir {
+			original, e := f.Stat()
+			current, err := os.Lstat(f.path)
+			if e == nil && err == nil && os.SameFile(original, current) {
+				_ = syscall.Unlink(f.path)
+			}
+		}
+		f.Close()
+	}
+	s.substitutions = nil
+	if !sameDir {
 		return
 	}
 	if syscall.Rmdir(s.Path) == nil {

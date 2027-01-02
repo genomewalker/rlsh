@@ -259,6 +259,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	always := map[int]bool{}
 	suffix := map[int]bool{}
 	clobber := map[int]bool{}
+	fileSubs := map[int]bool{}
 	positions := map[int]string{}
 	inlineArrays := map[int]*syntax.Assign{}
 	inlineIndexes := map[int]int{}
@@ -326,6 +327,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		}
 		for pos := range positions {
 			buf[pos] = '_'
+		}
+		for pos := range fileSubs {
+			buf[pos] = '<'
 		}
 		for pos := range clobber {
 			buf[pos] = '|'
@@ -513,6 +517,13 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		src := in.source.String()
 		if at < 0 || at >= len(src) || masks[at] != "" {
 			break
+		}
+		// Recover only from a rejected token. Validate the word's
+		// first AST part before accepting a file substitution below.
+		if pos := fileSubstitutionToken(src, at, e.Text); pos >= 0 && !fileSubs[pos] {
+			fileSubs[pos] = true
+			err = replay(syntax.LangBash)
+			continue
 		}
 		if e.Text == "expansions not allowed in heredoc words" && attempts < 127 {
 			if d, ok := literalDocWord(in.replayed+src[len(in.replayed):], e); ok {
@@ -1077,6 +1088,26 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	if err == nil && !probe && strings.Contains(in.source.String(), "<<") {
 		if invalid := checkHeredocStops(result, in.source.String()); invalid != nil {
 			return nil, in.source.String(), invalid
+		}
+	}
+	if err == nil && len(fileSubs) > 0 {
+		for _, st := range result {
+			syntax.Walk(st, func(n syntax.Node) bool {
+				w, ok := n.(*syntax.Word)
+				if ok && len(w.Parts) > 0 {
+					if sub, ok := w.Parts[0].(*syntax.ProcSubst); ok && sub.Op == syntax.CmdIn {
+						pos := int(sub.Pos().Offset())
+						if fileSubs[pos] {
+							markFileSubstitution(sub)
+							delete(fileSubs, pos)
+						}
+					}
+				}
+				return true
+			})
+		}
+		if len(fileSubs) > 0 {
+			return nil, in.source.String(), errors.New("invalid file substitution")
 		}
 	}
 	if err == nil && len(brokenDocs) > 0 {

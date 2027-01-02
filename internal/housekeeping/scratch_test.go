@@ -134,3 +134,51 @@ func TestBridgeNotInventory(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestSubstitutionLifetime(t *testing.T) {
+	home := t.TempDir()
+	t.Chdir(home)
+	s, err := StartAt(home, Owner{Source: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Finish()
+	create := func() string {
+		f, err := s.SubstitutionFile("./tmp*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := f.Stat()
+		if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&077 != 0 || !strings.HasPrefix(f.Name(), "./tmp*") {
+			t.Fatalf("file %q: %v %v", f.Name(), st, err)
+		}
+		return filepath.Join(home, f.Name())
+	}
+	owned, replaced, linked := create(), create(), create()
+	if !s.HasSubstitutions() {
+		t.Fatal("untracked temporary files")
+	}
+	if err := os.Remove(replaced); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(replaced, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(linked, linked+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(linked+".moved", linked); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	s.Finish()
+	if _, err := os.Stat(owned); !os.IsNotExist(err) || s.HasSubstitutions() {
+		t.Fatalf("cleanup: %v", err)
+	}
+	if raw, err := os.ReadFile(replaced); err != nil || string(raw) != "keep" {
+		t.Fatalf("replacement: %q %v", raw, err)
+	}
+	if target, err := os.Readlink(linked); err != nil || target != linked+".moved" {
+		t.Fatalf("symlink: %q %v", target, err)
+	}
+}

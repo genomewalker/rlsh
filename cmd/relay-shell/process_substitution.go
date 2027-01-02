@@ -3,10 +3,14 @@ package main
 import (
 	"errors"
 	"fmt"
-	"github.com/genomewalker/rlsh/internal/housekeeping"
 	"os"
 	"os/exec"
+	"runtime"
+	"strings"
+	"sync"
+	"weak"
 
+	"github.com/genomewalker/rlsh/internal/housekeeping"
 	"golang.org/x/sys/unix"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -18,7 +22,21 @@ type processPipe struct {
 	sink <-chan error
 }
 
-func (m *machine) processSubstitution(sub *syntax.ProcSubst, env wordEnv) (*processPipe, error) {
+// The upstream AST has only input and output pipes. Associate the
+// third operator with parsed nodes, including stored function bodies.
+var fileSubstitutions sync.Map
+
+func markFileSubstitution(sub *syntax.ProcSubst) {
+	key := weak.Make(sub)
+	fileSubstitutions.Store(key, true)
+	runtime.AddCleanup(sub, func(k weak.Pointer[syntax.ProcSubst]) { fileSubstitutions.Delete(k) }, key)
+}
+func isFileSubstitution(sub *syntax.ProcSubst) bool {
+	_, ok := fileSubstitutions.Load(weak.Make(sub))
+	return ok
+}
+
+func (m *machine) processSubstitution(sub *syntax.ProcSubst, env wordEnv, output *os.File) (*processPipe, error) {
 	argv, err := m.subshellCommand(sub.Stmts, false, env, env.opts.ignoreBraces)
 	if err != nil {
 		return nil, err
@@ -36,9 +54,26 @@ func (m *machine) processSubstitution(sub *syntax.ProcSubst, env wordEnv) (*proc
 	if sub.Op == syntax.CmdIn {
 		frame = "outsubst"
 	}
+	if output != nil {
+		frame = "equalsubst"
+	}
 	child.Env = append(append(os.Environ(), m.substitutionEnv(frame, env)...), env.assigned...)
 	child.ExtraFiles = files[3:]
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if output != nil {
+		// A seekable file must be complete before the consumer starts.
+		// The producer's status does not belong to the outer pipeline.
+		child.Stdout = output
+		if err := child.Start(); err != nil {
+			return nil, err
+		}
+		err := child.Wait()
+		var status *exec.ExitError
+		if errors.As(err, &status) {
+			err = nil
+		}
+		return nil, err
+	}
 	r, w, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -78,8 +113,57 @@ func (m *machine) processSubstitution(sub *syntax.ProcSubst, env wordEnv) (*proc
 	return p, nil
 }
 
-func unsupportedProcessSubstitution(*syntax.ProcSubst) (string, error) {
-	return "", errors.New("process substitution requires a command or redirection")
+func fileSubstitutionToken(src string, at int, msg string) int {
+	switch msg {
+	case "array element values must be words":
+	case `"case x" must be followed by "in"`:
+		if !strings.HasPrefix(src[at:], "case") {
+			return -1
+		}
+		at += 4
+		for at < len(src) && strings.ContainsRune(" \t\n", rune(src[at])) {
+			at++
+		}
+	case "word list can only contain words", "arrays cannot be nested", "not a valid test operator: (", "a command can only contain words and redirects; encountered (", "(( can only be used to open an arithmetic cmd":
+		at--
+	default:
+		return -1
+	}
+	if at >= 0 && strings.HasPrefix(src[at:], "=(") && (at == 0 || strings.ContainsRune(" \t\n;|&(<>{=", rune(src[at-1]))) {
+		return at
+	}
+	return -1
+}
+
+var errProcessSubstitution = errors.New("process substitution")
+
+func (m *machine) expandFileSubstitution(sub *syntax.ProcSubst, env wordEnv, scratch *housekeeping.Scratch) (string, error) {
+	prefix := env.Get("TMPPREFIX")
+	if !prefix.IsSet() {
+		prefix.Str = "/tmp/zsh"
+	}
+	f, err := scratch.SubstitutionFile(prefix.Str)
+	if err != nil {
+		var pe *os.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
+		return "", fmt.Errorf("%w failed: %v", errProcessSubstitution, err)
+	}
+	_, err = m.processSubstitution(sub, env, f)
+	return f.Name(), err
+}
+
+func unsupportedProcessSubstitution(sub *syntax.ProcSubst) (string, error) {
+	var raw strings.Builder
+	if err := syntax.NewPrinter().Print(&raw, sub); err != nil {
+		return "", err
+	}
+	word := raw.String()
+	if isFileSubstitution(sub) && strings.HasPrefix(word, "<(") {
+		word = "=" + word[1:]
+	}
+	return "", fmt.Errorf("%w %s cannot be used here", errProcessSubstitution, word)
 }
 
 // A function receives paths as ordinary arguments. Its nested commands

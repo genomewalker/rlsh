@@ -48,7 +48,7 @@ func printChild(buf *bytes.Buffer, node syntax.Node) error {
 	if err := syntax.NewPrinter().Print(buf, node); err != nil {
 		return err
 	}
-	var flags []bool
+	var flags, fileSubs []bool
 	// Parsing the printed form can reassociate pipelines. Match operators
 	// in source order using the end of each original left operand.
 	var pipes, cleanups []int
@@ -67,6 +67,11 @@ func printChild(buf *bytes.Buffer, node syntax.Node) error {
 	}
 	needed := false
 	syntax.Walk(node, func(n syntax.Node) bool {
+		if sub, ok := n.(*syntax.ProcSubst); ok {
+			file := isFileSubstitution(sub)
+			fileSubs = append(fileSubs, file)
+			needed = needed || file
+		}
 		if x := compound(n); x != nil {
 			op := elementOperator(x)
 			compounds = append(compounds, op)
@@ -104,9 +109,12 @@ func printChild(buf *bytes.Buffer, node syntax.Node) error {
 		}
 		f = &syntax.File{Stmts: list}
 	}
-	var offsets, operators []int
+	var offsets, operators, subs []int
 	var printed []*syntax.BinaryArithm
 	syntax.Walk(f, func(n syntax.Node) bool {
+		if sub, ok := n.(*syntax.ProcSubst); ok {
+			subs = append(subs, int(sub.Pos().Offset()))
+		}
 		if x := compound(n); doubled && x != nil {
 			printed = append(printed, x)
 		}
@@ -118,6 +126,20 @@ func printChild(buf *bytes.Buffer, node syntax.Node) error {
 		}
 		return true
 	})
+	if len(fileSubs) != len(subs) {
+		return errors.New("cannot serialize process substitutions")
+	}
+	for i, file := range fileSubs {
+		if !file {
+			continue
+		}
+		at := subs[i]
+		if at >= len(src) || !strings.HasPrefix(src[at:], "<(") {
+			return errors.New("cannot serialize file substitution")
+		}
+		buf.Bytes()[start+at] = '='
+	}
+	src = buf.String()[start:]
 	if len(offsets) != len(flags) {
 		return errors.New("cannot serialize disowned jobs")
 	}

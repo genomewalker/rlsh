@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/genomewalker/rlsh/internal/housekeeping"
 	"io"
 	"maps"
 	"os"
@@ -1410,7 +1411,7 @@ func expansionFailure(e error) bool {
 	var direct badDirectIndex
 	var sub invalidScalarIndex
 	var quote unquoteError
-	return e == errDocSubstitution || errors.As(e, &quote) || e == errBadFloatConstant || arithmeticDiagnostic(e) || errors.Is(e, errExpansionDivision) || errors.As(e, &ro) ||
+	return errors.Is(e, errProcessSubstitution) || e == errDocSubstitution || errors.As(e, &quote) || e == errBadFloatConstant || arithmeticDiagnostic(e) || errors.Is(e, errExpansionDivision) || errors.As(e, &ro) ||
 		errors.As(e, &decl) || errors.As(e, &direct) || errors.As(e, &sub) || errors.As(e, &unset) || errors.As(e, &invalidQualifier) || errors.As(e, &unmatched) ||
 		errors.As(e, &unknown) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) ||
 		errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) || errors.Is(e, errSplitLimit)
@@ -2230,6 +2231,26 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		m.pipe = nil
 		return
 	}
+	// Compound commands expand the iterator or subject before
+	// creating a command stage. Keep the files until the body returns.
+	switch s.Cmd.(type) {
+	case *syntax.ForClause, *syntax.CaseClause:
+		var files *housekeeping.Scratch
+		defer func() { files.Finish() }()
+		cfg.ProcSubst = func(sub *syntax.ProcSubst) (string, error) {
+			if !isFileSubstitution(sub) {
+				return unsupportedProcessSubstitution(sub)
+			}
+			if files == nil {
+				var err error
+				files, err = newScratch(m.stateHome, "rlsh", m.goal, m.runRef)
+				if err != nil {
+					return "", err
+				}
+			}
+			return m.expandFileSubstitution(sub, preceding, files)
+		}
+	}
 	if loop, ok := s.Cmd.(*syntax.ForClause); ok && len(s.Redirs) == 0 && !s.Background {
 		m.pipe = env.pipeline
 		m.forWords(loop, cfg, src)
@@ -2326,7 +2347,10 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		stageConfig := *cfg
 		cfg := &stageConfig
 		cfg.ProcSubst = func(sub *syntax.ProcSubst) (string, error) {
-			p, err := m.processSubstitution(sub, preceding)
+			if isFileSubstitution(sub) {
+				return m.expandFileSubstitution(sub, preceding, scratch)
+			}
+			p, err := m.processSubstitution(sub, preceding, nil)
 			if err != nil {
 				return "", err
 			}

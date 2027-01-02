@@ -180,7 +180,7 @@ func usesScratch(c command, dir string) bool {
 // supervision if the program needs any caller's temporary directory.
 func (m *machine) canReplaceFrames(c command) bool {
 	for frame := m.frame; frame != nil; frame = frame.parent {
-		if frame.scratch == nil || usesScratch(c, frame.scratch.Path) {
+		if frame.scratch == nil || frame.scratch.HasSubstitutions() || usesScratch(c, frame.scratch.Path) {
 			return false
 		}
 	}
