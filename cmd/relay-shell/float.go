@@ -355,16 +355,9 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr, 
 	}
 	var excerpts groupExcerpts
 	var irregular, display map[*syntax.Word]string
-	var pastMissing bool
 	// Only explicit expansions contribute fields to surrounding math.
 	// Keep bare names as reads at evaluation time, including after writes.
 	fields := func(w *syntax.Word, value string) *syntax.Word {
-		// Once a closing parenthesis has exposed a missing operand, a
-		// later field can affect the excerpt but cannot supply an earlier
-		// operator or supersede the failure. Keep it as a placeholder.
-		if pastMissing {
-			return mathLiteral("0")
-		}
 		if irregular == nil {
 			irregular = make(map[*syntax.Word]string)
 		}
@@ -374,7 +367,6 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr, 
 	var visit func(*syntax.Word) (syntax.ArithmExpr, error)
 	visit = func(x *syntax.Word) (syntax.ArithmExpr, error) {
 		if missingOperand(x) {
-			pastMissing = true
 			tail := *x.Parts[0].(*syntax.Lit)
 			if strings.Contains(tail.Value, "$") {
 				if excerpts.parameters == nil {
@@ -985,7 +977,8 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText, display 
 	if starFields == nil {
 		starFields = fields
 	}
-	var comma, open, beforeJoin, joinDepth int
+	var comma, open int
+	var pastMissing bool
 	var adjacent string
 	var after uint
 	// Track literal signs across empty operands. A sign from data
@@ -1018,10 +1011,6 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText, display 
 			f.shape.Truncate(f.shape.Len() - 2)
 			f.need = prefix
 			f.operator(at-1, op+op, !prefix)
-			if !joined {
-				// A later comma may follow an invalid counter target.
-				beforeJoin, joinDepth = comma, open
-			}
 			joined, wantName = true, prefix
 			literal = ""
 			return
@@ -1189,10 +1178,20 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText, display 
 			// Its diagnostic marker must not repeat the rest of the input.
 			// Source signs joined across an empty field may have
 			// completed a postfix counter, leaving no operand gap.
-			if (f.expected != "" || joined && !f.need) && missingOperand(x) {
-				return
-			}
 			value, ok := fields[x]
+			if missingOperand(x) {
+				if f.expected != "" || joined && !f.need {
+					return
+				}
+				// Subscripts represent a trailing operator with an empty
+				// field. Leave it empty so the operator still needs a value.
+				// Only a real diagnostic makes later fields irrelevant.
+				if !ok {
+					pastMissing = true
+				}
+			} else if pastMissing && ok {
+				value, ok, x = "", false, mathLiteral("0")
+			}
 			wantName = false
 			at := x.Pos().Offset()
 			if f.expected == "" && !f.need && (!ok || value != "") {
@@ -1259,9 +1258,6 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText, display 
 	// A source comma completes the preceding operations. Keep the
 	// diagnostic on its right so the evaluator performs earlier writes
 	// exactly once and an earlier runtime error can still win.
-	if err == errConditionalTarget && joined {
-		comma, open = beforeJoin, joinDepth
-	}
 	if err != nil && comma > 0 && open >= 0 && indexText == nil && strings.HasPrefix(err.Error(), "bad math expression: ") {
 		f.shape.Truncate(comma)
 		f.expected, f.err = "", nil
@@ -1284,15 +1280,34 @@ func (f *mathFields) checkedTree(joined, index bool) (syntax.ArithmExpr, error) 
 		return nil, errConditionalTarget
 	}
 	if joined && err == nil {
-		// Only bare source names and subscripts can be counter targets.
-		syntax.Walk(tree, func(n syntax.Node) bool {
-			if u, ok := n.(*syntax.UnaryArithm); ok && arithmeticWrite(u) && counterWord(u.X) == nil {
-				err = errConditionalTarget
-			}
-			return err == nil
-		})
+		tree = checkJoinedCounters(tree)
 	}
 	return tree, err
+}
+
+// The shape parser sees placeholders, even for numeric literals. Check
+// the restored operands and leave an invalid target at its own position
+// so earlier writes and failures still happen in order. Only the freshly
+// parsed operators are mutable. Source words and subscripts stay intact.
+func checkJoinedCounters(expr syntax.ArithmExpr) syntax.ArithmExpr {
+	switch x := expr.(type) {
+	case *syntax.BinaryArithm:
+		x.X = checkJoinedCounters(x.X)
+		x.Y = checkJoinedCounters(x.Y)
+	case *syntax.ParenArithm:
+		x.X = checkJoinedCounters(x.X)
+	case *syntax.UnaryArithm:
+		if arithmeticWrite(x) {
+			w := counterWord(x.X)
+			if w == nil {
+				return mathLiteral(errConditionalTarget.Error())
+			}
+			x.X = w
+		} else {
+			x.X = checkJoinedCounters(x.X)
+		}
+	}
+	return expr
 }
 
 func (f *mathFields) tree() (syntax.ArithmExpr, error) {
