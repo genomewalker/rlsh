@@ -378,6 +378,33 @@ const indexDecimal = `([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][-+]?[0-9]+)?`
 
 var mathIndex = regexp.MustCompile(`^([@*]|(-?` + indexDecimal + `|\$[0-9]+|\$?[a-zA-Z_][a-zA-Z_0-9]*)([-+]` + indexDecimal + `)?)$`)
 
+// Inside a group or the true arm of ?: the parser reports the opening
+// delimiter instead of the unexpected '['. Parse just the operand up to
+// the first unconsumed token, using any masks from previous passes.
+func mathSubscriptOffset(src, replayed string, e syntax.ParseError) int {
+	at := int(e.Pos.Offset())
+	switch e.Text {
+	case "[ must follow a name":
+		return at
+	case "reached [ without matching ( with )", "ternary operator missing : after ?":
+		if at >= len(src) || src[at] != '(' && src[at] != '?' {
+			return -1
+		}
+		if len(replayed) <= len(src) {
+			src = replayed + src[len(replayed):]
+		}
+		tail := src[at+1:]
+		expr, err := syntax.NewParser().Arithmetic(strings.NewReader(tail))
+		if err == nil && expr != nil {
+			end := int(expr.End().Offset())
+			if end < len(tail) && tail[end] == '[' {
+				return at + 1 + end
+			}
+		}
+	}
+	return -1
+}
+
 // The arithmetic parser accepts a[i] but rejects $a[i]. Give it a name
 // with the same byte length and require the complete indexed parameter
 // on the final parse. Keep ordinary index expressions in the parser.
@@ -403,7 +430,11 @@ func maskMathName(src string, at int, names, masks map[int]string, searches map[
 		searches[at+1] = true
 	} else {
 		raw, _, ok := strings.Cut(src[at+1:min(len(src), at+4097)], "]")
-		if !ok || !mathIndex.MatchString(raw) {
+		if !ok {
+			return false
+		}
+		lo, hi, span := strings.Cut(raw, ",")
+		if !mathIndex.MatchString(lo) || span && (name == base || !mathIndex.MatchString(hi)) {
 			return false
 		}
 	}

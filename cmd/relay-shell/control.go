@@ -801,7 +801,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		} else if key := nestedKeyIndex(src, at); e.Text == "[ must follow a name" && key != "" && masks[at] == "" {
 			mask = key
 			keyIndexes[at] = mask
-		} else if e.Text == "[ must follow a name" && maskMathName(src, at, mathNames, masks, searches) {
+		} else if open := mathSubscriptOffset(src, in.replayed, e); open >= 0 && masks[open] == "" && maskMathName(src, open, mathNames, masks, searches) {
 			err = replay(syntax.LangBash)
 			continue
 		} else if pos, sub := assignmentSearchAt(src, at); sub != "" && masks[pos] == "" {
