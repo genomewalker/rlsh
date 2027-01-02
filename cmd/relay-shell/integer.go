@@ -592,3 +592,52 @@ func (m *machine) numericInitializer(expr syntax.ArithmExpr) (formatValue, int, 
 	n, err := m.arithmeticNumber(&expand.Config{Env: arithmeticEnv{env, m, &base}}, expr)
 	return n, base, err
 }
+
+// A scalar already declared numeric may be reassigned with an explicit
+// arithmetic update. Leave ordinary numbers and all expanded data on the
+// read-only path, including values which happen to spell an update.
+func assignmentUpdate(w *syntax.Word, value string) syntax.ArithmExpr {
+	if !strings.Contains(value, "++") && !strings.Contains(value, "--") && !strings.Contains(value, "=") {
+		return nil
+	}
+	if !declarationLiteral(literalEscapes(w), value) {
+		return nil
+	}
+	expr, err := parseLet(strings.TrimSpace(value))
+	if err != nil {
+		return nil
+	}
+	writes := false
+	syntax.Walk(expr, func(node syntax.Node) bool {
+		writes = writes || arithmeticWrite(node)
+		return !writes
+	})
+	if !writes {
+		return nil
+	}
+	return expr
+}
+
+func (m *machine) assignmentNumber(env wordEnv, expr syntax.ArithmExpr) (formatValue, int, error) {
+	var base int
+	cfg := &expand.Config{Env: arithmeticEnv{env, m, &base}, NoUnset: m.nounset}
+	n, err := m.arithmeticNumber(cfg, expr)
+	return n, base, err
+}
+
+// A write to an earlier scalar in this list belongs to that pending
+// assignment. Make it visible immediately, without changing the parent
+// value of a command prefix.
+func (e wordEnv) updatePending(name, value string) bool {
+	if item, ok := e.staged[name]; ok && !item.indexed && item.assoc == nil {
+		for i := len(e.pendingScalars) - 1; i >= 0; i-- {
+			if strings.HasPrefix(e.pendingScalars[i], name+"=") {
+				item.value = value
+				e.staged[name] = item
+				e.pendingScalars[i] = name + "=" + value
+				return true
+			}
+		}
+	}
+	return false
+}

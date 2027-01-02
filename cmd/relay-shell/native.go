@@ -1654,6 +1654,7 @@ type redir struct {
 // variable names need to build and sort a complete environment.
 type wordEnv struct {
 	staged         map[string]declItem
+	pendingScalars []string
 	stageWrites    map[string]savedLocal
 	machine        *machine
 	opts           optionState
@@ -2422,6 +2423,57 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		default:
 			return errors.New("unsupported native statement, use rlsh zsh for compatibility")
 		}
+		// A numeric command prefix can itself change a variable. Expand
+		// arguments before those writes and isolate them for external commands.
+		expandedArgs := false
+		expandArgs := func() error {
+			expandedArgs = true
+			var e error
+			preceding = env
+			if len(args) > 0 && (args[0].Lit() == "integer" || args[0].Lit() == "float" || listed("export local readonly typeset declare", args[0].Lit())) {
+				numeric := args[0].Lit() == "integer" || args[0].Lit() == "float"
+				// Declaration values do not undergo pathname expansion.
+				for i, arg := range args {
+					if numeric && i > 0 {
+						// Remove source escapes before expansion and use the same
+						// quoted parts to distinguish literal math from data.
+						arg = literalEscapes(arg)
+						c.numericWords = append(c.numericWords, arg)
+					}
+					value, err := arrayLiteral(cfg, arg)
+					if err != nil {
+						return err
+					}
+					c.argv = append(c.argv, value)
+				}
+			} else if args != nil {
+				c.argv, e = m.commandFields(cfg, args, &c)
+				if e == nil && len(c.argv) == 0 && len(assignments) == 0 {
+					c.argv = []string{":"}
+				}
+			}
+			if e != nil {
+				return e
+			}
+			if len(args) > 0 && len(c.argv) == 0 && len(assignments) == 0 {
+				return errors.New("empty command")
+			}
+			return nil
+		}
+		isolateExternal := func() {
+			if len(c.argv) > 0 && env.stageWrites == nil {
+				name := c.argv[0]
+				external := !m.hasBuiltin(name) && name != "exec" && !m.hasFunction(name)
+				if name == "command" && !m.hasFunction(name) {
+					args, mode, _ := commandOptions(c.argv[1:])
+					external = mode == 0 && len(args) > 0
+				}
+				if c.anonymous == nil && external {
+					isolate()
+				}
+			}
+
+		}
 		// Earlier assignments in the same list are visible to later ones,
 		// but command arguments still expand against the original environment.
 		values := *cfg
@@ -2592,10 +2644,39 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					return err
 				}
 			}
+			var update syntax.ArithmExpr
+			var number formatValue
+			var base int
+			if kind := m.types[a.Name.Value]; c.variant == "" && (isFloatKind(kind) || isIntegerKind(kind)) {
+				update = assignmentUpdate(a.Value, v)
+				if update != nil {
+					var err error
+					if len(args) > 0 && !expandedArgs {
+						if err = expandArgs(); err != nil {
+							return err
+						}
+						isolateExternal()
+						local.stageWrites = env.stageWrites
+					}
+					arithmeticLocal := local
+					arithmeticLocal.pendingScalars = c.env
+					number, base, err = m.assignmentNumber(arithmeticLocal, update)
+					if err != nil && err.Error() == errExpansionDivision.Error() {
+						return errExpansionDivision
+					}
+					if err != nil {
+						return err
+					}
+				}
+			}
 			if c.variant == "" && isFloatKind(m.types[a.Name.Value]) {
-				f, err := m.floatValue(v)
-				if err != nil {
-					return err
+				f := number.number()
+				if update == nil {
+					var err error
+					f, err = m.floatValue(v)
+					if err != nil {
+						return err
+					}
 				}
 				if a.Append {
 					prev, err := m.floatValue(local.rawVariable(a.Name.Value).Str)
@@ -2606,9 +2687,13 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 				v = rawFloat(f)
 			} else if c.variant == "" && isIntegerKind(m.types[a.Name.Value]) {
-				n, base, err := parseIntegerValue(local, v, true)
-				if err != nil {
-					return err
+				n := number.integer()
+				if update == nil {
+					var err error
+					n, base, err = parseIntegerValue(local, v, true)
+					if err != nil {
+						return err
+					}
 				}
 				if a.Append {
 					prev, err := integerNumber(values.Env.Get(a.Name.Value).Str)
@@ -2656,47 +2741,15 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 		}
 		var e error
+		if !expandedArgs {
+			if e = expandArgs(); e != nil {
+				return e
+			}
+			if len(st.Redirs) > 0 {
+				isolateExternal()
+			}
+		}
 		preceding = env
-		if len(args) > 0 && (args[0].Lit() == "integer" || args[0].Lit() == "float" || listed("export local readonly typeset declare", args[0].Lit())) {
-			numeric := args[0].Lit() == "integer" || args[0].Lit() == "float"
-			// Declaration values do not undergo pathname expansion.
-			for i, arg := range args {
-				if numeric && i > 0 {
-					// Remove source escapes before expansion and use the same
-					// quoted parts to distinguish literal math from data.
-					arg = literalEscapes(arg)
-					c.numericWords = append(c.numericWords, arg)
-				}
-				value, err := arrayLiteral(cfg, arg)
-				if err != nil {
-					return err
-				}
-				c.argv = append(c.argv, value)
-			}
-		} else if args != nil {
-			c.argv, e = m.commandFields(cfg, args, &c)
-			if e == nil && len(c.argv) == 0 && len(assignments) == 0 {
-				c.argv = []string{":"}
-			}
-		}
-		if e != nil {
-			return e
-		}
-		if len(args) > 0 && len(c.argv) == 0 && len(assignments) == 0 {
-			return errors.New("empty command")
-		}
-		// External programs expand redirections after the fork in Zsh.
-		if len(st.Redirs) > 0 && len(c.argv) > 0 && env.stageWrites == nil {
-			name := c.argv[0]
-			external := !m.hasBuiltin(name) && name != "exec" && !m.hasFunction(name)
-			if name == "command" && !m.hasFunction(name) {
-				args, mode, _ := commandOptions(c.argv[1:])
-				external = mode == 0 && len(args) > 0
-			}
-			if c.anonymous == nil && external {
-				isolate()
-			}
-		}
 		redirectCfg := *cfg
 		redirectEnv := env
 		for _, r := range st.Redirs {

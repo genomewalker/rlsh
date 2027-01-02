@@ -172,6 +172,15 @@ type numericEvaluator struct {
 	writable bool
 }
 
+func (e numericEvaluator) lookupVar(name string) (string, bool) {
+	if e.stage != nil && e.stage.pendingScalars != nil {
+		if item, ok := e.stage.staged[name]; ok && !item.indexed && item.assoc == nil {
+			return item.value, true
+		}
+	}
+	return e.machine.lookupVar(name)
+}
+
 func (m *machine) floatArithmetic(expr syntax.ArithmExpr, stage *wordEnv) (formatValue, bool, error) {
 	e := numericEvaluator{m, stage, true}
 	if !e.needed(expr, 0) {
@@ -255,11 +264,13 @@ func (e numericEvaluator) storeNumber(name, op string, post bool, old, val forma
 	if isFloatKind(kind) {
 		text = rawFloat(val.f)
 	}
-	if e.stage != nil && e.stage.stageWrites != nil {
-		e.rememberVariable(e.stage.stageWrites, name)
-	}
-	if err := e.assign(name, text, kind); err != nil {
-		return formatValue{}, err
+	if e.stage == nil || !e.stage.updatePending(name, text) {
+		if e.stage != nil && e.stage.stageWrites != nil {
+			e.rememberVariable(e.stage.stageWrites, name)
+		}
+		if err := e.assign(name, text, kind); err != nil {
+			return formatValue{}, err
+		}
 	}
 	if post {
 		return old, nil
@@ -689,7 +700,11 @@ func (m *machine) arithmeticNumber(cfg *expand.Config, expr syntax.ArithmExpr) (
 	if err != nil {
 		return formatValue{}, err
 	}
-	if n, handled, err := m.floatArithmetic(expr, nil); handled {
+	var stage *wordEnv
+	if env, ok := cfg.Env.(arithmeticEnv); ok {
+		stage = &env.wordEnv
+	}
+	if n, handled, err := m.floatArithmetic(expr, stage); handled {
 		return n, err
 	}
 	n, err := arithmetic(cfg, expr)

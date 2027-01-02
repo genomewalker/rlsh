@@ -36,6 +36,9 @@ func (e arithmeticEnv) Set(name string, v expand.Variable) error {
 	if kind := e.Get(name).Kind; kind == expand.Indexed || kind == expand.Associative {
 		return fmt.Errorf("expected a scalar arithmetic variable %q", name)
 	}
+	if e.updatePending(name, v.Str) {
+		return nil
+	}
 	if e.stageWrites != nil {
 		e.shell.rememberVariable(e.stageWrites, name)
 	}
