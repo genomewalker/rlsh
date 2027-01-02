@@ -136,6 +136,31 @@ type machine struct {
 	next                             int
 	pipe                             []string // nil implies a single status equal to $?, empty means no pipeline yet
 }
+// platformScalars follows the platform names used by the system shell.
+// CPUTYPE describes the current CPU, while MACHTYPE is a configure-time
+// value. Apple's universal Zsh retains its x86_64 build target on arm64.
+func platformScalars() map[string]string {
+	cpu := runtime.GOARCH
+	var u unix.Utsname
+	if unix.Uname(&u) == nil {
+		cpu = unix.ByteSliceToString(u.Machine[:])
+	}
+	machine, vendor, system := cpu, "unknown", runtime.GOOS
+	switch runtime.GOOS {
+	case "darwin":
+		machine, vendor = "x86_64", "apple"
+		if major, _, ok := strings.Cut(unix.ByteSliceToString(u.Release[:]), "."); ok {
+			system += major + ".0"
+		}
+	case "linux":
+		system = "linux-gnu"
+		if cpu == "x86_64" || cpu == "i686" || cpu == "i386" {
+			vendor = "pc"
+		}
+	}
+	return map[string]string{"CPUTYPE": cpu, "MACHTYPE": machine, "OSTYPE": system, "VENDOR": vendor}
+}
+
 type exitStatus int
 
 func (e exitStatus) Error() string { return fmt.Sprintf("exit %d", e) }
@@ -277,6 +302,12 @@ func native(home string, args []string) error {
 				if err := os.Setenv("LOGNAME", account.Username); err != nil {
 					return err
 				}
+			}
+		}
+		// Replace inherited platform values, retaining their export flags.
+		for name, value := range platformScalars() {
+			if err := m.setVar(name, value); err != nil {
+				return err
 			}
 		}
 		// The system Zsh 5.9 on macOS resets MODULE_PATH even if it

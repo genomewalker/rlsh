@@ -7,6 +7,16 @@ exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 glob_fixture = "mkdir abc def; touch xN xy x. abcd abc- abc+; ln -s abc link; "
 cases = [
+    ('platform parameter 0', 'print -r -- $+CPUTYPE $+MACHTYPE $+OSTYPE $+VENDOR'),
+    ('platform parameter 1', 'print -r -- ${(t)CPUTYPE} ${(t)MACHTYPE} ${(t)OSTYPE} ${(t)VENDOR}'),
+    ('platform parameter 2', 'print -r -- ${(t)CPUTYPE} ${(t)MACHTYPE} ${(t)OSTYPE} ${(t)VENDOR}'),
+    ('platform parameter 3', 'for x in "$CPUTYPE" "$MACHTYPE" "$OSTYPE" "$VENDOR"; do [[ -n $x && $x != inherited ]] && print reset; done'),
+    ('platform parameter 4', 'unset CPUTYPE MACHTYPE OSTYPE VENDOR; ( print $+CPUTYPE $+MACHTYPE $+OSTYPE $+VENDOR )'),
+    ('platform parameter 5', 'CPUTYPE=one MACHTYPE=two OSTYPE=three VENDOR=four; ( print $CPUTYPE $MACHTYPE $OSTYPE $VENDOR )'),
+    ('platform parameter 6', 'OSTYPE=outer; f(){ local OSTYPE=inner; print $OSTYPE; }; f; print $OSTYPE'),
+    ('platform parameter 7', 'unset VENDOR; VENDOR=updated; typeset -p VENDOR'),
+    ('platform parameter 8', 'CPUTYPE=(one two); print ${(t)CPUTYPE} $CPUTYPE'),
+    ('platform parameter 9', 'MACHTYPE=changed; /usr/bin/printenv MACHTYPE'),
     ('watch lifetime 0', 'unset WATCH; print -r -- "$+WATCH:$+watch:<$WATCH>:<${(j:,:)watch}>:${(t)WATCH}:${(t)watch}"'),
     ('watch lifetime 1', 'unset watch; print -r -- "$+WATCH:$+watch:<$WATCH>:<${(j:,:)watch}>:${(t)WATCH}:${(t)watch}"'),
     ('watch lifetime 2', 'WATCH=a:b; unset WATCH; print -r -- "$+WATCH:$+watch:<$WATCH>:<${(j:,:)watch}>:${(t)WATCH}:${(t)watch}"'),
@@ -19908,6 +19918,13 @@ with tempfile.TemporaryDirectory() as d:
                     run_env.pop('COLUMNS',None)
                 if k.startswith('command hash '):
                     run_env = dict(env, PATH='/bin:/usr/bin')
+                if k.startswith('platform parameter '):
+                    run_env = dict(env)
+                    for name in ('CPUTYPE', 'MACHTYPE', 'OSTYPE', 'VENDOR'):
+                        if k in ('platform parameter 2', 'platform parameter 3', 'platform parameter 7', 'platform parameter 9'):
+                            run_env[name] = 'inherited'
+                        else:
+                            run_env.pop(name, None)
                 if k == 'home parameter 0':
                     run_env = dict(env)
                     run_env.pop('HOME')
