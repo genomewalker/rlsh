@@ -17,7 +17,7 @@ type zrNode struct {
 	branch, action                         bool
 	code, pattern, look, guard, completion string
 	mode                                   byte
-	rx                                     *zMatcher
+	rx, trailing                           *zMatcher
 }
 
 type zrParser struct{ args []string }
@@ -148,7 +148,7 @@ func zrChoices(root *zrNode) []zrPath {
 	return result
 }
 
-func (n *zrNode) match(env wordEnv, s string, bytes bool) ([]int, error) {
+func (n *zrNode) match(env wordEnv, s string, bytes bool, work *int) ([]int, error) {
 	if n.pattern == "[]" {
 		return nil, nil
 	}
@@ -161,19 +161,56 @@ func (n *zrNode) match(env wordEnv, s string, bytes bool) ([]int, error) {
 		if err != nil {
 			return nil, err
 		}
+		if rx.scoped != nil {
+			// A scoped complement cannot supply the regexp capture that
+			// normally identifies the consumed prefix. Test its boundary
+			// explicitly, including the unconsumed lookahead.
+			body, tail := n.pattern, n.look+"*"
+			if bytes {
+				body, tail = matchBytes(body), matchBytes(tail)
+			}
+			rx, err = env.compilePathPattern(body, true, false)
+			if err != nil {
+				return nil, err
+			}
+			trailing, err := env.compilePathPattern(tail, true, false)
+			if err != nil {
+				return nil, err
+			}
+			n.trailing = &trailing
+		}
 		n.rx = &rx
 	}
 	subject := s
 	if bytes {
 		subject = matchBytes(s)
 	}
-	bounds := n.rx.include.FindStringSubmatchIndex(subject)
+	var bounds []int
+	if n.trailing == nil {
+		bounds = n.rx.include.FindStringSubmatchIndex(subject)
+	} else {
+		for end := len(subject); ; {
+			*work -= len(subject) + 1
+			if *work < 0 {
+				return nil, errors.New("pattern search too large")
+			}
+			if n.rx.matches(subject[:end]) && n.trailing.matches(subject[end:]) {
+				bounds = []int{0, len(subject), 0, end}
+				break
+			}
+			if end == 0 {
+				break
+			}
+			_, size := utf8.DecodeLastRuneInString(subject[:end])
+			end -= size
+		}
+	}
 	// An unbalanced component can close the wrapper early and let
 	// an alternative bypass the capture used to advance the cursor.
 	if len(bounds) >= 4 && bounds[2] != 0 {
 		return nil, errors.New("invalid consumption capture")
 	}
-	if len(bounds) < 4 || !n.rx.allowed(subject) {
+	if len(bounds) < 4 || n.trailing == nil && !n.rx.allowed(subject) {
 		return nil, nil
 	}
 	if len(subject) != len(s) {
@@ -283,7 +320,7 @@ func (m *machine) zregexparse(args []string) int {
 			if work < 0 {
 				return fail(3, errors.New("pattern search too large"))
 			}
-			bounds, err := n.match(env, s, bytes)
+			bounds, err := n.match(env, s, bytes, &work)
 			if err != nil {
 				return 3
 			}

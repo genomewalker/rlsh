@@ -89,7 +89,7 @@ func transformGlob(cfg *expand.Config, env wordEnv, p *syntax.ParamExp, flags pa
 	}
 	// Exclusions test the matched text, not the surrounding subject.
 	// Alternation can defeat ungreedy repetition in shortest matches.
-	exact := m.negate || len(m.exclude) > 0 || short && !suffix && strings.Contains(expr, "|")
+	exact := m.scoped != nil || m.negate || len(m.exclude) > 0 || short && !suffix && strings.Contains(expr, "|")
 	if exact {
 		m, err = env.compilePathPattern(expr, env.opts.extendedGlob, false)
 		if err != nil {
@@ -261,13 +261,19 @@ func (m zMatcher) globSpan(s string, prefix, suffix, short, reverse bool, work *
 				return nil, errors.New("pattern search too large")
 			}
 			piece := s[start:end]
-			hit := m.include.FindStringSubmatchIndex(piece)
-			if (hit != nil) != m.negate && m.allowed(piece) {
-				if m.negate {
+			if m.scoped != nil {
+				if m.scoped(piece) {
 					return []int{start, end}, nil
 				}
-				offsetGlobBounds(hit, start)
-				return hit, nil
+			} else {
+				hit := m.include.FindStringSubmatchIndex(piece)
+				if (hit != nil) != m.negate && m.allowed(piece) {
+					if m.negate {
+						return []int{start, end}, nil
+					}
+					offsetGlobBounds(hit, start)
+					return hit, nil
+				}
 			}
 			if suffix {
 				break

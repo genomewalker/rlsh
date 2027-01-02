@@ -104,6 +104,7 @@ func scanGlobGroup(s string, context groupContext, parts *[][2]int) string {
 		case context == testGroup && strings.ContainsRune(" \t=/,+", c):
 		case context == testGroup && c == '\\' && i+1 < len(s) && strings.ContainsRune("$`()|~*?#\\", rune(s[i+1])):
 			i++
+		case c == '@' && context == testGroup && i+1 < len(s) && s[i+1] == '(':
 		case c == '+' && depth > 1:
 		case groupChar(c):
 		default:
@@ -364,6 +365,7 @@ func zPattern(cfg *expand.Config, w *syntax.Word, extended, forced, filename boo
 
 // Preserve operators written in the pattern and quote expanded data.
 func patternText(cfg *expand.Config, w *syntax.Word, forced bool) (string, error) {
+	env, _ := cfg.Env.(wordEnv)
 	var b strings.Builder
 	for i, p := range w.Parts {
 		switch v := p.(type) {
@@ -381,10 +383,10 @@ func patternText(cfg *expand.Config, w *syntax.Word, forced bool) (string, error
 		case *syntax.ExtGlob:
 			s := "(" + v.Pattern.Value + ")"
 			context := argumentGroup
-			if forced {
+			if forced || env.opts.kshGlob {
 				context = testGroup
 			}
-			if globGroup(s, context) != s || v.Op != syntax.GlobZeroOrMore && v.Op != syntax.GlobZeroOrOne {
+			if globGroup(s, context) != s || !env.opts.kshGlob && v.Op != syntax.GlobZeroOrMore && v.Op != syntax.GlobZeroOrOne {
 				return "", fmt.Errorf("unsupported glob group %s", s)
 			}
 			b.WriteString(v.Op.String()[:1] + s)
@@ -411,6 +413,7 @@ func escapeZPattern(s string) string {
 }
 
 type zMatcher struct {
+	scoped   func(string) bool
 	include  *regexp.Regexp
 	negate   bool
 	exclude  []*regexp.Regexp
@@ -419,6 +422,9 @@ type zMatcher struct {
 }
 
 func (m zMatcher) matches(s string) bool {
+	if m.scoped != nil {
+		return m.scoped(s)
+	}
 	return m.include.MatchString(s) != m.negate && m.allowed(s)
 }
 
@@ -679,6 +685,17 @@ func globCasePrefix(s string) int {
 func isGlobCaseFlag(s string) bool { return s != "" && globCasePrefix(s) == len(s) }
 
 func (env wordEnv) compilePatternExpr(s string, extended, fold bool, before, after string) (zMatcher, error) {
+	if env.opts.kshGlob {
+		var scoped bool
+		s, extended, scoped = env.opts.lowerKsh(s, extended)
+		if scoped {
+			// A complement in a concatenation must test only the
+			// substring consumed by the group, including an empty one.
+			env.opts.kshGlob = false
+			fn, err := env.compileFilenamePattern(s, true, fold)
+			return zMatcher{scoped: fn}, err
+		}
+	}
 	initial := globExact
 	if fold {
 		initial = globFold

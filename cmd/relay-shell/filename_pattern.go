@@ -74,10 +74,66 @@ func (env wordEnv) compileFilenamePattern(s string, extended, fold bool) (func(s
 	if err != nil {
 		return nil, err
 	}
-	return func(name string) bool {
-		run := filenameRun{name: name, memo: make(map[filenameStart][]bool)}
-		return run.ends(root, 0)[len(name)]
-	}, nil
+	return root.matches, nil
+}
+
+// When both ends are fixed, complement and alternation can test the
+// subject directly. Peel literal neighbours before looking for splits.
+// Shell parameters can be much larger than filesystem components.
+func (n *filenameExpr) matches(name string) bool {
+	switch n.op {
+	case 0:
+		return n.atom.matches(name)
+	case '^':
+		return !n.parts[0].matches(name)
+	case '|':
+		for _, part := range n.parts {
+			if part.matches(name) {
+				return true
+			}
+		}
+		return false
+	case '~':
+		if !n.parts[0].matches(name) {
+			return false
+		}
+		for _, part := range n.parts[1:] {
+			if part.matches(name) {
+				return false
+			}
+		}
+		return true
+	case '.':
+		parts := n.parts
+		for len(parts) > 1 {
+			if lit, ok := parts[0].literal(); ok {
+				if !strings.HasPrefix(name, lit) {
+					return false
+				}
+				name, parts = name[len(lit):], parts[1:]
+			} else if lit, ok := parts[len(parts)-1].literal(); ok {
+				if !strings.HasSuffix(name, lit) {
+					return false
+				}
+				name, parts = name[:len(name)-len(lit)], parts[:len(parts)-1]
+			} else {
+				break
+			}
+		}
+		if len(parts) == 1 {
+			return parts[0].matches(name)
+		}
+		n = &filenameExpr{op: '.', parts: parts}
+	}
+	run := filenameRun{name: name, memo: make(map[filenameStart][]bool)}
+	return run.ends(n, 0)[len(name)]
+}
+
+func (n *filenameExpr) literal() (string, bool) {
+	if n.op != 0 || n.atom.negate || len(n.atom.exclude) > 0 {
+		return "", false
+	}
+	return n.atom.include.LiteralPrefix()
 }
 
 type filenameExpr struct {
@@ -151,7 +207,11 @@ func (r filenameRun) ends(n *filenameExpr, start int) []bool {
 			out[i] = n.atom.matches(r.name[start:i])
 		}
 	}
-	r.memo[key] = out
+	// Keep the cache bounded even for long scalar patterns with many
+	// possible split points. Uncached offsets remain valid candidates.
+	if len(r.memo) < (8<<20)/(len(out)+64) {
+		r.memo[key] = out
+	}
 	return out
 }
 

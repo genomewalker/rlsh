@@ -679,7 +679,7 @@ func (f searchFlags) scalarOffset(subject, pat string, size int, last bool, env 
 			if err != nil {
 				return -1, err
 			}
-			if m.negate || len(m.exclude) > 0 {
+			if m.scoped != nil || m.negate || len(m.exclude) > 0 {
 				return -1, errors.New("unsupported search subscript")
 			}
 			if match := m.include.FindStringSubmatchIndex(subject); len(match) >= 4 {
@@ -716,7 +716,7 @@ func (f searchFlags) scalarOffset(subject, pat string, size int, last bool, env 
 		if err != nil {
 			return -1, err
 		}
-		if m.negate || len(m.exclude) > 0 {
+		if m.scoped != nil || m.negate || len(m.exclude) > 0 {
 			return -1, errors.New("unsupported search subscript")
 		}
 		matches = m.include.MatchString

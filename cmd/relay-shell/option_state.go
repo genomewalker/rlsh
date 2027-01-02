@@ -11,7 +11,7 @@ type optionState struct {
 	disabledPatterns                                                                                     patternMask
 	bashRematch, bsdEcho, noCaseMatch                                                                    bool
 	allExport, noFunctionArgZero, noHashCmds                                                             bool
-	rcExpandParam, kshAutoload, shGlob                                                                   bool
+	rcExpandParam, kshAutoload, kshGlob, shGlob                                                          bool
 	autoPushd, pushdMinus, pushdIgnoreDups, pushdSilent, pushdToHome                                     bool
 	noCaseGlob, casePaths, numericGlobSort, noClobber, chaseDots, chaseLinks                             bool
 	login, extendedGlob, noPromptPercent, promptBang, noMultios                                          bool
@@ -31,7 +31,7 @@ func (m *machine) applyOptions(o optionState) {
 	m.extra = o
 }
 
-var optionNames = strings.Fields("aliases allexport autopushd badpattern bareglobqual bashrematch bsdecho caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots globstarshort hashcmds hashdirs ignorebraces kshautoload localoptions localpatterns localtraps login magicequalsubst markdirs multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shglob shortloops shortrepeat shwordsplit sunkeyboardhack unset")
+var optionNames = strings.Fields("aliases allexport autopushd badpattern bareglobqual bashrematch bsdecho caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots globstarshort hashcmds hashdirs ignorebraces kshautoload kshglob localoptions localpatterns localtraps login magicequalsubst markdirs multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shglob shortloops shortrepeat shwordsplit sunkeyboardhack unset")
 
 func optionKey(name string) string {
 	return strings.ReplaceAll(strings.ToLower(name), "_", "")
@@ -128,6 +128,8 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 		return &o.promptBang, neg
 	case "rcexpandparam":
 		return &o.rcExpandParam, neg
+	case "kshglob":
+		return &o.kshGlob, neg
 	case "shglob":
 		return &o.shGlob, neg
 	case "shortloops":
@@ -184,7 +186,7 @@ var nativeModes = map[string]bool{
 	"multibyte": true, "multifuncdef": true,
 	"cshjunkiequotes": false, "cshnullglob": false, "errreturn": false,
 	"globassign": false, "globsubst": false, "histsubstpattern": false,
-	"ignoreclosebraces": false, "ksharrays": false, "kshglob": false,
+	"ignoreclosebraces": false, "ksharrays": false,
 	"kshtypeset": false, "octalzeroes": false, "posixbuiltins": false,
 	"posixidentifiers": false, "typesettounset": false,
 	"warncreateglobal": false, "warnnestedvar": false,

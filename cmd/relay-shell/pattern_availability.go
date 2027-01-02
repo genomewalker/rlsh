@@ -60,10 +60,19 @@ func (o optionState) quotePattern(s string) string {
 		return s
 	}
 	var out strings.Builder
-	start := 0
+	start, kshDepth := 0, 0
 	for i := 0; i < len(s); i++ {
+		if n := o.kshOperator(s[i:]); n != 0 {
+			kshDepth++
+			i += n
+			continue
+		}
 		if s[i] == '\\' {
 			i++
+			continue
+		}
+		if kshDepth > 0 && s[i] == ')' {
+			kshDepth--
 			continue
 		}
 		index := slices.Index(patternOperators, s[i:i+1])
@@ -107,7 +116,7 @@ func (env wordEnv) compilePattern(expr string) (zMatcher, error) {
 }
 
 func (o optionState) compilePattern(expr string) (zMatcher, error) {
-	return compileZPattern(o.quotePattern(expr), o.extendedGlob)
+	return (wordEnv{opts: o}).compilePattern(expr)
 }
 
 func patternHasOperators(expr string, extended bool) bool {
@@ -128,4 +137,104 @@ func patternHasOperators(expr string, extended bool) bool {
 		}
 	}
 	return false
+}
+
+// Non-interactive Zsh uses the escaped bang operator for either spelling.
+func (o optionState) kshOperator(s string) int {
+	if !o.kshGlob || len(s) < 2 {
+		return 0
+	}
+	n := 1
+	if len(s) >= 3 && s[0] == '\\' && s[2] == '(' && strings.ContainsRune("!@+", rune(s[1])) {
+		n = 2
+	} else if s[1] != '(' || !strings.ContainsRune("@+?!*", rune(s[0])) {
+		return 0
+	}
+	op := s[n-1 : n+1]
+	if op == "!(" {
+		op = "\\!("
+	}
+	if o.disabledPatterns&(1<<slices.Index(patternOperators, op)) != 0 {
+		return 0
+	}
+	return n
+}
+
+// Translate KSH_GLOB groups to Zsh groups and postfix repetitions.
+// Preserve literal EXTENDED_GLOB characters when the caller disabled it.
+func (o optionState) lowerKsh(s string, extended bool) (string, bool, bool) {
+	if !strings.Contains(s, "(") {
+		return s, extended, false
+	}
+	var b strings.Builder
+	var stack []byte
+	negative, changed := false, false
+	negations := 0
+	wholeNegative := false
+	for i := 0; i < len(s); i++ {
+		if n := o.kshOperator(s[i:]); n > 0 {
+			op := s[i+n-1]
+			changed = true
+			stack = append(stack, op)
+			b.WriteByte('(')
+			if op == '!' {
+				negative = true
+				negations++
+				wholeNegative = i == 0
+				b.WriteString("^(")
+			}
+			i += n
+			continue
+		}
+		c := s[i]
+		switch c {
+		case '\\':
+			if i+1 < len(s) {
+				b.WriteByte(c)
+				i++
+				c = s[i]
+			}
+		case '[':
+			if j := globClassEnd(s[i:]); j >= 0 {
+				b.WriteString(s[i : i+j+1])
+				i += j
+				continue
+			}
+		case '(':
+			stack = append(stack, 0)
+		case ')':
+			if len(stack) > 0 {
+				op := stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+				switch op {
+				case '*':
+					b.WriteString(")#")
+				case '+':
+					b.WriteString(")##")
+				case '?':
+					b.WriteString("|)")
+				case '!':
+					wholeNegative = wholeNegative && i == len(s)-1
+					b.WriteString("))")
+				default:
+					b.WriteByte(')')
+				}
+				continue
+			}
+		case '#', '^', '~':
+			if !extended {
+				b.WriteByte('\\')
+			}
+		}
+		b.WriteByte(c)
+	}
+	if !changed {
+		return s, extended, false
+	}
+	// A single whole-pattern complement can use the regex engine
+	// directly, without enumerating possible substring boundaries.
+	if negations == 1 && wholeNegative && len(stack) == 0 {
+		return b.String()[1 : b.Len()-1], true, false
+	}
+	return b.String(), true, negative
 }
