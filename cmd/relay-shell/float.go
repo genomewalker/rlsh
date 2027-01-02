@@ -334,6 +334,7 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) 
 	if !writes && !nested && !params {
 		return expr, nil
 	}
+	var irregular map[*syntax.Word]string
 	var visit func(*syntax.Word) (syntax.ArithmExpr, error)
 	visit = func(x *syntax.Word) (syntax.ArithmExpr, error) {
 		if p := arithmeticElement(x); p != nil && p.Short && p.Dollar == p.Param.ValuePos {
@@ -352,6 +353,28 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) 
 			}
 			return x, nil
 		}
+		if p := arithmeticElement(x); p != nil && m.assoc[p.Param.Value] == nil && !arithmeticWrite(p.Index) {
+			local := *cfg
+			if e, ok := cfg.Env.(arithmeticEnv); ok {
+				local.Env = e.wordEnv
+			}
+			vals, _, _, err := arrayParam(&local, p, nil, true, false, nil)
+			if err != nil {
+				return nil, err
+			}
+			value := strings.Join(vals, " ")
+			value = strings.TrimSpace(value)
+			if value == "" || strings.ContainsAny(value, " \t\n") {
+				if irregular == nil {
+					irregular = make(map[*syntax.Word]string)
+				}
+				irregular[x] = value
+				return x, nil
+			}
+			if v := numericLiteral(value); v != nil {
+				return v, nil
+			}
+		}
 		if v, err := arithmeticLength(cfg, x); err != nil || v != x {
 			return v, err
 		}
@@ -367,7 +390,11 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) 
 		}
 		return nestedArithmeticWord(cfg, arithmeticText, x)
 	}
-	return mapArithmeticWords(expr, visit)
+	prepared, err := mapArithmeticWords(expr, visit)
+	if err != nil || len(irregular) == 0 {
+		return prepared, err
+	}
+	return resolveMathFields(prepared, irregular)
 }
 
 func (m *machine) arithmeticParam(x *syntax.Word) *syntax.Word {
@@ -383,6 +410,13 @@ func (m *machine) arithmeticParam(x *syntax.Word) *syntax.Word {
 	} else {
 		return x
 	}
+	if v := numericLiteral(value); v != nil {
+		return v
+	}
+	return x
+}
+
+func numericLiteral(value string) *syntax.Word {
 	if n, err := integerNumber(value); err == nil {
 		return mathLiteral(strconv.Itoa(n))
 	}
@@ -391,7 +425,7 @@ func (m *machine) arithmeticParam(x *syntax.Word) *syntax.Word {
 			return mathLiteral(value)
 		}
 	}
-	return x
+	return nil
 }
 
 func arithmeticText(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
@@ -599,4 +633,89 @@ func (m *machine) arithmeticNumber(cfg *expand.Config, expr syntax.ArithmExpr) (
 	}
 	n, err := arithmetic(cfg, expr)
 	return formatValue{i: n}, err
+}
+
+// Empty expansions can leave an operator without an operand. Two
+// adjacent numeric fields lack an operator, even in a skipped arm.
+// Read the source operators and gaps for diagnostics only. No expanded
+// string is ever submitted to a parser.
+func resolveMathFields(expr syntax.ArithmExpr, fields map[*syntax.Word]string) (syntax.ArithmExpr, error) {
+	var tail strings.Builder
+	var end uint
+	missing, extra := false, false
+	emit := func(at uint, s string) {
+		if tail.Len() > 10 || !missing && !extra {
+			return
+		}
+		if at > end {
+			tail.WriteString(strings.Repeat(" ", int(min(at-end, 11))))
+		}
+		tail.WriteString(s[:min(len(s), 14)])
+		end = at + uint(len(s))
+	}
+	var walk func(syntax.ArithmExpr)
+	walk = func(n syntax.ArithmExpr) {
+		if tail.Len() > 10 {
+			return
+		}
+		switch x := n.(type) {
+		case *syntax.BinaryArithm:
+			walk(x.X)
+			emit(x.OpPos.Offset(), x.Op.String())
+			walk(x.Y)
+		case *syntax.UnaryArithm:
+			if !x.Post {
+				emit(x.OpPos.Offset(), x.Op.String())
+			}
+			walk(x.X)
+			if x.Post {
+				emit(x.OpPos.Offset(), x.Op.String())
+			}
+		case *syntax.ParenArithm:
+			emit(x.Lparen.Offset(), "(")
+			walk(x.X)
+			emit(x.Rparen.Offset(), ")")
+		case *syntax.Word:
+			value, ok := fields[x]
+			if missing || extra {
+				if !ok {
+					value = x.Lit()
+				}
+				emit(x.Pos().Offset(), value)
+				end = x.End().Offset()
+				return
+			}
+			if !ok {
+				return
+			}
+			if value == "" {
+				missing = true
+			} else {
+				extra = true
+				rest := strings.TrimLeft(value[strings.IndexAny(value, " \t\n"):], " \t\n")
+				tail.WriteString(rest[:min(len(rest), 14)])
+			}
+			end = x.End().Offset()
+		}
+	}
+	walk(expr)
+	if extra {
+		return nil, fmt.Errorf("bad math expression: operator expected at %c%s'", 96, mathErrorTail(tail.String()))
+	}
+	rest := strings.TrimLeft(tail.String(), " ")
+	if _, standalone := expr.(*syntax.Word); rest == "" && !standalone {
+		return nil, fmt.Errorf("bad math expression: operand expected at end of string")
+	}
+	if rest != "" && rest[0] != '+' && rest[0] != '-' {
+		return nil, fmt.Errorf("bad math expression: operand expected at %c%s'", 96, mathErrorTail(rest))
+	}
+	return mapArithmeticWords(expr, func(w *syntax.Word) (syntax.ArithmExpr, error) {
+		if v, ok := fields[w]; ok {
+			if v != "" {
+				return nil, errInteger
+			}
+			return mathLiteral("0"), nil
+		}
+		return w, nil
+	})
 }

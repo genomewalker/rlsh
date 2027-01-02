@@ -438,7 +438,7 @@ func maskMathName(src string, at int, names, masks map[int]string, searches map[
 			return false
 		}
 		lo, hi, span := strings.Cut(raw, ",")
-		if !mathIndex.MatchString(lo) || span && (name == base || !mathIndex.MatchString(hi)) {
+		if !mathIndex.MatchString(lo) || span && !mathIndex.MatchString(hi) {
 			return false
 		}
 	}
@@ -455,12 +455,9 @@ func restoreMathName(p *syntax.ParamExp, names map[int]string) {
 	if name != "" && p.Short && p.Index != nil && p.Param.Value == strings.Repeat("_", width)+base {
 		p.Param.Value = base
 		p.Param.ValuePos = syntax.NewPos(start.Offset()+uint(width), start.Line(), start.Col()+uint(width))
-		if base != name {
-			// A short indexed expression prints as a bare a[i] without
-			// the length operator. Preserve it in child commands by
-			// printing the equivalent braced form, ending at the ']'.
-			p.Length, p.Short, p.Rbrace = true, false, p.Index.End()
-		}
+		// The printer treats a short indexed expression as a bare
+		// a[i]. Keep the explicit expansion in child commands.
+		p.Length, p.Short, p.Rbrace = base != name, false, p.Index.End()
 		delete(names, at)
 	}
 }
