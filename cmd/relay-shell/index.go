@@ -220,7 +220,31 @@ func indexFields(cfg *expand.Config, expr syntax.ArithmExpr) (syntax.ArithmExpr,
 // Arithmetic expansions run before the surrounding bound, including
 // expansions inside unselected branches. Substitute only checked numbers
 // and copy the path to each replacement so function bodies stay reusable.
-func sliceOperand(cfg *expand.Config, x *syntax.Word, depth int) (syntax.ArithmExpr, error) {
+type boundExpansion struct {
+	cfg  *expand.Config
+	mode indexMode
+}
+
+func (e *boundExpansion) number(p *syntax.ArithmExp, depth int) (string, error) {
+	inner, err := orderArithmetic(p.X, depth+1, e, useCPrecedences(e.cfg))
+	if err != nil {
+		return "", err
+	}
+	v, err := evalIndex(e.cfg, inner, depth+1, false, e.mode)
+	if err != nil {
+		if errors.Is(err, errDivisionByZero) {
+			return "", errExpansionDivision
+		}
+		return "", err
+	}
+	if v.real {
+		// Keep integral-valued floats real for subsequent division.
+		return strconv.FormatFloat(v.f, 'e', -1, 64), nil
+	}
+	return strconv.Itoa(v.i), nil
+}
+
+func (e *boundExpansion) operand(x *syntax.Word, depth int) (syntax.ArithmExpr, error) {
 	if len(x.Parts) != 1 {
 		return nil, errIndex
 	}
@@ -228,21 +252,50 @@ func sliceOperand(cfg *expand.Config, x *syntax.Word, depth int) (syntax.ArithmE
 	case *syntax.Lit, *syntax.ParamExp:
 		return x, nil
 	case *syntax.ArithmExp:
-		inner, err := orderArithmetic(p.X, depth+1, cfg, useCPrecedences(cfg))
+		n, err := e.number(p, depth)
 		if err != nil {
 			return nil, err
 		}
-		v, err := evalIndex(cfg, inner, depth+1, false, sliceArithmetic)
-		if err != nil {
-			return nil, err
-		}
-		if v.real {
-			// Keep integral-valued floats real for subsequent division.
-			return mathLiteral(strconv.FormatFloat(v.f, 'e', -1, 64)), nil
-		}
-		return mathLiteral(strconv.Itoa(v.i)), nil
+		return mathLiteral(n), nil
 	}
-	return nil, errIndex
+	if e.mode == sliceArithmetic {
+		return nil, errIndex
+	}
+	// Preserve the outer quotes and validate the resulting literal with
+	// the same grammar as a plain quoted assignment subscript.
+	q, ok := x.Parts[0].(*syntax.DblQuoted)
+	if !ok || q.Dollar {
+		return x, nil
+	}
+	if len(q.Parts) == 1 {
+		if _, literal := q.Parts[0].(*syntax.Lit); literal {
+			return x, nil
+		}
+	}
+	var text strings.Builder
+	for _, part := range q.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			if len(p.Value) > 4096-text.Len() {
+				return nil, errIndex
+			}
+			text.WriteString(p.Value)
+		case *syntax.ArithmExp:
+			n, err := e.number(p, depth)
+			if err != nil {
+				return nil, err
+			}
+			text.WriteString(n)
+		default:
+			return nil, errIndex
+		}
+		if text.Len() > 4096 {
+			return nil, errIndex
+		}
+	}
+	quoted := *q
+	quoted.Parts = mathLiteral(text.String()).Parts
+	return &syntax.Word{Parts: []syntax.WordPart{&quoted}}, nil
 }
 
 // Floating division and remainder by zero can produce infinities
@@ -286,7 +339,12 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 	}
 	if depth == 0 && !mode.slice() {
 		var err error
-		expr, err = orderArithmetic(expr, 0, nil, useCPrecedences(cfg))
+		var bounds *boundExpansion
+		if mode == assignmentIndex {
+			// Nested arithmetic is read-only, even for an assignment.
+			bounds = &boundExpansion{cfg, elementIndex}
+		}
+		expr, err = orderArithmetic(expr, 0, bounds, useCPrecedences(cfg))
 		if err != nil {
 			return zero, err
 		}
@@ -304,7 +362,7 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 		switch p := x.Parts[0].(type) {
 		case *syntax.Lit:
 			raw = p.Value
-			// Only sliceOperand emits positionless numeric tokens.
+			// Only bound expansion emits positionless numeric tokens.
 			if mode.slice() && !p.Pos().IsValid() && (raw == "+Inf" || raw == "-Inf" || raw == "NaN") {
 				f, _ := strconv.ParseFloat(raw, 64)
 				return formatValue{f: f, real: true}, nil

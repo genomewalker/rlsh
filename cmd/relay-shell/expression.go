@@ -1051,8 +1051,8 @@ func useCPrecedences(cfg *expand.Config) bool {
 }
 
 // Order the final expression after parameter expansion has supplied any
-// additional operands. Keep words opaque outside slice expansion.
-func orderArithmetic(expr syntax.ArithmExpr, depth int, slice *expand.Config, cPrecedences bool) (syntax.ArithmExpr, error) {
+// additional operands. Keep words opaque unless a bound needs expansion.
+func orderArithmetic(expr syntax.ArithmExpr, depth int, bounds *boundExpansion, cPrecedences bool) (syntax.ArithmExpr, error) {
 	if depth > 64 {
 		return nil, errIndex
 	}
@@ -1060,16 +1060,16 @@ func orderArithmetic(expr syntax.ArithmExpr, depth int, slice *expand.Config, cP
 		// Ordinary integer arithmetic permits long chains. Preserve the
 		// existing depth budget for indices and read-only evaluators.
 		if depth < 0 {
-			return orderArithmetic(e, depth, slice, cPrecedences)
+			return orderArithmetic(e, depth, bounds, cPrecedences)
 		}
-		return orderArithmetic(e, depth+1, slice, cPrecedences)
+		return orderArithmetic(e, depth+1, bounds, cPrecedences)
 	}
 	switch x := expr.(type) {
 	case *syntax.Word:
-		if slice == nil {
+		if bounds == nil {
 			return expr, nil
 		}
-		return sliceOperand(slice, x, depth)
+		return bounds.operand(x, depth)
 	case *syntax.ParenArithm:
 		v, err := child(x.X)
 		if err != nil || v == x.X {
@@ -1090,7 +1090,7 @@ func orderArithmetic(expr syntax.ArithmExpr, depth int, slice *expand.Config, cP
 		// A decimal exponent sign is part of the operand. Reconnect it
 		// before moving shifts or bitwise operators across that token.
 		if joined, ok := signedExponent(x); ok {
-			return orderArithmetic(joined, depth, slice, cPrecedences)
+			return orderArithmetic(joined, depth, bounds, cPrecedences)
 		}
 		a, err := child(x.X)
 		if err != nil {

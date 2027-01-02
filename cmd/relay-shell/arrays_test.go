@@ -70,6 +70,20 @@ func TestFatalAssignmentIndex(t *testing.T) {
 	}
 }
 
+func TestNestedAssignmentArithmeticGuards(t *testing.T) {
+	for _, idx := range []string{
+		"$((i++))", "$((i=2))", "$((key))", "$((1?key:2))", "$((65537))", "$((1<<32))",
+		"$((1.0/0))", "$((0.0/0))", "$((1+$(print 1)))", "$(($((i++))+1))",
+		`"$((i++))"`, `"$((key)) + 1"`, `"$((1)) + $(print 1)"`,
+	} {
+		src := "a=(a b); i=1; key='i++'; a[" + idx + "]=X; print -r -- \"$i\" \"$#a\" \"$a[1,2]\""
+		out, status, err := runCaseProgram(t, src)
+		if err != nil || status != 0 || out != "1 2 a b\n" {
+			t.Errorf("index %q: got %q status %d err %v", idx, out, status, err)
+		}
+	}
+}
+
 func TestAssignmentIndexBranchGuards(t *testing.T) {
 	for _, idx := range []string{"1?i++:1", "1?(i=2):1", "key==1", "1?key:2", "1?65537:2", `"1?(i=2):1"`, `"1?i++:1"`, `"1?1<<32:1"`, `"1&&key"`, `"1?key:1"`} {
 		src := "a=(a b); i=1; key='i++'; a[" + idx + "]=X; print -r -- \"$i\" \"$#a\" \"$a[1,2]\""
