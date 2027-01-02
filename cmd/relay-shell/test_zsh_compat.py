@@ -7,6 +7,21 @@ exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 glob_fixture = "mkdir abc def; touch xN xy x. abcd abc- abc+; ln -s abc link; "
 cases = [
+    ('shell inventory 0', 'print ${(t)signals} ${#signals} $signals'),
+    ('shell inventory 1', 'signals[1]=edited; print $signals[1]; kill -l; unset signals; print $+signals'),
+    ('shell inventory 2', 'print $parameters[signals]; ( signals=(x); print $signals ); print $signals[1] $signals[-1]'),
+    ('shell inventory 3', 'print ${(t)TRY_BLOCK_ERROR} ${(t)TRY_BLOCK_INTERRUPT} $TRY_BLOCK_ERROR $TRY_BLOCK_INTERRUPT'),
+    ('shell inventory 4', 'print $parameters[TRY_BLOCK_ERROR] $parameters[TRY_BLOCK_INTERRUPT]'),
+    ('shell inventory 5', 'print ${(ok)parameters[(I)*functions*]}'),
+    ('shell inventory 6', 'print ${(kv)parameters[(I)WATCH]} ${(kv)parameters[(I)watch]}; zmodload -e zsh/watch; print $?'),
+    ('shell inventory 7', 'print ${(kv)parameters[(I)keymaps]}; print $parameters[keymaps] $keymaps'),
+    ('shell inventory 8', 'print ${(t)keymaps} $keymaps; bindkey -N testing; print $keymaps; unset keymaps; print $+keymaps'),
+    ('shell inventory 9', 'bindkey -N alpha; bindkey -N beta; bindkey -N example; bindkey -N testing; print $keymaps; bindkey -N test; print $keymaps; bindkey -D testing; print $keymaps'),
+    ('shell inventory 10', 'bindkey -A emacs alt; print $keymaps; (bindkey -N inner; print $keymaps); print $keymaps; bindkey -d; print $keymaps'),
+    ('shell inventory 11', 'unset keymaps; print $+keymaps'),
+    ('shell inventory 12', 'print $keymaps; keymaps=(foo); print end'),
+    ('shell inventory 13', 'print $+keymaps; zmodload -e zsh/zleparameter; print $?; zmodload -e zsh/zle; print $?'),
+    ('shell inventory 14', 'bindkey -N a; bindkey -N b; bindkey -N c; bindkey -A a ab; bindkey -N d; bindkey -N e; print $keymaps; bindkey -D a; print $keymaps'),
     ('editor characters sun 0', 'KEYBOARD_HACK=x; setopt sunkeyboardhack; print -r -- "${+KEYBOARD_HACK}:<$KEYBOARD_HACK>:$options[sunkeyboardhack]:$-"; (print -r -- "${+KEYBOARD_HACK}:<$KEYBOARD_HACK>:$options[sunkeyboardhack]:$-"); /usr/bin/env | grep ^KEYBOARD_HACK= || :'),
     ('editor characters sun 1', 'KEYBOARD_HACK=x; unsetopt sunkeyboardhack; print -r -- "${+KEYBOARD_HACK}:<$KEYBOARD_HACK>:$options[sunkeyboardhack]:$-"; (print -r -- "${+KEYBOARD_HACK}:<$KEYBOARD_HACK>:$options[sunkeyboardhack]:$-"); /usr/bin/env | grep ^KEYBOARD_HACK= || :'),
     ('editor characters sun 2', 'KEYBOARD_HACK=x; set -L; print -r -- "${+KEYBOARD_HACK}:<$KEYBOARD_HACK>:$options[sunkeyboardhack]:$-"; (print -r -- "${+KEYBOARD_HACK}:<$KEYBOARD_HACK>:$options[sunkeyboardhack]:$-"); /usr/bin/env | grep ^KEYBOARD_HACK= || :'),

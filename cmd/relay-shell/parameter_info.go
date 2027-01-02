@@ -97,7 +97,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		}
 	case "dirstack", "nameddirs":
 		special, hidden = true, true
-	case "zsh_scheduled_events", "reswords", "dis_reswords", "funcstack", "funcfiletrace", "funcsourcetrace", "functrace":
+	case "keymaps", "zsh_scheduled_events", "reswords", "dis_reswords", "funcstack", "funcfiletrace", "funcsourcetrace", "functrace":
 		if e.machine != nil && e.machine.dynamicArrayParameter(name) {
 			special, hidden, readonly = true, true, true
 		}
@@ -109,7 +109,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		kind, special, readonly = "integer", true, true
 	case "OPTARG":
 		special = true
-	case "SECONDS", "HISTSIZE", "SAVEHIST", "SHLVL", "OPTIND", "UID", "GID", "EUID", "EGID":
+	case "TRY_BLOCK_ERROR", "TRY_BLOCK_INTERRUPT", "SECONDS", "HISTSIZE", "SAVEHIST", "SHLVL", "OPTIND", "UID", "GID", "EUID", "EGID":
 		kind, special = "integer", true
 	case "ARGC", "PPID", "status", "?", "#", "$", "!", subshellLevel:
 		kind, special, readonly = "integer", true, true
@@ -210,6 +210,15 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 		if k == shellVarsKey || k == "" || startsWithDigit(k) && k != "0" {
 			return
 		}
+		// An autoload placeholder appears in a scan without loading
+		// its module. An explicit subscript still requests the value.
+		if !single && !e.machine.localParameter(k) {
+			if watchName(k) && e.machine.loadedModules["zsh/watch"] == nil ||
+				k == "keymaps" && e.machine.dynamicArrayParameter(k) && e.machine.lazyParams[k] == paramUnloaded {
+				table[k] = "undefined"
+				return
+			}
+		}
 		var v expand.Variable
 		switch k {
 		case "galiases", "saliases", "aliases", "dis_aliases", "dis_galiases", "dis_saliases":
@@ -222,7 +231,7 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 			if !v.IsSet() {
 				return
 			}
-		case "zsh_scheduled_events", "reswords", "dis_reswords", "funcstack", "funcfiletrace", "funcsourcetrace", "functrace":
+		case "keymaps", "zsh_scheduled_events", "reswords", "dis_reswords", "funcstack", "funcfiletrace", "funcsourcetrace", "functrace":
 			if !single && e.machine.dynamicArrayParameter(k) {
 				v = expand.Variable{Set: true, Kind: expand.Indexed}
 			} else {
@@ -270,7 +279,7 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 		k, _, _ := strings.Cut(pair, "=")
 		add(k)
 	}
-	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv ARGC PPID status pipestatus zsh_scheduled_events reswords dis_reswords funcstack funcfiletrace funcsourcetrace functrace aliases galiases saliases dis_aliases dis_galiases dis_saliases builtins dis_builtins commands functions functions_source options widgets termcap terminfo history HISTCMD HISTSIZE SAVEHIST modules parameters COLUMNS LINES LINENO OPTIND OPTARG") {
+	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv ARGC PPID status pipestatus TRY_BLOCK_ERROR TRY_BLOCK_INTERRUPT WATCH watch keymaps zsh_scheduled_events reswords dis_reswords funcstack funcfiletrace funcsourcetrace functrace aliases galiases saliases dis_aliases dis_galiases dis_saliases builtins dis_builtins commands functions dis_functions functions_source dis_functions_source options widgets termcap terminfo history HISTCMD HISTSIZE SAVEHIST modules parameters COLUMNS LINES LINENO OPTIND OPTARG") {
 		add(k)
 	}
 	return table

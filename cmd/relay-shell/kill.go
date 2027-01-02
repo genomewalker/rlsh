@@ -10,6 +10,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+func signalNames() []string {
+	var names []string
+	for i := 1; i < 128; i++ {
+		if name := killSignalName(i); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 func killSignalName(n int) string {
 	if n <= 0 || n > 127 {
 		return ""
@@ -60,13 +70,7 @@ func (m *machine) kill(args []string) int {
 		switch opt {
 		case "-l":
 			if len(args) == 0 {
-				var names []string
-				for i := 1; i < 128; i++ {
-					if name := killSignalName(i); name != "" {
-						names = append(names, name)
-					}
-				}
-				fmt.Println(strings.Join(names, " "))
+				fmt.Println(strings.Join(signalNames(), " "))
 				return 0
 			}
 			for _, arg := range args {

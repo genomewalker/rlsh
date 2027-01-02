@@ -23,8 +23,11 @@ type keyMap struct {
 	Changes map[string]keyBinding
 }
 type keyMaps struct {
-	Names  map[string]string
-	Tables map[string]*keyMap
+	// Keymaps are enumerated by hash bucket, newest collision first.
+	Order   []string
+	Buckets uint32
+	Names   map[string]string
+	Tables  map[string]*keyMap
 }
 
 func keyHex(s string) string   { return hex.EncodeToString([]byte(s)) }
@@ -71,10 +74,43 @@ func (m *machine) initKeys() {
 		s.Tables[name] = &keyMap{Base: name}
 	}
 	s.Names["main"] = "emacs"
+	s.Order = strings.Fields("visual viopp command .safe vicmd main isearch viins emacs")
+	s.Buckets = 7
 	m.keys = s
 }
 
+func (s *keyMaps) namesInOrder() []string {
+	if s.Buckets == 0 {
+		// Child state from a shell predating the order metadata.
+		s.Buckets = 7
+		s.Order = slices.Sorted(maps.Keys(s.Names))
+		s.sortNames()
+	}
+	return slices.Clone(s.Order)
+}
+
+func (s *keyMaps) sortNames() {
+	slices.SortStableFunc(s.Order, func(a, b string) int {
+		return int(parameterHash(a)%s.Buckets) - int(parameterHash(b)%s.Buckets)
+	})
+}
+
+func (s *keyMaps) addName(name, id string) {
+	s.Order = append([]string{name}, s.namesInOrder()...)
+	s.Names[name] = id
+	s.sortNames()
+	// Rehashing walks the old chains and prepends each entry.
+	if len(s.Order) >= 2*int(s.Buckets) {
+		s.Buckets *= 4
+		slices.Reverse(s.Order)
+		s.sortNames()
+	}
+}
+
 func (s *keyMaps) remove(name string) {
+	if i := slices.Index(s.Order, name); i >= 0 {
+		s.Order = slices.Delete(s.Order, i, i+1)
+	}
 	id := s.Names[name]
 	delete(s.Names, name)
 	if id != name {
@@ -334,7 +370,7 @@ func (m *machine) bindkey(args []string) error {
 			if op == 'A' {
 				if s.Names[dst] != s.Names[src] {
 					s.remove(dst)
-					s.Names[dst] = s.Names[src]
+					s.addName(dst, s.Names[src])
 				}
 				return nil
 			}
@@ -342,7 +378,7 @@ func (m *machine) bindkey(args []string) error {
 			t.Changes = maps.Clone(t.Changes)
 		}
 		s.remove(dst)
-		s.Names[dst] = dst
+		s.addName(dst, dst)
 		s.Tables[dst] = &t
 		return nil
 	}
@@ -353,7 +389,7 @@ func (m *machine) bindkey(args []string) error {
 	if sel == 'e' || sel == 'v' {
 		if s.Names["main"] != s.Names[name] {
 			s.remove("main")
-			s.Names["main"] = s.Names[name]
+			s.addName("main", s.Names[name])
 		}
 		if op == 0 {
 			return nil

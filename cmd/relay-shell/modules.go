@@ -17,7 +17,7 @@ var moduleFeatures = map[string][]string{
 	"zsh/termcap":       {"b:echotc", "p:termcap"},
 	"zsh/terminfo":      {"b:echoti", "p:terminfo"},
 	"zsh/zle":           {"b:bindkey", "b:vared", "b:zle"},
-	"zsh/zleparameter":  {"p:widgets"},
+	"zsh/zleparameter":  {"p:widgets", "p:keymaps"},
 	"zsh/compctl":       {"b:compcall", "b:compctl"},
 	"zsh/computil":      {"b:comptags", "b:comptry", "b:compfiles", "b:compquote", "b:comparguments", "b:compvalues", "b:compgroups", "b:compdescribe"},
 	"zsh/complete":      {"b:compadd", "b:compset"},

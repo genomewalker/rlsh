@@ -295,6 +295,12 @@ func native(home string, args []string) error {
 				return err
 			}
 		}
+		// This is an ordinary, mutable snapshot. Changes must not affect
+		// kill -l or signal dispatch.
+		names := append([]string{"EXIT"}, signalNames()...)
+		if err := m.setArray("signals", append(names, "ZERR", "DEBUG")); err != nil {
+			return err
+		}
 		// Empty defaults have zero entries. An inherited empty scalar
 		// represents one empty entry instead.
 		for _, name := range []string{"CDPATH", "FIGNORE", "MAILPATH", "MANPATH", "PSVAR"} {
@@ -1772,7 +1778,9 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 		e.machine.loadParameter(name)
 	}
 	if e.machine != nil && e.machine.dynamicArrayParameter(name) {
-		e.machine.loadParameter(name)
+		if name != "keymaps" {
+			e.machine.loadParameter(name)
+		}
 		return expand.Variable{Set: true, Kind: expand.Indexed, List: e.machine.dynamicArrayValues(name)}
 	}
 	switch name {
