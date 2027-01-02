@@ -264,6 +264,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	arrayAppends := map[int]bool{}
 	arraySlices := map[int]int{}
 	modifierMasks := map[int]bool{}
+	emptyIndexes := map[int]bool{}
 	chains := map[int]int{}
 	var breaks []testBreak
 	var closerCommands bool
@@ -571,6 +572,14 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 				err = replay(syntax.LangBash)
 				continue
 			}
+		}
+		// Defer [] until expansion, when we know whether the key
+		// belongs to a map and whether the reference was quoted.
+		if e.Text == "[ must be followed by an expression" && strings.HasPrefix(src[at:], "[]") {
+			masks[at] = "[]"
+			emptyIndexes[at+2] = true
+			err = replay(syntax.LangBash)
+			continue
 		}
 		// Bash only allows subscripts on identifiers. Use a same-width
 		// name for a braced positional and restore it on the parameter
@@ -1306,6 +1315,13 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 					}
 				}
 				end := int(b.Param.End().Offset())
+				if emptyIndexes[end] && !b.Short && b.Index == nil && strings.HasSuffix(b.Param.Value, "__") && len(b.Param.Value) > 2 {
+					b.Param.Value = strings.TrimSuffix(b.Param.Value, "__")
+					b.Param.ValueEnd = syntax.NewPos(uint(end-2), b.Param.End().Line(), b.Param.End().Col()-2)
+					at := syntax.NewPos(uint(end-1), b.Param.End().Line(), b.Param.End().Col()+1)
+					b.Index = &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{ValuePos: at, ValueEnd: at}}}
+					delete(emptyIndexes, end)
+				}
 				if _, ok := chains[end]; ok {
 					src := in.source.String()
 					start := end
@@ -1390,6 +1406,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	}
 	if (len(suffix) > 0 || len(separators) > 0) && err == nil {
 		err = errors.New("invalid background operator")
+	}
+	if len(emptyIndexes) > 0 && err == nil {
+		err = errors.New("invalid subscript")
 	}
 	if len(chains) > 0 && err == nil {
 		err = errors.New("invalid subscript chain")

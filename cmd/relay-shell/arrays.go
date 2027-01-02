@@ -720,7 +720,18 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 	// treating a literal key as the name of an arithmetic variable.
 	missingTest := !v.IsSet() && flags.has("+")
 	var cut *wordCut
-	if search != "" {
+	if w, ok := p.Index.(*syntax.Word); ok && len(w.Parts) == 1 && w.Lit() == "" && w.Pos() == w.End() || p.Short && strings.HasPrefix(suffix, "[]") {
+		if quoted {
+			return nil, 0, false, declarationError{"", "invalid subscript"}
+		}
+		if !assoc {
+			return nil, 0, false, errEmptyIndex
+		}
+		literalKey = true
+		if p.Short {
+			used += 2
+		}
+	} else if search != "" {
 		if p.Short {
 			used += len(search) + 2
 		}

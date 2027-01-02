@@ -23,7 +23,7 @@ func indexText(cfg *expand.Config, expr syntax.ArithmExpr, direct bool) (string,
 		direct = true
 	}
 	bound := func(x syntax.ArithmExpr) (string, error) {
-		n, err := evalIndex(cfg, x, 0, direct)
+		n, err := evalIndex(cfg, x, 0, direct, true)
 		return strconv.Itoa(n.integer()), err
 	}
 	if w, ok := expr.(*syntax.Word); ok && (w.Lit() == "@" || w.Lit() == "*") {

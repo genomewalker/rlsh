@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 )
 
+var errEmptyIndex = declarationError{"", "bad math expression: empty string"}
 var errIndex = errors.New("invalid or oversized array index")
 
 // Restrict every intermediate to signed 32 bits. Products and left shifts
@@ -65,17 +66,19 @@ func updateIndexCounter(cfg *expand.Config, u *syntax.UnaryArithm) (formatValue,
 }
 
 func indexValue(cfg *expand.Config, expr syntax.ArithmExpr, depth int) (formatValue, error) {
-	return evalIndex(cfg, expr, depth, false)
+	return evalIndex(cfg, expr, depth, false, false)
 }
 
 // Only direct parameter expansions opt into counter updates. Assignment
 // bounds, indirect names and arithmetic from stored text stay restricted.
-func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct bool) (formatValue, error) {
+func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct, read bool) (formatValue, error) {
 	var zero formatValue
 	if depth > 64 {
 		return zero, errIndex
 	}
-	eval := func(child syntax.ArithmExpr) (formatValue, error) { return evalIndex(cfg, child, depth+1, direct) }
+	eval := func(child syntax.ArithmExpr) (formatValue, error) {
+		return evalIndex(cfg, child, depth+1, direct, read)
+	}
 	switch x := expr.(type) {
 	case *syntax.Word:
 		if len(x.Parts) != 1 {
@@ -106,6 +109,9 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 				v = cfg.Env.Get(raw)
 			}
 			if !v.IsSet() && cfg.NoUnset {
+				if read {
+					return zero, unsetParameter(raw)
+				}
 				return zero, errors.New("unset array index variable")
 			}
 			if length {
@@ -122,6 +128,33 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 				return zero, errIndex
 			}
 			raw = v.Str
+			if read {
+				if !bare && depth == 0 && raw == "" {
+					return zero, errEmptyIndex
+				}
+				// Follow only plain scalar names. Stored operators and
+				// substitutions never enter the shell or arithmetic parser.
+				for hops := 0; len(raw) <= 4096 && namePattern.MatchString(raw); hops++ {
+					if hops >= 64 {
+						return zero, declarationError{"", "math recursion limit exceeded: " + v.Str}
+					}
+					next := cfg.Env.Get(raw)
+					if !next.IsSet() && cfg.NoUnset {
+						return zero, unsetParameter(raw)
+					}
+					if next.Kind == expand.Indexed || next.Kind == expand.Associative {
+						return zero, errIndex
+					}
+					raw = next.Str
+					bare = true
+				}
+				if bare && raw == "@" {
+					return zero, declarationError{"", "bad math expression: illegal character: @"}
+				}
+				if raw == "*" || raw == "@" {
+					return zero, declarationError{"", "bad math expression: operand expected at `" + raw + "'"}
+				}
+			}
 			if raw == "" {
 				return zero, nil
 			}
