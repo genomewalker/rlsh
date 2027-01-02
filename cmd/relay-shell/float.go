@@ -882,8 +882,8 @@ func resolveMathFields(expr syntax.ArithmExpr, fields map[*syntax.Word]string) (
 	return resolveArithmeticFields(expr, fields, nil)
 }
 
-// Index diagnostics may quote expanded text, but only empty index
-// fields can disappear. Never turn a stored operator into source.
+// Index fields can disappear or complete a literal power operator.
+// Other expanded text is used here for diagnostics only.
 func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText map[*syntax.Word]string) (syntax.ArithmExpr, error) {
 	f := mathFields{words: make(map[string]*syntax.Word), need: true}
 	var adjacent string
@@ -929,6 +929,18 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText map[*synt
 			}
 			op, at := x.Op.String(), x.OpPos.Offset()
 			left := x.X
+			// A single expanded star immediately after a source star
+			// completes the power token. Keep the same bounded evaluator,
+			// and never parse the expansion as an expression.
+			if indexText != nil && op == "*" {
+				if w, ok := x.Y.(*syntax.Word); ok && indexText[w] == "*" && at+1 == w.Pos().Offset() {
+					walk(left)
+					f.then = prev
+					emit(at, "**", false)
+					adjacent = ""
+					return
+				}
+			}
 			// A missing operand between adjacent stars leaves a power.
 			if mul, ok := left.(*syntax.BinaryArithm); ok && op == "*" && mul.Op.String() == "*" {
 				if w, ok := mul.Y.(*syntax.Word); ok && mul.OpPos.Offset()+1 == w.Pos().Offset() && w.End().Offset() == at {
