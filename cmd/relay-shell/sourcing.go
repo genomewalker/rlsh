@@ -38,6 +38,25 @@ func (m *machine) returning() bool {
 // the current directory before PATH. Preserve explicit ./ and ../ paths.
 func readSource(command, name string, compiled **zwcProgram) ([]byte, error) {
 	read := func(path string) ([]byte, error) {
+		// Builtin redirections switch the evaluator's file object while the
+		// process keeps its original fd 0. Open the redirected descriptor
+		// with the host's /dev/fd semantics, keeping the script name intact.
+		if path == "/dev/stdin" || path == "/dev/fd/0" {
+			if os.Stdin == nil {
+				return nil, syscall.EBADF
+			}
+			if fd := os.Stdin.Fd(); fd != 0 {
+				data, err := os.ReadFile(fmt.Sprintf("/dev/fd/%d", fd))
+				if errors.Is(err, syscall.EISDIR) {
+					return nil, nil
+				}
+				if pe, ok := err.(*os.PathError); ok {
+					pe.Path = path
+				}
+				return data, err
+			}
+		}
+
 		if path != "" && !strings.HasSuffix(path, "/") {
 			info, err := os.Stat(path)
 			if err == nil || errors.Is(err, os.ErrNotExist) {
