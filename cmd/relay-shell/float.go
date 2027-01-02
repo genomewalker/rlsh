@@ -985,6 +985,7 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText, display 
 	if starFields == nil {
 		starFields = fields
 	}
+	var comma, open, beforeJoin, joinDepth int
 	var adjacent string
 	var after uint
 	// Track literal signs across empty operands. A sign from data
@@ -1017,6 +1018,10 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText, display 
 			f.shape.Truncate(f.shape.Len() - 2)
 			f.need = prefix
 			f.operator(at-1, op+op, !prefix)
+			if !joined {
+				// A later comma may follow an invalid counter target.
+				beforeJoin, joinDepth = comma, open
+			}
 			joined, wantName = true, prefix
 			literal = ""
 			return
@@ -1026,6 +1031,9 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText, display 
 			literal, next, prefix = op, at+1, f.need
 		}
 		f.operator(at, op, post)
+		if op == "," && f.err == nil && f.expected == "" {
+			comma, open = f.shape.Len(), f.groups
+		}
 	}
 	// Finish the field even when a leading star was consumed as part
 	// of a power. Diagnostics use source offsets after expansion.
@@ -1129,9 +1137,19 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText, display 
 				}
 			}
 			// A missing operand between adjacent stars leaves a power.
-			if mul, ok := left.(*syntax.BinaryArithm); ok && op == "*" && mul.Op.String() == "*" {
+			if mul, ok := left.(*syntax.BinaryArithm); ok && (op == "*" || op == "**") && mul.Op.String() == "*" {
 				if w, ok := mul.Y.(*syntax.Word); ok && mul.OpPos.Offset()+1 == w.Pos().Offset() && w.End().Offset() == at {
 					if val, found := fields[w]; found && val == "" {
+						if op == "**" {
+							// Recovered trailing operators may be left-associated.
+							// The first two stars pair and the third is an error.
+							walk(mul.X)
+							f.then = prev
+							emit(mul.OpPos.Offset(), "**", false)
+							emit(at+1, "*", false)
+							walk(x.Y)
+							return
+						}
 						left, op = mul.X, "**"
 					}
 				}
@@ -1169,7 +1187,9 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText, display 
 		case *syntax.Word:
 			// The closing parenthesis will be emitted by the group itself.
 			// Its diagnostic marker must not repeat the rest of the input.
-			if f.expected != "" && missingOperand(x) {
+			// Source signs joined across an empty field may have
+			// completed a postfix counter, leaving no operand gap.
+			if (f.expected != "" || joined && !f.need) && missingOperand(x) {
 				return
 			}
 			value, ok := fields[x]
@@ -1235,10 +1255,32 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText, display 
 	if f.expected != "" && right > f.end {
 		f.diagnostic(right, "")
 	}
+	tree, err := f.checkedTree(joined, indexText != nil)
+	// A source comma completes the preceding operations. Keep the
+	// diagnostic on its right so the evaluator performs earlier writes
+	// exactly once and an earlier runtime error can still win.
+	if err == errConditionalTarget && joined {
+		comma, open = beforeJoin, joinDepth
+	}
+	if err != nil && comma > 0 && open >= 0 && indexText == nil && strings.HasPrefix(err.Error(), "bad math expression: ") {
+		f.shape.Truncate(comma)
+		f.expected, f.err = "", nil
+		f.word(mathLiteral(err.Error()))
+		for i := 0; i < open; i++ {
+			f.token(")")
+		}
+		if prefix, parseErr := f.checkedTree(joined, indexText != nil); parseErr == nil {
+			tree, err = prefix, nil
+		}
+	}
+	return tree, err
+}
+
+func (f *mathFields) checkedTree(joined, index bool) (syntax.ArithmExpr, error) {
 	tree, err := f.tree()
 	// Joining source signs across an empty field must not create
 	// a writable counter in a subscript.
-	if joined && indexText != nil && err == nil {
+	if joined && index && err == nil {
 		return nil, errConditionalTarget
 	}
 	if joined && err == nil {

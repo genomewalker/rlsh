@@ -383,6 +383,19 @@ func (tail missingMathOperator) Error() string {
 }
 
 func rejectedGroup(w *syntax.Word) error {
+	// Only synthetic literals have no source position. Their diagnostic
+	// text never enters the arithmetic parser.
+	if len(w.Parts) == 1 && !w.Pos().IsValid() {
+		if msg := w.Lit(); strings.HasPrefix(msg, "bad math expression: ") {
+			if msg == errConditionalTarget.Error() {
+				return errConditionalTarget
+			}
+			if msg == errConditionalColon.Error() {
+				return errConditionalColon
+			}
+			return fmt.Errorf("%s", msg)
+		}
+	}
 	if missingOperand(w) {
 		if tail := w.Lit(); tail != "" {
 			return fmt.Errorf("bad math expression: operand expected at %c%s'", 96, mathErrorTail(tail))
