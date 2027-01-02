@@ -160,6 +160,10 @@ func (m *machine) setVar(k, v string) error {
 
 // A write through the array side uses its own -U attribute, not the scalar's.
 func (m *machine) storeScalar(k, v string) error {
+	if k == "WATCH" {
+		m.activateWatch()
+		delete(m.arrays, "watch")
+	}
 	if k == "HISTSIZE" || k == "SAVEHIST" {
 		if n, err := strconv.Atoi(v); err == nil {
 			if k == "HISTSIZE" {
@@ -721,7 +725,7 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 // assignment and scope rules, even for values unrelated to directories.
 var tiedScalars = map[string]string{
 	"PATH": "path", "FPATH": "fpath", "CDPATH": "cdpath",
-	"MANPATH": "manpath", "MAILPATH": "mailpath", "FIGNORE": "fignore",
+	"WATCH": "watch", "MANPATH": "manpath", "MAILPATH": "mailpath", "FIGNORE": "fignore",
 	contextScalar: contextArray, "PSVAR": "psvar", "MODULE_PATH": "module_path",
 }
 

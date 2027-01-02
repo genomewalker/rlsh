@@ -11,6 +11,7 @@ import (
 // always a table key. It is never a filename or a request to invoke Zsh.
 var moduleFeatures = map[string][]string{
 	"zsh/main":         nil,
+	"zsh/watch":        {"b:log", "p:WATCH", "p:watch"},
 	"zsh/sched":        {"b:sched", "p:zsh_scheduled_events"},
 	"zsh/termcap":      {"b:echotc", "p:termcap"},
 	"zsh/terminfo":     {"b:echoti", "p:terminfo"},
@@ -113,6 +114,21 @@ func (m *machine) unloadModule(mod string) error {
 		m.keys = nil
 		m.widgets = nil
 	}
+	if mod == "zsh/watch" {
+		if s[mod] != nil {
+			if err := m.checkWritable("WATCH"); err != nil {
+				return err
+			}
+			if err := m.checkWritable("watch"); err != nil {
+				return err
+			}
+			if err := m.unsetVar("WATCH"); err != nil {
+				return err
+			}
+			delete(m.arrays, "watch")
+		}
+		m.watchState = loginWatch{}
+	}
 	if mod == "zsh/sched" {
 		m.scheduled = nil
 		delete(m.lazyParams, "zsh_scheduled_events")
@@ -214,6 +230,9 @@ func (m *machine) zmodload(args []string) int {
 				fail("unsupported native module: %s", mod)
 			}
 		default:
+			if mod == "zsh/watch" {
+				m.activateWatch()
+			}
 			active := s.load(mod)
 			for _, feature := range features {
 				active[feature] = true

@@ -130,6 +130,9 @@ func (m *machine) printDeclarations(q declQuery) int {
 		if m.skipReplay(k) {
 			continue
 		}
+		if watchName(k) {
+			m.activateWatch()
+		}
 		st := m.declarationState(k)
 		if !namePattern.MatchString(k) || (!st.indexed && st.assoc == nil && !st.set && !st.pending) {
 			// Unset special parameters still exist, with nothing to print.
@@ -193,7 +196,7 @@ func (m *machine) declarationValue(k string, st varState) string {
 func (m *machine) formatDeclaration(k string, st varState) string {
 	prefix, value := m.declarationParts(k, st)
 	hide := m.hideValue[k]
-	if peer := m.tiedPeer(k); peer != "" {
+	if peer := m.tiedPeer(k); peer != "" && !watchName(k) {
 		scalar, array := k, peer
 		if m.tiedScalar(k) != "" {
 			scalar, array = peer, k
@@ -293,7 +296,7 @@ func (m *machine) declarationParts(k string, st varState) (string, string) {
 	if m.unique[k] {
 		flags += "U"
 	}
-	if m.tiedPeer(k) != "" {
+	if m.tiedPeer(k) != "" && !watchName(k) {
 		flags += "T"
 	}
 	if flags != "" {
@@ -350,7 +353,7 @@ func (m *machine) inspectPrivate(flags, args []string) error {
 			if labels != "" {
 				fmt.Print(labels, " ")
 			}
-			if peer := m.tiedPeer(k); peer != "" {
+			if peer := m.tiedPeer(k); peer != "" && !watchName(k) {
 				fmt.Print(peer, " ")
 			}
 		}
@@ -405,11 +408,11 @@ func (m *machine) declarationAttributes(k string, st varState, filter string) (s
 	if m.readonly[k] {
 		add('r', "readonly")
 	}
-	if m.tiedPeer(k) != "" {
+	if m.tiedPeer(k) != "" && !watchName(k) {
 		add('T', "tied")
 	}
 	if st.exported || st.pending {
-		if m.tiedPeer(k) != "" {
+		if m.tiedPeer(k) != "" && !watchName(k) {
 			add('x', "")
 		} else {
 			add('x', "exported")

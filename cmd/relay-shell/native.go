@@ -64,6 +64,7 @@ type machine struct {
 	commandAliases                   aliasSnapshot
 	lazyParams                       map[string]lazyParamState
 	scheduled                        []scheduledEvent
+	watchState                       loginWatch
 	loadedModules                    moduleState
 	terminalDB                       *terminalData
 	globalAliases, suffixAliases     map[string]string
@@ -1113,6 +1114,9 @@ func (m *machine) interactive(root string) error {
 		m.interrupted, m.textFailure = false, 0
 		m.runHooks("precmd")
 		m.runScheduled(nil)
+		if !m.done {
+			m.checkLogins(time.Now())
+		}
 		if m.done {
 			break
 		}
@@ -1288,7 +1292,7 @@ func (m *machine) writeCommandErrorAt(out *os.File, name, cmd string, e error) {
 		builtin = decl.variant
 	} else {
 		switch cmd {
-		case "source", ".", "read", "break", "continue", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zmodload", "sched", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compctl", "compcall", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "compvalues", "compgroups", "compdescribe", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "ulimit", "limit", "unlimit", "setopt", "unsetopt":
+		case "source", ".", "read", "break", "continue", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zmodload", "log", "sched", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compctl", "compcall", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "compvalues", "compgroups", "compdescribe", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "ulimit", "limit", "unlimit", "setopt", "unsetopt":
 			builtin = cmd
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -1601,6 +1605,9 @@ func (e wordEnv) Get(name string) expand.Variable {
 }
 
 func (e wordEnv) rawVariable(name string) expand.Variable {
+	if e.machine != nil && watchName(name) {
+		e.machine.activateWatch()
+	}
 	if e.liveArgs != nil {
 		e.args = *e.liveArgs
 	}
@@ -3098,7 +3105,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "let", "export", "private", "local", "readonly", "typeset", "declare", "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "sched", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compctl", "compcall", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "compvalues", "compgroups", "compdescribe", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
+		case "let", "export", "private", "local", "readonly", "typeset", "declare", "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "log", "sched", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compctl", "compcall", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "compvalues", "compgroups", "compdescribe", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
 			if !canInline || i != len(cmds)-1 {
 				var program bytes.Buffer
 				if err := m.childOptions(&program); err != nil {
@@ -3430,6 +3437,8 @@ func (m *machine) builtinWords(a, previousPipe []string, words []*syntax.Word) e
 		}
 	case "fc", "history", "r":
 		return m.historyCommand(a)
+	case "log":
+		return m.logUsers(a[1:])
 	case "sched":
 		m.modules().load("zsh/sched")["b:sched"] = true
 		return m.sched(a[1:])

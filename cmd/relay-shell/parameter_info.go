@@ -156,7 +156,9 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	if readonly {
 		out.WriteString("-readonly")
 	}
-	if pathPeer(name) != "" {
+	if watchName(name) {
+		special = true
+	} else if pathPeer(name) != "" {
 		special = true
 		out.WriteString("-tied")
 	} else if m != nil && m.tiedPeer(name) != "" {
