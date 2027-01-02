@@ -7,10 +7,12 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
+	"mvdan.cc/sh/v3/pattern"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -669,6 +671,38 @@ func (m *machine) controlExpansion(template string) []string {
 	return values
 }
 
+// -H counts history lines, not matches. Read the active history only.
+// Lex and unquote words as data without running expansions from old input.
+func (m *machine) controlHistory(limit int, pat string, add func(string)) {
+	events := m.events.events
+	if limit > 0 && limit < len(events) {
+		events = events[len(events)-limit:]
+	}
+	var match *regexp.Regexp
+	if pat != "" && pat != "*" {
+		expr, err := pattern.Regexp(pat, pattern.EntireString)
+		if err != nil {
+			return
+		}
+		match, err = regexp.Compile(expr)
+		if err != nil {
+			return
+		}
+	}
+	for i := len(events) - 1; i >= 0; i-- {
+		fields, err := scanCommandText(events[i].text, true, maxArraySize, "")
+		if err != nil {
+			continue
+		}
+		for _, raw := range fields {
+			v, err := scanCommandText(raw, false, 1, "")
+			if err == nil && len(v) == 1 && (match == nil || match.MatchString(v[0])) {
+				add(v[0])
+			}
+		}
+	}
+}
+
 func (m *machine) addControl(c controlContext, r ctlSpec, matcher string, skip int) {
 	var words []string
 	add := func(v string) { words = append(words, v) }
@@ -684,6 +718,10 @@ func (m *machine) addControl(c controlContext, r ctlSpec, matcher string, skip i
 		defer m.setShell("IPREFIX", prev)
 	}
 	m.controlNames(r.Flags, prefix, add)
+	if n, ok := r.Args["H"]; ok {
+		limit, _ := strconv.Atoi(n)
+		m.controlHistory(limit, r.Args["pattern"], add)
+	}
 	files := strings.ContainsAny(r.Flags, "f/")
 	if files {
 		base := r.Args["W"]

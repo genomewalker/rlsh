@@ -26,3 +26,28 @@ func TestControlDispatchCycle(t *testing.T) {
 		t.Fatalf("recursive lookup: %v, active=%t, count=%d", err, c.inControl, c.count)
 	}
 }
+
+func TestControlHistory(t *testing.T) {
+	m := &machine{}
+	m.events.events = []shellEvent{
+		{text: "print ctlhone"},
+		{text: "print ctlhtwo"},
+		{text: "print 'ctlh three' ctlhfour\\ words ctlhdir/file"},
+	}
+	for _, tc := range []struct {
+		limit         int
+		pattern, want string
+	}{
+		{1, "ctlh*", "[ctlh three][ctlhfour words][ctlhdir/file]"},
+		{2, "ctlh?ne", ""},
+		{3, "ctlh?ne", "[ctlhone]"},
+		{-1, "ctlh[ot]??", "[ctlhtwo][ctlhone]"},
+		{0, "", "[print][ctlh three][ctlhfour words][ctlhdir/file][print][ctlhtwo][print][ctlhone]"},
+	} {
+		got := ""
+		m.controlHistory(tc.limit, tc.pattern, func(w string) { got += "[" + w + "]" })
+		if got != tc.want {
+			t.Errorf("-H %d %q: got %q want %q", tc.limit, tc.pattern, got, tc.want)
+		}
+	}
+}
