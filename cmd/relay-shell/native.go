@@ -1300,7 +1300,7 @@ func (m *machine) writeCommandErrorAt(out *os.File, name, cmd string, e error) {
 		builtin = decl.variant
 	} else {
 		switch cmd {
-		case "source", ".", "read", "break", "continue", "exit", "bye", "logout", "times", "enable", "disable", "suspend", "ttyctl", "zmodload", "log", "sched", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compctl", "compcall", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "compvalues", "compgroups", "compdescribe", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "ulimit", "limit", "unlimit", "setopt", "unsetopt":
+		case "source", ".", "read", "break", "continue", "exit", "bye", "logout", "times", "enable", "disable", "suspend", "ttyctl", "zmodload", "log", "sched", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compctl", "compcall", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "compvalues", "compgroups", "compdescribe", "zformat", "zregexparse", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "ulimit", "limit", "unlimit", "setopt", "unsetopt":
 			builtin = cmd
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -3113,7 +3113,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "let", "export", "private", "local", "readonly", "typeset", "declare", "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "log", "sched", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compctl", "compcall", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "compvalues", "compgroups", "compdescribe", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "suspend", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
+		case "let", "export", "private", "local", "readonly", "typeset", "declare", "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "log", "sched", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compctl", "compcall", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "compvalues", "compgroups", "compdescribe", "zformat", "zregexparse", "set", "exit", "bye", "logout", "times", "enable", "disable", "suspend", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
 			if !canInline || i != len(cmds)-1 {
 				var program bytes.Buffer
 				if err := m.childOptions(&program); err != nil {
@@ -3490,6 +3490,8 @@ func (m *machine) builtinWords(a, previousPipe []string, words []*syntax.Word) e
 		return m.zle(a[1:])
 	case "bindkey":
 		return m.bindkey(a[1:])
+	case "zregexparse":
+		m.status = m.zregexparse(a[1:])
 	case "zformat":
 		return m.zformat(a[1:])
 	case "zstyle":
