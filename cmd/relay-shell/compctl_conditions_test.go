@@ -10,8 +10,19 @@ func TestControlConditionBoundaries(t *testing.T) {
 			continue
 		}
 		_ = cond.String()
-		if skip, ok := cond.matches(c); ok && (skip < 0 || skip > len(c.word.text)) {
-			t.Errorf("%q skipped %d bytes", test, skip)
+		if span, ok := cond.matches(c); ok && (span.skip < 0 || span.skip > len(c.word.text)) {
+			t.Errorf("%q skipped %d bytes", test, span.skip)
 		}
+	}
+}
+
+func TestControlDispatchCycle(t *testing.T) {
+	c := completionAt([]rune("fruit ap"), 8)
+	m := &machine{editing: &lineEdit{completion: c}}
+	for name, next := range map[string]string{"fruit": "other", "other": "fruit"} {
+		m.controls().Commands[name] = []ctlSpec{{Args: map[string]string{"l": next, "h": next}}}
+	}
+	if err := m.useControls(c, "TD"); err != nil || c.inControl || c.count != 0 {
+		t.Fatalf("recursive lookup: %v, active=%t, count=%d", err, c.inControl, c.count)
 	}
 }

@@ -359,38 +359,67 @@ func (m *machine) compcall(args []string) error {
 }
 
 func (m *machine) useControls(c *widgetCompletion, flags string) error {
-	t := m.controls()
 	if c.inControl {
 		m.status = 1
 		return nil
 	}
 	c.inControl = true
 	defer func() { c.inControl = false }()
+	dispatch := controlDispatch{target: c, remaining: 64}
+	m.status = dispatch.run(m, controlContext{widgetCompletion: c}, flags)
+	return nil
+}
+
+// Bound the total number of nested lookups per request. A cycle can
+// involve several commands or branch into multiple fallback rules.
+type controlDispatch struct {
+	target    *widgetCompletion
+	remaining int
+}
+
+type controlContext struct {
+	*widgetCompletion
+	lead string
+	part bool
+}
+
+func (d *controlDispatch) run(m *machine, c controlContext, flags string) int {
+	if d.remaining == 0 {
+		return 1
+	}
+	d.remaining--
+	t := m.controls()
 	status := 0
 	run := func(rules []ctlSpec) bool {
 		if status == 0 {
 			status = 1
 		}
-		start := c.count
+		start := d.target.count
 		matchers := t.Matchers
 		if len(matchers) == 0 {
 			matchers = []string{""}
 		}
 		for _, matcher := range matchers {
 			for _, r := range rules {
-				skip := 0
+				span := controlRange(c.widgetCompletion)
 				for _, branch := range r.Conditions {
-					if n, ok := branch.Test.matches(c); ok {
-						skip = n
+					if n, ok := branch.Test.matches(c.widgetCompletion); ok {
+						span = n
 						r = branch.Spec
 						break
 					}
 				}
-				m.addControl(c, r, matcher, skip)
+				if cmd, ok := r.Args["l"]; ok {
+					d.nest(m, c, span, cmd, false)
+				}
+				if cmd, ok := r.Args["h"]; ok {
+					d.nest(m, c, span, cmd, true)
+				}
+				m.addControl(c, r, matcher, span.skip)
 				if r.Args["t"] == "n" {
 					return true
 				}
-				if c.count > start && r.Args["t"] != "+" {
+				if d.target.count > start && r.Args["t"] != "+" {
 					return false
 				}
 			}
@@ -426,8 +455,41 @@ func (m *machine) useControls(c *widgetCompletion, flags string) error {
 			}
 		}
 	}
-	m.status = status
-	return nil
+	return status
+}
+
+// Only the rule lookup sees the inner command. A -K callback still sees
+// the original widget's words, CURRENT and PREFIX. compadd also writes
+// into the original widget, so nested candidates share its match groups.
+func (d *controlDispatch) nest(m *machine, c controlContext, span ctlRange, cmd string, split bool) {
+	inner := controlContext{widgetCompletion: &widgetCompletion{word: c.word}, lead: c.lead, part: c.part}
+	inner.word.text = c.word.text[span.skip:]
+	if split {
+		// Split data only. Do not execute or expand text from the editor.
+		text := inner.word.text
+		i := strings.LastIndexAny(text, " \t\n") + 1
+		inner.words = append(strings.Fields(text[:i]), text[i:])
+		inner.current = len(inner.words)
+		inner.word.text = text[i:]
+		left, _ := c.word.quoteSuffix(text[:i], true)
+		if c.word.quote == 0 {
+			// Escapes belong to both the embedded and the outer word.
+			left, _ = c.word.quoteSuffix(left, true)
+		}
+		inner.lead += left
+		inner.part = true
+	} else {
+		if c.current <= span.first || c.current > span.end {
+			return
+		}
+		inner.words = c.words[span.first:span.end]
+		inner.current = c.current - span.first
+	}
+	if cmd != "" {
+		inner.words = append([]string{cmd}, inner.words...)
+		inner.current++
+	}
+	d.run(m, inner, "D")
 }
 
 // Parenthesized -k lists use backslashes to protect blanks. Quotes are
@@ -607,7 +669,7 @@ func (m *machine) controlExpansion(template string) []string {
 	return values
 }
 
-func (m *machine) addControl(c *widgetCompletion, r ctlSpec, matcher string, skip int) {
+func (m *machine) addControl(c controlContext, r ctlSpec, matcher string, skip int) {
 	var words []string
 	add := func(v string) { words = append(words, v) }
 	prefix := c.word.text
@@ -666,6 +728,17 @@ func (m *machine) addControl(c *widgetCompletion, r ctlSpec, matcher string, ski
 		return
 	}
 	var opts []string
+	if c.widgetCompletion != m.editing.completion {
+		old, _ := m.lookupVar("PREFIX")
+		prev, _ := m.lookupVar("IPREFIX")
+		m.setShell("PREFIX", prefix)
+		m.setShell("IPREFIX", prev+c.lead)
+		defer m.setShell("PREFIX", old)
+		defer m.setShell("IPREFIX", prev)
+		if c.part {
+			opts = append(opts, "-S", "")
+		}
+	}
 	for _, f := range "qQU" {
 		if strings.ContainsRune(r.Flags, f) {
 			opts = append(opts, "-"+string(f))

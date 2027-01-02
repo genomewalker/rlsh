@@ -390,6 +390,17 @@ for rule, initial in [
     ("compctl -s '$((1+2))' fruit", "3"),
     ("compctl -s 'ctldi*' fruit", "ctld"),
     ("ctlval='one$(touch bad)'; compctl -s '$ctlval' fruit", "o"),
+    ("compctl -k '(apple)' ctlsub; compctl -l ctlsub fruit", "ap"),
+    ("compctl -l ctlsub ctlmid; compctl -l ctlmid fruit", "ap"),
+    ("compctl -l '' fruit", "ctlsub ap"),
+    ("ctluniquecommand(){ :; }; compctl -l '' fruit", "ctluniquec"),
+    ("compctl -x 'p[2]' -k '(apricot)' -- ctlsub; compctl -x 'p[2,-1]' -l ctlsub -- fruit", "opt go ap"),
+    ("compctl -x 'r[start,end]' -l '' -- fruit", "opt start ctlsub go ap"),
+    ("compctl -x 'R[sta*,end]' -l ctlsub -- fruit", "start go ap"),
+    ("compctl -h ctlsub fruit", '"go   ap'),
+    ("compctl -h '' fruit", '"ctlsub go ap"'),
+    ("compctl -h ctlsub fruit", r"go\ ap"),
+    ('ctlcb(){ print -r -- "$1|$PREFIX|$IPREFIX|$CURRENT|$words" >>trace; reply=(apple); }; compctl -K ctlcb ctlsub; compctl -h ctlsub fruit', '"go ap'),
 ]:
     cases.append((rule+"; "+completion % ("compcall", "fruit "+initial), "a", "\x18cX"))
 

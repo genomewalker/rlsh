@@ -109,17 +109,25 @@ func parseCtlCondition(s string) (ctlCondition, error) {
 	}
 }
 
-// Return the byte length of the part excluded from completion. Only
-// apply it after every term of an alternative has succeeded.
-func (cond ctlCondition) matches(c *widgetCompletion) (int, bool) {
+// A successful alternative can both exclude a prefix and narrow the
+// argument range for -l. End is exclusive. Failed alternatives leave
+// neither change behind.
+type ctlRange struct {
+	skip, first, end int
+}
+
+func controlRange(c *widgetCompletion) ctlRange {
+	return ctlRange{first: 1, end: len(c.words)}
+}
+func (cond ctlCondition) matches(c *widgetCompletion) (ctlRange, bool) {
 	for _, group := range cond {
-		skip := 0
+		span := controlRange(c)
 		match := true
 		for _, term := range group {
 			match = false
 			for _, v := range term.Values {
-				if n, ok := term.test(c, v); ok {
-					skip = max(skip, n)
+				if n, ok := term.test(c, v, &span); ok {
+					span.skip = max(span.skip, n)
 					match = true
 					break
 				}
@@ -129,13 +137,13 @@ func (cond ctlCondition) matches(c *widgetCompletion) (int, bool) {
 			}
 		}
 		if match {
-			return skip, true
+			return span, true
 		}
 	}
-	return 0, false
+	return ctlRange{}, false
 }
 
-func (t ctlTerm) test(c *widgetCompletion, v string) (int, bool) {
+func (t ctlTerm) test(c *widgetCompletion, v string, span *ctlRange) (int, bool) {
 	a, b, _ := strings.Cut(v, ",")
 	n := ctlNumber(a)
 	size := len(c.words)
@@ -153,7 +161,12 @@ func (t ctlTerm) test(c *widgetCompletion, v string) (int, bool) {
 		if n < 0 {
 			n += size
 		}
-		return 0, n <= pos && pos <= last
+		if n <= pos && pos <= last {
+			span.first = max(0, n)
+			span.end = min(size-1, last) + 1
+			return 0, true
+		}
+		return 0, false
 	case 's':
 		return len(v), strings.HasPrefix(word, v)
 	case 'S':
@@ -182,15 +195,27 @@ func (t ctlTerm) test(c *widgetCompletion, v string) (int, bool) {
 			ok, _ := filepath.Match(pattern, s)
 			return ok
 		}
-		inside := false
-		for _, w := range c.words[:pos] {
+		first := -1
+		for i, w := range c.words[:pos] {
 			if matches(a, w) {
-				inside = true
+				first = i + 1
 			} else if b != "" && matches(b, w) {
-				inside = false
+				first = -1
 			}
 		}
-		return 0, inside
+		if first < 0 {
+			return 0, false
+		}
+		span.first, span.end = first, size
+		if b != "" {
+			for i := pos + 1; i < size; i++ {
+				if matches(b, c.words[i]) {
+					span.end = i
+					break
+				}
+			}
+		}
+		return 0, true
 	case 'n', 'N':
 		if b == "" || n == 0 {
 			return 0, false
