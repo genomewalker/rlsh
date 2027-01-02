@@ -47,7 +47,10 @@ func (m *machine) resolveName(name string, pathOnly, all, system bool) []resolut
 		} else if v, ok := m.activeSuffix(aliasSuffix(name)); ok {
 			add("suffix alias", v)
 		}
-		if !m.disabledReserved[name] && listed(reservedWords, name) {
+		// Loading zsh/param/private adds a declaration keyword to command
+		// lookup, without adding an entry to the reswords parameter.
+		keyword := listed(reservedWords, name) || name == "private" && m.loadedModules["zsh/param/private"] != nil
+		if !m.disabledReserved[name] && keyword {
 			add("reserved", name)
 		}
 		if m.hasFunction(name) {
