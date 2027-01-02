@@ -36,7 +36,7 @@ func (m *machine) returning() bool {
 
 // A source file need not be executable. Only source implicitly tries
 // the current directory before PATH. Preserve explicit ./ and ../ paths.
-func readSource(command, name string, compiled **zwcProgram) ([]byte, error) {
+func (m *machine) readSource(command, name string, compiled **zwcProgram) ([]byte, error) {
 	read := func(path string) ([]byte, error) {
 		// Builtin redirections switch the evaluator's file object while the
 		// process keeps its original fd 0. Open the redirected descriptor
@@ -76,7 +76,7 @@ func readSource(command, name string, compiled **zwcProgram) ([]byte, error) {
 		}
 		return data, err
 	}
-	path, set := os.LookupEnv("PATH")
+	path, set := m.lookupVar("PATH")
 	dirs := filepath.SplitList(path)
 	if set && path == "" {
 		dirs = []string{""}
@@ -177,7 +177,7 @@ func (m *machine) runContextText(argv []string, frame string) error {
 		}
 		name := args[0]
 		var compiled *zwcProgram
-		data, err := readSource(cmd, name, &compiled)
+		data, err := m.readSource(cmd, name, &compiled)
 		if err != nil {
 			var pathErr *os.PathError
 			if errors.As(err, &pathErr) {

@@ -594,7 +594,7 @@ func (m *machine) controlNames(flags, prefix string, add func(string)) {
 		}
 	}
 	if has("cm") {
-		completeExecutables(prefix, add)
+		m.completeExecutables(prefix, add)
 	}
 	for _, disabled := range []bool{false, true} {
 		if disabled && !has("d") || !disabled && has("d") && !has("e") {

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -19,7 +18,7 @@ type commandHashes struct {
 }
 
 func (m *machine) hashes() *commandHashes {
-	path := os.Getenv("PATH")
+	path := m.commandSearchPath()
 	if m.cmdHash.Entries == nil || path != m.cmdHash.Path {
 		m.cmdHash = commandHashes{Path: path, Entries: make(map[string]string), Explicit: make(map[string]bool)}
 	} else if m.cmdHash.Filled && m.cmdHash.derived == nil {
@@ -45,7 +44,7 @@ func (h *commandHashes) fill() {
 	}
 	h.Filled = true
 	h.derived = make(map[string]bool)
-	for name, path := range commandDisplayTable() {
+	for name, path := range commandDisplayTable(h.Path) {
 		if h.Removed[name] {
 			continue
 		}
@@ -87,7 +86,7 @@ func overridesPath(env []string) bool {
 func (m *machine) findCommand(c command, remember bool) (string, error) {
 	name := c.argv[0]
 	if m == nil || name == "" || strings.Contains(name, "/") {
-		return commandPath(c)
+		return m.commandPath(c)
 	}
 	h := m.hashes()
 	if c.defaultPath || overridesPath(c.env) {
@@ -95,19 +94,19 @@ func (m *machine) findCommand(c command, remember bool) (string, error) {
 		// itself uses its own search path and ignores any existing hash.
 		if remember && !m.extra.noHashCmds {
 			if _, ok := h.Entries[name]; !ok {
-				if normal, err := commandPath(command{argv: []string{name}}); err == nil {
+				if normal, err := m.commandPath(command{argv: []string{name}}); err == nil {
 					h.Entries[name] = normal
 				}
 			}
 		}
-		return commandPath(c)
+		return m.commandPath(c)
 	}
 	if target := h.Entries[name]; h.Explicit[name] && filepath.IsAbs(target) {
 		if path, err := exec.LookPath(target); err == nil {
 			return path, nil
 		}
 	}
-	path, err := commandPath(c)
+	path, err := m.commandPath(c)
 	if err == nil && remember && !h.Explicit[name] && !m.extra.noHashCmds {
 		h.Entries[name] = path
 	}

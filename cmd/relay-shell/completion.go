@@ -65,7 +65,7 @@ func (m *machine) complete(line []rune, pos int) ([][]rune, int) {
 				add(name)
 			}
 		}
-		completeExecutables(word.text, add)
+		m.completeExecutables(word.text, add)
 	case !word.redir && word.args == 0:
 		switch word.command {
 		case "agent":
@@ -118,9 +118,9 @@ func (m *machine) complete(line []rune, pos int) ([][]rune, int) {
 	return out, offset
 }
 
-func completeExecutables(prefix string, add func(string)) {
+func (m *machine) completeExecutables(prefix string, add func(string)) {
 	seen := make(map[string]bool)
-	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+	for _, dir := range filepath.SplitList(m.commandSearchPath()) {
 		if dir == "" {
 			dir = "."
 		}
@@ -133,7 +133,7 @@ func completeExecutables(prefix string, add func(string)) {
 			seen[name] = true
 			// Use the runtime lookup rules, including rejection of implicit
 			// relative paths. Stat follows symlinks and rules out special files.
-			if path, err := exec.LookPath(name); err == nil {
+			if path, err := m.commandPath(command{argv: []string{name}}); err == nil {
 				if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
 					add(name)
 				}

@@ -178,7 +178,7 @@ func (m *machine) hashBuiltin(cmd string, args []string) error {
 			}
 		} else if h != nil {
 			if _, ok := table[key]; !ok && key != "" && !strings.Contains(key, "/") {
-				if path, err := commandPath(command{argv: []string{key}}); err == nil {
+				if path, err := m.commandPath(command{argv: []string{key}}); err == nil {
 					table[key] = path
 				}
 			}

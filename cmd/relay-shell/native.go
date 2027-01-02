@@ -378,6 +378,11 @@ func native(home string, args []string) error {
 		// was exported by the caller. This is parameter compatibility
 		// only. Native mode never loads binaries from this path.
 		if runtime.GOOS == "darwin" {
+			// An absent PATH gets a shell-only default. An inherited
+			// empty PATH and an explicit unset in a child stay intact.
+			if _, ok := m.lookupVar("PATH"); !ok {
+				m.setShell("PATH", "/bin:/usr/bin:/usr/ucb:/usr/local/bin")
+			}
 			if _, ok := m.lookupVar("FPATH"); !ok {
 				if err := m.setArray("fpath", []string{"/usr/local/share/zsh/site-functions", "/usr/share/zsh/site-functions", "/usr/share/zsh/5.9/functions"}); err != nil {
 					return err
@@ -3999,7 +4004,7 @@ func (m *machine) builtinWords(a, previousPipe []string, words []*syntax.Word) e
 		if len(a) != 1 {
 			return errors.New("use path-unique")
 		}
-		if val, ok := os.LookupEnv("PATH"); ok {
+		if val, ok := m.lookupVar("PATH"); ok {
 			seen := make(map[string]bool)
 			parts := strings.Split(val, ":")
 			out := parts[:0]

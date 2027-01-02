@@ -80,7 +80,7 @@ func (m *machine) resolveName(name string, pathOnly, all, system bool) []resolut
 		}
 	}
 	if all && !filepath.IsAbs(name) {
-		for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		for _, dir := range filepath.SplitList(m.commandSearchPath()) {
 			if !filepath.IsAbs(dir) {
 				continue
 			}
@@ -88,7 +88,7 @@ func (m *machine) resolveName(name string, pathOnly, all, system bool) []resolut
 				add("command", path)
 			}
 		}
-	} else if path, err := commandPath(command{argv: []string{name}}); err == nil {
+	} else if path, err := m.commandPath(command{argv: []string{name}}); err == nil {
 		add("command", path)
 	}
 	return found
@@ -188,9 +188,9 @@ func describeLinks(path string, chain bool) string {
 // Pattern searches list the shell's namespaces in order. The command
 // table is only for display. It can include directories and non-executable
 // files, so never use it to start a program or authorize a PATH hit.
-func commandDisplayTable() map[string]string {
+func commandDisplayTable(searchPath string) map[string]string {
 	table := make(map[string]string)
-	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+	for _, dir := range filepath.SplitList(searchPath) {
 		if !filepath.IsAbs(dir) {
 			continue
 		}
@@ -207,7 +207,7 @@ func commandDisplayTable() map[string]string {
 }
 
 func (m *machine) whencePatterns(whenceName string, args []string, pathOnly, all bool, emit func(string, resolution)) int {
-	commands := commandDisplayTable()
+	commands := commandDisplayTable(m.commandSearchPath())
 	h := m.hashes()
 	for k := range h.Explicit {
 		commands[k] = h.Entries[k]

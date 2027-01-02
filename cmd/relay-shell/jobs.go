@@ -889,15 +889,24 @@ func (m *machine) jobControl(a []string) error {
 	return nil
 }
 
+// A shell-local PATH controls lookup even when it is not exported.
+func (m *machine) commandSearchPath() string {
+	if m == nil {
+		return os.Getenv("PATH")
+	}
+	path, _ := m.lookupVar("PATH")
+	return path
+}
+
 // Prefix assignments apply to lookup as well as the child's environment.
 // Do not change the process PATH or implicitly trust a relative PATH entry.
-func commandPath(c command) (string, error) {
+func (m *machine) commandPath(c command) (string, error) {
 	name := c.argv[0]
 	if strings.ContainsRune(name, '/') || name == "" {
 		return exec.LookPath(name)
 	}
 	// Only change lookup. The program still inherits the caller's PATH.
-	path := os.Getenv("PATH")
+	path := m.commandSearchPath()
 	if c.defaultPath {
 		path = standardCommandPath
 	} else {

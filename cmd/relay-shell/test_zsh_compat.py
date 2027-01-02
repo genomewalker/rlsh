@@ -7,6 +7,36 @@ exe=Path(sys.argv[1]).resolve()
 directory_array = "a=('/tmp/home' '/tmp/home/' '/tmp/home/docs' '/tmp/home/project/x' '/tmp/homeish' '/tmp/home/a b' abc / /usr/bin '' '~' '=foo' '/tmp/home/*' '/tmp/home/#' '/tmp/home/$x'); "
 glob_fixture = "mkdir abc def; touch xN xy x. abcd abc- abc+; ln -s abc link; "
 cases = [
+    ('shell search path 2', 'whence -p ls; print $?'),
+    ('shell search path 3', 'ls /dev/null; print $?'),
+    ('shell search path 7', 'unset PATH; PATH=/bin; whence -p ls; /usr/bin/printenv PATH; print $?'),
+    ('shell search path 8', 'typeset +x PATH; PATH=/bin; print ${(t)PATH}; whence -p ls; ls /dev/null; /usr/bin/printenv PATH; print $?'),
+    ('shell search path 9', 'typeset +x PATH; path=(/bin); whence -pa ls; print ${commands[ls]}; ls /dev/null; /usr/bin/printenv PATH; print $?'),
+    ('shell search path 10', 'typeset +x PATH; PATH=/bin; PATH=/usr/bin printenv PATH; print $PATH; /usr/bin/printenv PATH; print $?'),
+    ('shell search path 11', 'typeset +x PATH; PATH=/bin; command -p printenv PATH; print $?'),
+    ('shell search path 12', 'typeset +x PATH; PATH=/bin; ls /dev/null | /bin/cat; print $pipestatus'),
+    ('shell search path 14', 'typeset +x PATH; PATH=/bin; hash -r; whence -p ls; command ls /dev/null; print $commands[ls]'),
+    ('shell search path 15', 'typeset +x PATH; PATH=/bin; print =ls'),
+    ('shell search path 16', 'unset PATH; print -r -- "${+path}:${+PATH}"; (print -r -- "${+path}:${+PATH}")'),
+    ('shell search path 17', 'typeset +x PATH; PATH=/bin; (ls /dev/null; /usr/bin/printenv PATH; print $?)'),
+    ('shell search path 18', 'export PATH=/usr/bin; unset PATH; print -r -- "${+PATH}:${(t)PATH}:${parameters[PATH]}:${+path}"; typeset -p PATH path; PATH=/bin; typeset -p PATH path; /usr/bin/printenv PATH; print $?'),
+    ('shell search path 20', 'export PATH=/usr/bin; unset path; print -r -- "${+PATH}:${(t)PATH}:${parameters[PATH]}:${+path}"; typeset -p PATH path; path=(/bin); typeset -p PATH path; /usr/bin/printenv PATH; print $?'),
+    ('shell search path 22', 'export FPATH=/usr/bin; unset FPATH; print -r -- "${+FPATH}:${(t)FPATH}:${parameters[FPATH]}:${+fpath}"; typeset -p FPATH fpath; FPATH=/bin; typeset -p FPATH fpath; /usr/bin/printenv FPATH; print $?'),
+    ('shell search path 25', 'export FPATH=/usr/bin; typeset +x FPATH; unset fpath; fpath=(/bin); typeset -p FPATH fpath; /usr/bin/printenv FPATH; print $?'),
+    ('shell search path 26', 'export CDPATH=/usr/bin; unset CDPATH; print -r -- "${+CDPATH}:${(t)CDPATH}:${parameters[CDPATH]}:${+cdpath}"; typeset -p CDPATH cdpath; CDPATH=/bin; typeset -p CDPATH cdpath; /usr/bin/printenv CDPATH; print $?'),
+    ('shell search path 28', 'export CDPATH=/usr/bin; unset cdpath; print -r -- "${+CDPATH}:${(t)CDPATH}:${parameters[CDPATH]}:${+cdpath}"; typeset -p CDPATH cdpath; cdpath=(/bin); typeset -p CDPATH cdpath; /usr/bin/printenv CDPATH; print $?'),
+    ('shell search path 30', 'export MANPATH=/usr/bin; unset MANPATH; print -r -- "${+MANPATH}:${(t)MANPATH}:${parameters[MANPATH]}:${+manpath}"; typeset -p MANPATH manpath; MANPATH=/bin; typeset -p MANPATH manpath; /usr/bin/printenv MANPATH; print $?'),
+    ('shell search path 34', 'export MAILPATH=/usr/bin; unset MAILPATH; print -r -- "${+MAILPATH}:${(t)MAILPATH}:${parameters[MAILPATH]}:${+mailpath}"; typeset -p MAILPATH mailpath; MAILPATH=/bin; typeset -p MAILPATH mailpath; /usr/bin/printenv MAILPATH; print $?'),
+    ('shell search path 38', 'export FIGNORE=/usr/bin; unset FIGNORE; print -r -- "${+FIGNORE}:${(t)FIGNORE}:${parameters[FIGNORE]}:${+fignore}"; typeset -p FIGNORE fignore; FIGNORE=/bin; typeset -p FIGNORE fignore; /usr/bin/printenv FIGNORE; print $?'),
+    ('shell search path 42', 'export PSVAR=/usr/bin; unset PSVAR; print -r -- "${+PSVAR}:${(t)PSVAR}:${parameters[PSVAR]}:${+psvar}"; typeset -p PSVAR psvar; PSVAR=/bin; typeset -p PSVAR psvar; /usr/bin/printenv PSVAR; print $?'),
+    ('shell search path 46', 'zmodload zsh/parameter; export MODULE_PATH=/usr/bin; unset MODULE_PATH; print -r -- "${+MODULE_PATH}:${(t)MODULE_PATH}:${parameters[MODULE_PATH]}:${+module_path}"; typeset -p MODULE_PATH module_path; MODULE_PATH=/bin; typeset -p MODULE_PATH module_path; /usr/bin/printenv MODULE_PATH; print $?'),
+    ('shell search path 48', 'zmodload zsh/parameter; export MODULE_PATH=/usr/bin; unset module_path; print -r -- "${+MODULE_PATH}:${(t)MODULE_PATH}:${parameters[MODULE_PATH]}:${+module_path}"; typeset -p MODULE_PATH module_path; module_path=(/bin); typeset -p MODULE_PATH module_path; /usr/bin/printenv MODULE_PATH; print $?'),
+    ('shell search path 50', 'typeset +x PATH; PATH=/bin; whence -p ls; PATH=/usr/bin; whence -p ls; hash'),
+    ('shell search path 51', 'typeset +x PATH; PATH=/bin; /bin/mkdir -p lib; print "print included" >lib/src; PATH=$PWD/lib; . src; source src'),
+    ('shell search path 52', 'typeset +x PATH; PATH=/bin; hash -f; print -r -- "$commands[ls]"; whence -pm "l[s]"'),
+    ('shell search path 53', 'typeset +x PATH; PATH=/bin; (unset path; path=(/bin); /usr/bin/printenv PATH; print $?); print $PATH'),
+    ('shell search path missing', 'print -r -- "$+PATH:${(t)PATH}:<$PATH>:$+path:${(t)path}:<$path>"; typeset -p PATH path; /usr/bin/printenv PATH; print $?; (whence -p ls; print -r -- "$PATH")'),
+    ('shell search path empty', 'print -r -- "$+PATH:${(t)PATH}:<$PATH>:$+path:${(t)path}:<$path>"; typeset -p PATH path; /usr/bin/printenv PATH; print $?; whence -p ls; print $?'),
     ('locale parameter 0', 'LANG=C; print -r -- "${(t)LANG}:${parameters[LANG]}"; typeset -p LANG'),
     ('locale parameter 1', 'unset LANG; typeset LANG; print -r -- "${+LANG}:${(t)LANG}"; LANG=C; print -r -- "${(t)LANG}"'),
     ('locale parameter 2', 'export LANG=C; unset LANG; LANG=C; print -r -- "${(t)LANG}"; /usr/bin/printenv LANG'),
@@ -20872,6 +20902,12 @@ with tempfile.TemporaryDirectory() as d:
                     run_env = dict(env, TERM='xterm-256color')
                     run_env.pop('LINES',None)
                     run_env.pop('COLUMNS',None)
+                if k.startswith('shell search path '):
+                    run_env = dict(env, PATH='/usr/bin:/bin')
+                    if k.endswith(' missing'):
+                        run_env.pop('PATH')
+                    elif k.endswith(' empty'):
+                        run_env['PATH'] = ''
                 if k.startswith('command hash '):
                     run_env = dict(env, PATH='/bin:/usr/bin')
                 if k.startswith('platform parameter '):
