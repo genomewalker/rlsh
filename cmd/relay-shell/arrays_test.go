@@ -49,7 +49,7 @@ func TestNativeArrayFields(t *testing.T) {
 }
 
 func TestInvalidIndexArithmeticPreservesArray(t *testing.T) {
-	for _, idx := range []string{"1/0", "1%0", "1.0/0", "0.0/0", "2.5%0", "1.0e300", "1.2e999", "1.5**32", "(65536.0*65536)+1", "65537.1", "1.9+i++", "1<<33", "65536+1", "2**999", "i++", "1,2,3", "1,65537", "1,v", "1,i++", "(65536*65536)+1", "i=2", "v"} {
+	for _, idx := range []string{"1.0/0", "0.0/0", "2.5%0", "1.0e300", "1.2e999", "1.5**32", "(65536.0*65536)+1", "65537.1", "1.9+i++", "1<<33", "65536+1", "2**999", "i++", "1,2,3", "1,65537", "1,v", "1,i++", "(65536*65536)+1", "i=2", "v"} {
 		src := "i=1; v='1+1'; a=(a b); a[" + idx + "]=x || print rejected; print $a $i"
 		out, status, err := runCaseProgram(t, src)
 		if err != nil || status != 0 || out != "rejected\na b 1\n" {
@@ -57,6 +57,19 @@ func TestInvalidIndexArithmeticPreservesArray(t *testing.T) {
 		}
 	}
 }
+
+// These are fatal in Zsh, even on the left of ||. Inspect shell
+// state directly because no subsequent command should run.
+func TestFatalAssignmentIndex(t *testing.T) {
+	for _, idx := range []string{"1/0", "1%0", "1,1/0", "$empty", "$bad", `"1 2"`, "'1'", "a"} {
+		m := &machine{vars: map[string]string{"i": "1", "bad": "1 2", "empty": ""}, arrays: map[string][]string{"a": {"first", "second"}}}
+		err := m.program("a["+idx+"]=x || i=2; i=3", false)
+		if err != nil || m.status != 1 || m.vars["i"] != "1" || !slices.Equal(m.arrays["a"], []string{"first", "second"}) {
+			t.Errorf("index %q: status %d, i=%s, a=%q, err=%v", idx, m.status, m.vars["i"], m.arrays["a"], err)
+		}
+	}
+}
+
 func TestInvalidShortIndex(t *testing.T) {
 	cfg := &expand.Config{Env: wordEnv{}}
 	for _, idx := range []string{"1)", "1;2", "1$(false)", "1/0", "1+", "2**999", "1<<-1", strings.Repeat("1+", 65) + "1"} {

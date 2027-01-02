@@ -91,15 +91,19 @@ func appendEntry(elem *syntax.ArrayElem, src string) bool {
 
 // Writes allow one top-level range. Neither endpoint may mutate variables.
 func writeIndex(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
+	bound := func(x syntax.ArithmExpr) (string, error) {
+		n, err := writeBound(cfg, x)
+		return strconv.FormatInt(n, 10), err
+	}
 	pair, ok := expr.(*syntax.BinaryArithm)
 	if !ok || pair.Op.String() != "," {
-		return arrayIndexText(cfg, expr)
+		return bound(expr)
 	}
-	l, err := arrayIndexText(cfg, pair.X)
+	l, err := bound(pair.X)
 	if err != nil {
 		return "", err
 	}
-	r, err := arrayIndexText(cfg, pair.Y)
+	r, err := bound(pair.Y)
 	return l + "," + r, err
 }
 
@@ -1913,7 +1917,7 @@ func numericBounds(cfg *expand.Config, a *syntax.Assign, writing bool) error {
 func assignmentBound(cfg *expand.Config, expr syntax.ArithmExpr) (int64, error) {
 	u, ok := expr.(*syntax.UnaryArithm)
 	if !ok || (u.Op != syntax.Inc && u.Op != syntax.Dec) {
-		return indexNumber(cfg, expr, 0)
+		return writeBound(cfg, expr)
 	}
 	n, err := updateIndexCounter(cfg, u)
 	return int64(n.integer()), err

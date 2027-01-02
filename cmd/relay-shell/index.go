@@ -66,18 +66,77 @@ func updateIndexCounter(cfg *expand.Config, u *syntax.UnaryArithm) (formatValue,
 }
 
 func indexValue(cfg *expand.Config, expr syntax.ArithmExpr, depth int) (formatValue, error) {
-	return evalIndex(cfg, expr, depth, false, false)
+	return evalIndex(cfg, expr, depth, false, restrictedIndex)
+}
+
+type indexMode uint8
+
+const (
+	restrictedIndex indexMode = iota
+	parameterIndex
+	assignmentIndex
+)
+
+func writeBound(cfg *expand.Config, expr syntax.ArithmExpr) (int64, error) {
+	n, err := evalIndex(cfg, expr, 0, false, assignmentIndex)
+	return int64(n.integer()), err
+}
+
+// Recognize adjacent operands as a diagnostic only. Never feed an
+// array's contents or a stored expression back to the shell parser.
+var adjacentIndexOperands = regexp.MustCompile(`^[ \t]*[a-zA-Z_0-9.]+[ \t]+([a-zA-Z_0-9.].*)$`)
+var initialIndexName = regexp.MustCompile(`^[ \t]*([a-zA-Z_][a-zA-Z_0-9]*)[ \t]*[-+*/%]`)
+
+func invalidIndexText(cfg *expand.Config, raw string, quoted bool) error {
+	if len(raw) > 4096 {
+		return errIndex
+	}
+	if m := adjacentIndexOperands.FindStringSubmatch(raw); m != nil {
+		tail := m[1]
+		if quoted {
+			tail += `"`
+		}
+		return missingMathOperator(tail)
+	}
+	// An array in the leading operand is expanded before the outer
+	// arithmetic operator. Report malformed operands in that value first.
+	if m := initialIndexName.FindStringSubmatch(raw); m != nil {
+		if env, ok := cfg.Env.(wordEnv); ok {
+			if list, ok := env.arrays[m[1]]; ok {
+				return arrayIndexError(list)
+			}
+		}
+	}
+	return errIndex
+}
+
+func arrayIndexError(list []string) error {
+	// A diagnostic requires only the leading operands and a short tail.
+	var b strings.Builder
+	for i, s := range list {
+		if i != 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(s[:min(len(s), 4096-b.Len())])
+		if b.Len() >= 4096 {
+			break
+		}
+	}
+	if m := adjacentIndexOperands.FindStringSubmatch(b.String()); m != nil {
+		return missingMathOperator(m[1])
+	}
+	return errIndex
 }
 
 // Only direct parameter expansions opt into counter updates. Assignment
 // bounds, indirect names and arithmetic from stored text stay restricted.
-func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct, read bool) (formatValue, error) {
+func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct bool, mode indexMode) (formatValue, error) {
 	var zero formatValue
 	if depth > 64 {
 		return zero, errIndex
 	}
 	eval := func(child syntax.ArithmExpr) (formatValue, error) {
-		return evalIndex(cfg, child, depth+1, direct, read)
+		return evalIndex(cfg, child, depth+1, direct, mode)
 	}
 	switch x := expr.(type) {
 	case *syntax.Word:
@@ -89,6 +148,29 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct, re
 		switch p := x.Parts[0].(type) {
 		case *syntax.Lit:
 			raw = p.Value
+			if mode == assignmentIndex {
+				if head, tail, ok := strings.Cut(raw, `\ `); ok && head != "" && strings.Trim(tail, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") == "" {
+					raw = head
+				}
+			}
+		case *syntax.SglQuoted:
+			if mode != assignmentIndex || p.Dollar {
+				return zero, errIndex
+			}
+			return zero, declarationError{"", "bad math expression: operand expected at " + string(rune(96)) + mathErrorTail("'"+p.Value+"'") + "'"}
+		case *syntax.DblQuoted:
+			if mode != assignmentIndex || p.Dollar || len(p.Parts) != 1 {
+				return zero, errIndex
+			}
+			lit, ok := p.Parts[0].(*syntax.Lit)
+			if !ok || len(lit.Value) > 4096 || strings.Trim(lit.Value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789. +-*/%\t") != "" {
+				return zero, errIndex
+			}
+			sub, err := parseZshArithmetic(lit.Value, false)
+			if err != nil || sub == nil || int(sub.End().Offset()) != len(strings.TrimRight(lit.Value, " \t")) {
+				return zero, invalidIndexText(cfg, lit.Value, true)
+			}
+			return eval(sub)
 		case *syntax.ParamExp:
 			positional = p.Param.Value != "" && strings.Trim(p.Param.Value, "0123456789") == ""
 			if p.Index != nil || p.Exp != nil || p.Repl != nil || p.Slice != nil || p.Excl || !positional && !namePattern.MatchString(p.Param.Value) {
@@ -109,7 +191,7 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct, re
 				v = cfg.Env.Get(raw)
 			}
 			if !v.IsSet() && cfg.NoUnset {
-				if read {
+				if mode != restrictedIndex {
 					return zero, unsetParameter(raw)
 				}
 				return zero, errors.New("unset array index variable")
@@ -124,11 +206,14 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct, re
 					return checkedIndex(formatValue{i: utf8.RuneCountInString(v.Str)})
 				}
 			}
+			if mode == assignmentIndex && v.Kind == expand.Indexed {
+				return zero, arrayIndexError(v.List)
+			}
 			if v.Kind == expand.Indexed || v.Kind == expand.Associative {
 				return zero, errIndex
 			}
 			raw = v.Str
-			if read {
+			if mode != restrictedIndex {
 				if !bare && depth == 0 && raw == "" {
 					return zero, errEmptyIndex
 				}
@@ -141,6 +226,9 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct, re
 					next := cfg.Env.Get(raw)
 					if !next.IsSet() && cfg.NoUnset {
 						return zero, unsetParameter(raw)
+					}
+					if mode == assignmentIndex && next.Kind == expand.Indexed {
+						return zero, arrayIndexError(next.List)
 					}
 					if next.Kind == expand.Indexed || next.Kind == expand.Associative {
 						return zero, errIndex
@@ -166,6 +254,9 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct, re
 			if f, err := strconv.ParseFloat(raw, 64); err == nil {
 				return checkedIndex(formatValue{f: f, real: true})
 			}
+		}
+		if mode == assignmentIndex {
+			return zero, invalidIndexText(cfg, raw, false)
 		}
 		return zero, errIndex
 	case *syntax.ParenArithm:
@@ -248,6 +339,9 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct, re
 		n, err := numericBinary(op, a, b)
 		if err != nil {
 			if (op == "/" || op == "%") && !a.real && !b.real && b.i == 0 {
+				if mode == assignmentIndex {
+					return zero, errExpansionDivision
+				}
 				return zero, err
 			}
 			return zero, errIndex
