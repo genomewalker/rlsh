@@ -21,18 +21,31 @@ const defaultWatchFormat = "%n has %a %l from %m."
 
 func watchName(k string) bool { return k == "WATCH" || k == "watch" }
 
+// Unsetting an autoload placeholder removes that name entirely. Once
+// loaded, an unset name stays special but is invisible until assigned.
+func (m *machine) watchParameter(k string) bool {
+	return watchName(k) && m.lazyParams[k] != paramRemoved
+}
+
 func (m *machine) activateWatch() {
 	active := m.modules().load("zsh/watch")
-	if _, ok := active["p:WATCH"]; ok {
-		return
-	}
-	active["p:WATCH"], active["p:watch"] = true, true
-	if _, ok := m.lookupVar("WATCH"); !ok {
-		m.setShell("WATCH", "")
-		if m.arrays == nil {
-			m.arrays = map[string][]string{}
+	for _, k := range []string{"WATCH", "watch"} {
+		if m.lazyParams[k] != paramUnloaded {
+			continue
 		}
-		m.arrays["watch"] = []string{}
+		active["p:"+k] = true
+		m.markLazyParameter(k, paramLoaded)
+		if k == "WATCH" {
+			if _, ok := m.lookupVar(k); !ok {
+				m.setShell(k, "")
+			}
+		} else {
+			list := []string{}
+			if v, ok := m.lookupVar("WATCH"); ok && v != "" && m.watchParameter("WATCH") {
+				list = strings.Split(v, ":")
+			}
+			m.cacheWatch(list)
+		}
 	}
 	if _, ok := m.lookupVar("WATCHFMT"); !ok {
 		m.setShell("WATCHFMT", defaultWatchFormat)
@@ -46,13 +59,50 @@ func (m *machine) activateWatch() {
 	}
 }
 
+func (m *machine) cacheWatch(list []string) {
+	if m.arrays == nil {
+		m.arrays = map[string][]string{}
+	}
+	m.arrays["watch"] = list
+}
+
+func (m *machine) unsetWatch(k string) error {
+	switch m.lazyParams[k] {
+	case paramUnloaded:
+		m.markLazyParameter(k, paramRemoved)
+	case paramLoaded:
+		if k == "WATCH" && m.lazyParams["watch"] == paramLoaded {
+			m.cacheWatch([]string{})
+		}
+		if k == "watch" && m.lazyParams["WATCH"] == paramLoaded {
+			if err := m.storeScalar("WATCH", ""); err != nil {
+				return err
+			}
+		}
+		m.markLazyParameter(k, paramDetached)
+	}
+	return nil
+}
+
+func (m *machine) watchFilters() []string {
+	if m.lazyParams["watch"] == paramLoaded {
+		return m.arrays["watch"]
+	}
+	if m.lazyParams["WATCH"] == paramLoaded {
+		if v, ok := m.lookupVar("WATCH"); ok && v != "" {
+			return strings.Split(v, ":")
+		}
+	}
+	return nil
+}
+
 func (m *machine) logUsers(args []string) error {
 	m.activateWatch()
 	m.modules()["zsh/watch"]["b:log"] = true
 	if len(args) != 0 && !(len(args) == 1 && args[0] == "--") {
 		return fmt.Errorf("log: too many arguments")
 	}
-	filters := m.declarationState("watch").array
+	filters := m.watchFilters()
 	if len(filters) == 0 {
 		return nil
 	}
@@ -70,7 +120,7 @@ func (m *machine) logUsers(args []string) error {
 // The first prompt establishes a baseline. An explicit log also resets
 // that baseline, but always displays the entire matching snapshot.
 func (m *machine) checkLogins(now time.Time) {
-	filters := m.declarationState("watch").array
+	filters := m.watchFilters()
 	if len(filters) == 0 {
 		m.watchState = loginWatch{}
 		return

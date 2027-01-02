@@ -117,16 +117,21 @@ func (m *machine) unloadModule(mod string) error {
 	}
 	if mod == "zsh/watch" {
 		if s[mod] != nil {
-			if err := m.checkWritable("WATCH"); err != nil {
-				return err
+			for _, k := range []string{"WATCH", "watch"} {
+				if m.watchParameter(k) {
+					if err := m.checkWritable(k); err != nil {
+						return err
+					}
+				}
 			}
-			if err := m.checkWritable("watch"); err != nil {
-				return err
+			for _, k := range []string{"WATCH", "watch"} {
+				if m.watchParameter(k) {
+					if err := m.unsetVar(k); err != nil {
+						return err
+					}
+					delete(m.lazyParams, k)
+				}
 			}
-			if err := m.unsetVar("WATCH"); err != nil {
-				return err
-			}
-			delete(m.arrays, "watch")
 		}
 		m.watchState = loginWatch{}
 	}
@@ -232,6 +237,11 @@ func (m *machine) zmodload(args []string) int {
 			}
 		default:
 			if mod == "zsh/watch" {
+				for _, k := range []string{"WATCH", "watch"} {
+					if m.lazyParams[k] == paramRemoved && !m.varState(k).set && m.arrays[k] == nil && m.assoc[k] == nil {
+						delete(m.lazyParams, k)
+					}
+				}
 				m.activateWatch()
 			}
 			active := s.load(mod)

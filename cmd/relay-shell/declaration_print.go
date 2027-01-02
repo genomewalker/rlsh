@@ -148,8 +148,8 @@ func (m *machine) printDeclarations(q declQuery) int {
 		if m.skipReplay(k) {
 			continue
 		}
-		if watchName(k) {
-			m.activateWatch()
+		if m.watchParameter(k) && m.lazyParams[k] != paramLoaded {
+			continue
 		}
 		st := m.declarationState(k)
 		if !namePattern.MatchString(k) || (!st.indexed && st.assoc == nil && !st.set && !st.pending) {

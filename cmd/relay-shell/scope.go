@@ -185,7 +185,7 @@ func (m *machine) setVar(k, v string) error {
 		}
 		return m.storeTied(t, k, strings.Split(v, t.Sep))
 	}
-	if pathScalar(k) != "" {
+	if pathScalar(k) != "" || k == "watch" && m.watchParameter(k) {
 		return m.setArray(k, []string{v})
 	}
 	if peer := pathPeer(k); peer != "" {
@@ -213,9 +213,12 @@ func (m *machine) storeScalar(k, v string) error {
 	if k == "SECONDS" {
 		m.secondsStart = time.Now()
 	}
-	if k == "WATCH" {
+	if k == "WATCH" && m.watchParameter(k) {
 		m.activateWatch()
-		delete(m.arrays, "watch")
+		m.markLazyParameter(k, paramLoaded)
+		if m.lazyParams["watch"] == paramLoaded {
+			m.cacheWatch(strings.Split(v, ":"))
+		}
 	}
 	if k == "HISTSIZE" || k == "SAVEHIST" {
 		if n, err := strconv.Atoi(v); err == nil {
@@ -905,7 +908,7 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 // assignment and scope rules, even for values unrelated to directories.
 var tiedScalars = map[string]string{
 	"PATH": "path", "FPATH": "fpath", "CDPATH": "cdpath",
-	"WATCH": "watch", "MANPATH": "manpath", "MAILPATH": "mailpath", "FIGNORE": "fignore",
+	"MANPATH": "manpath", "MAILPATH": "mailpath", "FIGNORE": "fignore",
 	contextScalar: contextArray, "PSVAR": "psvar", "MODULE_PATH": "module_path",
 }
 
@@ -1413,6 +1416,15 @@ func (m *machine) loadShellVars(child bool) {
 		}
 		if namePattern.MatchString(k) && len(list) <= maxArraySize {
 			if _, exported := os.LookupEnv(k); !exported {
+				// Module state arrives later in the child prelude. Restore each
+				// side verbatim so an unset peer is not recreated by assignment.
+				if child && watchName(k) {
+					if m.arrays == nil {
+						m.arrays = map[string][]string{}
+					}
+					m.arrays[k] = list
+					continue
+				}
 				if scalar := pathScalar(k); scalar != "" {
 					if v, ok := os.LookupEnv(scalar); ok && v != strings.Join(list, ":") {
 						continue

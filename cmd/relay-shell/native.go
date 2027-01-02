@@ -1732,7 +1732,7 @@ func processIdentity(name string) (string, bool) {
 }
 
 func (e wordEnv) rawVariable(name string) expand.Variable {
-	if e.machine != nil && watchName(name) {
+	if e.machine != nil && e.machine.watchParameter(name) {
 		e.machine.activateWatch()
 	}
 	if e.liveArgs != nil {

@@ -30,7 +30,7 @@ func (m *machine) setArray(name string, list []string) error {
 	if err := m.checkWritable(name); err != nil {
 		return err
 	}
-	if specialString(name) {
+	if specialString(name) || name == "WATCH" && m.watchParameter(name) {
 		return declarationError{"", name + ": attempt to assign array value to non-array"}
 	}
 	if !m.canAssignArray(name) {
@@ -48,6 +48,15 @@ func (m *machine) setArray(name string, list []string) error {
 	if name == "argv" {
 		m.args = list
 		return nil
+	}
+	if name == "watch" && m.watchParameter(name) {
+		m.activateWatch()
+		m.markLazyParameter(name, paramLoaded)
+		if m.lazyParams["WATCH"] == paramLoaded {
+			if err := m.storeScalar("WATCH", strings.Join(list, ":")); err != nil {
+				return err
+			}
+		}
 	}
 	if scalar := pathScalar(name); scalar != "" {
 		if err := m.storeScalar(scalar, strings.Join(list, ":")); err != nil {

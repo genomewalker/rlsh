@@ -156,7 +156,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	if readonly {
 		out.WriteString("-readonly")
 	}
-	if watchName(name) {
+	if m != nil && m.watchParameter(name) {
 		special = true
 	} else if pathPeer(name) != "" {
 		special = true
@@ -213,7 +213,7 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 		// An autoload placeholder appears in a scan without loading
 		// its module. An explicit subscript still requests the value.
 		if !single && !e.machine.localParameter(k) {
-			if watchName(k) && e.machine.loadedModules["zsh/watch"] == nil ||
+			if watchName(k) && e.machine.lazyParams[k] == paramUnloaded ||
 				k == "keymaps" && e.machine.dynamicArrayParameter(k) && e.machine.lazyParams[k] == paramUnloaded {
 				table[k] = "undefined"
 				return

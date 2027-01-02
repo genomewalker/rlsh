@@ -128,6 +128,12 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 			}
 			continue
 		}
+		if m.watchParameter(name) {
+			if err := m.unsetWatch(name); err != nil {
+				rc = fail("%v", err)
+				continue
+			}
+		}
 		if name == "argv" {
 			m.args = nil
 			continue
