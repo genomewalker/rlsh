@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"math"
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/syntax"
 	"regexp"
@@ -406,20 +407,15 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 		if err != nil {
 			return zero, err
 		}
-		if op == "<<" || op == ">>" || op == "**" {
-			if b.number() < 0 || b.number() > 31 {
-				return zero, errIndex
+		if (op == "<<" || op == ">>") && (b.number() < 0 || b.number() > 31) {
+			return zero, errIndex
+		}
+		if op == "**" && b.number() >= 0 {
+			if !a.real && !b.real {
+				return indexPower(a.i, b.i, depth == 0 && mode != restrictedIndex)
 			}
-			// The general integer power operator can wrap before checking.
-			if op == "**" && !a.real && !b.real {
-				n := 1
-				for i := 0; i < b.i; i++ {
-					n *= a.i
-					if n < -1<<31 || n >= 1<<31 {
-						return zero, errIndex
-					}
-				}
-				return formatValue{i: n}, nil
+			if b.number() > 31 {
+				return zero, errIndex
 			}
 		}
 		n, err := numericBinary(op, a, b)
@@ -435,6 +431,38 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 		return checkedIndex(n)
 	}
 	return zero, errIndex
+}
+
+// A standalone power can narrow to zero in Zsh's 32-bit subscript.
+// Signal that separately so a range endpoint or an intermediate can
+// never wrap into a valid selection. Keep the full power within int64.
+var errZeroPowerIndex = errors.New("invalid or oversized array index")
+
+func indexPower(base, exponent int, final bool) (formatValue, error) {
+	if exponent > 63 {
+		return formatValue{}, errIndex
+	}
+	n, factor := int64(1), int64(base)
+	// The base has already passed checkedIndex, so its magnitude fits.
+	if factor < 0 {
+		factor = -factor
+	}
+	for i := 0; i < exponent; i++ {
+		if factor != 0 && n > math.MaxInt64/factor {
+			return formatValue{}, errIndex
+		}
+		n *= factor
+	}
+	if base < 0 && exponent%2 != 0 {
+		n = -n
+	}
+	if final && n != 0 && int32(n) == 0 {
+		return formatValue{}, errZeroPowerIndex
+	}
+	if n < -1<<31 || n >= 1<<31 {
+		return formatValue{}, errIndex
+	}
+	return formatValue{i: int(n)}, nil
 }
 
 func arrayIndexText(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {

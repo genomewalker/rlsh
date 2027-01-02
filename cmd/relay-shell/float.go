@@ -692,6 +692,11 @@ func (m numericEvaluator) needed(expr syntax.ArithmExpr, depth int) bool {
 	case *syntax.UnaryArithm:
 		return m.needed(x.X, depth+1)
 	case *syntax.BinaryArithm:
+		// A negative exponent promotes even two integers to a real.
+		// Let the mixed evaluator inspect the value once at runtime.
+		if x.Op.String() == "**" {
+			return true
+		}
 		if _, ok := signedExponent(x); ok {
 			return true
 		}

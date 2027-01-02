@@ -31,7 +31,11 @@ func indexText(cfg *expand.Config, expr syntax.ArithmExpr, direct bool) (string,
 	}
 	pair, ok := expr.(*syntax.BinaryArithm)
 	if !ok || pair.Op.String() != "," {
-		return bound(expr)
+		value, err := bound(expr)
+		if err == errZeroPowerIndex {
+			return "0", nil
+		}
+		return value, err
 	}
 	left, err := bound(pair.X)
 	if err != nil {

@@ -97,7 +97,11 @@ func writeIndex(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
 	}
 	pair, ok := expr.(*syntax.BinaryArithm)
 	if !ok || pair.Op.String() != "," {
-		return bound(expr)
+		value, err := bound(expr)
+		if err == errZeroPowerIndex {
+			return "0", nil
+		}
+		return value, err
 	}
 	l, err := bound(pair.X)
 	if err != nil {
