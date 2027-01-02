@@ -1284,7 +1284,7 @@ func (m *machine) writeCommandErrorAt(out *os.File, name, cmd string, e error) {
 		builtin = decl.variant
 	} else {
 		switch cmd {
-		case "source", ".", "read", "break", "continue", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zmodload", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "ulimit", "limit", "unlimit", "setopt", "unsetopt":
+		case "source", ".", "read", "break", "continue", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zmodload", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "compgroups", "compdescribe", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "ulimit", "limit", "unlimit", "setopt", "unsetopt":
 			builtin = cmd
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -1800,7 +1800,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	var count *syntax.Word
 	var body *syntax.Stmt
 	if _, compound := s.Cmd.(*syntax.WhileClause); !compound || len(s.Redirs) == 0 && !s.Background {
-		count, body = repeatBody(s, src)
+		count, body = repeatBody(s)
 	}
 	if b, ok := s.Cmd.(*syntax.BinaryCmd); count == nil && ok && (b.Op == syntax.AndStmt || b.Op == syntax.OrStmt) {
 		m.testList([]*syntax.Stmt{b.X}, src)
@@ -3085,7 +3085,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "let", "export", "private", "local", "readonly", "typeset", "declare", "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
+		case "let", "export", "private", "local", "readonly", "typeset", "declare", "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "compgroups", "compdescribe", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
 			if !canInline || i != len(cmds)-1 {
 				var program bytes.Buffer
 				if err := m.childOptions(&program); err != nil {
@@ -3349,6 +3349,14 @@ func (m *machine) builtinWords(a, previousPipe []string, words []*syntax.Word) e
 	m.status = 0
 	if mod := builtinModule[a[0]]; mod != "" {
 		m.modules().load(mod)["b:"+a[0]] = true
+		if mod == "zsh/computil" {
+			if len(a) > 1 && a[1] == "--" {
+				a = append([]string{a[0]}, a[2:]...)
+			}
+			if len(a) == 1 && a[0] != "comptry" || a[0] == "compdescribe" && len(a) < 4 {
+				return fmt.Errorf("%s: not enough arguments", a[0])
+			}
+		}
 	}
 	switch a[0] {
 	case "test", "[":
@@ -3417,6 +3425,16 @@ func (m *machine) builtinWords(a, previousPipe []string, words []*syntax.Word) e
 		return m.compset(a[1:])
 	case "compfiles":
 		return m.compfiles(a[1:])
+	case "compgroups", "compdescribe":
+		if m.editing == nil || m.editing.completion == nil {
+			return fmt.Errorf("%s: can only be called from completion function", a[0])
+		}
+		c := m.editing.completion
+		if a[0] == "compgroups" {
+			c.reserveGroups(a[1:])
+			return nil
+		}
+		return m.compdescribe(c, a[1:])
 	case "comparguments":
 		return m.comparguments(a[1:])
 	case "compquote":

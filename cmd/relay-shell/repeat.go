@@ -10,13 +10,15 @@ import (
 
 // The short form repeats the whole sublist, including its pipelines and
 // &&/|| tails. Peel the prefix from a copy of the left spine, so a loop or
-// function can safely reuse the original parse tree.
-func repeatBody(s *syntax.Stmt, src string) (*syntax.Word, *syntax.Stmt) {
+// function can safely reuse the original parse tree. Identify the keyword
+// on the parsed word. Its offset belongs to the definition, whereas a
+// widget or an eval can invoke the function from unrelated source text.
+func repeatBody(s *syntax.Stmt) (*syntax.Word, *syntax.Stmt) {
 	body := *s
 	switch x := s.Cmd.(type) {
 	case *syntax.WhileClause:
 		if !x.Until && len(x.Cond) == 1 {
-			if count, first := repeatBody(x.Cond[0], src); count != nil && first == nil {
+			if count, first := repeatBody(x.Cond[0]); count != nil && first == nil {
 				return count, &syntax.Stmt{Position: s.Position, Cmd: &syntax.Block{Lbrace: x.DoPos, Stmts: x.Do, Rbrace: x.DonePos}}
 			}
 		}
@@ -29,7 +31,7 @@ func repeatBody(s *syntax.Stmt, src string) (*syntax.Word, *syntax.Stmt) {
 				return count, x.Y
 			}
 		}
-		count, first := repeatBody(x.X, src)
+		count, first := repeatBody(x.X)
 		if count == nil || first == nil {
 			return nil, nil
 		}
@@ -39,10 +41,6 @@ func repeatBody(s *syntax.Stmt, src string) (*syntax.Word, *syntax.Stmt) {
 		return count, &body
 	case *syntax.CallExpr:
 		if len(x.Assigns) > 0 || len(x.Args) < 2 || x.Args[0].Lit() != "repeat" {
-			return nil, nil
-		}
-		pos := int(x.Args[0].Pos().Offset())
-		if pos > len(src) || !(strings.HasPrefix(src[pos:], "repeat") || strings.HasPrefix(src[pos:], "__rlsh_repeat_body")) {
 			return nil, nil
 		}
 		if len(x.Args) == 2 {
@@ -214,7 +212,7 @@ func checkRepeatForms(list []*syntax.Stmt, src string) error {
 			switch c := st.Cmd.(type) {
 			case *syntax.WhileClause:
 				if len(c.Cond) == 1 {
-					if count, body := repeatBody(c.Cond[0], src); count != nil && body == nil {
+					if count, body := repeatBody(c.Cond[0]); count != nil && body == nil {
 						long[c.Cond[0]] = true
 					}
 				}
@@ -226,7 +224,7 @@ func checkRepeatForms(list []*syntax.Stmt, src string) error {
 					}
 				}
 			case *syntax.CallExpr:
-				if count, body := repeatBody(st, src); count != nil && !long[st] {
+				if count, body := repeatBody(st); count != nil && !long[st] {
 					at := int(count.Pos().Offset())
 					if body != nil {
 						at = int(body.Pos().Offset())

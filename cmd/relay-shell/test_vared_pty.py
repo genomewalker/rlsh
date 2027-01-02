@@ -237,6 +237,34 @@ for cmd, initial, edit in [
     ("local -A kv=(alpha 1 beta 2); compadd -k kv", "print a", "X"),
     ("local -A kv=(x alpha y beta); compadd -a kv", "print a", "X"),
     ("compadd -J list alpha alpine", "print a", "X"),
+    ("compgroups unused b a; compadd -J a apple; compadd -J b berry; compstate[insert]=1", "print ", "X"),
+    ("compgroups a; compadd -J a apple; compadd -V a apricot; compstate[insert]=all", "print ", "X"),
+    ("compadd -J a apple; compgroups b a; compadd -J b berry; compstate[insert]=all", "print ", "X"),
+    ("compgroups unused a; compadd -J a apple", "print a", "X"),
+    ("local -a names=(alpha:first beta:second) opts=(-J old) aa mm dd; local ll; "
+     'compdescribe -I "" 0 "/" opts names && compdescribe -g ll aa mm dd && '
+     'compadd "$aa[@]" -d dd -a mm', "print al", "X"),
+    ("local -a names=(alpha:first beta:second empty) vals=(one two three) opts=(-J old) aa mm dd; local ll; "
+     'compdescribe -I "" 0 "/" opts names vals -S done; repeat 4; do compdescribe -g ll aa mm dd || break; '
+     'print -r -- "[$ll][$aa][$mm][$dd]" >>trace; done', "print ", "X"),
+    ("local -a names=(alpha:first beta:second) aa mm dd; local ll; "
+     'compdescribe -i "" 0 names -J first -- names -V second; repeat 4; do compdescribe -g ll aa mm dd || break; '
+     'print -r -- "[$ll][$aa][$mm][$dd]" >>trace; done', "print ", "X"),
+    ("local -a names=(a:one b:one c:other) opts=(-J old) aa mm dd; local ll; "
+     'compdescribe -I "" 10 "/" opts -g names; repeat 6; do compdescribe -g ll aa mm dd || break; '
+     'print -r -- "[$ll][$aa][$mm][$dd]" >>trace; done', "print ", "X"),
+    ("local -a names=(z:a x:a a:z b:y) opts=(-J old) aa mm dd; local ll; "
+     'compdescribe -I "" 20 "/" opts -g names; repeat 8; do compdescribe -g ll aa mm dd || break; '
+     'print -r -- "[$ll][$aa][$mm][$dd]" >>trace; done', "print ", "X"),
+    ("local -a names=(a:x b:x c:x d:x e:x kiwi:green) opts=(-J old) aa mm dd; local ll; "
+     'compdescribe -I "" 10 "/" opts -g names; repeat 10; do compdescribe -g ll aa mm dd || break; '
+     'print -r -- "[$ll][$aa][$mm][$dd]" >>trace; done', "print ", "X"),
+    ("local -a names=(--ab:x -bc:x +cd:y d:y) opts=(-J old) aa mm dd; local ll; "
+     'compdescribe -I "--" 20 "/" opts -g names; repeat 6; do compdescribe -g ll aa mm dd || break; '
+     'print -r -- "[$ll][$aa][$mm][$dd]" >>trace; done', "print ", "X"),
+    ("local -a names=(--long:one -s:two plain:three) opts aa mm dd; local ll; "
+     'compdescribe -I "--" 10 "/" opts names; compdescribe -g ll aa mm dd; '
+     'print -r -- "[$ll][$aa][$mm][$dd]" >>trace', "print ", "X"),
     ("compadd -J a alpha; compadd -J b alpha", "print a", "X"),
     ("compadd alpha; compadd alpha", "print a", "X"),
     ("local -a desc=(one two); compadd -d desc -X title alpha beta", "print a", "X"),

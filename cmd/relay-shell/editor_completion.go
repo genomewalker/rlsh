@@ -24,6 +24,8 @@ type widgetCompletion struct {
 	closed       bool
 	prefix       string
 	groups       []*completionGroup
+	positions    map[groupKey]int
+	descriptions []descriptionBatch
 	count        int
 	common       string
 }
@@ -179,11 +181,37 @@ type completionMatch struct {
 	space                bool
 }
 
-type completionGroup struct {
+type groupKey struct {
 	name     string
 	unsorted bool
-	items    []completionMatch
-	seen     map[completionMatch]bool
+}
+
+// Reserve positions independently of actual matches. Empty groups must not
+// take part in insertion or single-match detection. Zsh reserves -V before
+// -J for each name, keeping every position already allocated.
+func (c *widgetCompletion) reserveGroups(names []string) {
+	if c.positions == nil {
+		c.positions = make(map[groupKey]int)
+		for _, g := range c.groups {
+			c.reserveGroup(g.groupKey)
+		}
+	}
+	for _, name := range names {
+		c.reserveGroup(groupKey{name, true})
+		c.reserveGroup(groupKey{name, false})
+	}
+}
+
+func (c *widgetCompletion) reserveGroup(key groupKey) {
+	if _, ok := c.positions[key]; !ok {
+		c.positions[key] = len(c.positions)
+	}
+}
+
+type completionGroup struct {
+	groupKey
+	items []completionMatch
+	seen  map[completionMatch]bool
 }
 
 func (c *widgetCompletion) group(name string, unsorted bool) *completionGroup {
@@ -192,7 +220,11 @@ func (c *widgetCompletion) group(name string, unsorted bool) *completionGroup {
 			return g
 		}
 	}
-	g := &completionGroup{name: name, unsorted: unsorted, seen: make(map[completionMatch]bool)}
+	key := groupKey{name, unsorted}
+	if c.positions != nil {
+		c.reserveGroup(key)
+	}
+	g := &completionGroup{groupKey: key, seen: make(map[completionMatch]bool)}
 	c.groups = append(c.groups, g)
 	return g
 }
@@ -245,6 +277,11 @@ func (c *widgetCompletion) insertion(mode string) (string, bool, string) {
 		index = c.count
 	}
 	index = (index - 1) % c.count
+	if c.positions != nil {
+		sort.Slice(c.groups, func(i, j int) bool {
+			return c.positions[c.groups[i].groupKey] < c.positions[c.groups[j].groupKey]
+		})
+	}
 	var items []string
 	var space bool
 	for _, g := range c.groups {
@@ -306,7 +343,7 @@ func parseCompadd(args []string) (compaddOptions, []string, error) {
 				} else if len(args) > 0 && (args[0] == "nosort" || args[0] == "reverse" || args[0] == "match" || args[0] == "display") {
 					args = args[1:]
 				}
-			case 'n': // Only affects list display.
+			case 'n', 'l', '2': // Only affect list display.
 			case 'P', 'S', 'p', 's', 'i', 'I', 'J', 'V', 'X', 'd', 'W', 'D', 'A', 'O', 'M':
 				v := flags
 				flags = ""
