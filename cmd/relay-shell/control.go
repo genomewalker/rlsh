@@ -255,6 +255,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 	mathNames := map[int]string{}
 	targets := targetMasks{}
 	operators := operatorMasks{}
+	calls := mathCalls{}
 	unknown := unknownTests{}
 	braces := map[int]bool{}
 	brokenDocs := map[int]syntax.ParseError{}
@@ -351,6 +352,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			buf[pos+1] = '_'
 		}
 		operators.apply(buf)
+		calls.apply(buf)
 		targets.apply(buf)
 		unknown.apply(buf)
 		for _, br := range breaks {
@@ -558,7 +560,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			err = replay(syntax.LangBash)
 			continue
 		}
-		if operators.mask(src, err) || targets.mask(src, err, operators) {
+		if calls.recover(src, e) || operators.mask(src, err) || targets.mask(src, err, operators) {
 			err = replay(syntax.LangBash)
 			continue
 		}
@@ -1043,6 +1045,14 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		}
 		for _, original := range targets {
 			return nil, in.source.String(), original
+		}
+	}
+	if err == nil && len(calls) > 0 {
+		for _, st := range result {
+			calls.restore(st)
+		}
+		if len(calls) > 0 {
+			return nil, in.source.String(), errors.New("invalid arithmetic call")
 		}
 	}
 	if err == nil && len(operators) > 0 {

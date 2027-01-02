@@ -1269,7 +1269,7 @@ func expansionFailure(e error) bool {
 	var direct badDirectIndex
 	var sub invalidScalarIndex
 	var quote unquoteError
-	return e == errDocSubstitution || errors.As(e, &quote) || e == errBadFloatConstant || conditionalError(e) || errors.Is(e, errExpansionDivision) || errors.As(e, &ro) ||
+	return e == errDocSubstitution || errors.As(e, &quote) || e == errBadFloatConstant || arithmeticDiagnostic(e) || errors.Is(e, errExpansionDivision) || errors.As(e, &ro) ||
 		errors.As(e, &decl) || errors.As(e, &direct) || errors.As(e, &sub) || errors.As(e, &unset) || errors.As(e, &invalidQualifier) || errors.As(e, &unmatched) ||
 		errors.As(e, &unknown) || errors.As(e, &missing) || errors.Is(e, errNoSub) || errors.Is(e, errMissingPair) || errors.Is(e, errInteger) ||
 		errors.Is(e, errStackIndex) || errors.Is(e, errCharacterRange) || errors.Is(e, errSplitLimit)

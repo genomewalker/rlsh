@@ -71,7 +71,7 @@ func (m *machine) let(args []string) error {
 			m.status = 1
 			return nil
 		}
-		if conditionalError(err) {
+		if arithmeticDiagnostic(err) {
 			// let reports arithmetic errors without interrupting the command list.
 			m.reportCommandError("", err)
 			m.status = 1
@@ -99,6 +99,21 @@ var errLetCharacter = errors.New("illegal character in let")
 func (m *machine) letArgument(env wordEnv, s string) (formatValue, error) {
 	if len(s) > 4096 {
 		return formatValue{}, errInteger
+	}
+	if strings.Contains(s, "(") && strings.Trim(s, mathChars) == "" {
+		calls := mathCalls{}
+		if calls.scan(s, 0) {
+			buf := []byte(s)
+			calls.apply(buf)
+			expr, err := parseLet(string(buf))
+			if err == nil {
+				calls.restore(expr)
+				if len(calls) == 0 {
+					cfg := &expand.Config{Env: arithmeticEnv{env, m, new(int)}}
+					return m.arithmeticNumber(cfg, expr)
+				}
+			}
+		}
 	}
 	at := letBoundary(s)
 	if at == len(s) {
@@ -361,7 +376,7 @@ func letNumber(m *machine, env wordEnv, s string) (formatValue, error) {
 }
 
 func parseLet(s string) (syntax.ArithmExpr, error) {
-	if len(s) > 4096 || strings.Trim(s, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_#.+-*/%&|^~<>() \t!=?:,[]") != "" {
+	if len(s) > 4096 || strings.Trim(s, mathChars) != "" {
 		return nil, errInteger
 	}
 	expr, err := parseZshArithmetic(s, true)

@@ -92,7 +92,7 @@ func (m *machine) expression(s *syntax.Stmt, cfg *expand.Config) {
 		ok = n.number() != 0
 		// Arithmetic commands report math errors as status 2. Unlike
 		// failed word expansion, they do not abandon the enclosing block.
-		if err != nil && (err.Error() == "division by zero" || err == errBadFloatConstant || conditionalError(err)) {
+		if err != nil && (err.Error() == "division by zero" || err == errBadFloatConstant || arithmeticDiagnostic(err)) {
 			m.reportCommandError("", err)
 			m.status = 2
 			m.checkFailure()
@@ -768,6 +768,9 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 	switch x := expr.(type) {
 	case *syntax.Word:
 		if raw := x.Lit(); raw != "" {
+			if err := mathCallError(raw); err != nil {
+				return 0, err
+			}
 			if cfg.NoUnset && syntax.ValidName(raw) && !cfg.Env.Get(raw).IsSet() {
 				return 0, unsetParameter(raw)
 			}

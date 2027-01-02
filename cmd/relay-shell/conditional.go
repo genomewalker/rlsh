@@ -12,8 +12,9 @@ var (
 	errConditionalTarget = errors.New("bad math expression: lvalue required")
 )
 
-func conditionalError(err error) bool {
-	return err == errConditionalColon || err == errConditionalTarget
+func arithmeticDiagnostic(err error) bool {
+	_, unknown := err.(unknownMathFunction)
+	return unknown || err == errConditionalColon || err == errConditionalTarget
 }
 
 // mvdan requires a bare name before an assignment. Mask the operator

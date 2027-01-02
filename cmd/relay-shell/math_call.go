@@ -1,0 +1,157 @@
+package main
+
+import (
+	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
+)
+
+type unknownMathFunction string
+
+func (name unknownMathFunction) Error() string { return "unknown function: " + string(name) }
+
+func mathCallError(s string) error {
+	if i := strings.IndexByte(s, '('); i > 0 && syntax.ValidName(s[:i]) && callEnd(s, i) == len(s) {
+		return unknownMathFunction(s[:i])
+	}
+	return nil
+}
+
+// An unknown function fails before its arguments are evaluated. Keep the
+// argument list opaque, but never hide shell expansions or command boundaries.
+const mathChars = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_#.+-*/%&|^~<>() \t!=?:,[]"
+
+func callEnd(s string, open int) int {
+	depth := 0
+	for i := open; i < len(s) && i-open < 4096; i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i + 1
+			}
+		default:
+			if !strings.ContainsRune(mathChars, rune(s[i])) {
+				return -1
+			}
+		}
+	}
+	return -1
+}
+
+type mathCalls map[int]string
+
+// The Bash parser stops at the opening parenthesis, or reports the
+// enclosing arithmetic command or incomplete ternary instead.
+func (calls mathCalls) recover(src string, e syntax.ParseError) bool {
+	at := int(e.Pos.Offset())
+	switch e.Text {
+	case "not a valid arithmetic operator: (":
+		return calls.add(src, at)
+	case "reached ( without matching (( with ))":
+		if !strings.HasPrefix(src[at:], "((") {
+			return false
+		}
+		at += 2
+	case "reached ( without matching ( with )", "ternary operator missing : after ?":
+		at++
+	default:
+		return false
+	}
+	return calls.scan(src, at)
+}
+
+func (calls mathCalls) scan(src string, at int) bool {
+	found := false
+	depth := 0
+	for i := at; i < len(src) && i-at < 4096; i++ {
+		if !strings.ContainsRune(mathChars, rune(src[i])) {
+			break
+		}
+		switch src[i] {
+		case '(':
+			if calls.add(src, i) {
+				found = true
+				i = callEnd(src, i) - 1
+				continue
+			}
+			depth++
+		case ')':
+			if depth == 0 {
+				return found
+			}
+			depth--
+		}
+	}
+	return found
+}
+
+func (calls mathCalls) add(src string, open int) bool {
+	if open >= len(src) || src[open] != '(' {
+		return false
+	}
+	start := open
+	for start > 0 && strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_", rune(src[start-1])) {
+		start--
+	}
+	if !syntax.ValidName(src[start:open]) || start > 0 && src[start-1] == '$' || calls[start] != "" {
+		return false
+	}
+	end := callEnd(src, open)
+	if end < 0 {
+		return false
+	}
+	calls[start] = src[start:end]
+	return true
+}
+
+func (calls mathCalls) apply(buf []byte) {
+	for at, s := range calls {
+		copy(buf[at:], strings.Repeat("_", len(s)))
+	}
+}
+
+// Only a complete arithmetic operand may consume a placeholder.
+func (calls mathCalls) restore(node syntax.Node) {
+	if len(calls) == 0 {
+		return
+	}
+	restore := func(expr syntax.ArithmExpr) {
+		w, ok := expr.(*syntax.Word)
+		if !ok || len(w.Parts) != 1 {
+			return
+		}
+		at := int(w.Pos().Offset())
+		if call := calls[at]; call != "" && w.Lit() == strings.Repeat("_", len(call)) {
+			w.Parts[0].(*syntax.Lit).Value = call
+			delete(calls, at)
+		}
+	}
+	// A standalone let expression can be just a single word.
+	if w, ok := node.(*syntax.Word); ok {
+		restore(w)
+		return
+	}
+	syntax.Walk(node, func(n syntax.Node) bool {
+		switch x := n.(type) {
+		case *syntax.ArithmCmd:
+			restore(x.X)
+		case *syntax.ArithmExp:
+			restore(x.X)
+		case *syntax.ParenArithm:
+			restore(x.X)
+		case *syntax.BinaryArithm:
+			restore(x.X)
+			restore(x.Y)
+		case *syntax.UnaryArithm:
+			restore(x.X)
+		case *syntax.CStyleLoop:
+			restore(x.Init)
+			restore(x.Cond)
+			restore(x.Post)
+		}
+		return len(calls) > 0
+	})
+}

@@ -66,6 +66,9 @@ func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatV
 	switch x := expr.(type) {
 	case *syntax.Word:
 		s, display := numericName(x)
+		if err := mathCallError(s); err != nil {
+			return zero, err
+		}
 		if p := arithmeticElement(x); p != nil {
 			if !m.writable {
 				return zero, errInteger
@@ -120,6 +123,9 @@ func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatV
 				// The inner evaluator cannot write or follow variable names.
 				if v == "" {
 					return zero, nil
+				}
+				if err := mathCallError(v); err != nil {
+					return zero, err
 				}
 				if storedMathFields(v) {
 					return storedNumber(v, depth)

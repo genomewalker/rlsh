@@ -658,7 +658,7 @@ func (m numericEvaluator) needed(expr syntax.ArithmExpr, depth int) bool {
 				return true
 			}
 			s, _ = m.lookupVar(s)
-			if m.writable && x.Lit() != "" && storedMathFields(s) {
+			if m.writable && x.Lit() != "" && (storedMathFields(s) || mathCallError(s) != nil) {
 				return true
 			}
 		}
