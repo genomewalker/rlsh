@@ -65,7 +65,8 @@ type printOptions struct {
 	across, auto, match, coprocess, fold bool
 	order                                string
 
-	format                                              *string
+	format, tabWidth                                    *string
+	allTabs                                             bool
 	raw, noEnd, lines, nul, bindkey, prompt, explicitFD bool
 	context                                             *promptContext
 	fd                                                  int
@@ -116,7 +117,7 @@ func parsePrint(args []string) (printOptions, []string, error) {
 				opt.fold = true
 			case 'o', 'O':
 				opt.order += string(flag[i])
-			case 'v', 'C', 'f':
+			case 'v', 'C', 'f', 'x', 'X':
 				option := flag[i]
 				value := flag[i+1:]
 				if value == "" {
@@ -126,6 +127,11 @@ func parsePrint(args []string) (printOptions, []string, error) {
 					value, args = args[0], args[1:]
 				}
 				switch option {
+				case 'x', 'X':
+					// -X takes precedence regardless of argument order.
+					if option == 'X' || !opt.allTabs {
+						opt.allTabs, opt.tabWidth = option == 'X', &value
+					}
 				case 'v':
 					opt.dest = &value
 				case 'C':
@@ -306,7 +312,11 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 			if opt.dest != nil && !opt.lines {
 				opt.noEnd = true
 			}
-			text = printText(args, opt, name == "echo")
+			text, err = printText(args, opt, name == "echo")
+			if err != nil {
+				m.reportCommandError(name, err)
+				return 1
+			}
 		}
 		if toHistory {
 			m.addEvent(text)
@@ -356,7 +366,7 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 	return 0
 }
 
-func printText(args []string, opt printOptions, echo bool) string {
+func printText(args []string, opt printOptions, echo bool) (string, error) {
 	sep, end := byte(' '), byte('\n')
 	if opt.nul {
 		sep, end = 0, 0
@@ -364,32 +374,99 @@ func printText(args []string, opt printOptions, echo bool) string {
 	if opt.lines {
 		sep = '\n'
 	}
+	width, col := 0, 0
+	if opt.tabWidth != nil && !opt.buffer && !opt.history && !opt.lexHistory {
+		n, err := strconv.ParseInt(strings.TrimLeft(*opt.tabWidth, " \t\r\n\v\f"), 10, 32)
+		if err != nil || n <= 0 {
+			return "", fmt.Errorf("positive integer expected after -x: %s", *opt.tabWidth)
+		}
+		width = int(n)
+	}
 	var text strings.Builder
+	prompt := opt.prompt && opt.context != nil
 	for i, arg := range args {
 		if i > 0 {
 			text.WriteByte(sep)
+			if sep == '\n' {
+				col = 0
+			} else if sep == ' ' {
+				col++
+			}
 		}
-		if opt.prompt && opt.context != nil {
-			more := true
-			if !opt.raw {
-				var decoded strings.Builder
-				more = printEscapes(&decoded, arg, echo, opt.bindkey)
-				arg = decoded.String()
+		if width == 0 && !prompt && !opt.raw {
+			if !printEscapes(&text, arg, echo, opt.bindkey) {
+				return text.String(), nil
 			}
-			text.WriteString(opt.context.render(arg))
-			if !more {
-				return text.String()
-			}
-		} else if opt.raw {
+			continue
+		}
+		more := true
+		if !opt.raw {
+			var decoded strings.Builder
+			more = printEscapes(&decoded, arg, echo, opt.bindkey)
+			arg = decoded.String()
+		}
+		if prompt {
+			arg = opt.context.render(arg)
+		}
+		if width == 0 {
 			text.WriteString(arg)
-		} else if !printEscapes(&text, arg, echo, opt.bindkey) {
-			return text.String()
+		} else {
+			var err error
+			col, err = opt.expandTabs(&text, arg, width, col)
+			if err != nil {
+				return "", err
+			}
+		}
+		if !more {
+			return text.String(), nil
 		}
 	}
 	if !opt.noEnd {
 		text.WriteByte(end)
 	}
-	return text.String()
+	if width > 0 && text.Len() > maxFormatted {
+		return "", fmt.Errorf("formatted output too large")
+	}
+	return text.String(), nil
+}
+
+// Each argument starts a new leading run for -x. Even tabs left intact
+// advance to the next stop when aligning a later argument.
+func (opt printOptions) expandTabs(out *strings.Builder, s string, width, col int) (int, error) {
+	leading := true
+	bytes := opt.context != nil && opt.context.ByteMode
+	if len(s) > maxFormatted-out.Len() {
+		return 0, fmt.Errorf("formatted output too large")
+	}
+	for len(s) > 0 {
+		r, n := rune(s[0]), 1
+		if !bytes && r >= utf8.RuneSelf {
+			r, n = utf8.DecodeRuneInString(s)
+		}
+		switch r {
+		case '\n', '\r':
+			col, leading = 0, true
+		case '\t':
+			spaces := width - col%width
+			col += spaces
+			if leading || opt.allTabs {
+				if spaces > maxFormatted-out.Len()-(len(s)-1) {
+					return 0, fmt.Errorf("formatted output too large")
+				}
+				out.WriteString(strings.Repeat(" ", spaces))
+				s = s[1:]
+				continue
+			}
+		default:
+			leading = false
+			if r >= 32 && r != 127 {
+				col += padMeasure{}.cells(r)
+			}
+		}
+		out.WriteString(s[:n])
+		s = s[n:]
+	}
+	return col, nil
 }
 
 // Return false for \c, which ends the entire output, including separators

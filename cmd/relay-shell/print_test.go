@@ -17,6 +17,11 @@ func TestPrintAgainstZsh(t *testing.T) {
 		t.Skip("requires zsh as an oracle")
 	}
 	cases := [][]string{
+		{"print", "-x4", "\t\t", "a\tb", "\tc\r\td\n\te"},
+		{"print", "-X", "5", "é\t", "中\t", "e\u0301\t", "a\b\t"},
+		{"print", "-X3", "-x0", "a\\tb\\c", "extra"},
+		{"print", "-lX4", "a", "\\t", "a\\0\\t"},
+		{"print", "-NX4", "aa", "\\tb", "c\\t"},
 		{"print"}, {"echo"}, {"print", "-l", "", "two words", ""},
 		{"print", "-rln", "--", "-n", `one\ntwo`, "%s", "$(touch injected)"},
 		{"print", "-", "-l", `\E\t`}, {"print", "-R", "-nn", "-l", `\n`},
@@ -56,10 +61,22 @@ func TestPrintAgainstZsh(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if got := printText(args, opt, echo); got != string(want) {
+			got, err := printText(args, opt, echo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != string(want) {
 				t.Fatalf("got %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+func TestPrintTabLimit(t *testing.T) {
+	for _, width := range []string{"0", "-2", "bad", "2147483647", "9000000"} {
+		if got, err := printText([]string{"\t", "\t"}, printOptions{tabWidth: &width}, false); err == nil || got != "" {
+			t.Fatalf("width %s returned %d bytes, error %v", width, len(got), err)
+		}
 	}
 }
 
@@ -77,6 +94,9 @@ func TestPrintNativeAgainstZsh(t *testing.T) {
 		t.Skip("requires zsh as an oracle")
 	}
 	for _, script := range []string{
+		`print -X4 'a\tb' '\tc' | /bin/cat`,
+		`print -x4 -v x 'a\tb' '\tc'; print -r -- "$x"`,
+		`print -Xbad data 2>diagnostic; echo "$?"; test -s diagnostic`,
 		`print -rl -- '$(touch injected)' '%s' '\\' | /bin/cat`,
 		`print -u2 -- error; print -u 2 'two\nlines' 2>&1 | /bin/cat`,
 		`print -N a '\0b' >out; echo -E '%s\t' >>out; /bin/cat out`,
