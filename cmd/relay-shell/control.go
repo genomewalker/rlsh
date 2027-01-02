@@ -1660,6 +1660,9 @@ func (m *machine) stopList() bool {
 		return true
 	}
 	select {
+	case <-m.tstpSignals:
+		m.handleTSTP()
+		return m.done || m.interrupted || m.returning() || m.jump.target != 0
 	case sig := <-m.signals:
 		if sig == os.Interrupt || sig == syscall.SIGQUIT {
 			m.interrupted = true

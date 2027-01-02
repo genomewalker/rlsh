@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"syscall"
@@ -128,6 +129,9 @@ func (m *machine) kill(args []string) int {
 		if err != nil {
 			m.reportCommandError("kill", err)
 			failures++
+			continue
+		}
+		if sig == syscall.SIGTSTP && pid == os.Getpid() && m.handleTSTP() {
 			continue
 		}
 		if err := syscall.Kill(pid, sig); err != nil {

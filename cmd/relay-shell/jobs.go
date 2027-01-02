@@ -997,3 +997,34 @@ func (m *machine) commandEnvironment(c *command) []string {
 	}
 	return env
 }
+
+// suspend stops only the invoking shell. A script can share its process
+// group with an unrelated caller, so never signal the process group.
+func (m *machine) suspend(args []string) error {
+	force := false
+	for i, arg := range args {
+		if arg == "-" || arg == "--" {
+			if i+1 != len(args) {
+				return errors.New("too many arguments")
+			}
+			break
+		}
+		flags, ok := strings.CutPrefix(arg, "-")
+		if !ok || startsWithDigit(flags) {
+			return errors.New("too many arguments")
+		}
+		for _, flag := range strings.TrimPrefix(flags, "-") {
+			if flag != 'f' {
+				return fmt.Errorf("bad option: -%c", flag)
+			}
+			force = true
+		}
+	}
+	if m.extra.login && !force {
+		return errors.New("can't suspend login shell")
+	}
+	if m.handleTSTP() {
+		return nil
+	}
+	return stopShell()
+}

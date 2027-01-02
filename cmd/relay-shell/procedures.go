@@ -23,6 +23,8 @@ type savedLocal struct {
 
 type callFrame struct {
 	savedErrorTrap *errorTrap
+	savedTSTP      *string
+	localTSTP      bool
 	localErrorTrap bool
 	contexts       map[string]savedContext
 	// Only standalone calls can release their expansion scratch before
@@ -424,6 +426,9 @@ func (m *machine) invokeFunction(body *syntax.Stmt, argv []string, src string, s
 		m.applyOptions(savedOpts)
 	} else {
 		m.extra.localOptions = savedOpts.localOptions
+	}
+	if m.frame.localTSTP {
+		m.restoreTSTP(m.frame.savedTSTP)
 	}
 	if m.frame.localErrorTrap {
 		m.errorTrap = m.frame.savedErrorTrap
