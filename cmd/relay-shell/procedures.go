@@ -17,6 +17,7 @@ type savedLocal struct {
 	kind              string
 	typed             bool
 	unique, hideValue bool
+	attributes        parameterAttributes
 	justify           justification
 	caseFlag          string
 	readonly          bool
@@ -506,6 +507,7 @@ func (m *machine) restoreLocals(locals map[string]savedLocal) {
 		m.restoreVar(k, old.state)
 		m.bindTie(k, old.tie)
 		m.markHideValue(k, old.hideValue)
+		m.setAttributes(k, old.attributes)
 		m.markUnique(k, old.unique)
 		m.markJustify(k, old.justify)
 		m.markCase(k, old.caseFlag)
@@ -529,7 +531,7 @@ func (m *machine) captureLocal(k string) savedLocal {
 		state.value = m.randomValue()
 	}
 	return savedLocal{
-		tie: m.ties[k], state: state, kind: kind, typed: typed, unique: m.unique[k], hideValue: m.hideValue[k],
+		tie: m.ties[k], state: state, kind: kind, typed: typed, unique: m.unique[k], hideValue: m.hideValue[k], attributes: m.attributes[k],
 		justify: m.justifications[k], caseFlag: m.caseFlags[k], readonly: m.readonly[k],
 	}
 }
@@ -724,6 +726,7 @@ func (m *machine) saveLocal(k string) {
 	delete(m.justifications, k)
 	delete(m.caseFlags, k)
 	delete(m.hideValue, k)
+	delete(m.attributes, k)
 	delete(m.unique, k)
 	delete(m.types, k)
 }

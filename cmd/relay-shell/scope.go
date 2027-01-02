@@ -366,7 +366,7 @@ func (m *machine) canAssignArray(k string) bool {
 		return false
 	}
 	switch k {
-	case "pipestatus", "PIPESTATUS", "SECONDS", "SHLVL", "OPTIND", "FUNCNEST", "RANDOM", "HISTSIZE", "SAVEHIST":
+	case "pipestatus", "PIPESTATUS", "SECONDS", "SHLVL", "OPTIND", "FUNCNEST", "RANDOM", "COLUMNS", "LINES", "HISTSIZE", "SAVEHIST":
 		return false
 	case "CURSOR", "CURRENT":
 		if m.editing != nil && !m.localParameter(k) {
@@ -585,6 +585,13 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 				}
 			}
 		}
+		attrs := m.attributes[k]
+		if fresh {
+			attrs = parameterAttributes{Plain: dimension(k) && (attrs.Plain || attrs.Hide || opts.hide > 0)}
+		}
+		if opts.hide != 0 {
+			attrs.Hide = opts.hide > 0
+		}
 		itemOpts := opts
 		if (opts.integer || opts.floatMode != 0) && !it.indexed && it.assoc == nil {
 			if mathFailed {
@@ -655,6 +662,7 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 		if (it.indexed || it.assoc != nil) && (export || variant == "export") {
 			m.markPending(k)
 		}
+		m.setAttributes(k, attrs)
 		if opts.hideValue != 0 {
 			m.markHideValue(k, opts.hideValue > 0)
 		}
@@ -727,7 +735,17 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 			}
 		}
 	}
-	specialInt := k == "FUNCNEST" || k == "RANDOM"
+	attr := m.attributes[k]
+	plain := attr.Plain || dimension(k) && scoped && !isLocal && (opts.hide > 0 || attr.Hide)
+	specialInt := specialInteger(k) && !plain
+	if specialInt && dimension(k) && it.naked && (!scoped || isLocal) {
+		if _, set := m.lookupVar(k); !set {
+			if export {
+				m.markPending(k)
+			}
+			return nil
+		}
+	}
 	if specialInt && (opts.clearInteger || opts.floatMode != 0 || opts.indexed || opts.associative) {
 		return declarationError{variant, k + ": can't change type of a special parameter"}
 	}
@@ -944,7 +962,7 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 			return nil
 		}
 		if !export && st.set {
-			if !opts.global && !opts.clearExport {
+			if !opts.global && !opts.clearExport && opts.hide == 0 {
 				fmt.Println(k + "=" + declarationQuote(st.value))
 			}
 			return nil
@@ -1095,7 +1113,7 @@ type declOptions struct {
 	justify                                                                          justification
 	clearJustify                                                                     justifyMode
 	tied                                                                             bool
-	lower, upper, readonly, hideValue                                                int
+	lower, upper, readonly, hideValue, hide                                          int
 	base                                                                             int
 	global, unique, clearUnique, export, indexed, associative, integer, clearInteger bool
 }
@@ -1202,6 +1220,9 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 				opts.export, opts.clearExport = on > 0, on < 0
 				f = f[:1] + strings.ReplaceAll(f[1:], "x", "")
 			}
+			if strings.Contains(f, "h") {
+				opts.hide = on
+			}
 			if strings.Contains(f, "H") {
 				opts.hideValue = on
 			}
@@ -1214,7 +1235,7 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 			if strings.Contains(f, "u") {
 				opts.upper = on
 			}
-			f = f[:1] + strings.NewReplacer("l", "", "u", "", "r", "", "H", "").Replace(f[1:])
+			f = f[:1] + strings.NewReplacer("l", "", "u", "", "r", "", "H", "", "h", "").Replace(f[1:])
 			if len(f) == 1 {
 				continue
 			}
@@ -1266,6 +1287,7 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 // Only the next visible binding is needed by functions in a subshell.
 // No return frame, trap or executable state is passed to the child.
 type privateOuter struct {
+	Attributes                                                   parameterAttributes
 	Value, Environment, Kind, Case                               string
 	Array                                                        []string
 	Assoc                                                        map[string]string
@@ -1283,7 +1305,7 @@ func (m *machine) stagePrivate() map[string]privateOuter {
 	for name := range f.private {
 		old := f.locals[name]
 		st := old.state
-		out[name] = privateOuter{st.value, st.environment, old.kind, old.caseFlag, st.array, st.assoc, st.order, st.set, st.exported, st.pending, st.indexed, old.readonly, old.unique, old.hideValue, old.justify}
+		out[name] = privateOuter{old.attributes, st.value, st.environment, old.kind, old.caseFlag, st.array, st.assoc, st.order, st.set, st.exported, st.pending, st.indexed, old.readonly, old.unique, old.hideValue, old.justify}
 	}
 	return out
 }
@@ -1399,10 +1421,11 @@ func (m *machine) stageVarsWith(increment bool, staged map[string]declItem) []st
 		HideValue      []string            `json:"hideValue,omitempty"`
 		Unique         []string            `json:"unique,omitempty"`
 
+		Attributes      map[string]parameterAttributes
 		TTYDevice       string `json:"ttyDevice,omitempty"`
 		HiddenFuncNest  int    `json:"hiddenFuncNest,omitempty"`
 		SunKeyboardHack bool   `json:"sunKeyboardHack,omitempty"`
-	}{start, m.random, m.trace, m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, m.stagePrivate(), sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, assoc, orders, m.cmdHash.snapshot(), m.detachedDirs, arrays, vars, sortedKeys(m.pending), sortedKeys(m.hideValue), sortedKeys(m.unique), m.ttyDevice, m.hiddenFuncNest, m.extra.sunKeyboardHack})
+	}{start, m.random, m.trace, m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, m.stagePrivate(), sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, assoc, orders, m.cmdHash.snapshot(), m.detachedDirs, arrays, vars, sortedKeys(m.pending), sortedKeys(m.hideValue), sortedKeys(m.unique), m.attributes, m.ttyDevice, m.hiddenFuncNest, m.extra.sunKeyboardHack})
 	if err != nil {
 		return nil
 	}
@@ -1419,6 +1442,7 @@ func (m *machine) loadShellVars(child bool) {
 		SecondsStart           time.Time
 		Random                 shellRandom
 		TTYDevice              string
+		Attributes             map[string]parameterAttributes
 		HiddenFuncNest         int
 		SunKeyboardHack        bool
 		Trace                  shellTrace
@@ -1453,6 +1477,7 @@ func (m *machine) loadShellVars(child bool) {
 		m.secondsStart = in.SecondsStart
 		m.random = in.Random
 		m.ttyDevice = in.TTYDevice
+		m.attributes = in.Attributes
 		m.hiddenFuncNest = in.HiddenFuncNest
 		m.extra.sunKeyboardHack = in.SunKeyboardHack
 		m.restoreAutoloads(in.Autoloads)
@@ -1475,7 +1500,7 @@ func (m *machine) loadShellVars(child bool) {
 					}
 					st := varState{value: p.Value, environment: p.Environment, set: p.Set, exported: p.Exported, pending: p.Pending, array: p.Array, indexed: p.Indexed, assoc: p.Assoc, order: p.Order}
 					m.inheritedPrivate.private[name] = true
-					m.inheritedPrivate.locals[name] = savedLocal{state: st, kind: p.Kind, typed: p.Kind != "", caseFlag: p.Case, readonly: p.Readonly, unique: p.Unique, hideValue: p.HideValue, justify: p.Justify}
+					m.inheritedPrivate.locals[name] = savedLocal{attributes: p.Attributes, state: st, kind: p.Kind, typed: p.Kind != "", caseFlag: p.Case, readonly: p.Readonly, unique: p.Unique, hideValue: p.HideValue, justify: p.Justify}
 				}
 			}
 		}

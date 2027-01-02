@@ -48,6 +48,37 @@ func formatInteger(n, base int) string {
 	return sign + strconv.Itoa(base) + "#" + strings.ToUpper(digits)
 }
 
+// These integer parameters retain their type across unset and local declarations.
+func specialInteger(name string) bool {
+	switch name {
+	case "COLUMNS", "LINES", "FUNCNEST", "RANDOM":
+		return true
+	}
+	return false
+}
+
+func dimension(name string) bool {
+	return name == "COLUMNS" || name == "LINES"
+}
+
+// A plain local shadow of a special parameter has its own hide flag.
+// An unset dimension retains its number only for +=.
+type parameterAttributes struct {
+	Hide, Plain   bool
+	LastDimension int
+}
+
+func (m *machine) setAttributes(name string, a parameterAttributes) {
+	if a == (parameterAttributes{}) {
+		delete(m.attributes, name)
+		return
+	}
+	if m.attributes == nil {
+		m.attributes = make(map[string]parameterAttributes)
+	}
+	m.attributes[name] = a
+}
+
 var startupIntegers = map[string]string{"KEYTIMEOUT": "40", "LISTMAX": "100", "MAILCHECK": "60"}
 
 func importedInteger(name, value, environment string) bool {

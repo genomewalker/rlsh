@@ -109,11 +109,11 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		special, readonly = true, true
 	case "HOME", "TERM", "IFS", "0", "pipestatus":
 		special = true
-	case "HISTCMD", "LINENO", "COLUMNS", "LINES":
+	case "HISTCMD", "LINENO":
 		kind, special, readonly = "integer", true, true
 	case "OPTARG":
 		special = true
-	case "TRY_BLOCK_ERROR", "TRY_BLOCK_INTERRUPT", "SECONDS", "HISTSIZE", "SAVEHIST", "SHLVL", "OPTIND", "FUNCNEST", "RANDOM", "UID", "GID", "EUID", "EGID":
+	case "TRY_BLOCK_ERROR", "TRY_BLOCK_INTERRUPT", "SECONDS", "HISTSIZE", "SAVEHIST", "SHLVL", "OPTIND", "FUNCNEST", "RANDOM", "COLUMNS", "LINES", "UID", "GID", "EUID", "EGID":
 		kind, special = "integer", true
 	case "ARGC", "PPID", "TTYIDLE", "status", "?", "#", "$", "!", subshellLevel:
 		kind, special, readonly = "integer", true, true
@@ -126,12 +126,15 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 			kind, special = "array", true
 		}
 	}
+	if m != nil && dimension(name) && m.attributes[name].Plain {
+		kind, special = "scalar", false
+	}
 	if m != nil && (m.types[name] == "int" || isIntegerKind(m.types[name])) {
 		kind = "integer"
 	} else if m != nil && isFloatKind(m.types[name]) {
 		kind = "float"
 	}
-	if !v.IsSet() && !(m != nil && m.pending[name] && !specialString(name) && name != "HOME" && name != "SHLVL" && name != "FUNCNEST" && name != "RANDOM" && name != "OPTIND" && name != "OPTARG" && name != "SECONDS") {
+	if !v.IsSet() && !(m != nil && m.pending[name] && !specialString(name) && name != "HOME" && name != "SHLVL" && !specialInteger(name) && name != "OPTIND" && name != "OPTARG" && name != "SECONDS") {
 		switch name {
 		case "argv", "status", "IFS":
 		default:
@@ -179,6 +182,8 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	if m != nil && m.privateParameter(name) {
 		out.WriteString("-hide")
 		special = true
+	} else if m != nil && m.attributes[name].Hide {
+		out.WriteString("-hide")
 	}
 	if hidden {
 		out.WriteString("-hide-hideval")

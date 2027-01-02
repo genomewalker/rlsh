@@ -29,6 +29,7 @@ import (
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
 	hiddenFuncNest                   int
+	attributes                       map[string]parameterAttributes
 	secondsStart                     time.Time
 	random                           shellRandom
 	events                           eventHistory
@@ -288,14 +289,30 @@ func native(home string, args []string) error {
 			return err
 		}
 	}
-	m.types["FUNCNEST"] = integerKind(10)
+	var sizes map[string]int
 	if !child {
-		if raw, ok := os.LookupEnv("FUNCNEST"); ok {
-			if err := os.Setenv("FUNCNEST", strconv.Itoa(inheritedInteger(raw))); err != nil {
+		sizes = terminalDimensions()
+	}
+	for _, name := range []string{"FUNCNEST", "COLUMNS", "LINES"} {
+		if child && (m.attributes[name].Plain || isIntegerKind(m.types[name])) {
+			continue
+		}
+		m.types[name] = integerKind(10)
+		if child {
+			continue
+		}
+		if raw, ok := os.LookupEnv(name); ok {
+			n := inheritedInteger(raw)
+			if sizes[name] > 0 {
+				n = sizes[name]
+			}
+			if err := os.Setenv(name, strconv.Itoa(n)); err != nil {
 				return err
 			}
+		} else if name == "FUNCNEST" {
+			m.setShell(name, strconv.Itoa(defaultFuncNest))
 		} else {
-			m.setShell("FUNCNEST", strconv.Itoa(defaultFuncNest))
+			m.setShell(name, strconv.Itoa(sizes[name]))
 		}
 	}
 	for k, v := range map[string]string{"HISTSIZE": "30", "SAVEHIST": "0"} {
@@ -1953,9 +1970,6 @@ func (e wordEnv) rawVariable(name string) expand.Variable {
 			}
 		}
 		if !ok {
-			if name == "COLUMNS" || name == "LINES" {
-				return shellString("0")
-			}
 			return expand.Variable{}
 		}
 		value = v
@@ -2744,7 +2758,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				if a.Append {
 					key += "+"
 				}
-				if (a.Name.Value == "FUNCNEST" || a.Name.Value == "RANDOM") && a.Array != nil && a.Index == nil {
+				if specialInteger(a.Name.Value) && a.Array != nil && a.Index == nil {
 					message := a.Name.Value + ": can't assign array value to non-array"
 					if !c.integer && c.floatMode == 0 {
 						message += " special"
@@ -2906,7 +2920,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					}
 				}
 				if a.Append {
-					prev, err := integerNumber(values.Env.Get(a.Name.Value).Str)
+					old := values.Env.Get(a.Name.Value)
+					prev, err := integerNumber(old.Str)
+					if !old.IsSet() && dimension(a.Name.Value) && !m.attributes[a.Name.Value].Plain {
+						prev, err = m.attributes[a.Name.Value].LastDimension, nil
+					}
 					if err != nil {
 						return err
 					}

@@ -165,6 +165,15 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 			// Unset special parameters retain their type and export
 			// attributes. getopts also keeps its private cursor.
 			keepExport := false
+			if dimension(k) && !m.attributes[k].Plain {
+				if raw, ok := m.lookupVar(k); ok {
+					attr := m.attributes[k]
+					attr.LastDimension, _ = integerNumber(raw)
+					m.setAttributes(k, attr)
+				}
+			} else if !specialInteger(k) {
+				delete(m.attributes, k)
+			}
 			if k == "FUNCNEST" {
 				if raw, ok := m.lookupVar(k); ok {
 					m.hiddenFuncNest, _ = integerNumber(raw)
@@ -175,7 +184,7 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 					m.optPosition, m.optOffset = m.optionCursor(raw)
 				}
 			}
-			if specialString(k) || k == "SECONDS" || k == "HOME" || k == "SHLVL" || k == "OPTIND" || k == "FUNCNEST" || k == "RANDOM" || k == "OPTARG" {
+			if specialString(k) || k == "SECONDS" || k == "HOME" || k == "SHLVL" || k == "OPTIND" || specialInteger(k) || k == "OPTARG" {
 				state := m.varState(k)
 				keepExport = state.exported || state.pending
 			} else {

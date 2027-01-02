@@ -9,7 +9,17 @@ import (
 	"time"
 
 	"github.com/chzyer/readline"
+	"golang.org/x/sys/unix"
 )
+
+func terminalDimensions() map[string]int {
+	for _, fd := range []int{0, 1, 2} {
+		if size, err := unix.IoctlGetWinsize(fd, unix.TIOCGWINSZ); err == nil {
+			return map[string]int{"COLUMNS": int(size.Col), "LINES": int(size.Row)}
+		}
+	}
+	return nil
+}
 
 // Zsh prefers the terminal on standard input, then standard output.
 // With only a terminal on stderr it uses the controlling device.
