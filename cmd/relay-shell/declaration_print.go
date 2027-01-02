@@ -127,7 +127,7 @@ func (m *machine) printDeclarations(q declQuery) int {
 	status := 0
 	for _, k := range names {
 		// Zsh suppresses the dynamic context in replayable declarations.
-		if m.privateParameter(k) || k == contextScalar || k == contextArray || k == subshellLevel || (k == "HISTCMD" || k == "history") && !m.localParameter(k) {
+		if m.skipReplay(k) {
 			continue
 		}
 		st := m.declarationState(k)
@@ -221,13 +221,13 @@ func (m *machine) formatDeclaration(k string, st varState) string {
 	return prefix + " " + k + "=" + value
 }
 func (m *machine) declarationParts(k string, st varState) (string, string) {
-	_, local := m.frameLocal(k)
+	local := m.localParameter(k)
 	prefix, flags := "typeset", ""
 	exported := st.exported || st.pending
 	array := st.indexed || st.assoc != nil
 	if exported && !array && !local {
 		prefix = "export"
-	} else if m.frame != nil && !local {
+	} else if (m.frame != nil || len(m.inheritedLocals) > 0) && !local {
 		prefix += " -g"
 	}
 	var value string
@@ -300,4 +300,138 @@ func (m *machine) declarationParts(k string, st varState) (string, string) {
 		prefix += " -" + flags
 	}
 	return prefix, value
+}
+
+// private is an ordinary builtin. With no operands it lists visible
+// parameters, including the caller's ordinary locals. Only replayable
+// declarations (-p) suppress private bindings.
+func (m *machine) inspectPrivate(flags, args []string) error {
+	var attrs strings.Builder
+	namesOnly, replay := false, false
+	if len(args) == 1 && (args[0] == "+" || args[0] == "-") {
+		namesOnly = args[0] == "+"
+		args = nil
+	}
+	for _, flag := range flags {
+		if err := invalidDeclOption("private", flag); err != nil {
+			return err
+		}
+		namesOnly = namesOnly || flag[0] == '+'
+		for _, c := range flag[1:] {
+			if c == 'p' {
+				replay = true
+			} else {
+				attrs.WriteRune(c)
+			}
+		}
+	}
+	if replay && len(args) > 0 {
+		m.status = m.printDeclarations(declQuery{variant: "private", names: args})
+		return nil
+	}
+	names := m.declarationNames()
+	sort.Strings(names)
+	for _, k := range names {
+		st := m.declarationState(k)
+		if !st.indexed && st.assoc == nil && !st.set && !st.pending {
+			continue
+		}
+		labels, ok := m.declarationAttributes(k, st, attrs.String())
+		if !ok {
+			continue
+		}
+		if replay {
+			if !m.skipReplay(k) {
+				fmt.Println(m.formatDeclaration(k, st))
+			}
+			continue
+		}
+		if attrs.Len() == 0 {
+			if labels != "" {
+				fmt.Print(labels, " ")
+			}
+			if peer := m.tiedPeer(k); peer != "" {
+				fmt.Print(peer, " ")
+			}
+		}
+		if namesOnly {
+			fmt.Println(k)
+		} else {
+			fmt.Println(m.declarationValue(k, st))
+		}
+	}
+	m.status = 0
+	return nil
+}
+
+func (m *machine) declarationAttributes(k string, st varState, filter string) (string, bool) {
+	var labels []string
+	var flags strings.Builder
+	add := func(flag byte, label string) {
+		flags.WriteByte(flag)
+		if label != "" {
+			labels = append(labels, label)
+		}
+	}
+	switch {
+	case st.indexed:
+		add('a', "array")
+	case st.assoc != nil:
+		add('A', "association")
+	case isIntegerKind(m.types[k]):
+		add('i', "integer")
+	case isFloatKind(m.types[k]):
+		add(m.types[k][len(floatPrefix)], "float")
+	}
+	if m.localParameter(k) {
+		labels = append(labels, "local")
+	}
+	j := m.justifications[k]
+	if j.Mode&justifyLeft != 0 {
+		add('L', fmt.Sprintf("left justified %d", j.Width))
+	}
+	if j.Mode&justifyRight != 0 {
+		add('R', fmt.Sprintf("right justified %d", j.Width))
+	}
+	if j.Mode&justifyZeros != 0 {
+		add('Z', fmt.Sprintf("zero filled %d", j.Width))
+	}
+	if m.caseFlags[k] == "u" {
+		add('u', "uppercase")
+	}
+	if m.caseFlags[k] == "l" {
+		add('l', "lowercase")
+	}
+	if m.readonly[k] {
+		add('r', "readonly")
+	}
+	if m.tiedPeer(k) != "" {
+		add('T', "tied")
+	}
+	if st.exported || st.pending {
+		if m.tiedPeer(k) != "" {
+			add('x', "")
+		} else {
+			add('x', "exported")
+		}
+	}
+	if m.unique[k] {
+		add('U', "unique")
+	}
+	if m.privateParameter(k) {
+		add('h', "")
+	}
+	if m.hideValue[k] {
+		add('H', "")
+	}
+	for _, c := range filter {
+		if !strings.ContainsRune(flags.String(), c) {
+			return "", false
+		}
+	}
+	return strings.Join(labels, " "), true
+}
+
+func (m *machine) skipReplay(k string) bool {
+	return m.privateParameter(k) || k == contextScalar || k == contextArray || k == subshellLevel || (k == "HISTCMD" || k == "history") && !m.localParameter(k)
 }

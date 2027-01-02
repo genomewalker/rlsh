@@ -82,7 +82,7 @@ const unknownAttributes = "bhijkqvyzBCHJKQVZ0123456789?<> ;_"
 // A plain suffix may start with a valid test and fail later. Preserve
 // only literal text for the expansion-time diagnostic. Never consume a
 // substitution, a redirect or a control operator during parser recovery.
-var diagnosticSuffix = regexp.MustCompile(`^\([a-zA-Z0-9_.*?#/!-]+\)`)
+var diagnosticSuffix = regexp.MustCompile(`^\([a-zA-Z0-9_.*?#/! -]+\)`)
 
 func qualifierAt(src string, at int, afterRange bool) string {
 	if group := diagnosticSuffix.FindString(src[at:]); group != "" {
@@ -90,6 +90,9 @@ func qualifierAt(src string, at int, afterRange bool) string {
 		trailing := end == len(src) || strings.ContainsRune(" \t\n;|&<>)", rune(src[end]))
 		if trailing && at > 0 && !strings.ContainsRune("$;|&(<>{", rune(src[at-1])) {
 			attached := !strings.ContainsRune(" \t\n", rune(src[at-1]))
+			if !attached && strings.Contains(group, " ") {
+				return ""
+			}
 			if attached && strings.HasPrefix(group, "(#") || (attached || strings.Contains(group, "/")) && unknownAttributeBody(group[1:len(group)-1]) != nil {
 				return group
 			}

@@ -63,6 +63,13 @@ with tempfile.TemporaryDirectory() as d:
         "f(){ private -i x=3; print ${(t)x} $x; }; f",
         "g(){ print ${x-missing}; }; f(){ private x=p; (print $x; g); print $(g); }; unset x; f; x=g; f",
         "f(){ private x=$1; if [[ $1 == a ]]; then f b; fi; print $x; }; f a",
+        "f(){ private qqP=priv; local -L4 qqL=ok; private -H qqSecret=secret; private | grep '^local .*qq'; private -h | grep '^qq'; }; f",
+        "f(){ private -a x=hello; print bad; }; f; print bad",
+        "f(){ private -A x='(a b)'; print bad; }; f; print bad",
+        "f(){ private -a x=(a b); print bad; }; f; print bad",
+        "f(){ private -a x=(1 2); print bad; }; f; print bad",
+        "f(){ private -a qqArray; qqArray=(x y); private qqP=priv; local qqL=ok; private | grep -E '^(array )?local qq'; private -a | grep '^qq'; }; f",
+        "f(){ private -i qqI=4; local -i qqJ=2; private -i | grep '^qq'; private -ip | grep ' qq'; }; f",
         "f(){ private -A x; x[key]=s; print ${(t)x} $x[key]; }; f",
     ):
         got = run([exe, "-fc", src])

@@ -3505,9 +3505,8 @@ func (m *machine) builtin(a, previousPipe []string) error {
 			}
 			flags = append(flags, flag)
 		}
-		if a[0] == "private" && len(flags) == 1 && flags[0] == "-p" {
-			m.status = m.printDeclarations(declQuery{variant: a[0], names: args})
-			return nil
+		if a[0] == "private" && (len(args) == 0 || len(args) == 1 && (args[0] == "-" || args[0] == "+") || strings.Contains(strings.Join(flags, ""), "p")) {
+			return m.inspectPrivate(flags, args)
 		}
 		opts, err := declFlags(a[0], flags)
 		if err != nil {
@@ -3521,6 +3520,9 @@ func (m *machine) builtin(a, previousPipe []string) error {
 			k, v, assigned := strings.Cut(arg, "=")
 			if !namePattern.MatchString(k) {
 				return invalidDeclaration(a[0], k)
+			}
+			if assigned && (opts.indexed || opts.associative) {
+				return declarationError{a[0], k + ": inconsistent type for assignment"}
 			}
 			item := declItem{name: k, value: v, naked: !assigned}
 			if opts.associative {
