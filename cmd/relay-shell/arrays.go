@@ -1034,9 +1034,6 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		count = padLength(value, bytes)
 		list = []string{value}
 	}
-	if modErr != nil {
-		return nil, 0, false, modErr
-	}
 	if slice != nil {
 		var err error
 		positionalArray := !scalar && !single && (name == "@" || name == "*" || name == "argv")
@@ -1044,6 +1041,9 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		if err != nil {
 			return nil, 0, false, err
 		}
+	}
+	if modErr != nil {
+		return nil, 0, false, modErr
 	}
 	preserveFields := false
 	// In quotes, ordinary arrays become scalar subjects before defaults

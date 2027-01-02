@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -118,8 +119,30 @@ func bracedModifiers(slice *syntax.Slice) (*syntax.Slice, []parameterModifier, e
 			continue
 		}
 		raw := w.Lit()
-		if raw == "" || !modifierStart(raw[0]) {
+		if raw == "" {
 			continue
+		}
+		var bounds *syntax.Slice
+		if i == 1 {
+			bounds = &syntax.Slice{Offset: slice.Offset}
+		}
+		if !modifierStart(raw[0]) {
+			// A restored length and its suffix share one literal so the
+			// printer can reproduce them for a child. Only parse the
+			// original length here. Its values go through indexNumber.
+			length, suffix, found := strings.Cut(raw, ":")
+			if !found || i != 1 {
+				continue
+			}
+			// A second separator with no intervening length means zero.
+			if strings.TrimSpace(length) == "" {
+				length = "0"
+			}
+			expr, err := parseZshArithmetic(length, false)
+			if err != nil || expr == nil || int(expr.End().Offset()) != len(strings.TrimRight(length, " \t")) {
+				return nil, nil, errIndex
+			}
+			bounds.Length, raw = expr, suffix
 		}
 		chain := ":" + raw
 		mods, used := scanModifiers(chain, true)
@@ -133,12 +156,9 @@ func bracedModifiers(slice *syntax.Slice) (*syntax.Slice, []parameterModifier, e
 					msg += " `" + string(c) + "'"
 				}
 			}
-			return nil, nil, declarationError{"", msg}
+			return bounds, nil, declarationError{"", msg}
 		}
-		if i == 0 {
-			return nil, mods, nil
-		}
-		return &syntax.Slice{Offset: slice.Offset}, mods, nil
+		return bounds, mods, nil
 	}
 	return slice, nil, nil
 }
@@ -237,7 +257,13 @@ func nestedModifier(src string, start int) (int, string) {
 	return 0, ""
 }
 
-// Only mask complete modifier chains inside a braced name. Check
+// Only simple arithmetic text can share a placeholder with modifiers.
+// Reject command substitutions, quoted syntax and ambiguous ternaries.
+var sliceLengthText = regexp.MustCompile(`^[a-zA-Z0-9_.$() +*/%&|^~!<>=\t-]*$`)
+
+var simpleModifierText = regexp.MustCompile(`^[a-zA-Z0-9_ :&\t]*$`)
+
+// Mask a modifier chain or the length field containing it. Check
 // the parser offset and require an exact AST match during restoration.
 func modifierMask(src string, at int) (int, string) {
 	start := strings.LastIndex(src[:at], "$"+"{")
@@ -258,7 +284,7 @@ func modifierMask(src string, at int) (int, string) {
 		return 0, ""
 	}
 	base, sub, has := strings.Cut(strings.TrimPrefix(name, "#"), "[")
-	if !namePattern.MatchString(base) || has && !strings.HasSuffix(sub, "]") {
+	if !(namePattern.MatchString(base) || positionalName(base)) || has && !strings.HasSuffix(sub, "]") {
 		return 0, ""
 	}
 	pos := start + len(name) + 1
@@ -267,6 +293,27 @@ func modifierMask(src string, at int) (int, string) {
 	}
 	if mods, _ := parseModifiers(":"+tail, true); len(mods) > 0 {
 		return pos, tail
+	}
+	// Leave the offset to the normal parser. A colon after a length
+	// (or a second modifier after an offset) is outside Bash syntax.
+	offset, field, ok := strings.Cut(tail, ":")
+	pos += len(offset) + 1
+	if !ok || offset == "" || modifierStart(offset[0]) || pos > at ||
+		strings.Contains(offset, "?") || strings.Contains(field, "$(") || strings.ContainsRune(field, 96) {
+		return 0, ""
+	}
+	chain := field
+	if field != "" && !modifierStart(field[0]) {
+		length, rest, more := strings.Cut(field, ":")
+		if !more || !sliceLengthText.MatchString(length) {
+			return 0, ""
+		}
+		chain = rest
+	}
+	// Keep simple invalid modifiers for expansion-time diagnostics,
+	// after any offset and length errors have been reported.
+	if mods, _ := parseModifiers(":"+chain, true); len(mods) > 0 || simpleModifierText.MatchString(chain) {
+		return pos, field
 	}
 	return 0, ""
 }
@@ -297,7 +344,7 @@ func restoreModifiers(p *syntax.ParamExp, src string, masked map[int]bool) error
 		}
 		start := (*field).Pos()
 		i := int(start.Offset())
-		if i < 1 || i >= j || !modifierStart(src[i]) {
+		if i < 1 || i >= j || !masked[i] && !modifierStart(src[i]) {
 			continue
 		}
 		if src[i-1] != ':' {
@@ -307,6 +354,11 @@ func restoreModifiers(p *syntax.ParamExp, src string, masked map[int]bool) error
 			continue
 		}
 		raw := src[i-1 : j]
+		if masked[i] && field == &p.Slice.Length && !modifierStart(src[i]) {
+			if colon := strings.IndexByte(src[i:j], ':'); colon >= 0 {
+				raw = src[i+colon : j]
+			}
+		}
 		mods, used := scanModifiers(raw, true)
 		if used != len(raw) {
 			if startsSubstitution(raw[used:]) {
