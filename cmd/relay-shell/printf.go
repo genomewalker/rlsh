@@ -74,6 +74,12 @@ func (m *machine) formatNumber(s string, floating bool) (any, error) {
 		return 0, fmt.Errorf("bad math expression: operator expected at %c%s'", 96, strings.TrimLeft(digits, "0123456789abcdefABCDEF"))
 	}
 	if parseErr != nil {
+		if n, ok, err := m.readOnlyCall(s); ok {
+			if floating {
+				return n.number(), err
+			}
+			return n.integer(), err
+		}
 		env := wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc}
 		n, _, err := integerValue(env, s)
 		if err == nil {

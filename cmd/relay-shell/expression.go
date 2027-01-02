@@ -351,6 +351,14 @@ func testNumber(env wordEnv, raw string) (formatValue, error) {
 			}
 		}
 	}
+	if n, ok, err := m.readOnlyCall(strings.Trim(raw, " \t")); ok {
+		if _, unknown := err.(unknownMathFunction); unknown {
+			m.reportCommandError("", err)
+			m.interrupted = true
+			return formatValue{}, nil
+		}
+		return n, err
+	}
 	n, _, err := integerValue(env, raw)
 	if err == nil {
 		return formatValue{i: n}, nil

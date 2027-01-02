@@ -150,6 +150,11 @@ func parseIntegerValue(env wordEnv, raw string, coerceReal bool) (int, int, erro
 	if n, err := strconv.Atoi(s); err == nil {
 		return n, 0, nil
 	}
+	if coerceReal && env.machine != nil {
+		if n, ok, err := env.machine.readOnlyCall(s); ok {
+			return n.integer(), 0, err
+		}
+	}
 	if strings.Trim(s, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_#.+-*/%&|^~<>() \t!=?:") != "" {
 		return 0, 0, errInteger
 	}

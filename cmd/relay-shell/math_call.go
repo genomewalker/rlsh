@@ -155,3 +155,37 @@ func (calls mathCalls) restore(node syntax.Node) {
 		return len(calls) > 0
 	})
 }
+
+// Recognize calls in a bounded arithmetic argument after shell expansion.
+// A failed match leaves the caller's original parser and diagnostics intact.
+func parseCallExpression(s string, assignments bool) syntax.ArithmExpr {
+	if len(s) > 4096 || !strings.Contains(s, "(") || strings.Trim(s, mathChars) != "" {
+		return nil
+	}
+	calls := mathCalls{}
+	if !calls.scan(s, 0) {
+		return nil
+	}
+	buf := []byte(s)
+	calls.apply(buf)
+	expr, err := parseZshArithmetic(string(buf), assignments)
+	if err != nil || expr == nil || int(expr.End().Offset()) != len(s) {
+		return nil
+	}
+	calls.restore(expr)
+	if len(calls) != 0 {
+		return nil
+	}
+	return expr
+}
+
+// Data passed to numeric conversions can select a branch, but cannot
+// perform an assignment, increment or subscript expansion.
+func (m *machine) readOnlyCall(s string) (formatValue, bool, error) {
+	expr := parseCallExpression(s, false)
+	if expr == nil {
+		return formatValue{}, false, nil
+	}
+	n, err := (numericEvaluator{machine: m}).formatNode(expr, 0)
+	return n, true, err
+}

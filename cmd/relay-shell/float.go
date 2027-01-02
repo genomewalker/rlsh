@@ -90,6 +90,9 @@ func (m *machine) floatValue(s string) (float64, error) {
 	if f, err := strconv.ParseFloat(s, 64); err == nil {
 		return f, nil
 	}
+	if n, ok, err := m.readOnlyCall(strings.Trim(s, " \t")); ok {
+		return n.number(), err
+	}
 	return m.formatExpression(s)
 }
 func (m *machine) declareFloat(k string, it declItem, opts declOptions, fresh bool) error {

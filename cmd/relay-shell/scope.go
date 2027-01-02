@@ -445,8 +445,11 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 			if mathFailed {
 				// Later items are still declared but their initializers don't run.
 				it.value, it.naked = "0", false
-			} else if it.literal && strings.TrimSpace(it.value) != "" {
-				expr, err := parseLet(strings.TrimSpace(it.value))
+			} else if expr := parseCallExpression(strings.TrimSpace(it.value), it.literal); expr != nil || it.literal && strings.TrimSpace(it.value) != "" {
+				var err error
+				if expr == nil {
+					expr, err = parseLet(strings.TrimSpace(it.value))
+				}
 				if errors.Is(err, errInteger) {
 					return err
 				}
@@ -462,7 +465,11 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 				}
 				var n formatValue
 				var base int
-				if err == nil {
+				if !it.literal {
+					// Expanded initializers are data. Preserve declaration error
+					// status without granting access to the writable evaluator.
+					n, err = (numericEvaluator{machine: m}).formatNode(expr, 0)
+				} else if err == nil {
 					n, base, err = m.numericInitializer(expr)
 				} else {
 					err = m.initializerSyntaxError(it.value, err)

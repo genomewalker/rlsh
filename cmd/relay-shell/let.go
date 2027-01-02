@@ -100,20 +100,9 @@ func (m *machine) letArgument(env wordEnv, s string) (formatValue, error) {
 	if len(s) > 4096 {
 		return formatValue{}, errInteger
 	}
-	if strings.Contains(s, "(") && strings.Trim(s, mathChars) == "" {
-		calls := mathCalls{}
-		if calls.scan(s, 0) {
-			buf := []byte(s)
-			calls.apply(buf)
-			expr, err := parseLet(string(buf))
-			if err == nil {
-				calls.restore(expr)
-				if len(calls) == 0 {
-					cfg := &expand.Config{Env: arithmeticEnv{env, m, new(int)}}
-					return m.arithmeticNumber(cfg, expr)
-				}
-			}
-		}
+	if expr := parseCallExpression(s, true); expr != nil {
+		cfg := &expand.Config{Env: arithmeticEnv{env, m, new(int)}}
+		return m.arithmeticNumber(cfg, expr)
 	}
 	at := letBoundary(s)
 	if at == len(s) {
