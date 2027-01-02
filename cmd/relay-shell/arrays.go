@@ -777,7 +777,11 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		if assoc {
 			// Only a literal [*] or [@] selects the whole table.
 			literalKey = !wholeArrayIndex(p.Index)
-			idx, err = assocKey(cfg, p.Index)
+			mode := directAssocKey
+			if quoted {
+				mode = quotedAssocKey
+			}
+			idx, err = buildAssocKey(cfg, p.Index, mode)
 			if err == nil && !p.Short && p.Param.End().IsValid() && p.Index.Pos().IsValid() {
 				start, end := p.Index.Pos().Offset(), assocEnd(cfg, p.Index)
 				idx = assocBlanks(cfg, p.Param.End().Offset()+1, start) + idx

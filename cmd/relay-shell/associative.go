@@ -79,12 +79,20 @@ func (m *machine) setOrderedAssoc(name string, pairs map[string]string, order as
 // An associative key is text. In particular a bare name does not reference
 // another variable, and a dollar expansion is never evaluated as arithmetic.
 func assocKey(cfg *expand.Config, expr syntax.ArithmExpr) (string, error) {
-	return buildAssocKey(cfg, expr, false)
+	return buildAssocKey(cfg, expr, directAssocKey)
 }
 
-func buildAssocKey(cfg *expand.Config, expr syntax.ArithmExpr, compound bool) (string, error) {
+type assocKeyMode uint8
+
+const (
+	directAssocKey assocKeyMode = iota
+	quotedAssocKey
+	compoundAssocKey
+)
+
+func buildAssocKey(cfg *expand.Config, expr syntax.ArithmExpr, mode assocKeyMode) (string, error) {
 	var key strings.Builder
-	if err := appendAssocKey(cfg, &key, expr, 0, compound); err != nil {
+	if err := appendAssocKey(cfg, &key, expr, 0, mode); err != nil {
 		return "", err
 	}
 	if key.Len() > 1<<20 {
@@ -95,7 +103,7 @@ func buildAssocKey(cfg *expand.Config, expr syntax.ArithmExpr, compound bool) (s
 
 // The parser represents punctuation between words as arithmetic. Rebuild
 // the key in source order without assigning variables or updating counters.
-func appendAssocKey(cfg *expand.Config, key *strings.Builder, expr syntax.ArithmExpr, depth int, compound bool) error {
+func appendAssocKey(cfg *expand.Config, key *strings.Builder, expr syntax.ArithmExpr, depth int, mode assocKeyMode) error {
 	if depth > 64 || key.Len() > 1<<20 {
 		return errIndex
 	}
@@ -109,7 +117,7 @@ func appendAssocKey(cfg *expand.Config, key *strings.Builder, expr syntax.Arithm
 				key.WriteString(p.Param.Value)
 				key.WriteByte('[')
 				key.WriteString(assocBlanks(cfg, p.Param.End().Offset()+1, p.Index.Pos().Offset()))
-				if err := appendAssocKey(cfg, key, p.Index, depth+1, compound); err != nil {
+				if err := appendAssocKey(cfg, key, p.Index, depth+1, mode); err != nil {
 					return err
 				}
 				key.WriteString(assocBlanks(cfg, assocEnd(cfg, p.Index), assocEnd(cfg, x)-1))
@@ -117,12 +125,9 @@ func appendAssocKey(cfg *expand.Config, key *strings.Builder, expr syntax.Arithm
 				return nil
 			}
 		}
-		if !compound {
-			var err error
-			x, err = subscriptWord(cfg, x)
-			if err != nil {
-				return err
-			}
+		x, err := subscriptWord(cfg, x, mode)
+		if err != nil {
+			return err
 		}
 		s, err := arrayLiteral(cfg, x)
 		if err != nil {
@@ -137,7 +142,7 @@ func appendAssocKey(cfg *expand.Config, key *strings.Builder, expr syntax.Arithm
 			key.WriteString(x.Op.String())
 			key.WriteString(assocBlanks(cfg, x.OpPos.Offset()+uint(len(x.Op.String())), x.X.Pos().Offset()))
 		}
-		if err := appendAssocKey(cfg, key, x.X, depth+1, compound); err != nil {
+		if err := appendAssocKey(cfg, key, x.X, depth+1, mode); err != nil {
 			return err
 		}
 		if x.Post {
@@ -145,14 +150,14 @@ func appendAssocKey(cfg *expand.Config, key *strings.Builder, expr syntax.Arithm
 			key.WriteString(x.Op.String())
 		}
 	case *syntax.BinaryArithm:
-		if err := appendAssocKey(cfg, key, x.X, depth+1, compound); err != nil {
+		if err := appendAssocKey(cfg, key, x.X, depth+1, mode); err != nil {
 			return err
 		}
 		op := x.Op.String()
 		key.WriteString(assocBlanks(cfg, assocEnd(cfg, x.X), x.OpPos.Offset()))
 		key.WriteString(op)
 		key.WriteString(assocBlanks(cfg, x.OpPos.Offset()+uint(len(op)), x.Y.Pos().Offset()))
-		return appendAssocKey(cfg, key, x.Y, depth+1, compound)
+		return appendAssocKey(cfg, key, x.Y, depth+1, mode)
 	default:
 		return errors.New("use a literal or variable associative key")
 	}
@@ -163,15 +168,35 @@ func appendAssocKey(cfg *expand.Config, key *strings.Builder, expr syntax.Arithm
 // a compound assignment instead follows ordinary shell quoting.
 // Only expand parsed double quotes and simple names inside single
 // quotes. Neither substituted values nor quote contents are reparsed.
-func subscriptWord(cfg *expand.Config, w *syntax.Word) (*syntax.Word, error) {
+func subscriptWord(cfg *expand.Config, w *syntax.Word, mode assocKeyMode) (*syntax.Word, error) {
 	var parts []syntax.WordPart
 	for i, part := range w.Parts {
 		switch q := part.(type) {
+		case *syntax.Lit:
+			// Interpret backslashes only in literal source fragments.
+			// Compound array elements have ordinary shell quoting.
+			if strings.ContainsRune(q.Value, '\\') {
+				var out strings.Builder
+				for j := 0; j < len(q.Value); j++ {
+					if q.Value[j] == '\\' && j+1 < len(q.Value) {
+						next := q.Value[j+1]
+						if mode == compoundAssocKey || next == '\\' || next == '$' || mode == quotedAssocKey && next == '"' {
+							j++
+						}
+					}
+					out.WriteByte(q.Value[j])
+				}
+				if parts == nil {
+					parts = slices.Clone(w.Parts[:i])
+				}
+				parts = append(parts, &syntax.SglQuoted{Value: out.String()})
+				continue
+			}
 		case *syntax.SglQuoted:
-			if !q.Dollar {
+			if mode != compoundAssocKey && !q.Dollar {
 				value := q.Value
 				if strings.Contains(value, "$") {
-					expanded, err := searchPattern(cfg, &syntax.ParamExp{Param: &syntax.Lit{}}, value)
+					expanded, err := expandKeyText(cfg, &syntax.ParamExp{Param: &syntax.Lit{}}, value, `$\\`)
 					if err != nil {
 						return nil, err
 					}
@@ -184,7 +209,7 @@ func subscriptWord(cfg *expand.Config, w *syntax.Word) (*syntax.Word, error) {
 				continue
 			}
 		case *syntax.DblQuoted:
-			if !q.Dollar {
+			if mode != compoundAssocKey && !q.Dollar {
 				if parts == nil {
 					parts = slices.Clone(w.Parts[:i])
 				}
@@ -337,7 +362,7 @@ func assocAssignment(cfg *expand.Config, a *syntax.Assign, src string, order *as
 				if pending {
 					return nil, errMissingPair
 				}
-				k, err := buildAssocKey(cfg, e.Index, true)
+				k, err := buildAssocKey(cfg, e.Index, compoundAssocKey)
 				if err != nil {
 					return nil, err
 				}
