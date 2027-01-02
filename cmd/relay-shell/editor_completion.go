@@ -17,6 +17,7 @@ import (
 type widgetCompletion struct {
 	tags                completionTags
 	arguments           *argumentCompletion
+	values              *valueCompletion
 	loadFailed          bool
 	word                completionWord
 	end, current        int

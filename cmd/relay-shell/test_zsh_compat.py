@@ -758,6 +758,7 @@ cases = [
     ('redirected indexed assignment 3', 'a=(old); { a=(new) 2>missing/out; print $? $a; } 2>/dev/null'),
     ('redirected indexed assignment 4', 'touch apple; a=( "app*" ); a=( $~a ) 2>/dev/null; print $? $a'),
     ('completion group module 0', 'whence -w compgroups compdescribe; compgroups --; compdescribe -i x; compgroups foo; compdescribe -g a b c d'),
+    ('completion group module values', 'whence -w compvalues; compvalues; compvalues --; compvalues -i; compvalues -s d'),
     ('completion group module 1', 'compfiles; compquote --; comptags; comparguments --; comptry'),
     ('completion path module 0', 'whence -w compfiles compquote'),
     ('completion path module 1', 'compfiles -r a abc 2>/dev/null; print $?; compquote a 2>/dev/null; print $?'),

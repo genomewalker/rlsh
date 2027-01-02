@@ -247,6 +247,24 @@ for cmd, initial, edit in [
      'compdescribe -I "" 10 / opts -g names; repeat 10; do compdescribe -g ll aa mm dd || break; '
      'compadd "$aa[@]" -d dd -a mm; print -r -- "$aa $? $compstate[nmatches]" >>trace; '
      'done; compstate[insert]=all', "print ", "X"),
+    ("local -a plain req opt; local -A kv; local d a t; "
+     "compvalues -i -w -s , modes '(bb)aa[one]' bb '*cc::file:_files' 'dd:kind:->type'; "
+     "compvalues -V plain req opt; compvalues -v kv; compvalues -L dd d a t; "
+     'print -r -- "$plain|$req|$opt|$kv[cc]|$d|$a|$t" >>trace; compadd -a req',
+     "print aa cc=test,d", "X"),
+    ("local d a t s S; compvalues -i -s , -S : modes aa 'bb:color:->colors'; "
+     'compvalues -D d a && compvalues -C t && compvalues -s s && compvalues -S S; '
+     'print -r -- "$? $d $a $t $s $S $IPREFIX $PREFIX" >>trace; compadd red green',
+     "print aa,bb:gr", "X"),
+    ("local -a n r o; compvalues -i -s '' letters a b '(b)c' '*d'; "
+     'compvalues -V n r o; print -r -- "$n|$IPREFIX|$PREFIX" >>trace; compadd -a n',
+     "print ac", "X"),
+    ("local d a t; compvalues -i -S '' modes 'bb::color:_colors' aa; "
+     'compvalues -d t; compvalues -D d a; print -r -- "$t $d $a $IPREFIX $PREFIX" >>trace; '
+     'compadd red green', "print bbr", "X"),
+    ("local d; compvalues -i modes aa bb; compvalues -i -s '' modes aa bb 2>/dev/null; "
+     'print -r -- $? >>trace; compvalues -d d 2>/dev/null; print -r -- $? >>trace',
+     "print a", "X"),
     ("compgroups unused b a; compadd -J a apple; compadd -J b berry; compstate[insert]=1", "print ", "X"),
     ("compgroups a; compadd -J a apple; compadd -V a apricot; compstate[insert]=all", "print ", "X"),
     ("compadd -J a apple; compgroups b a; compadd -J b berry; compstate[insert]=all", "print ", "X"),

@@ -15,7 +15,7 @@ var moduleFeatures = map[string][]string{
 	"zsh/terminfo":     {"b:echoti", "p:terminfo"},
 	"zsh/zle":          {"b:bindkey", "b:vared", "b:zle"},
 	"zsh/zleparameter": {"p:widgets"},
-	"zsh/computil":     {"b:comptags", "b:comptry", "b:compfiles", "b:compquote", "b:comparguments", "b:compgroups", "b:compdescribe"},
+	"zsh/computil":     {"b:comptags", "b:comptry", "b:compfiles", "b:compquote", "b:comparguments", "b:compvalues", "b:compgroups", "b:compdescribe"},
 	"zsh/complete":     {"b:compadd", "b:compset"},
 	"zsh/rlimits":      {"b:limit", "b:ulimit", "b:unlimit"},
 	"zsh/zutil":        {"b:zformat", "b:zparseopts", "b:zstyle"},
