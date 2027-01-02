@@ -157,7 +157,7 @@ func parseIntegerValue(env wordEnv, raw string, coerceReal bool) (int, int, erro
 	if err != nil || expr == nil || int(expr.End().Offset()) != len(s) {
 		return 0, 0, errInteger
 	}
-	if coerceReal && env.machine != nil && env.machine.usesFloat(expr, 0) {
+	if coerceReal && env.machine != nil && (numericEvaluator{machine: env.machine}).needed(expr, 0) {
 		val, err := (numericEvaluator{machine: env.machine}).formatNode(expr, 0)
 		return int(val.number()), 0, err
 	}

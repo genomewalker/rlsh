@@ -169,10 +169,11 @@ type numericEvaluator struct {
 }
 
 func (m *machine) floatArithmetic(expr syntax.ArithmExpr, stage *wordEnv) (formatValue, bool, error) {
-	if !m.usesFloat(expr, 0) {
+	e := numericEvaluator{m, stage, true}
+	if !e.needed(expr, 0) {
 		return formatValue{}, false, nil
 	}
-	value, err := (numericEvaluator{m, stage, true}).formatNode(expr, 0)
+	value, err := e.formatNode(expr, 0)
 	return value, true, err
 }
 
@@ -593,7 +594,25 @@ func (m *machine) storedElement(p *syntax.ParamExp) string {
 	return list[n-1]
 }
 
-func (m *machine) usesFloat(expr syntax.ArithmExpr, depth int) bool {
+// Stored numbers can contain arithmetic fields. Leave ordinary signed
+// integers on the integer path and do no evaluation during dispatch.
+func storedMathFields(s string) bool {
+	if s == "" {
+		return false
+	}
+	// Keep names and other nonnumeric data on the original path.
+	// In particular, stored "n++" must yield zero without touching n.
+	first := strings.TrimLeft(s, " \t\n")
+	if first != "" && strings.IndexByte("0123456789.+-(!", first[0]) < 0 {
+		return false
+	}
+	if s[0] == '+' || s[0] == '-' {
+		s = s[1:]
+	}
+	return strings.ContainsAny(s, " \t\n,+-*/%()<>!=")
+}
+
+func (m numericEvaluator) needed(expr syntax.ArithmExpr, depth int) bool {
 	if depth > 64 {
 		return false
 	}
@@ -618,20 +637,23 @@ func (m *machine) usesFloat(expr syntax.ArithmExpr, depth int) bool {
 				return true
 			}
 			s, _ = m.lookupVar(s)
+			if m.writable && x.Lit() != "" && storedMathFields(s) {
+				return true
+			}
 		}
 		if strings.ContainsAny(s, ".eE") {
 			_, err := strconv.ParseFloat(s, 64)
 			return err == nil
 		}
 	case *syntax.UnaryArithm:
-		return m.usesFloat(x.X, depth+1)
+		return m.needed(x.X, depth+1)
 	case *syntax.BinaryArithm:
 		if _, ok := signedExponent(x); ok {
 			return true
 		}
-		return m.usesFloat(x.X, depth+1) || m.usesFloat(x.Y, depth+1)
+		return m.needed(x.X, depth+1) || m.needed(x.Y, depth+1)
 	case *syntax.ParenArithm:
-		return m.usesFloat(x.X, depth+1)
+		return m.needed(x.X, depth+1)
 	}
 	return false
 }
@@ -712,19 +734,57 @@ func (f *mathFields) operator(at uint, op string, post bool) {
 	f.need = !post && op != ")"
 }
 
-func (f *mathFields) expand(value string) {
+// Reduce a bare scalar independently. The parser sees only placeholders
+// and fixed operators. No source operands are available as write targets.
+func storedNumber(value string, depth int) (formatValue, error) {
+	f := mathFields{words: make(map[string]*syntax.Word), need: true}
+	f.expand(value, true)
+	tree, err := f.tree()
+	if err != nil {
+		return formatValue{}, err
+	}
+	return (numericEvaluator{}).formatNode(tree, depth+1)
+}
+
+func (f *mathFields) expand(value string, stored bool) {
 	if len(value) > 4096 {
 		f.err = errInteger
 		return
 	}
+	operators := "+-*/%,"
+	if stored {
+		operators += "()<>!="
+	}
+	delimiters := " \t\n" + operators
 	for value = strings.TrimLeft(value, " \t\n"); value != "" && f.err == nil; value = strings.TrimLeft(value, " \t\n") {
-		switch value[0] {
-		case '+', '-', '*', '/', '%', ',':
+		if stored {
+			if strings.HasPrefix(value, "++") || strings.HasPrefix(value, "--") {
+				// Adjacent signs denote a counter, never two unary signs.
+				tail := strings.TrimLeft(value[2:], " \t\n")
+				if !f.need && tail != "" && !strings.ContainsRune("+-*/%,)<>!=", rune(tail[0])) {
+					f.expected = "operator"
+					f.diagnostic(0, tail)
+				} else if f.need && tail == "" {
+					f.err = fmt.Errorf("bad math expression: operand expected at end of string")
+				} else {
+					f.err = errConditionalTarget
+				}
+				return
+			}
+		}
+		if strings.IndexByte(operators, value[0]) >= 0 {
 			size := 1
-			if strings.HasPrefix(value, "**") {
+			if strings.HasPrefix(value, "**") || stored && len(value) >= 2 && value[1] == '=' {
 				size = 2
 			}
-			f.operator(0, value[:size], false)
+			op := value[:size]
+			switch op {
+			case "+", "-", "*", "/", "%", "**", ",", "(", ")", "<", ">", "!", "<=", ">=", "==", "!=":
+				f.operator(0, op, false)
+			default:
+				f.err = errInteger
+				return
+			}
 			if f.expected != "" {
 				f.diagnostic(uint(size), value[size:])
 				return
@@ -744,7 +804,7 @@ func (f *mathFields) expand(value string) {
 				end++
 				continue
 			}
-			if strings.IndexByte(" \t\n+-*/%,", c) >= 0 {
+			if strings.IndexByte(delimiters, c) >= 0 {
 				break
 			}
 			end++
@@ -832,7 +892,7 @@ func resolveMathFields(expr syntax.ArithmExpr, fields map[*syntax.Word]string) (
 				}
 				f.diagnostic(x.Pos().Offset(), value)
 			} else if ok {
-				f.expand(value)
+				f.expand(value, false)
 				if strings.HasSuffix(value, "+") || strings.HasSuffix(value, "-") {
 					adjacent, after = value[len(value)-1:], x.End().Offset()
 				}
@@ -843,6 +903,10 @@ func resolveMathFields(expr syntax.ArithmExpr, fields map[*syntax.Word]string) (
 		}
 	}
 	walk(expr)
+	return f.tree()
+}
+
+func (f *mathFields) tree() (syntax.ArithmExpr, error) {
 	if f.err != nil {
 		return nil, f.err
 	}

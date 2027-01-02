@@ -11,7 +11,7 @@ import (
 )
 
 // Keep integer subexpressions integral until their first mixed operation.
-// Variables are numeric data only. Never parse their contents as expressions.
+// The format evaluator accepts numeric data only.
 type formatValue struct {
 	i    int
 	f    float64
@@ -114,6 +114,16 @@ func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatV
 			}
 			if display {
 				v = m.displayScalar(s, v)
+			} else if m.writable && x.Lit() != "" {
+				// Bare names are read only when consumed. Reduce numeric
+				// fields as one operand, isolated from the outer operators.
+				// The inner evaluator cannot write or follow variable names.
+				if v == "" {
+					return zero, nil
+				}
+				if storedMathFields(v) {
+					return storedNumber(v, depth)
+				}
 			}
 			s = v
 		}
