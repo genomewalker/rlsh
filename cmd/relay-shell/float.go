@@ -370,10 +370,17 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr, 
 		if result, ok, err := expandCallArgs(cfg, x); ok {
 			return result, err
 		}
-		// A sign recovered by operatorMasks belongs to the source,
+		// An operator recovered by operatorMasks belongs to the source,
 		// never to the expanded value. Expand the parameter just once.
 		if mathSuffix(x) != "" {
 			param := &syntax.Word{Parts: x.Parts[:1]}
+			if name, ok := numericName(param); ok {
+				v := cfg.Env.Get(name)
+				if !v.IsSet() && cfg.NoUnset {
+					return nil, unsetParameter(name)
+				}
+				return fields(x, v.Str), nil
+			}
 			v, err := visit(param)
 			if err != nil {
 				return nil, err
@@ -384,9 +391,6 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr, 
 			}
 			if w, ok := v.(*syntax.Word); ok && w.Lit() != "" {
 				return fields(x, w.Lit()), nil
-			}
-			if name, ok := numericName(param); ok {
-				return fields(x, cfg.Env.Get(name).Str), nil
 			}
 			return nil, errInteger
 		}
@@ -746,15 +750,16 @@ func (m *machine) arithmeticNumberAt(cfg *expand.Config, expr syntax.ArithmExpr,
 // using only placeholders, source operators and fixed arithmetic tokens.
 // Expanded words never become source, identifiers or write operators.
 type mathFields struct {
-	shape    bytes.Buffer
-	words    map[string]*syntax.Word
-	need     bool
-	then     bool
-	err      error
-	expected string
-	tail     strings.Builder
-	end      uint
-	groups   int
+	shape     bytes.Buffer
+	words     map[string]*syntax.Word
+	need      bool
+	then      bool
+	err       error
+	expected  string
+	tail      strings.Builder
+	end       uint
+	groups    int
+	unarySign bool // last expanded sign was in operand position
 }
 
 func (f *mathFields) token(s string) {
@@ -823,6 +828,7 @@ func storedNumber(value string, depth int) (formatValue, error) {
 }
 
 func (f *mathFields) expand(value string, stored bool) {
+	f.unarySign = false
 	if len(value) > 4096 {
 		f.err = errInteger
 		return
@@ -875,6 +881,7 @@ func (f *mathFields) expand(value string, stored bool) {
 			op := value[:size]
 			switch op {
 			case "+", "-", "*", "/", "%", "**", ",", "(", ")", "<", ">", "!", "<=", ">=", "==", "!=":
+				f.unarySign = f.need && (op == "+" || op == "-")
 				f.operator(0, op, false)
 			default:
 				f.err = errInteger
@@ -914,12 +921,20 @@ func (f *mathFields) expand(value string, stored bool) {
 	}
 }
 
+func arithmeticSuffix(op string) bool {
+	switch op {
+	case "+", "-", "*", "**", "/", "%", ",":
+		return true
+	}
+	return false
+}
+
 func mathSuffix(w *syntax.Word) string {
 	if len(w.Parts) == 2 {
-		p, param := w.Parts[0].(*syntax.ParamExp)
-		sign, lit := w.Parts[1].(*syntax.Lit)
-		if param && lit && p.End() == sign.Pos() && (sign.Value == "+" || sign.Value == "-") {
-			return sign.Value
+		_, param := w.Parts[0].(*syntax.ParamExp)
+		op, lit := w.Parts[1].(*syntax.Lit)
+		if param && lit && arithmeticSuffix(op.Value) {
+			return op.Value
 		}
 	}
 	return ""
@@ -946,6 +961,18 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText, display 
 			f.err = errConditionalTarget
 			return
 		}
+		// Only a single trailing multiply can join a source star.
+		// The shape consists of space-separated fixed tokens.
+		if adjacent == "*" && at == after && strings.HasPrefix(op, "*") && f.expected == "" && f.err == nil {
+			f.shape.Truncate(f.shape.Len() - 2)
+			f.token("**")
+			adjacent = ""
+			if op == "*" {
+				return
+			}
+			at++
+			op = "*"
+		}
 		if op == "(" && !f.need && f.expected == "" {
 			f.expected, f.end = "operator", at
 		}
@@ -963,6 +990,44 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText, display 
 			literal, next, prefix = op, at+1, f.need
 		}
 		f.operator(at, op, post)
+	}
+	// Finish the field even when a leading star was consumed as part
+	// of a power. Diagnostics use source offsets after expansion.
+	finish := func(w *syntax.Word, value string, consumed bool) {
+		end := w.Parts[0].End().Offset()
+		f.end = end
+		if value == "" && w.Pos().Offset() == next && !consumed {
+			next = end
+		} else {
+			literal = ""
+		}
+		if strings.HasSuffix(value, "*") && bytes.HasSuffix(f.shape.Bytes(), []byte(" * ")) {
+			adjacent, after = "*", end
+		}
+		if op := mathSuffix(w); op != "" {
+			pos := w.Parts[1].Pos().Offset()
+			if consumed {
+				pos++
+				op = op[1:]
+			}
+			if op != "" {
+				if pos == end && (op == "+" || op == "-") && strings.HasSuffix(value, op) && f.expected == "" {
+					// A lone prefix counter still needs an operand. Do not
+					// reuse its source sign in a second counter.
+					if f.unarySign {
+						adjacent, after = op, w.End().Offset()
+						f.end = after
+						return
+					}
+					f.err = errConditionalTarget
+					return
+				}
+				emit(pos, op, false)
+			}
+		} else if strings.HasSuffix(value, "+") || strings.HasSuffix(value, "-") {
+			adjacent, after = value[len(value)-1:], end
+		}
+		f.end = w.End().Offset()
 	}
 	var walk func(syntax.ArithmExpr)
 	walk = func(n syntax.ArithmExpr) {
@@ -995,17 +1060,18 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText, display 
 				if w, ok := operand.(*syntax.Word); ok && at+1 == w.Pos().Offset() {
 					v, expanded := starFields[w]
 					emptyPower := expanded && v == "" && pow != nil && w.End().Offset() == pow.OpPos.Offset()
-					if emptyPower || v == "*" || indexText == nil && strings.HasPrefix(v, "*") && len(v) <= 4096 {
+					trailingStar := expanded && v == "" && strings.HasPrefix(mathSuffix(w), "*") && w.Parts[0].End() == w.Parts[1].Pos()
+					if emptyPower || trailingStar || v == "*" || indexText == nil && strings.HasPrefix(v, "*") && len(v) <= 4096 {
 						walk(left)
 						f.then = prev
 						emit(at, "**", false)
 						adjacent = ""
 						// Only the leading star joins the source token.
 						// Keep the remainder in the numeric field parser.
-						if !emptyPower {
+						if v != "" {
 							f.expand(v[1:], false)
 						}
-						f.end = w.End().Offset()
+						finish(w, v, trailingStar)
 						if pow != nil {
 							if emptyPower {
 								emit(pow.OpPos.Offset()+1, "*", false)
@@ -1028,7 +1094,12 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText, display 
 			}
 			walk(left)
 			f.then = prev
-			if adjacent == op && at == after && f.expected == "" {
+			if adjacent != "*" && adjacent == op && at == after && f.expected == "" {
+				if f.unarySign {
+					// Never let an expanded sign introduce a counter write.
+					f.err = errConditionalTarget
+					return
+				}
 				f.expected = "operator"
 				f.end = at + 1
 			} else {
@@ -1091,29 +1162,17 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText, display 
 					}
 				}
 				f.diagnostic(at, value)
+				if mathSuffix(x) != "" {
+					finish(x, value, false)
+				}
 			} else if ok {
-				suffix := mathSuffix(x)
-				end := x.End().Offset() - uint(len(suffix))
 				if literal != "" && at == next && strings.HasPrefix(value, literal) {
 					f.expected = "operator"
 					f.diagnostic(0, value[1:])
 				} else {
 					f.expand(value, false)
 				}
-				if value == "" && at == next {
-					next = end
-				} else {
-					literal = ""
-				}
-				if suffix != "" {
-					if strings.HasSuffix(value, suffix) {
-						f.err = errConditionalTarget
-						return
-					}
-					emit(end, suffix, false)
-				} else if strings.HasSuffix(value, "+") || strings.HasSuffix(value, "-") {
-					adjacent, after = value[len(value)-1:], end
-				}
+				finish(x, value, false)
 			} else {
 				literal = ""
 				f.word(x)

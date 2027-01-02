@@ -384,24 +384,31 @@ func (m operatorMasks) mask(src string, err error) bool {
 	if _, found := m[at]; found || at >= len(src) {
 		return false
 	}
-	// Zsh expands operands before deciding whether adjacent signs
-	// form a counter. Hide one sign, then require an explicit
-	// parameter ending at exactly this offset in the parsed tree.
-	if at > 0 && src[at-1] != ')' && (src[at] == '+' || src[at] == '-') {
-		if src[at-1] != '}' && src[at-1] != ']' {
-			dollar := strings.LastIndexByte(src[:at], '$')
-			if dollar < 0 || !syntax.ValidName(src[dollar+1:at]) {
+	// Defer trailing operators until parameter expansion. Match the
+	// parameter's exact end on restore, retaining the operator position
+	// separately for whitespace and adjacent operator diagnostics.
+	token, ok := strings.CutSuffix(e.Text, " must be followed by an expression")
+	counter := at+1 < len(src) && (src[at] == '+' || src[at] == '-') && src[at] == src[at+1] &&
+		e.Text == src[at:at+2]+" must follow a name"
+	if counter {
+		token = src[at : at+1]
+	}
+	if counter || ok && arithmeticSuffix(token) && strings.HasPrefix(src[at:], token) &&
+		strings.HasPrefix(strings.TrimLeft(src[at+len(token):], " \t"), ")") {
+		before := strings.TrimRight(src[:at], " \t")
+		end := len(before)
+		if end == 0 || m[end].op != "" {
+			return false
+		}
+		if before[end-1] != '}' && before[end-1] != ']' {
+			dollar := strings.LastIndexByte(before, '$')
+			if dollar < 0 || !syntax.ValidName(before[dollar+1:]) {
 				return false
 			}
 		}
-		sign := src[at : at+1]
-		if e.Text == sign+" must be followed by an expression" && strings.HasPrefix(strings.TrimLeft(src[at+1:], " \t"), ")") ||
-			e.Text == sign+sign+" must follow a name" && strings.HasPrefix(src[at:], sign+sign) {
-			m[at] = operatorMask{e, sign}
-			return true
-		}
+		m[end] = operatorMask{e, token}
+		return true
 	}
-	token, ok := strings.CutSuffix(e.Text, " must be followed by an expression")
 	if !ok {
 		return false
 	}
@@ -427,8 +434,11 @@ func (m operatorMasks) mask(src string, err error) bool {
 
 func (m operatorMasks) apply(buf []byte) {
 	for at, mask := range m {
-		if mask.op == "+" || mask.op == "-" {
-			buf[at] = ' '
+		if arithmeticSuffix(mask.op) {
+			pos := mask.original.Pos.Offset()
+			for i := range mask.op {
+				buf[int(pos)+i] = ' '
+			}
 		} else if mask.op == "^^" {
 			copy(buf[at:], "||")
 		} else {
@@ -485,11 +495,12 @@ func (m operatorMasks) restore(node syntax.Node) {
 		if w, ok := n.(*syntax.Word); ok && len(w.Parts) == 1 {
 			if p, ok := w.Parts[0].(*syntax.ParamExp); ok && p.Param != nil && p.Dollar != p.Param.ValuePos {
 				at := int(p.End().Offset())
-				if mask := m[at]; mask.op == "+" || mask.op == "-" {
+				if mask := m[at]; arithmeticSuffix(mask.op) {
 					_, scalar := numericName(w)
 					if scalar || arithmeticElement(w) != nil {
 						pos := mask.original.Pos
-						end := syntax.NewPos(pos.Offset()+1, pos.Line(), pos.Col()+1)
+						width := uint(len(mask.op))
+						end := syntax.NewPos(pos.Offset()+width, pos.Line(), pos.Col()+width)
 						w.Parts = append(w.Parts, &syntax.Lit{ValuePos: pos, ValueEnd: end, Value: mask.op})
 						delete(m, at)
 					}
