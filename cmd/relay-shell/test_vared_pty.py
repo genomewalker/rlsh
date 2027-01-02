@@ -360,6 +360,31 @@ for rule, initial in [
     cases.append((rule+"; a='"+initial+"'", "a", "\tX"))
 
 
+# Use the live shell tables, including changes made between widgets.
+for rule, initial in [
+    ("compctl -o fruit", "autoc"),
+    ("compctl -b fruit", "accept-li"),
+    ("compctl -b fruit", "custo"),
+    ("compctl -w fruit", "pri"),
+    ("compctl -w fruit", "rep"),
+    ("alias ctlalias=echo; disable -a ctlalias; compctl -R fruit", "ctlal"),
+    ("compctl -Rd fruit", "ctlal"),
+    ("ctlfunc(){ :; }; disable -f ctlfunc; compctl -Fde fruit", "ctlf"),
+    ("ctlarr=(abc); typeset -A ctldict; compctl -v fruit", "ctl"),
+    ("compctl -A fruit", "ctl"),
+    ("ctls=abc; compctl -N fruit", "ctls"),
+    ("compctl -p fruit", "ctls"),
+    ("compctl -Z fruit", "HOM"),
+    ("hash -d ctlplace=/tmp; compctl -n fruit", "ctlpl"),
+    ("mkdir ctldir; touch ctlfile; compctl -/ fruit", "ctl"),
+    ("compctl -f/ fruit", "ctl"),
+    ("sleep 1 | cat & compctl -j fruit", "slee"),
+    ("compctl -r fruit", "slee"),
+    ("compctl -z fruit", "slee"),
+    ("wait; compctl -j fruit", "slee"),
+]:
+    cases.append((rule+"; "+completion % ("compcall", "fruit "+initial), "a", "\x18cX"))
+
 # Extended conditions select a branch and can exclude a literal prefix.
 for condition, initial in [
     ("p[1][3],m[3] w[1,opt]", "fruit opt ap"),

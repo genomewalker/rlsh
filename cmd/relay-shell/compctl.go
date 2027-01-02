@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bufio"
+	_ "embed"
 	"fmt"
+	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -16,6 +20,7 @@ type compctlTable struct {
 	Special        map[string][]ctlSpec
 	Matchers       []string
 	CustomContexts bool
+	users          []string
 }
 
 func (t *compctlTable) active() bool {
@@ -43,7 +48,7 @@ func (m *machine) controls() *compctlTable {
 	return m.compctls
 }
 
-const ctlOrder = "afcqovbAIFpEjrzBudeNOZUnQRGmw"
+const ctlOrder = "afcqovbAIFpEjrzBudeNOZUnQRGmw/"
 
 var ctlArg = map[string]string{
 	"k": "variable name", "g": "glob pattern", "s": "command string", "K": "function name", "H": "number", "P": "string", "S": "string", "W": "path", "l": "command name", "h": "command name", "y": "function/variable", "X": "string", "Y": "string", "t": "retry specification", "J": "group name", "V": "group name", "M": "match specification", "x": "condition",
@@ -454,6 +459,130 @@ func controlWords(list string) []string {
 	return words
 }
 
+// Completion advertises Zsh's spellings (including aliases), independently
+// of which options change the native evaluator. Generated with
+// /bin/zsh -fc 'print -rl -- ${(ko)options}' on Zsh 5.9.
+//
+//go:embed compctl_options.txt
+var controlOptions string
+
+func controlUsers(add func(string)) {
+	// Include the login account even on systems using a directory service.
+	seen := make(map[string]bool)
+	if u, err := user.Current(); err == nil {
+		seen[u.Username] = true
+		add(u.Username)
+	}
+	file, err := os.Open("/etc/passwd")
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		name, _, ok := strings.Cut(scanner.Text(), ":")
+		if ok && name != "" && !strings.HasPrefix(name, "#") && !seen[name] {
+			add(name)
+			seen[name] = true
+		}
+	}
+}
+
+func (m *machine) controlNames(flags, prefix string, add func(string)) {
+	has := func(f string) bool { return strings.ContainsAny(flags, f) }
+	if has("o") {
+		for _, k := range strings.Fields(controlOptions) {
+			add(k)
+		}
+	}
+	if has("b") {
+		for k := range m.widgets.table() {
+			add(k)
+		}
+	}
+	if has("n") {
+		for k := range m.namedDirectories() {
+			add(k)
+		}
+	}
+	if has("un") {
+		t := m.controls()
+		if has("u") && t.users == nil {
+			controlUsers(func(k string) { t.users = append(t.users, k) })
+		}
+		for _, k := range t.users {
+			if _, exists := m.namedDirectories()[k]; !exists || !has("n") {
+				add(k)
+			}
+		}
+	}
+	if has("jrz") {
+		for _, j := range m.jobTable().entries {
+			if has("j") || j.stopped && has("z") || !j.stopped && has("r") {
+				// The job leader's display text excludes other commands
+				// on the input line and later pipeline stages.
+				if len(j.stages) != 0 {
+					add(strings.TrimSuffix(j.stages[0].text, " | "))
+				}
+			}
+		}
+	}
+	if has("cm") {
+		completeExecutables(prefix, add)
+	}
+	for _, disabled := range []bool{false, true} {
+		if disabled && !has("d") || !disabled && has("d") && !has("e") {
+			continue
+		}
+		if has("Bc") {
+			for _, k := range m.builtinNames(disabled) {
+				add(k)
+			}
+		}
+		if has("Fc") {
+			for _, k := range m.allFunctionNames() {
+				if m.disabledFunctions[k] == disabled {
+					add(k)
+				}
+			}
+		}
+		if has("caR") {
+			for k := range m.aliasText {
+				if m.disabledAliases[k] == disabled {
+					add(k)
+				}
+			}
+		}
+		if has("caG") {
+			for k := range m.globalAliases {
+				if m.disabledAliases[k] == disabled {
+					add(k)
+				}
+			}
+		}
+		if has("cw") {
+			for _, k := range m.reservedNames(disabled) {
+				add(k)
+			}
+		}
+	}
+	// In Zsh 5.9 -p selects non-exported parameters and -N alone
+	// produces no matches, even for explicitly declared scalars.
+	if has("vpZAIOE") {
+		env := wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc}
+		for k, kind := range env.parameterTable("", false) {
+			exported := strings.Contains(kind, "-export")
+			if has("v") || has("p") && !exported || has("E") && exported ||
+				has("Z") && strings.Contains(kind, "-special") ||
+				has("A") && strings.HasPrefix(kind, "array") ||
+				has("I") && strings.HasPrefix(kind, "integer") ||
+				has("O") && strings.Contains(kind, "-readonly") {
+				add(k)
+			}
+		}
+	}
+}
+
 func (m *machine) addControl(c *widgetCompletion, r ctlSpec, matcher string, skip int) {
 	var words []string
 	add := func(v string) { words = append(words, v) }
@@ -468,54 +597,23 @@ func (m *machine) addControl(c *widgetCompletion, r ctlSpec, matcher string, ski
 		defer m.setShell("PREFIX", old)
 		defer m.setShell("IPREFIX", prev)
 	}
-	files := false
-	for _, f := range r.Flags {
-		switch f {
-		case 'f':
-			files = true
-			base := r.Args["W"]
-			if base != "" && !strings.HasSuffix(base, "/") {
-				base += "/"
-			}
-			completeFiles(base+prefix, false, func(v string) { add(strings.TrimPrefix(v, base)) })
-		case 'B', 'F', 'c', 'a', 'R', 'G', 'm', 'w':
-			if f == 'B' || f == 'c' {
-				words = append(words, m.builtinNames(false)...)
-			}
-			if f == 'F' || f == 'c' {
-				words = append(words, m.functionNames()...)
-			}
-			if f == 'm' || f == 'c' {
-				completeExecutables(prefix, add)
-			}
-			if f == 'a' || f == 'c' || f == 'R' {
-				for k := range m.aliasText {
-					if !m.disabledAliases[k] {
-						add(k)
-					}
-				}
-			}
-			if f == 'a' || f == 'c' || f == 'G' {
-				for k := range m.globalAliases {
-					if !m.disabledAliases[k] {
-						add(k)
-					}
-				}
-			}
-			if f == 'w' || f == 'c' {
-				words = append(words, strings.Fields(promptCommands)...)
-			}
-		case 'A':
-			for k := range m.arrays {
-				add(k)
-			}
-		case 'v', 'N', 'I', 'O', 'E':
-			for k, kind := range (wordEnv{machine: m, shell: m.vars}).parameterTable("", false) {
-				if f == 'v' || strings.Contains(kind, map[rune]string{'N': "scalar", 'I': "integer", 'O': "readonly", 'E': "export"}[f]) {
-					add(k)
-				}
-			}
+	m.controlNames(r.Flags, prefix, add)
+	files := strings.ContainsAny(r.Flags, "f/")
+	if files {
+		base := r.Args["W"]
+		if base != "" && !strings.HasSuffix(base, "/") {
+			base += "/"
 		}
+		all := strings.Contains(r.Flags, "f")
+		completeFiles(base+prefix, false, func(v string) {
+			if all || strings.HasSuffix(v, "/") {
+				name := strings.TrimPrefix(v, base)
+				if !filepath.IsAbs(name) {
+					name = strings.TrimSuffix(name, "/")
+				}
+				add(name)
+			}
+		})
 	}
 	if v, ok := r.Args["k"]; ok {
 		if len(v) >= 2 && v[0] == '(' && v[len(v)-1] == ')' {
