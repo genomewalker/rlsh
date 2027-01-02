@@ -332,8 +332,21 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 				return m.execFailure(files[i][2], program, execWithStreams(path, argv, attr.Env, files[i]))
 			}
 		}
-		path, argv := m.limitStage(program, c.argv, fds)
-		p, e := os.StartProcess(path, argv, attr)
+		var p *os.Process
+		var e error
+		var history *os.File
+		if c.internalChild && j.codes[i] == 0 && lookupErrors[i] == nil {
+			// A redirect stage wraps the original child argv at its tail.
+			childArgs := c.argv[len(c.argv)-len(cmds[i].argv):]
+			attr.Files, history, e = m.childHistory(childArgs, fds)
+		}
+		if e == nil {
+			path, argv := m.limitStage(program, c.argv, attr.Files)
+			p, e = os.StartProcess(path, argv, attr)
+		}
+		if history != nil {
+			history.Close()
+		}
 		if e != nil {
 			closeAll()
 			for pid := range j.pending {

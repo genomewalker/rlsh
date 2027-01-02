@@ -56,6 +56,8 @@ func (m *machine) pushEvalTrace() func() {
 
 func (m *machine) dynamicArrayParameter(k string) bool {
 	switch k {
+	case "historywords":
+		return !m.localParameter(k) && m.parameterEnabled(k)
 	case "keymaps":
 		return !m.localParameter(k) && m.lazyParams[k] != paramRemoved && !m.loadedModules.removed("zsh/zleparameter", "p:keymaps")
 	case "zsh_scheduled_events":
@@ -68,6 +70,9 @@ func (m *machine) dynamicArrayParameter(k string) bool {
 
 func (m *machine) dynamicArrayValues(k string) []string {
 	m.markLazyParameter(k, paramLoaded)
+	if k == "historywords" {
+		return m.historyWords()
+	}
 	if k == "keymaps" {
 		m.modules().load("zsh/zleparameter")["p:keymaps"] = true
 		if m.keys == nil {

@@ -101,7 +101,7 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 		}
 	case "dirstack", "nameddirs":
 		special, hidden = true, true
-	case "keymaps", "zsh_scheduled_events", "patchars", "dis_patchars", "reswords", "dis_reswords", "funcstack", "funcfiletrace", "funcsourcetrace", "functrace":
+	case "keymaps", "zsh_scheduled_events", "patchars", "dis_patchars", "reswords", "dis_reswords", "historywords", "funcstack", "funcfiletrace", "funcsourcetrace", "functrace":
 		if e.machine != nil && e.machine.dynamicArrayParameter(name) {
 			special, hidden, readonly = true, true, true
 		}
@@ -235,7 +235,7 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 			if !v.IsSet() {
 				return
 			}
-		case "keymaps", "zsh_scheduled_events", "patchars", "dis_patchars", "reswords", "dis_reswords", "funcstack", "funcfiletrace", "funcsourcetrace", "functrace":
+		case "keymaps", "zsh_scheduled_events", "patchars", "dis_patchars", "reswords", "dis_reswords", "historywords", "funcstack", "funcfiletrace", "funcsourcetrace", "functrace":
 			if !single && e.machine.dynamicArrayParameter(k) {
 				v = expand.Variable{Set: true, Kind: expand.Indexed}
 			} else {
@@ -283,7 +283,7 @@ func (e wordEnv) parameterTable(key string, single bool) map[string]string {
 		k, _, _ := strings.Cut(pair, "=")
 		add(k)
 	}
-	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv ARGC PPID status pipestatus TRY_BLOCK_ERROR TRY_BLOCK_INTERRUPT WATCH watch keymaps zsh_scheduled_events patchars dis_patchars reswords dis_reswords funcstack funcfiletrace funcsourcetrace functrace aliases galiases saliases dis_aliases dis_galiases dis_saliases builtins dis_builtins commands functions dis_functions functions_source dis_functions_source usergroups userdirs options widgets termcap terminfo history HISTCMD HISTSIZE SAVEHIST modules parameters COLUMNS LINES LINENO OPTIND OPTARG") {
+	for _, k := range strings.Fields("0 - ? ! # $ * @ IFS argv ARGC PPID status pipestatus TRY_BLOCK_ERROR TRY_BLOCK_INTERRUPT WATCH watch keymaps zsh_scheduled_events patchars dis_patchars reswords dis_reswords funcstack funcfiletrace funcsourcetrace functrace aliases galiases saliases dis_aliases dis_galiases dis_saliases builtins dis_builtins commands functions dis_functions functions_source dis_functions_source usergroups userdirs options widgets termcap terminfo history historywords HISTCMD HISTSIZE SAVEHIST modules parameters COLUMNS LINES LINENO OPTIND OPTARG") {
 		add(k)
 	}
 	return table

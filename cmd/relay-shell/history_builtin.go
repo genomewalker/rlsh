@@ -6,6 +6,7 @@ import (
 
 	"golang.org/x/sys/unix"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ type shellEvent struct {
 	text     string
 	at       time.Time
 	duration int
+	words    []string
 }
 type eventHistory struct {
 	events           []shellEvent
@@ -26,13 +28,22 @@ type eventHistory struct {
 }
 
 func (m *machine) addEvent(line string) {
-	m.addTimedEvent(line, time.Now(), 0)
+	// Record shell syntax without evaluating expansions in recalled input.
+	words, _ := scanCommandText(line, true, maxArraySize, "c")
+	m.addWordEvent(line, words)
 }
 
-func (m *machine) addTimedEvent(line string, at time.Time, duration int) {
+func (m *machine) addWordEvent(line string, words []string) {
+	m.addTimedEvent(line, time.Now(), 0, words)
+}
+
+func (m *machine) addTimedEvent(line string, at time.Time, duration int, words []string) {
 	h := &m.events
+	if len(words) > maxArraySize {
+		words = words[len(words)-maxArraySize:]
+	}
 	h.last++
-	h.events = append(h.events, shellEvent{h.last, line, at, duration})
+	h.events = append(h.events, shellEvent{id: h.last, text: line, at: at, duration: duration, words: words})
 	m.trimEvents()
 }
 
@@ -49,6 +60,25 @@ func (m *machine) trimEvents() {
 		clear(h.events[:skip])
 		h.events = h.events[skip:]
 	}
+}
+
+// Enumerate newest first, from the last word of each completed event.
+// Keep duplicates and empty arguments, just as print -s received them.
+func (m *machine) historyWords() []string {
+	var result []string
+	for i := len(m.events.events) - 1; i >= 0; i-- {
+		event := m.events.events[i]
+		if !m.eventInteractive && event.id == m.events.last {
+			continue
+		}
+		for j := len(event.words) - 1; j >= 0; j-- {
+			result = append(result, event.words[j])
+			if len(result) == maxArraySize {
+				return result
+			}
+		}
+	}
+	return result
 }
 
 func (m *machine) historyMap() map[string]string {
@@ -106,8 +136,26 @@ func (m *machine) readHistory(path string) {
 		} else if strings.HasPrefix(line, "\\:") {
 			line = line[1:]
 		}
-		m.addTimedEvent(line, at, duration)
+		// History files preserve command text but lose argument boundaries.
+		m.addTimedEvent(line, at, duration, importedHistoryWords(line))
 	}
+}
+
+// A single imported line can contain millions of space-separated words.
+// Keep only the suffix observable in the newest-first array.
+func importedHistoryWords(line string) []string {
+	var words []string
+	for len(words) < maxArraySize {
+		line = strings.TrimRight(line, " \t\n")
+		if line == "" {
+			break
+		}
+		start := strings.LastIndexAny(line, " \t\n") + 1
+		words = append(words, line[start:])
+		line = line[:start]
+	}
+	slices.Reverse(words)
+	return words
 }
 
 func (m *machine) pushHistory(args []string) error {

@@ -160,7 +160,7 @@ func (m *machine) subshell(sub *syntax.Subshell, src string) {
 		m.fail(err)
 		return
 	}
-	m.status = m.spawn([]command{{argv: argv, env: m.shellVarsEnv()}}, false, false, src, nil)
+	m.status = m.spawn([]command{{internalChild: true, argv: argv, env: m.shellVarsEnv()}}, false, false, src, nil)
 }
 
 // Subshells inherit the enclosing parse. Command and process substitutions

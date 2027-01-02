@@ -82,7 +82,9 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 		}
 		// Zsh allows removing individual association keys even when
 		// replacing or unsetting the entire association is forbidden.
-		if m.tablePlaceholder(name) || (m.dynamicArrayParameter(name) || (m.widgetParameter(name) && m.loadedModules["zsh/zleparameter"] == nil)) && m.lazyParams[name] == paramUnloaded {
+		lazyArray := m.dynamicArrayParameter(name) && (name != "historywords" || !m.loadedModules["zsh/parameter"]["p:"+name])
+		lazyWidget := m.widgetParameter(name) && m.loadedModules["zsh/zleparameter"] == nil
+		if m.tablePlaceholder(name) || (lazyArray || lazyWidget) && m.lazyParams[name] == paramUnloaded {
 			if indexed {
 				m.reportCommandError("", invalidScalarIndex(name))
 				rc = 1

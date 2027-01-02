@@ -460,7 +460,7 @@ func (m *machine) runFormat(cmd string, args []string, out *os.File, opt printOp
 		args = args[p.used:]
 	}
 	if opt.history || opt.lexHistory {
-		m.addEvent(result.String())
+		m.addWordEvent(result.String(), nil)
 	} else if opt.buffer {
 		m.bufferStack = append(m.bufferStack, []byte(result.String()))
 	} else if save {

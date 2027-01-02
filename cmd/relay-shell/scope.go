@@ -483,6 +483,27 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 			continue
 		}
 		if !scoped && ((k == "modules" || k == "parameters" || k == "history" || k == "HISTCMD" || m.widgetParameter(k) || k == "termcap" || k == "terminfo") && !m.localParameter(k) || m.readonlyTable(k) || m.dynamicArrayParameter(k)) {
+			if k == "historywords" {
+				if !it.naked {
+					return readonlyError(k)
+				}
+				pending := m.lazyParams[k] == paramUnloaded && !m.loadedModules["zsh/parameter"]["p:"+k]
+				if pending && (it.indexed || it.assoc != nil || opts.integer || opts.floatMode != 0) {
+					return declarationError{variant, k + ": can't change type of autoloaded parameter"}
+				}
+				if opts.readonly < 0 || it.assoc != nil || opts.integer || opts.floatMode != 0 {
+					return declarationError{variant, k + ": can't change type of a special parameter"}
+				}
+				if opts == (declOptions{}) {
+					if pending {
+						fmt.Println(k)
+					} else {
+						_, value := m.declarationParts(k, varState{indexed: true, array: m.historyWords()})
+						fmt.Println(k + "=" + value)
+					}
+				}
+				continue
+			}
 			if m.accountParameter(k) {
 				if err := m.declareAccountTable(variant, k, opts, it); err != nil {
 					return err

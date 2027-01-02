@@ -312,7 +312,16 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 			if opt.dest != nil && !opt.lines {
 				opt.noEnd = true
 			}
-			text, err = printText(args, opt, name == "echo")
+			if opt.history {
+				var words []string
+				text, err = renderPrintText(args, opt, false, &words)
+				if err == nil {
+					m.addWordEvent(text, words)
+					return 0
+				}
+			} else {
+				text, err = printText(args, opt, name == "echo")
+			}
 			if err != nil {
 				m.reportCommandError(name, err)
 				return 1
@@ -367,6 +376,12 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 }
 
 func printText(args []string, opt printOptions, echo bool) (string, error) {
+	return renderPrintText(args, opt, echo, nil)
+}
+
+// When recording print -s, capture argument boundaries after rendering
+// escapes and prompts. Spaces inside one argument remain part of that word.
+func renderPrintText(args []string, opt printOptions, echo bool, words *[]string) (string, error) {
 	sep, end := byte(' '), byte('\n')
 	if opt.nul {
 		sep, end = 0, 0
@@ -393,7 +408,8 @@ func printText(args []string, opt printOptions, echo bool) (string, error) {
 				col++
 			}
 		}
-		if width == 0 && !prompt && !opt.raw {
+		start := text.Len()
+		if words == nil && width == 0 && !prompt && !opt.raw {
 			if !printEscapes(&text, arg, echo, opt.bindkey) {
 				return text.String(), nil
 			}
@@ -416,6 +432,9 @@ func printText(args []string, opt printOptions, echo bool) (string, error) {
 			if err != nil {
 				return "", err
 			}
+		}
+		if words != nil {
+			*words = append(*words, text.String()[start:])
 		}
 		if !more {
 			return text.String(), nil

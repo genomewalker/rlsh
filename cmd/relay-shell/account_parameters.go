@@ -14,6 +14,10 @@ func (m *machine) accountParameter(k string) bool {
 	if !accountTable(k) || m.localParameter(k) {
 		return false
 	}
+	return m.parameterEnabled(k)
+}
+
+func (m *machine) parameterEnabled(k string) bool {
 	if active, known := m.loadedModules["zsh/parameter"]["p:"+k]; known {
 		return active
 	}

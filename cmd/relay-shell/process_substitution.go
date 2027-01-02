@@ -23,6 +23,13 @@ func (m *machine) processSubstitution(sub *syntax.ProcSubst, env wordEnv) (*proc
 	if err != nil {
 		return nil, err
 	}
+	files, history, err := m.childHistory(argv, withProcessPipes(m.descriptors[:], m.functionPipes))
+	if err != nil {
+		return nil, err
+	}
+	if history != nil {
+		defer history.Close()
+	}
 	_, argv = m.limitStage(m.exe, argv, nil)
 	child := exec.Command(m.exe, argv[1:]...)
 	frame := "insubst"
@@ -30,7 +37,7 @@ func (m *machine) processSubstitution(sub *syntax.ProcSubst, env wordEnv) (*proc
 		frame = "outsubst"
 	}
 	child.Env = append(append(os.Environ(), m.substitutionEnv(frame, env)...), env.assigned...)
-	child.ExtraFiles = withProcessPipes(m.descriptors[:], m.functionPipes)[3:]
+	child.ExtraFiles = files[3:]
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
 	r, w, err := os.Pipe()
 	if err != nil {

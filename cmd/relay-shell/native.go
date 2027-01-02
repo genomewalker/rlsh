@@ -452,6 +452,12 @@ func native(home string, args []string) error {
 			return err
 		}
 		m.shellPID = pid
+		if header, ok := strings.CutPrefix(args[3], "@historyfd:"); ok {
+			args[3], err = m.readChildHistory(header)
+			if err != nil {
+				return err
+			}
+		}
 		// PPID, like $$, refers to the original shell across internal stages.
 		if header, ok := strings.CutPrefix(args[3], "@ppid:"); ok {
 			raw, prelude, found := strings.Cut(header, "\n")
@@ -1728,27 +1734,28 @@ func (m *machine) commitAssignments(c *command) error {
 }
 
 type command struct {
-	numericWords []*syntax.Word
-	arrayWrites  []arrayWrite
-	elements     []arrayWrite
-	unexport     []string
-	anonymous    *syntax.Stmt
-	replace      bool
-	execOpts     *execOptions
-	execName     string
-	defaultPath  bool
-	processPipes []*processPipe
-	jobText      string
-	printBuiltin bool
-	printStdout  bool
-	persist      bool
-	bindFD       bool
-	inline       func()
-	readFiles    *[descriptorLimit]*os.File
-	argv, env    []string
-	positions    *positionals
-	declaration  bool
-	redirects    []redir
+	internalChild bool
+	numericWords  []*syntax.Word
+	arrayWrites   []arrayWrite
+	elements      []arrayWrite
+	unexport      []string
+	anonymous     *syntax.Stmt
+	replace       bool
+	execOpts      *execOptions
+	execName      string
+	defaultPath   bool
+	processPipes  []*processPipe
+	jobText       string
+	printBuiltin  bool
+	printStdout   bool
+	persist       bool
+	bindFD        bool
+	inline        func()
+	readFiles     *[descriptorLimit]*os.File
+	argv, env     []string
+	positions     *positionals
+	declaration   bool
+	redirects     []redir
 
 	// Assignment-only pipeline tails have distinct status rules.
 	bareAssignment, hasSubstitution bool
@@ -2046,9 +2053,16 @@ func (m *machine) expansionConfig(preceding *wordEnv, subStatus *int, hasSubstit
 		if err != nil {
 			return err
 		}
+		files, history, err := m.childHistory(argv, withProcessPipes(m.descriptors[:], m.functionPipes))
+		if err != nil {
+			return err
+		}
+		if history != nil {
+			defer history.Close()
+		}
 		_, argv = m.limitStage(m.exe, argv, nil)
 		c := exec.Command(m.exe, argv[1:]...)
-		c.ExtraFiles = withProcessPipes(m.descriptors[:], m.functionPipes)[3:]
+		c.ExtraFiles = files[3:]
 		c.Env = append(os.Environ(), m.substitutionEnv("cmdsubst", *preceding)...)
 		c.Env = append(c.Env, preceding.assigned...)
 		c.Stdin = os.Stdin
@@ -2341,6 +2355,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			raw, _ := json.Marshal(lines)
 			header := "@line:" + strconv.Itoa(max(0, m.sourceBase+first)) + ":" + string(raw) + "\n"
+			c.internalChild = true
 			c.argv = m.childWithHeader(&body, start, m.zero, m.args, header)
 			// Parentheses already start a subshell when the child evaluates them.
 			_, parens := st.Cmd.(*syntax.Subshell)
@@ -3324,6 +3339,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					program.WriteString(`builtin "$0" "$@"`)
 				}
 				c.env = append(c.env, m.shellVarsEnv()...)
+				c.internalChild = true
 				c.argv = m.childCommand(&program, start, a[0], a[1:])
 			}
 			continue
@@ -3373,6 +3389,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			if !m.snapshotPrefix(c, true) {
 				return
 			}
+			c.internalChild = true
 			c.argv = m.childWithHeader(&program, start, m.zero, a, "@line:"+strconv.Itoa(m.sourceLine)+"\n")
 			continue
 		}
@@ -3550,6 +3567,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 				header := "@builtin:" + strconv.Itoa(len(a)) + "\n@line:" + strconv.Itoa(max(0, line)) + "\n"
 				words := append(a[:len(a):len(a)], m.args...)
+				c.internalChild = true
 				c.argv = m.childWithHeader(&program, program.Len(), m.zero, words, header)
 				continue
 			}
