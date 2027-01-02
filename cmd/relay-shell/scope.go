@@ -57,11 +57,17 @@ func (m *machine) restoreVar(k string, st varState) {
 		m.markPending(k)
 	}
 	if st.assoc != nil {
+		if m.assoc == nil {
+			m.assoc = map[string]map[string]string{}
+		}
 		m.assoc[k] = st.assoc
 		m.rememberOrder(k, st.order)
 		return
 	}
 	if st.indexed {
+		if m.arrays == nil {
+			m.arrays = map[string][]string{}
+		}
 		m.arrays[k] = st.array
 		return
 	}
@@ -93,6 +99,9 @@ type readonlyError string
 
 func (k readonlyError) Error() string { return "read-only variable: " + string(k) }
 func (m *machine) checkWritable(k string) error {
+	if m.privateWithoutOuter(k) {
+		return declarationError{"", k + ": can't change parameter attribute"}
+	}
 	if m.readonly[k] || (k == "modules" || k == "parameters" || k == "history" || k == "HISTCMD" || m.widgetParameter(k) || k == "termcap" || k == "terminfo") && !m.localParameter(k) || m.functionSourceParameter(k) || m.dynamicArrayParameter(k) {
 		return readonlyError(k)
 	}
@@ -136,6 +145,11 @@ func (m *machine) setVar(k, v string) error {
 		delete(m.arrays, peer)
 		if m.unique[k] {
 			v = strings.Join(uniqueValues(strings.Split(v, ":")), ":")
+		}
+	}
+	if _, indexed := m.arrays[k]; indexed || m.assoc[k] != nil {
+		if err := m.replacePrivateOuter(k, false); err != nil {
+			return err
 		}
 	}
 	if err := m.storeScalar(k, v); err != nil {
@@ -281,7 +295,7 @@ type declItem struct {
 // typeset and declare create a dynamic local that hides any outer value,
 // including an exported one, until the function returns.
 func (m *machine) scopedDeclaration(variant string, opts declOptions) bool {
-	return !opts.global && m.frame != nil && (variant == "local" || (variant != "export" && !opts.export))
+	return !opts.global && m.frame != nil && (variant == "local" || variant == "private" || (variant != "export" && !opts.export))
 }
 
 func (m *machine) declare(variant string, opts declOptions, items []declItem) error {
@@ -349,6 +363,9 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 			continue
 		}
 		_, isLocal := m.frameLocal(k)
+		if variant == "private" && isLocal {
+			return declarationOptionError{variant, "can't change scope of existing param: " + k}
+		}
 		fresh := scoped && !isLocal
 		// A new local shadows all outer attributes. Install -r only after
 		// initialization succeeds, before processing another item of this command.
@@ -420,6 +437,12 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 		}
 		if err := m.declareItem(variant, itemOpts, it, scoped, isLocal); err != nil {
 			return err
+		}
+		if variant == "private" && scoped {
+			if m.frame.private == nil {
+				m.frame.private = map[string]bool{}
+			}
+			m.frame.private[k] = true
 		}
 		if (it.indexed || it.assoc != nil) && (export || variant == "export") {
 			m.markPending(k)
@@ -807,6 +830,8 @@ func invalidDeclOption(variant, flag string) error {
 	}
 	allowed := "afghiklmprtuxzAEFHLRTUZ"
 	switch variant {
+	case "private":
+		allowed = "ahilprtuxAEFHLRUZ"
 	case "local":
 		allowed = "ahilprtuxAEFHLRTUZ"
 	case "readonly":
@@ -956,6 +981,31 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 	return opts, nil
 }
 
+// Only the next visible binding is needed by functions in a subshell.
+// No return frame, trap or executable state is passed to the child.
+type privateOuter struct {
+	Value, Environment, Kind, Case                               string
+	Array                                                        []string
+	Assoc                                                        map[string]string
+	Order                                                        assocOrder
+	Set, Exported, Pending, Indexed, Readonly, Unique, HideValue bool
+	Justify                                                      justification
+}
+
+func (m *machine) stagePrivate() map[string]privateOuter {
+	f := m.privateOwner()
+	if f == nil {
+		return nil
+	}
+	out := map[string]privateOuter{}
+	for name := range f.private {
+		old := f.locals[name]
+		st := old.state
+		out[name] = privateOuter{st.value, st.environment, old.kind, old.caseFlag, st.array, st.assoc, st.order, st.set, st.exported, st.pending, st.indexed, old.readonly, old.unique, old.hideValue, old.justify}
+	}
+	return out
+}
+
 // Pass shell-only scalars to a native child shell.
 func (m *machine) shellVarsEnv() []string {
 	return m.stageVarsEnv(true)
@@ -977,7 +1027,7 @@ func (m *machine) stageVarsWith(increment bool, staged map[string]declItem) []st
 	}
 	for frame := m.frame; frame != nil; frame = frame.parent {
 		for name, old := range frame.locals {
-			if !old.peerOnly {
+			if !old.peerOnly && (frame == m.frame || !frame.private[name]) {
 				locals[name] = true
 			}
 		}
@@ -1040,6 +1090,7 @@ func (m *machine) stageVarsWith(increment bool, staged map[string]declItem) []st
 		Autoloads      map[string]childAutoload     `json:"autoloads,omitempty"`
 		OptPosition    int                          `json:"optPosition,omitempty"`
 		OptOffset      int                          `json:"optOffset,omitempty"`
+		Private        map[string]privateOuter      `json:"private,omitempty"`
 		Locals         []string                     `json:"locals,omitempty"`
 		ContextLocals  map[string]bool              `json:"contextLocals,omitempty"`
 		Ties           []parameterTie               `json:"ties,omitempty"`
@@ -1059,7 +1110,7 @@ func (m *machine) stageVarsWith(increment bool, staged map[string]declItem) []st
 		Pending        []string            `json:"pending,omitempty"`
 		HideValue      []string            `json:"hideValue,omitempty"`
 		Unique         []string            `json:"unique,omitempty"`
-	}{m.trace, m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, assoc, orders, m.cmdHash.snapshot(), m.detachedDirs, arrays, vars, sortedKeys(m.pending), sortedKeys(m.hideValue), sortedKeys(m.unique)})
+	}{m.trace, m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, m.stagePrivate(), sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, assoc, orders, m.cmdHash.snapshot(), m.detachedDirs, arrays, vars, sortedKeys(m.pending), sortedKeys(m.hideValue), sortedKeys(m.unique)})
 	if err != nil {
 		return nil
 	}
@@ -1079,6 +1130,7 @@ func (m *machine) loadShellVars(child bool) {
 		FunctionFiles          map[string]functionOrigin
 		Autoloads              map[string]childAutoload
 		OptPosition, OptOffset int
+		Private                map[string]privateOuter
 		Locals                 []string
 		ContextLocals          map[string]bool
 		Ties                   []parameterTie
@@ -1115,6 +1167,14 @@ func (m *machine) loadShellVars(child bool) {
 		for _, name := range in.Locals {
 			if namePattern.MatchString(name) && name != shellVarsKey {
 				m.inheritedLocals[name] = true
+				if p, ok := in.Private[name]; ok {
+					if m.inheritedPrivate == nil {
+						m.inheritedPrivate = &callFrame{locals: map[string]savedLocal{}, private: map[string]bool{}}
+					}
+					st := varState{value: p.Value, environment: p.Environment, set: p.Set, exported: p.Exported, pending: p.Pending, array: p.Array, indexed: p.Indexed, assoc: p.Assoc, order: p.Order}
+					m.inheritedPrivate.private[name] = true
+					m.inheritedPrivate.locals[name] = savedLocal{state: st, kind: p.Kind, typed: p.Kind != "", caseFlag: p.Case, readonly: p.Readonly, unique: p.Unique, hideValue: p.HideValue, justify: p.Justify}
+				}
 			}
 		}
 	}

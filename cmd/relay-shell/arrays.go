@@ -51,6 +51,11 @@ func (m *machine) setArray(name string, list []string) error {
 			return err
 		}
 	}
+	if _, indexed := m.arrays[name]; !indexed {
+		if err := m.replacePrivateOuter(name, false); err != nil {
+			return err
+		}
+	}
 	if err := m.prepareArray(name); err != nil {
 		return err
 	}

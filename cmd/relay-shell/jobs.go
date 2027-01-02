@@ -275,7 +275,7 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 			len(c.processPipes) == 0 && len(copies) == 0 && len(m.functionPipes) == 0 &&
 			standardOnly(files[i]) && m.canReplaceFrames(c) &&
 			!usesScratch(c, scratch.Path)
-		env := os.Environ()
+		env := m.commandEnvironment(&c)
 		if !direct {
 			env = scratch.Env(env)
 		}
@@ -962,4 +962,38 @@ func (m *machine) runRedirected(c command, fds [descriptorLimit]*os.File) error 
 	}
 	c.inline()
 	return nil
+}
+
+// A private export remains in the process environment even when a
+// called function sees a different shell parameter. Native stages
+// receive the visible parameter state separately.
+func (m *machine) commandEnvironment(c *command) []string {
+	env := os.Environ()
+	if m.frame == nil || slices.ContainsFunc(c.env, func(pair string) bool { return strings.HasPrefix(pair, shellVarsKey+"=") }) {
+		return env
+	}
+	apply := func(f *callFrame) {
+		for k, inner := range f.hidden {
+			if m.hiddenPrivate(k) != f {
+				continue
+			}
+			outer := f.locals[k].state
+			if outer.exported {
+				if v, ok := os.LookupEnv(k); !ok || v != outer.environment {
+					continue
+				}
+				env = slices.DeleteFunc(env, func(pair string) bool { return strings.HasPrefix(pair, k+"=") })
+			}
+			if inner.state.exported {
+				env = append(env, k+"="+inner.state.environment)
+			}
+		}
+	}
+	for f := m.frame.parent; f != nil; f = f.parent {
+		apply(f)
+	}
+	if f := m.inheritedPrivate; f != nil {
+		apply(f)
+	}
+	return env
 }

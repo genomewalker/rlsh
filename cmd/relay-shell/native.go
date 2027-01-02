@@ -34,6 +34,7 @@ type machine struct {
 	explicitNofile                   bool
 	pendingLimits                    map[int]syscall.Rlimit
 	fileMask                         int
+	inheritedPrivate                 *callFrame
 	inheritedLocals                  map[string]bool // names local to an enclosing native stage
 	contextLocals                    map[string]bool // local dynamic parameter -> export attribute
 	replaced                         bool
@@ -3084,7 +3085,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				continue
 			}
 			fallthrough
-		case "let", "export", "local", "readonly", "typeset", "declare", "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
+		case "let", "export", "private", "local", "readonly", "typeset", "declare", "[", "test", "autoload", "emulate", "source", ".", "eval", "return", "break", "continue", "shift", "getopts", "zparseopts", "zstyle", "zmodload", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "zformat", "set", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "ulimit", "limit", "unlimit", "pushln":
 			if !canInline || i != len(cmds)-1 {
 				var program bytes.Buffer
 				if err := m.childOptions(&program); err != nil {
@@ -3488,7 +3489,7 @@ func (m *machine) builtin(a, previousPipe []string) error {
 		}
 	case "let":
 		return m.let(a[1:])
-	case "export", "local", "readonly", "typeset", "declare":
+	case "private", "export", "local", "readonly", "typeset", "declare":
 		// With a command prefix these are ordinary arguments, not a
 		// DeclClause. Never reparse expanded text as shell source.
 		args := a[1:]
@@ -3499,10 +3500,14 @@ func (m *machine) builtin(a, previousPipe []string) error {
 			if flag == "--" {
 				break
 			}
-			if strings.Trim(flag[1:], "gxrulU") != "" {
+			if a[0] != "private" && strings.Trim(flag[1:], "gxrulU") != "" {
 				return errors.New("unsupported declaration flag")
 			}
 			flags = append(flags, flag)
+		}
+		if a[0] == "private" && len(flags) == 1 && flags[0] == "-p" {
+			m.status = m.printDeclarations(declQuery{variant: a[0], names: args})
+			return nil
 		}
 		opts, err := declFlags(a[0], flags)
 		if err != nil {
@@ -3517,7 +3522,13 @@ func (m *machine) builtin(a, previousPipe []string) error {
 			if !namePattern.MatchString(k) {
 				return invalidDeclaration(a[0], k)
 			}
-			items = append(items, declItem{name: k, value: v, naked: !assigned})
+			item := declItem{name: k, value: v, naked: !assigned}
+			if opts.associative {
+				item.assoc = map[string]string{}
+			} else if opts.indexed && !assigned {
+				item.indexed = true
+			}
+			items = append(items, item)
 		}
 		return m.declare(a[0], opts, items)
 	case "integer":

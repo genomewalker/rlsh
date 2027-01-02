@@ -101,6 +101,9 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 			m.interrupted = true
 			return 1
 		}
+		if !indexed && m.privateWithoutOuter(name) {
+			continue
+		}
 		err := m.checkWritable(name)
 		if err == nil && !indexed {
 			err = m.checkWritable(m.visiblePeer(name))
@@ -172,6 +175,7 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 			if err := m.sharePrompt(k, ""); err != nil {
 				rc = fail("%v", err)
 			}
+			_ = m.replacePrivateOuter(k, true)
 			if err := m.unsetVar(k); err != nil {
 				rc = fail("%v", err)
 			} else if keepExport {

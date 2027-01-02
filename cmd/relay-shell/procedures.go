@@ -30,6 +30,8 @@ type callFrame struct {
 	scratch   *housekeeping.Scratch
 	parent    *callFrame
 	locals    map[string]savedLocal
+	private   map[string]bool
+	hidden    map[string]savedLocal
 	returning bool
 	depth     int
 }
@@ -290,6 +292,10 @@ func (m *machine) invokeFunction(body *syntax.Stmt, argv []string, src string, s
 		m.fail(fmt.Errorf("function nesting limit reached"))
 		return
 	}
+	var reveal func()
+	if owner := m.privateOwner(); owner != nil {
+		reveal = m.hidePrivate(owner)
+	}
 	index, pos, off := m.varState("OPTIND"), m.optPosition, m.optOffset
 	if index.set {
 		pos, off = m.optionCursor(index.value)
@@ -423,6 +429,9 @@ func (m *machine) invokeFunction(body *syntax.Stmt, argv []string, src string, s
 		m.errorTrap = m.frame.savedErrorTrap
 	}
 	m.frame, m.args = prev, args
+	if reveal != nil {
+		reveal()
+	}
 	if !savedOpts.noFunctionArgZero {
 		m.zero = zero
 	}
@@ -471,6 +480,9 @@ func (m *machine) restoreLocals(locals map[string]savedLocal) {
 		m.markCase(k, old.caseFlag)
 		m.markReadonly(k, old.readonly)
 		if old.typed {
+			if m.types == nil {
+				m.types = map[string]string{}
+			}
 			m.types[k] = old.kind
 		} else {
 			delete(m.types, k)
@@ -478,15 +490,106 @@ func (m *machine) restoreLocals(locals map[string]savedLocal) {
 	}
 }
 
+func (m *machine) captureLocal(k string) savedLocal {
+	kind, typed := m.types[k]
+	return savedLocal{
+		tie: m.ties[k], state: m.varState(k), kind: kind, typed: typed, unique: m.unique[k], hideValue: m.hideValue[k],
+		justify: m.justifications[k], caseFlag: m.caseFlags[k], readonly: m.readonly[k],
+	}
+}
+
+// A native stage inherits the enclosing scope without inheriting its
+// control flow. Only a function call crosses a private visibility boundary.
+func (m *machine) privateOwner() *callFrame {
+	if m.frame == nil {
+		return m.inheritedPrivate
+	}
+	if len(m.frame.private) > 0 {
+		return m.frame
+	}
+	return nil
+}
+
+func (m *machine) privateParameter(k string) bool {
+	f := m.privateOwner()
+	return f != nil && f.private[k]
+}
+
+// Find the nearest hidden binding, stopping at an intervening local.
+func (m *machine) hiddenPrivate(k string) *callFrame {
+	if m.frame == nil {
+		return nil
+	}
+	for f := m.frame; f != nil; f = f.parent {
+		if old, ok := f.locals[k]; ok && !old.peerOnly {
+			if f != m.frame && f.private[k] {
+				return f
+			}
+			return nil
+		}
+	}
+	f := m.inheritedPrivate
+	if f != nil && f.private[k] {
+		return f
+	}
+	return nil
+}
+
+func (m *machine) privateWithoutOuter(k string) bool {
+	return m.hiddenPrivate(k) != nil && !hasOuter(m.varState(k))
+}
+
+// Replacing a global parameter removes its hidden binding as well.
+// A local binding can change value but cannot be retyped across private.
+func (m *machine) replacePrivateOuter(k string, unset bool) error {
+	f := m.hiddenPrivate(k)
+	if f == nil {
+		return nil
+	}
+	if m.localParameter(k) {
+		if unset {
+			return nil
+		}
+		return declarationError{"", k + ": can't change parameter attribute"}
+	}
+	delete(f.private, k)
+	delete(f.locals, k)
+	delete(f.hidden, k)
+	if f == m.inheritedPrivate {
+		delete(m.inheritedLocals, k)
+	}
+	return nil
+}
+
+func hasOuter(st varState) bool {
+	return st.set || st.indexed || st.assoc != nil || st.pending
+}
+
+// A callee sees the binding below each private parameter. Save changes to
+// that binding for the eventual return of the declaring function.
+func (m *machine) hidePrivate(f *callFrame) func() {
+	inner, outer := make(map[string]savedLocal), make(map[string]savedLocal)
+	for k := range f.private {
+		inner[k], outer[k] = m.captureLocal(k), f.locals[k]
+	}
+	f.hidden = inner
+	m.restoreLocals(outer)
+	return func() {
+		f.hidden = nil
+		for k := range inner {
+			f.locals[k] = m.captureLocal(k)
+		}
+		m.restoreLocals(inner)
+	}
+}
+
 // Save both sides of tied parameters before a temporary assignment.
 func (m *machine) rememberVariable(saved map[string]savedLocal, name string) {
 	for _, k := range append([]string{name, m.tiedPeer(name)}, promptNames(name)...) {
 		if _, ok := saved[k]; k != "" && !ok {
-			kind, typed := m.types[k]
-			saved[k] = savedLocal{
-				tie: m.ties[k], state: m.varState(k), kind: kind, typed: typed, unique: m.unique[k], hideValue: m.hideValue[k],
-				justify: m.justifications[k], caseFlag: m.caseFlags[k], readonly: m.readonly[k], peerOnly: k != name,
-			}
+			old := m.captureLocal(k)
+			old.peerOnly = k != name
+			saved[k] = old
 		}
 	}
 }

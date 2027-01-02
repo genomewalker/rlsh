@@ -170,6 +170,10 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 	if m != nil && m.unique[name] {
 		out.WriteString("-unique")
 	}
+	if m != nil && m.privateParameter(name) {
+		out.WriteString("-hide")
+		special = true
+	}
 	if hidden {
 		out.WriteString("-hide-hideval")
 	} else if m != nil && m.hideValue[name] {
@@ -182,14 +186,14 @@ func (e wordEnv) parameterType(name string, v expand.Variable) string {
 }
 
 func (m *machine) localParameter(name string) bool {
-	if m.inheritedLocals[name] {
+	if m.inheritedLocals[name] && (m.frame == nil || m.inheritedPrivate == nil || !m.inheritedPrivate.private[name]) {
 		return true
 	}
 	if _, ok := m.contextLocals[name]; ok {
 		return true
 	}
 	for f := m.frame; f != nil; f = f.parent {
-		if local, ok := f.locals[name]; ok && !local.peerOnly {
+		if local, ok := f.locals[name]; ok && !local.peerOnly && (f == m.frame || !f.private[name]) {
 			return true
 		}
 	}

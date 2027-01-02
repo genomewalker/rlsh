@@ -51,6 +51,24 @@ with tempfile.TemporaryDirectory() as d:
     for program in ("-e", "+e", "--", "--pipe-fail"):
         run([exe, "-c", program, "touch marker"])
     assert not Path(d, "marker").exists()
+    for src in (
+        "x=g; g(){ print $x; x=new; }; f(){ private x=p; g; print $x; }; f; print $x",
+        "unset x; g(){ print ${x-missing}; x=new; }; f(){ private x=p; g; }; f; print bad",
+        "f(){ private x=p; private x=q; print $? $x; typeset -p x; }; f",
+        "x=g; g(){ unset x; }; f(){ private x=secret; g; print ${x-na}; }; f; print ${x-na}",
+        "g(){ x=4; }; f(){ private x=p; g; }; w(){ local -a x=(a b); f; }; w",
+        "unset x; g(){ /usr/bin/printenv x; print ${x-na}; }; f(){ private -x x=p; g; }; f",
+        "export x=g; g(){ /usr/bin/printenv x; print $x; }; f(){ private x=p; g; }; f",
+        "x=(a b); g(){ print $x; }; f(){ private x=secret; (g); }; f",
+        "f(){ private -i x=3; print ${(t)x} $x; }; f",
+        "g(){ print ${x-missing}; }; f(){ private x=p; (print $x; g); print $(g); }; unset x; f; x=g; f",
+        "f(){ private x=$1; if [[ $1 == a ]]; then f b; fi; print $x; }; f a",
+        "f(){ private -A x; x[key]=s; print ${(t)x} $x[key]; }; f",
+    ):
+        got = run([exe, "-fc", src])
+        ref = run([shutil.which("zsh") or "zsh", "-fc", src])
+        assert (got.returncode, got.stdout, got.stderr) == (ref.returncode, ref.stdout, ref.stderr), (src, got, ref)
+
     checks = [
         (["-Ifc", "set +I\nprint {a,b} $options[braceexpand]; a=({1..2}); print -l $a"], ""),
         (["-Ifs"], "set +I; print {a,b}\nprint {a,b}\n"),
