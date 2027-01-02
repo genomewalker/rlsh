@@ -381,6 +381,23 @@ func (m operatorMasks) mask(src string, err error) bool {
 	if _, found := m[at]; found || at >= len(src) {
 		return false
 	}
+	// Zsh expands operands before deciding whether adjacent signs
+	// form a counter. Hide one sign, then require an explicit
+	// parameter ending at exactly this offset in the parsed tree.
+	if at > 0 && src[at-1] != ')' && (src[at] == '+' || src[at] == '-') {
+		if src[at-1] != '}' && src[at-1] != ']' {
+			dollar := strings.LastIndexByte(src[:at], '$')
+			if dollar < 0 || !syntax.ValidName(src[dollar+1:at]) {
+				return false
+			}
+		}
+		sign := src[at : at+1]
+		if e.Text == sign+" must be followed by an expression" && strings.HasPrefix(strings.TrimLeft(src[at+1:], " \t"), ")") ||
+			e.Text == sign+sign+" must follow a name" && strings.HasPrefix(src[at:], sign+sign) {
+			m[at] = operatorMask{e, sign}
+			return true
+		}
+	}
 	token, ok := strings.CutSuffix(e.Text, " must be followed by an expression")
 	if !ok {
 		return false
@@ -407,7 +424,9 @@ func (m operatorMasks) mask(src string, err error) bool {
 
 func (m operatorMasks) apply(buf []byte) {
 	for at, mask := range m {
-		if mask.op == "^^" {
+		if mask.op == "+" || mask.op == "-" {
+			buf[at] = ' '
+		} else if mask.op == "^^" {
 			copy(buf[at:], "||")
 		} else {
 			copy(buf[at:], "=  ")
@@ -460,6 +479,21 @@ func elementOperator(x *syntax.BinaryArithm) string {
 
 func (m operatorMasks) restore(node syntax.Node) {
 	syntax.Walk(node, func(n syntax.Node) bool {
+		if w, ok := n.(*syntax.Word); ok && len(w.Parts) == 1 {
+			if p, ok := w.Parts[0].(*syntax.ParamExp); ok && p.Param != nil && p.Dollar != p.Param.ValuePos {
+				at := int(p.End().Offset())
+				if mask := m[at]; mask.op == "+" || mask.op == "-" {
+					_, scalar := numericName(w)
+					if scalar || arithmeticElement(w) != nil {
+						pos := mask.original.Pos
+						end := syntax.NewPos(pos.Offset()+1, pos.Line(), pos.Col()+1)
+						w.Parts = append(w.Parts, &syntax.Lit{ValuePos: pos, ValueEnd: end, Value: mask.op})
+						delete(m, at)
+					}
+				}
+			}
+			return true
+		}
 		x, ok := n.(*syntax.BinaryArithm)
 		if !ok {
 			return true

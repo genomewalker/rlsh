@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"sort"
@@ -347,6 +348,26 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) 
 	}
 	var visit func(*syntax.Word) (syntax.ArithmExpr, error)
 	visit = func(x *syntax.Word) (syntax.ArithmExpr, error) {
+		// A sign recovered by operatorMasks belongs to the source,
+		// never to the expanded value. Expand the parameter just once.
+		if mathSuffix(x) != "" {
+			param := &syntax.Word{Parts: x.Parts[:1]}
+			v, err := visit(param)
+			if err != nil {
+				return nil, err
+			}
+			if value, ok := irregular[param]; ok {
+				delete(irregular, param)
+				return fields(x, value), nil
+			}
+			if w, ok := v.(*syntax.Word); ok && w.Lit() != "" {
+				return fields(x, w.Lit()), nil
+			}
+			if name, ok := numericName(param); ok {
+				return fields(x, cfg.Env.Get(name).Str), nil
+			}
+			return nil, errInteger
+		}
 		if p := arithmeticElement(x); p != nil && p.Short && p.Dollar == p.Param.ValuePos {
 			// Bare element reads are deferred, but the explicit expansions
 			// inside an indexed subscript still belong to this pass.
@@ -677,7 +698,7 @@ func (m *machine) arithmeticNumber(cfg *expand.Config, expr syntax.ArithmExpr) (
 // using only placeholders, source operators and fixed arithmetic tokens.
 // Expanded words never become source, identifiers or write operators.
 type mathFields struct {
-	shape    strings.Builder
+	shape    bytes.Buffer
 	words    map[string]*syntax.Word
 	need     bool
 	then     bool
@@ -819,10 +840,49 @@ func (f *mathFields) expand(value string, stored bool) {
 	}
 }
 
+func mathSuffix(w *syntax.Word) string {
+	if len(w.Parts) == 2 {
+		p, param := w.Parts[0].(*syntax.ParamExp)
+		sign, lit := w.Parts[1].(*syntax.Lit)
+		if param && lit && p.End() == sign.Pos() && (sign.Value == "+" || sign.Value == "-") {
+			return sign.Value
+		}
+	}
+	return ""
+}
+
 func resolveMathFields(expr syntax.ArithmExpr, fields map[*syntax.Word]string) (syntax.ArithmExpr, error) {
 	f := mathFields{words: make(map[string]*syntax.Word), need: true}
 	var adjacent string
 	var after uint
+	// Track literal signs across empty operands. A sign from data
+	// may cause a diagnostic, but can never supply half a write.
+	var literal string
+	var next uint
+	var prefix, joined, wantName bool
+	emit := func(at uint, op string, post bool) {
+		if wantName {
+			f.err = errConditionalTarget
+			return
+		}
+		if op == "(" && !f.need && f.expected == "" {
+			f.expected, f.end = "operator", at
+		}
+		sign := op == "+" || op == "-"
+		if sign && literal == op && next == at && f.expected == "" && f.err == nil {
+			f.shape.Truncate(f.shape.Len() - 2)
+			f.need = prefix
+			f.operator(at-1, op+op, !prefix)
+			joined, wantName = true, prefix
+			literal = ""
+			return
+		}
+		literal = ""
+		if sign {
+			literal, next, prefix = op, at+1, f.need
+		}
+		f.operator(at, op, post)
+	}
 	var walk func(syntax.ArithmExpr)
 	walk = func(n syntax.ArithmExpr) {
 		if f.err != nil || f.tail.Len() > 10 {
@@ -846,64 +906,83 @@ func resolveMathFields(expr syntax.ArithmExpr, fields map[*syntax.Word]string) (
 			}
 			walk(left)
 			f.then = prev
-			// A sign on either side of an expansion can form ++ or --.
-			// Diagnose the following operand without manufacturing a
-			// write from expanded text.
 			if adjacent == op && at == after && f.expected == "" {
 				f.expected = "operator"
 				f.end = at + 1
 			} else {
-				f.operator(at, op, false)
+				emit(at, op, false)
 			}
 			adjacent = ""
-			if w, ok := x.Y.(*syntax.Word); ok && (op == "+" || op == "-") && w.Pos().Offset() == at+1 {
-				if val, found := fields[w]; found {
-					if val == "" {
-						adjacent, after = op, w.End().Offset()
-					} else if strings.HasPrefix(val, op) && f.expected == "" {
-						f.expected = "operator"
-						f.diagnostic(0, val[1:])
-						f.end = w.End().Offset()
-						return
-					}
-				}
-			}
 			walk(x.Y)
 		case *syntax.UnaryArithm:
 			if !x.Post {
-				f.operator(x.OpPos.Offset(), x.Op.String(), false)
+				emit(x.OpPos.Offset(), x.Op.String(), false)
 			}
 			walk(x.X)
 			if x.Post {
-				f.operator(x.OpPos.Offset(), x.Op.String(), true)
+				emit(x.OpPos.Offset(), x.Op.String(), true)
 			}
 		case *syntax.ParenArithm:
 			prev := f.then
 			f.then = false
-			f.operator(x.Lparen.Offset(), "(", false)
+			emit(x.Lparen.Offset(), "(", false)
 			walk(x.X)
-			f.operator(x.Rparen.Offset(), ")", false)
+			emit(x.Rparen.Offset(), ")", false)
 			f.then = prev
 		case *syntax.Word:
 			value, ok := fields[x]
+			wantName = false
+			at := x.Pos().Offset()
+			if f.expected == "" && !f.need && (!ok || value != "") {
+				f.expected, f.end = "operator", at
+			}
 			if f.expected != "" {
 				if !ok {
 					value = x.Lit()
 				}
-				f.diagnostic(x.Pos().Offset(), value)
+				f.diagnostic(at, value)
 			} else if ok {
-				f.expand(value, false)
-				if strings.HasSuffix(value, "+") || strings.HasSuffix(value, "-") {
-					adjacent, after = value[len(value)-1:], x.End().Offset()
+				suffix := mathSuffix(x)
+				end := x.End().Offset() - uint(len(suffix))
+				if literal != "" && at == next && strings.HasPrefix(value, literal) {
+					f.expected = "operator"
+					f.diagnostic(0, value[1:])
+				} else {
+					f.expand(value, false)
+				}
+				if value == "" && at == next {
+					next = end
+				} else {
+					literal = ""
+				}
+				if suffix != "" {
+					if strings.HasSuffix(value, suffix) {
+						f.err = errConditionalTarget
+						return
+					}
+					emit(end, suffix, false)
+				} else if strings.HasSuffix(value, "+") || strings.HasSuffix(value, "-") {
+					adjacent, after = value[len(value)-1:], end
 				}
 			} else {
+				literal = ""
 				f.word(x)
 			}
 			f.end = x.End().Offset()
 		}
 	}
 	walk(expr)
-	return f.tree()
+	tree, err := f.tree()
+	if joined && err == nil {
+		// Only bare source names and subscripts can be counter targets.
+		syntax.Walk(tree, func(n syntax.Node) bool {
+			if u, ok := n.(*syntax.UnaryArithm); ok && arithmeticWrite(u) && counterWord(u.X) == nil {
+				err = errConditionalTarget
+			}
+			return err == nil
+		})
+	}
+	return tree, err
 }
 
 func (f *mathFields) tree() (syntax.ArithmExpr, error) {
