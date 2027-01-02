@@ -36,6 +36,10 @@ func TestHeredoc(t *testing.T) {
 		name, program, want string
 		fail                bool
 	}{
+		{"many continued tabs", "cat <<-AB\n" + strings.Repeat("x\\\n\tAB\n", 130) + "exit 42\nA\\\nB\nprint after\n", strings.Repeat("x\tAB\n", 130) + "exit 42\nafter\n", false},
+		{"continued tab is data", "cat <<-A\nx\\\n\tA\nexit 42\nA\nprint after\n", "x\tA\nexit 42\nafter\n", false},
+		{"continued masked tab", "cat <<-$V\n\\\n\t$V\nexit 42\n$V\nprint after\n", "\ttwo words\nexit 42\nafter\n", false},
+		{"odd slash continuation", "cat <<-A\nx" + strings.Repeat("\\", 3) + "\n\t$V\nA\nprint after\n", "x\\\ttwo words\nafter\n", false},
 		{"plain empty continuation", "cat <<A\n\\\nA\nprint after\n", "after\n", false},
 		{"joined stop after prior doc", "cat <<A <<BC\nx\\\nA\nA\ny\\\nz\nB\\\nC\nprint after\n", "xA\nyz\nafter\n", false},
 		{"joined stop", "cat <<END\n$V\nE\\\nN\\\nD\nprint after\n", "two words\nafter\n", false},

@@ -35,6 +35,8 @@ type commandInput struct {
 	docCollision, retryDoc   bool
 	joinedStops              []joinedStop
 	joinCandidate            string
+	joinTabWord              int
+	docTabs                  map[int]int // protected tab offset -> delimiter word offset
 	literalDocs, pendingDocs []literalDoc
 	commandBudget            *int
 	commandLines             map[int]int
@@ -88,6 +90,9 @@ func (in *commandInput) readLine() error {
 	in.source.WriteString(line)
 	if err := in.joinedStopLine(line); err != nil {
 		return err
+	}
+	if _, masked := in.docTabs[in.source.Len()-len(line)]; masked {
+		line = " " + line[1:]
 	}
 	if len(in.pendingDocs) > 0 {
 		revised, err := in.docLine(line)
@@ -378,7 +383,10 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		}
 		in.testWords = nil
 		in.wordCost = 0
-		in.joinCandidate = ""
+		in.joinCandidate, in.joinTabWord = "", 0
+		for tab := range in.docTabs {
+			buf[tab] = ' '
+		}
 		for _, stop := range in.joinedStops {
 			copy(buf[stop.start:stop.end], stop.revised)
 		}
@@ -1054,6 +1062,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 			}
 			empty[pos] = true
 		}
+	}
+	if err == nil && len(in.docTabs) != 0 {
+		err = in.restoreDocTabs(result)
 	}
 	for _, stop := range in.joinedStops {
 		if err == nil {

@@ -137,6 +137,12 @@ func restoreDocParams(list []*syntax.Stmt, pending map[int]syntax.ParseError) er
 	return nil
 }
 
+// mvdan starts a new literal after a single escaped newline. An
+// initial bare continuation may leave no preceding literal at all.
+func afterDocJoin(src string, pos int) bool {
+	return pos >= 2 && pos <= len(src) && src[pos-2:pos] == "\\\n" && (pos == 2 || src[pos-3] != '\\')
+}
+
 func heredocBody(cfg *expand.Config, r *syntax.Redirect, src string) (string, error) {
 	if r.Hdoc == nil {
 		return "", nil
@@ -159,9 +165,9 @@ func heredocBody(cfg *expand.Config, r *syntax.Redirect, src string) (string, er
 	}
 	// Work on a copy: a loop can evaluate the same redirect repeatedly.
 	// Strip only source tabs, never tabs produced by an expansion.
-	if r.Op == syntax.DashHdoc {
+	if r.Op == syntax.DashHdoc || !quoted && strings.Contains(src, "\\\\\\\n") {
 		parts := body.Parts
-		body = &syntax.Word{Parts: make([]syntax.WordPart, len(body.Parts))}
+		body = &syntax.Word{Parts: make([]syntax.WordPart, len(parts))}
 		start := true
 		for i, part := range parts {
 			body.Parts[i] = part
@@ -170,10 +176,22 @@ func heredocBody(cfg *expand.Config, r *syntax.Redirect, src string) (string, er
 				start = false
 				continue
 			}
+			if !quoted && start && afterDocJoin(src, int(lit.Pos().Offset())) {
+				start = false
+			}
 			var b strings.Builder
 			for line := range strings.SplitAfterSeq(lit.Value, "\n") {
-				if start {
+				if start && r.Op == syntax.DashHdoc {
 					line = strings.TrimLeft(line, "\t")
+				}
+				// mvdan consumes a single backslash-newline, but leaves
+				// longer odd runs intact. Keep each pair for Document
+				// to unescape and join before stripping any more tabs.
+				if !quoted && strings.HasSuffix(line, "\\\\\\\n") {
+					raw := line[:len(line)-1]
+					if (len(raw)-len(strings.TrimRight(raw, "\\")))%2 != 0 {
+						line = raw[:len(raw)-1]
+					}
 				}
 				b.WriteString(line)
 				start = strings.HasSuffix(line, "\n")
@@ -768,6 +786,9 @@ func (d *literalDoc) match(line string, prefix func() string) (string, bool) {
 		return line, false
 	}
 	src := prefix()
+	if !d.quoted && value != line && afterDocJoin(src, len(src)) {
+		return line, false
+	}
 	joins := 0
 	if !d.quoted {
 		// A bare continuation contributes no text to the logical
@@ -888,7 +909,7 @@ func (d literalDoc) restore(src string, list []*syntax.Stmt, err error) error {
 			if start > end || end > len(src) {
 				return false
 			}
-			continued := false
+			continued := !d.quoted && afterDocJoin(src, start)
 			// The parser includes the delimiter line in the source span.
 			raw := src[start:end]
 			raw = raw[:strings.LastIndexByte(raw, '\n')+1]
@@ -960,7 +981,7 @@ func (in *commandInput) joinedStopLine(line string) error {
 	if stop := in.joinCandidate; stop != "" && strings.TrimLeft(line, "\t") == stop {
 		prev := src[:at-1]
 		if (len(prev)-len(strings.TrimRight(prev, "\\")))%2 == 0 {
-			in.joinCandidate = ""
+			in.joinCandidate, in.joinTabWord = "", 0
 		}
 	}
 	if at < 2 || src[at-2] != '\\' || strings.HasSuffix(line, "\\") || !strings.Contains(src[:at], "<<") {
@@ -978,10 +999,29 @@ func (in *commandInput) joinedStopLine(line string) error {
 	if count == 0 || at == 0 || at < len(in.replayed) {
 		return nil
 	}
-	if stop := in.joinCandidate; stop != "" && strings.ReplaceAll(strings.TrimLeft(src[at:], "\t"), "\\\n", "") != stop {
+	// A tab after a continuation is data, even for <<-. The lexer
+	// skips it when testing for a delimiter and can end the document
+	// early. Confirm the active header before shielding that tab.
+	tab := end - len(line)
+	indent := strings.TrimLeft(line, "\t")
+	protect := indent != line && afterDocJoin(src, tab)
+	if protect && in.joinTabWord != 0 && indent == in.joinCandidate {
+		in.docTabs[tab] = in.joinTabWord
+		return nil
+	}
+	if stop := in.joinCandidate; stop != "" && !(protect && indent == stop) && strings.ReplaceAll(strings.TrimLeft(src[at:], "\t"), "\\\n", "") != stop {
 		return nil
 	}
 	prefix := in.replayed + src[len(in.replayed):at]
+	if len(in.docTabs) != 0 {
+		buf := []byte(prefix)
+		for offset := range in.docTabs {
+			if offset < at {
+				buf[offset] = ' '
+			}
+		}
+		prefix = string(buf)
+	}
 	_, err := syntax.NewParser().Parse(strings.NewReader(prefix), "")
 	pe, ok := err.(syntax.ParseError)
 	if !ok || !strings.HasPrefix(pe.Text, "unclosed here-document '") {
@@ -1006,6 +1046,7 @@ func (in *commandInput) joinedStopLine(line string) error {
 	value := strings.ReplaceAll(raw, "\\\n", "")
 	// A masked header must still match its original literal stop.
 	expected := value
+	in.joinTabWord = 0
 	in.joinCandidate = strings.TrimSuffix(strings.TrimPrefix(pe.Text, "unclosed here-document '"), "'")
 	for _, d := range in.literalDocs {
 		if d.start == word {
@@ -1015,6 +1056,17 @@ func (in *commandInput) joinedStopLine(line string) error {
 			}
 			expected = d.marker
 			break
+		}
+	}
+	if tabs && protect && indent == in.joinCandidate && strings.HasPrefix(tail, indent) {
+		rest := tail[len(indent):]
+		if rest == "" || strings.ContainsRune(" \t\n;&|<>()", rune(rest[0])) {
+			if in.docTabs == nil {
+				in.docTabs = make(map[int]int)
+			}
+			in.joinTabWord = word
+			in.docTabs[tab] = word
+			return nil
 		}
 	}
 	if expected == "" || strings.ContainsAny(expected, "\\'\"\t ") || !strings.HasPrefix(tail, expected) || pe.Text != "unclosed here-document '"+expected+"'" {
@@ -1046,6 +1098,34 @@ func (s joinedStop) restore(list []*syntax.Stmt) error {
 	})
 	if !found {
 		return errors.New("invalid continued here-document delimiter")
+	}
+	return nil
+}
+
+// Protect tabs as the reader streams them to the lexer. Replaying a
+// document for every lookalike would exhaust the parser retry budget.
+// Restore only in the same unquoted <<- body, before running any code.
+func (in *commandInput) restoreDocTabs(list []*syntax.Stmt) error {
+	remaining := len(in.docTabs)
+	syntax.Walk(&syntax.File{Stmts: list}, func(n syntax.Node) bool {
+		r, ok := n.(*syntax.Redirect)
+		if !ok || r.Op != syntax.DashHdoc || r.Hdoc == nil || quotedDelimiter(r) {
+			return true
+		}
+		for _, part := range r.Hdoc.Parts {
+			lit, ok := part.(*syntax.Lit)
+			if !ok || !strings.HasPrefix(lit.Value, " ") {
+				continue
+			}
+			if word, ok := in.docTabs[int(lit.Pos().Offset())]; ok && word == int(r.Word.Pos().Offset()) {
+				lit.Value = "\t" + lit.Value[1:]
+				remaining--
+			}
+		}
+		return true
+	})
+	if remaining != 0 {
+		return errors.New("invalid continued here-document tab")
 	}
 	return nil
 }
