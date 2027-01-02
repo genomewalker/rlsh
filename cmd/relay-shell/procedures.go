@@ -590,7 +590,7 @@ func (m *machine) hidePrivate(f *callFrame) func() {
 
 // Save both sides of tied parameters before a temporary assignment.
 func (m *machine) rememberVariable(saved map[string]savedLocal, name string) {
-	for _, k := range append([]string{name, m.tiedPeer(name)}, promptNames(name)...) {
+	for _, k := range append([]string{name, m.tiedPeer(name)}, sharedScalarNames(name)...) {
 		if _, ok := saved[k]; k != "" && !ok {
 			old := m.captureLocal(k)
 			old.peerOnly = k != name
@@ -681,7 +681,7 @@ func (m *machine) saveLocal(k string) {
 		}
 		delete(m.ties, k)
 	} else {
-		m.savePromptValue(k)
+		m.saveSharedValue(k)
 		m.saveBinding(m.frame.locals, k)
 	}
 	delete(m.readonly, k)

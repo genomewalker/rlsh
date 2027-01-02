@@ -6,8 +6,10 @@ import (
 	"strings"
 )
 
-func promptNames(k string) []string {
+func sharedScalarNames(k string) []string {
 	switch k {
+	case "HISTCHARS", "histchars":
+		return []string{"HISTCHARS", "histchars"}
 	case "PS1", "PROMPT", "prompt":
 		return []string{"PS1", "PROMPT", "prompt"}
 	case "PS2", "PROMPT2":
@@ -22,8 +24,16 @@ func promptNames(k string) []string {
 
 // The last inherited spelling supplies the shared value. Each spelling
 // keeps its own export snapshot, even after a write through another name.
-func (m *machine) initPrompts(interactive bool) error {
-	defaults := map[string]string{"PS1": "", "PS2": "", "PS3": "?# ", "PS4": "+%N:%i> "}
+func (m *machine) initEditorScalars(interactive bool) error {
+	// These settings are ignored in the startup environment. Internal
+	// children instead inherit the live values and per-name exports.
+	for _, k := range []string{"HISTCHARS", "histchars", "KEYBOARD_HACK"} {
+		if err := m.unsetVar(k); err != nil {
+			return err
+		}
+	}
+	m.setShell("KEYBOARD_HACK", "")
+	defaults := map[string]string{"HISTCHARS": defaultHistChars, "PS1": "", "PS2": "", "PS3": "?# ", "PS4": "+%N:%i> "}
 	if interactive {
 		// Leave the editor's dynamic prompt and continuation fallback in place
 		// unless the caller supplied a prompt.
@@ -32,13 +42,13 @@ func (m *machine) initPrompts(interactive bool) error {
 	}
 	for _, entry := range os.Environ() {
 		key, value, _ := strings.Cut(entry, "=")
-		if group := promptNames(key); len(group) > 0 {
+		if group := sharedScalarNames(key); len(group) > 0 {
 			defaults[group[0]] = value
 		}
 	}
 	for key, value := range defaults {
-		for _, name := range promptNames(key) {
-			if err := m.storePromptPeer(name, value); err != nil {
+		for _, name := range sharedScalarNames(key) {
+			if err := m.storeScalarPeer(name, value); err != nil {
 				return err
 			}
 		}
@@ -46,7 +56,7 @@ func (m *machine) initPrompts(interactive bool) error {
 	return nil
 }
 
-func (m *machine) storePromptPeer(name, value string) error {
+func (m *machine) storeScalarPeer(name, value string) error {
 	if snapshot, ok := os.LookupEnv(name); ok {
 		return m.storeEnv(name, value, snapshot)
 	}
@@ -55,8 +65,8 @@ func (m *machine) storePromptPeer(name, value string) error {
 }
 
 // Readonly and unset apply to an individual name, not the shared value.
-func (m *machine) sharePrompt(k, value string) error {
-	names := promptNames(k)
+func (m *machine) shareScalar(k, value string) error {
+	names := sharedScalarNames(k)
 	for _, peer := range names {
 		if peer == k {
 			continue
@@ -64,7 +74,7 @@ func (m *machine) sharePrompt(k, value string) error {
 		if _, ok := m.lookupVar(peer); !ok && !(m.eventInteractive && (names[0] == "PS1" || names[0] == "PS2")) {
 			continue
 		}
-		if err := m.storePromptPeer(peer, value); err != nil {
+		if err := m.storeScalarPeer(peer, value); err != nil {
 			return err
 		}
 	}
@@ -74,8 +84,8 @@ func (m *machine) sharePrompt(k, value string) error {
 // When several spellings are local, Zsh restores them in parameter
 // bucket order. Preserve the last one's entry value across the group,
 // without changing which names or exports exist in the outer scope.
-func (m *machine) savePromptValue(k string) {
-	names := promptNames(k)
+func (m *machine) saveSharedValue(k string) {
+	names := sharedScalarNames(k)
 	if len(names) == 0 {
 		return
 	}
@@ -102,7 +112,7 @@ func (m *machine) savePromptValue(k string) {
 var promptSGR = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
 func (m *machine) editorPrompt(key, fallback string) string {
-	for _, name := range promptNames(key) {
+	for _, name := range sharedScalarNames(key) {
 		if template, ok := m.lookupVar(name); ok {
 			return m.renderEditorPrompt(template)
 		}
@@ -125,4 +135,20 @@ func (m *machine) renderEditorPrompt(template string) string {
 	}
 	b.WriteString(clean(rendered[start:]))
 	return b.String()
+}
+
+// Apply KEYBOARD_HACK after zle-line-finish, only on command input.
+// A matching final quote may close a pair and must then be preserved.
+func (m *machine) keyboardHack(line string) string {
+	key, _ := m.lookupVar("KEYBOARD_HACK")
+	if len(key) != 1 || !strings.HasSuffix(line, key) {
+		return line
+	}
+	switch key[0] {
+	case '\'', '"', '`':
+		if strings.Count(line, key)%2 == 0 {
+			return line
+		}
+	}
+	return line[:len(line)-1]
 }

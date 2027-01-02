@@ -172,7 +172,11 @@ func (m *machine) unsetCommand(cfg *expand.Config, args []string) int {
 			delete(m.unique, k)
 			delete(m.justifications, k)
 			delete(m.caseFlags, k)
-			if err := m.sharePrompt(k, ""); err != nil {
+			reset := ""
+			if k == "HISTCHARS" || k == "histchars" {
+				reset = defaultHistChars
+			}
+			if err := m.shareScalar(k, reset); err != nil {
 				rc = fail("%v", err)
 			}
 			_ = m.replacePrivateOuter(k, true)

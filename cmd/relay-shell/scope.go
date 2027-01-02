@@ -195,10 +195,13 @@ func (m *machine) setVar(k, v string) error {
 			return err
 		}
 	}
+	if k == "HISTCHARS" || k == "histchars" || k == "KEYBOARD_HACK" {
+		v = m.editorCharacters(k, v)
+	}
 	if err := m.storeScalar(k, v); err != nil {
 		return err
 	}
-	return m.sharePrompt(k, v)
+	return m.shareScalar(k, v)
 }
 
 // A write through the array side uses its own -U attribute, not the scalar's.
@@ -268,14 +271,45 @@ func (m *machine) exportVar(k string) error {
 	return nil
 }
 
+const defaultHistChars = "!^#"
+
+// Zsh checks only the retained bytes. Invalid input warns and leaves
+// the previous value in place without failing the assignment.
+func (m *machine) editorCharacters(k, v string) string {
+	name := "HISTCHARS"
+	limit := 3
+	if k == "KEYBOARD_HACK" {
+		name, limit = k, 1
+		if len(v) > limit {
+			m.reportCommandError("", errors.New("Only one KEYBOARD_HACK character can be defined"))
+		}
+	}
+	v = v[:min(len(v), limit)]
+	for i := 0; i < len(v); i++ {
+		if v[i] >= 128 {
+			m.reportCommandError("", errors.New(name+" can only contain ASCII characters"))
+			for _, key := range append([]string{k}, sharedScalarNames(k)...) {
+				if old, ok := m.lookupVar(key); ok {
+					return old
+				}
+			}
+			if name == "HISTCHARS" {
+				return defaultHistChars
+			}
+			return ""
+		}
+	}
+	return v
+}
+
 const defaultWordChars = "*?_-.[]~=/&;!#$%^(){}<>"
 
 func specialString(k string) bool {
 	switch k {
-	case "WORDCHARS", "SPROMPT", "NULLCMD", "READNULLCMD":
+	case "KEYBOARD_HACK", "WORDCHARS", "SPROMPT", "NULLCMD", "READNULLCMD":
 		return true
 	}
-	return len(promptNames(k)) != 0
+	return len(sharedScalarNames(k)) != 0
 }
 
 // A whole-array assignment replaces ordinary Zsh numeric parameters,
@@ -834,7 +868,7 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 		}
 		m.setShell(k, "")
 		if it.naked {
-			if err := m.sharePrompt(k, ""); err != nil {
+			if err := m.shareScalar(k, ""); err != nil {
 				return err
 			}
 		}
@@ -1411,12 +1445,12 @@ func (m *machine) loadShellVars(child bool) {
 			_, ferr := strconv.ParseFloat(raw, 64)
 			timer = ierr == nil || ferr == nil
 		}
-		// Shared prompts, like timers, can diverge from their exported
+		// Shared scalars, like timers, can diverge from their exported
 		// snapshot. Only internal stages inherit these live values.
-		prompt := child && len(promptNames(k)) != 0
+		shared := child && len(sharedScalarNames(k)) != 0
 		// A numeric prefix must match the inherited text.
 		imported := child && importedInteger(k, raw, os.Getenv(k))
-		if v, ok := os.LookupEnv(k); ok && namePattern.MatchString(k) && (timer || prompt || imported || v == strings.ToLower(raw) || v == strings.ToUpper(raw) || v == byteCase(raw, 'L') || v == byteCase(raw, 'U')) {
+		if v, ok := os.LookupEnv(k); ok && namePattern.MatchString(k) && (timer || shared || imported || v == strings.ToLower(raw) || v == strings.ToUpper(raw) || v == byteCase(raw, 'L') || v == byteCase(raw, 'U')) {
 			if m.rawExports == nil {
 				m.rawExports = make(map[string]string)
 			}

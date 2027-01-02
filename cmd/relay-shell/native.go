@@ -571,7 +571,7 @@ func native(home string, args []string) error {
 		if len(invocation) > 0 && invocation[0] == "--profile" {
 			invocation = invocation[1:]
 		}
-		if err := m.initPrompts(len(invocation) == 0 && readline.IsTerminal(int(os.Stdin.Fd()))); err != nil {
+		if err := m.initEditorScalars(len(invocation) == 0 && readline.IsTerminal(int(os.Stdin.Fd()))); err != nil {
 			return err
 		}
 		// Keep the original argument before parsing or quote protection.
@@ -1215,6 +1215,7 @@ func (m *machine) interactive(root string) error {
 		if err != nil {
 			return err
 		}
+		line = m.keyboardHack(line)
 		// A frozen terminal is restored between input lines. Commands on
 		// the same line still see changes made by earlier commands.
 		before, attrErr := unix.IoctlGetTermios(0, getTTYAttrs)
@@ -1227,7 +1228,8 @@ func (m *machine) interactive(root string) error {
 			if events != nil {
 				fmt.Print("\x1b]133;P;k=s\a")
 			}
-			return m.editLine(bridge, "", "cont", "zle-line-init", "zle-line-finish")
+			next, err := m.editLine(bridge, "", "cont", "zle-line-init", "zle-line-finish")
+			return m.keyboardHack(next), err
 		})
 		if m.freezeTTY {
 			if attrErr == nil {
@@ -2751,7 +2753,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				old := local.rawVariable(a.Name.Value)
 				if !old.IsSet() {
 					// An unset spelling can still append to a live alias.
-					for _, peer := range promptNames(a.Name.Value) {
+					for _, peer := range sharedScalarNames(a.Name.Value) {
 						if other := local.rawVariable(peer); other.IsSet() {
 							old = other
 							break
