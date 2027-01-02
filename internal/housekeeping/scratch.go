@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -27,7 +28,7 @@ type Scratch struct {
 	Started       time.Time `json:"started"`
 	Path          string    `json:"path"`
 	info          os.FileInfo
-	substitutions []substitutionFile
+	substitutions []func()
 }
 
 func root(home string) string { return filepath.Join(home, ".local", "state", "relay-scratch") }
@@ -94,14 +95,9 @@ func (s *Scratch) Env(env []string) []string {
 	return append(out, "TMPDIR="+s.Path, "TMP="+s.Path, "TEMP="+s.Path)
 }
 
-type substitutionFile struct {
-	*os.File
-	path string
-}
-
 // SubstitutionFile retains the original handle so that a replacement
 // cannot reuse its inode before the owning job finishes.
-func (s *Scratch) SubstitutionFile(prefix string) (*os.File, error) {
+func (s *Scratch) SubstitutionFile(prefix string) (*os.File, func(), error) {
 	// TMPPREFIX may be relative and the command can change directory.
 	// Keep the original spelling for argv and an absolute cleanup path.
 	for range 100 {
@@ -110,7 +106,7 @@ func (s *Scratch) SubstitutionFile(prefix string) (*os.File, error) {
 		if !filepath.IsAbs(name) {
 			cwd, err := os.Getwd()
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			path = cwd + "/" + name
 		}
@@ -118,12 +114,27 @@ func (s *Scratch) SubstitutionFile(prefix string) (*os.File, error) {
 		if os.IsExist(err) {
 			continue
 		}
-		if err == nil {
-			s.substitutions = append(s.substitutions, substitutionFile{f, path})
+		if err != nil {
+			return nil, nil, err
 		}
-		return f, err
+		// A builtin may finish before the job. Keep the job's fallback
+		// for failed launches, signals and external programs.
+		finish := sync.OnceFunc(func() {
+			defer f.Close()
+			st, err := os.Lstat(s.Path)
+			if err != nil || !os.SameFile(st, s.info) {
+				return
+			}
+			original, e := f.Stat()
+			current, err := os.Lstat(path)
+			if e == nil && err == nil && os.SameFile(original, current) {
+				_ = syscall.Unlink(path)
+			}
+		})
+		s.substitutions = append(s.substitutions, finish)
+		return f, finish, nil
 	}
-	return nil, os.ErrExist
+	return nil, nil, os.ErrExist
 }
 func (s *Scratch) HasSubstitutions() bool { return len(s.substitutions) > 0 }
 
@@ -136,15 +147,8 @@ func (s *Scratch) Finish() {
 	}
 	st, err := os.Lstat(s.Path)
 	sameDir := err == nil && os.SameFile(st, s.info)
-	for _, f := range s.substitutions {
-		if sameDir {
-			original, e := f.Stat()
-			current, err := os.Lstat(f.path)
-			if e == nil && err == nil && os.SameFile(original, current) {
-				_ = syscall.Unlink(f.path)
-			}
-		}
-		f.Close()
+	for _, finish := range s.substitutions {
+		finish()
 	}
 	s.substitutions = nil
 	if !sameDir {

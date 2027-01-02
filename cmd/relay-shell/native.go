@@ -1759,6 +1759,7 @@ func (m *machine) commitAssignments(c *command) error {
 
 type command struct {
 	internalChild bool
+	finishFiles   []func()
 	numericWords  []*syntax.Word
 	arrayWrites   []arrayWrite
 	elements      []arrayWrite
@@ -2248,7 +2249,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					return "", err
 				}
 			}
-			return m.expandFileSubstitution(sub, preceding, files)
+			return m.expandFileSubstitution(sub, preceding, files, nil)
 		}
 	}
 	if loop, ok := s.Cmd.(*syntax.ForClause); ok && len(s.Redirs) == 0 && !s.Background {
@@ -2348,7 +2349,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		cfg := &stageConfig
 		cfg.ProcSubst = func(sub *syntax.ProcSubst) (string, error) {
 			if isFileSubstitution(sub) {
-				return m.expandFileSubstitution(sub, preceding, scratch)
+				return m.expandFileSubstitution(sub, preceding, scratch, &c)
 			}
 			p, err := m.processSubstitution(sub, preceding, nil)
 			if err != nil {

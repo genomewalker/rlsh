@@ -341,9 +341,22 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 			childArgs := c.argv[len(c.argv)-len(cmds[i].argv):]
 			attr.Files, history, e = m.childHistory(childArgs, fds)
 		}
+		var barrier *os.File
+		if e == nil && i+1 < len(cmds) && len(c.finishFiles) > 0 && (c.internalChild || c.printBuiltin) && program == m.exe && j.codes[i] == 0 && lookupErrors[i] == nil {
+			// Redirect stages run print directly, but exec other native
+			// children. Install cleanup around the final native invocation.
+			start := 0
+			if c.internalChild {
+				start = len(c.argv) - len(cmds[i].argv)
+			}
+			barrier, e = attachFileCleanup(&c, start, attr)
+		}
 		if e == nil {
 			path, argv := m.limitStage(program, c.argv, attr.Files)
 			p, e = os.StartProcess(path, argv, attr)
+		}
+		if barrier != nil {
+			barrier.Close()
 		}
 		if history != nil {
 			history.Close()

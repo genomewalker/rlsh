@@ -144,7 +144,7 @@ func TestSubstitutionLifetime(t *testing.T) {
 	}
 	defer s.Finish()
 	create := func() string {
-		f, err := s.SubstitutionFile("./tmp*")
+		f, _, err := s.SubstitutionFile("./tmp*")
 		if err != nil {
 			t.Fatal(err)
 		}

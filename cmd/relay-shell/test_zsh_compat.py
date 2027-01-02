@@ -11284,6 +11284,44 @@ cases = [
 ('file substitution 76', 'cat =(print x; exit 42); print status=$?'),
 ('file substitution 77', 'f(){ [[ -f $1 ]] && print regular; }; f =(false)'),
 ('file substitution 78', 'f(){ p=$1; }; f =(print hi); [[ -e $p ]]; print $?'),
+('file substitution producer 0', 'p=print; f(){ print -r -- "$1"; }; f2(){ /bin/echo "$1"; }; g(){ cat $1 >&2; print -r -- "$1"; }; print -r -- =(print hello) | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; }'),
+('file substitution producer 1', 'p=print; f(){ print -r -- "$1"; }; f2(){ /bin/echo "$1"; }; g(){ cat $1 >&2; print -r -- "$1"; }; echo =(print hello) | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; }'),
+('file substitution producer 2', 'p=print; f(){ print -r -- "$1"; }; f2(){ /bin/echo "$1"; }; g(){ cat $1 >&2; print -r -- "$1"; }; /bin/echo =(print hello) | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; }'),
+('file substitution producer 3', 'p=print; f(){ print -r -- "$1"; }; f2(){ /bin/echo "$1"; }; g(){ cat $1 >&2; print -r -- "$1"; }; command echo =(print hello) | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; }'),
+('file substitution producer 4', 'p=print; f(){ print -r -- "$1"; }; f2(){ /bin/echo "$1"; }; g(){ cat $1 >&2; print -r -- "$1"; }; printf "%s\\n" =(print hello) | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; }'),
+('file substitution producer 5', 'p=print; f(){ print -r -- "$1"; }; f2(){ /bin/echo "$1"; }; g(){ cat $1 >&2; print -r -- "$1"; }; f =(print hello) | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; }'),
+('file substitution producer 6', 'p=print; f(){ print -r -- "$1"; }; f2(){ /bin/echo "$1"; }; g(){ cat $1 >&2; print -r -- "$1"; }; command /bin/echo =(print hello) | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; }'),
+('file substitution producer 7', 'p=print; f(){ print -r -- "$1"; }; f2(){ /bin/echo "$1"; }; g(){ cat $1 >&2; print -r -- "$1"; }; builtin print =(print hello) | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; }'),
+('file substitution producer 8', 'p=print; f(){ print -r -- "$1"; }; f2(){ /bin/echo "$1"; }; g(){ cat $1 >&2; print -r -- "$1"; }; f2 =(print hello) | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; }'),
+('file substitution producer 9', 'p=print; f(){ print -r -- "$1"; }; f2(){ /bin/echo "$1"; }; g(){ cat $1 >&2; print -r -- "$1"; }; g =(print hello) | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; }'),
+('file substitution producer 10', 'p=print; f(){ print -r -- "$1"; }; f2(){ /bin/echo "$1"; }; g(){ cat $1 >&2; print -r -- "$1"; }; "$p" =(print hello) | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; }'),
+('file substitution producer 11', 'f(){ cat "$1"; }; f =(print $ZSH_SUBSHELL:$ZSH_EVAL_CONTEXT; cat) | cat'),
+('file substitution producer 12', 'f(){ cat "$1"; }; f =(print $ZSH_SUBSHELL:$ZSH_EVAL_CONTEXT; cat) <<<abc | cat'),
+('file substitution producer 13', 'f(){ cat "$1"; }; echo abc | f =(print $ZSH_SUBSHELL:$ZSH_EVAL_CONTEXT; cat) | cat'),
+('file substitution producer 14', 'f(){ cat "$1"; }; echo abc | f =(print $ZSH_SUBSHELL:$ZSH_EVAL_CONTEXT; cat) <<<abc | cat'),
+('file substitution producer 15', 'f(){ echo stage:$ZSH_SUBSHELL; cat "$1"; }; f =(print $ZSH_SUBSHELL:$ZSH_EVAL_CONTEXT) | cat'),
+('file substitution producer 16', 'f(){ print -r -- "$1"; }; f =(print hi) | { read x; cat >/dev/null; [[ -f $x ]]; echo $?; }'),
+('file substitution producer 17', 'false; f(){ cat "$1"; }; false; f =(print $?) | cat'),
+('file substitution producer 18', 'f(){ echo $1; }; print a | f =(print hi) | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; }'),
+('file substitution producer 19', 'print =(print one) =(print two) | { read x y; cat >/dev/null; [[ -f $x || -f $y ]]; print $?; }'),
+('file substitution producer 20', 'f(){ cat "$1"; }; f =(print a) <(print b) | cat'),
+('file substitution producer 21', 'f(){ cat "$1"; }; f =(print hi) | cat; echo $pipestatus'),
+('file substitution producer 22', 'f(){ print $1; }; f =(print hello) 2>err | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; }'),
+('file substitution producer 23', 'f(){ echo "$1"; return 7; }; f =(print test) | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; }; print $pipestatus'),
+('file substitution producer 24', 'f(){ mv "$1" orig; print save >"$1"; print "$1"; }; TMPPREFIX=./temp; f =(print first) | { read x; cat >/dev/null; cat "$x" orig; rm "$x"; }'),
+('file substitution producer 25', 'f(){ print "$1"; }; f =(print test) | { read x; cat >/dev/null; [[ -e $x ]]; print $?; } & wait'),
+('file substitution producer 26', 'f(){ cat "$1"; }; f =(print first) | f =(print second) | cat'),
+('file substitution producer 27', 'f(){ cat "$1"; }; f =(print abc) | head -n 1'),
+('file substitution producer 28', 'print =(print one) | { read x; cat >/dev/null; [[ -f $x ]]; print $?; }'),
+('file substitution background 0', 'f(){ print "$1"; }; print =(print hello) 2>err | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; } & wait $!'),
+('file substitution background 1', 'f(){ print "$1"; }; print =(print hello) </dev/null | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; } & wait $!'),
+('file substitution background 2', 'f(){ print "$1"; }; print =(print hello) 3>o | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; } & wait $!'),
+('file substitution background 3', 'f(){ print "$1"; }; f =(print hello) 2>err | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; } & wait $!'),
+('file substitution background 4', 'f(){ print "$1"; }; f =(print hello) </dev/null | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; } & wait $!'),
+('file substitution background 5', 'f(){ print "$1"; }; f =(print hello) 3>o | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; } & wait $!'),
+('file substitution background 6', 'f(){ print "$1"; }; /bin/echo =(print hello) 2>err | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; } & wait $!'),
+('file substitution background 7', 'f(){ print "$1"; }; /bin/echo =(print hello) </dev/null | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; } & wait $!'),
+('file substitution background 8', 'f(){ print "$1"; }; /bin/echo =(print hello) 3>o | { read x; cat >/dev/null; [[ -f $x ]] && echo exists || echo gone; } & wait $!'),
 ('process substitution 0', 'cat <(print hi)'),
 ('process substitution 1', 'diff <(print x) <(print y)'),
 ('process substitution 2', 'print hi > >(cat)'),
@@ -23459,6 +23497,11 @@ with tempfile.TemporaryDirectory() as d:
                     assert result == (0, b"127 0\n" + msg, {"err": msg}), (k, out, diag)
                 else:
                     assert result == (0, prefix + b"bad option: -X\n1 0\n", {}), (k, out, diag)
+        elif k == "file substitution producer 24":
+            # Never unlink a replacement at a substitution pathname.
+            # Zsh removes it, so its final rm also reports a missing file.
+            assert out[0] == (0, b"save\nfirst\n", {"orig": b"first\n"}), (k, out, diag)
+            assert out[1] == (1, b"first\n", {"orig": b"first\n"}), (k, out, diag)
         elif k == "relative path guard":
             # Never implicitly execute from a relative PATH entry.
             assert out[0][:2] == (127, b"") and b"relative" in diag, (k,out,diag)

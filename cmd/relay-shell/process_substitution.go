@@ -6,8 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"weak"
 
 	"github.com/genomewalker/rlsh/internal/housekeeping"
@@ -137,18 +140,21 @@ func fileSubstitutionToken(src string, at int, msg string) int {
 
 var errProcessSubstitution = errors.New("process substitution")
 
-func (m *machine) expandFileSubstitution(sub *syntax.ProcSubst, env wordEnv, scratch *housekeeping.Scratch) (string, error) {
+func (m *machine) expandFileSubstitution(sub *syntax.ProcSubst, env wordEnv, scratch *housekeeping.Scratch, c *command) (string, error) {
 	prefix := env.Get("TMPPREFIX")
 	if !prefix.IsSet() {
 		prefix.Str = "/tmp/zsh"
 	}
-	f, err := scratch.SubstitutionFile(prefix.Str)
+	f, finish, err := scratch.SubstitutionFile(prefix.Str)
 	if err != nil {
 		var pe *os.PathError
 		if errors.As(err, &pe) {
 			err = pe.Err
 		}
 		return "", fmt.Errorf("%w failed: %v", errProcessSubstitution, err)
+	}
+	if c != nil {
+		c.finishFiles = append(c.finishFiles, finish)
 	}
 	_, err = m.processSubstitution(sub, env, f)
 	return f.Name(), err
@@ -200,4 +206,58 @@ func withProcessPipes(files []*os.File, groups ...[]*processPipe) []*os.File {
 		files = files[:len(files)-1]
 	}
 	return files
+}
+
+// Zsh releases a builtin's =(...) files before closing its pipeline
+// output. An external program instead keeps them for the whole job.
+// The parent owns the handles and paths. A private socket lets the child
+// await cleanup before exit without granting it any deletion authority.
+func attachFileCleanup(c *command, start int, attr *os.ProcAttr) (*os.File, error) {
+	syscall.ForkLock.RLock()
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err == nil {
+		unix.CloseOnExec(pair[0])
+		unix.CloseOnExec(pair[1])
+	}
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		return nil, err
+	}
+	parent := os.NewFile(uintptr(pair[0]), "file-stage-parent")
+	child := os.NewFile(uintptr(pair[1]), "file-stage-child")
+	fd := max(len(attr.Files), descriptorLimit)
+	files := make([]*os.File, fd+1)
+	copy(files, attr.Files)
+	files[fd] = child
+	attr.Files = files
+	c.argv = slices.Insert(c.argv, start+2, "--file-stage", strconv.Itoa(fd))
+	go func(finish []func()) {
+		defer parent.Close()
+		var b [1]byte
+		// EOF also covers launch failure and a killed producer.
+		_, _ = parent.Read(b[:])
+		for _, remove := range finish {
+			remove()
+		}
+	}(c.finishFiles)
+	return child, nil
+}
+
+func fileStageCleanup(raw string) (func(), error) {
+	fd, err := strconv.Atoi(raw)
+	if err != nil || fd < descriptorLimit {
+		return nil, exitStatus(2)
+	}
+	if typ, e := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_TYPE); e != nil || typ != unix.SOCK_STREAM {
+		return nil, exitStatus(2)
+	}
+	unix.CloseOnExec(fd)
+	f := os.NewFile(uintptr(fd), "file-stage")
+	return func() {
+		defer f.Close()
+		if unix.Shutdown(fd, unix.SHUT_WR) == nil {
+			var b [1]byte
+			_, _ = f.Read(b[:])
+		}
+	}, nil
 }

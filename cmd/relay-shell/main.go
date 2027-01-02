@@ -223,6 +223,17 @@ func showInfo(flag string) bool {
 }
 
 func run(args []string) error {
+	if len(args) >= 2 && args[0] == "native" && args[1] == "--file-stage" {
+		if len(args) < 4 {
+			return exitStatus(2)
+		}
+		finish, err := fileStageCleanup(args[2])
+		if err != nil {
+			return err
+		}
+		defer finish()
+		args = append([]string{"native"}, args[3:]...)
+	}
 	if len(args) >= 2 && args[0] == "native" {
 		switch args[1] {
 		case "--resource-stage":
