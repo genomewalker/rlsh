@@ -255,7 +255,7 @@ func testVariable(env wordEnv, word string) bool {
 		switch name {
 		case "@":
 			return false
-		case "ZSH_VERSION", "-", "_", "status":
+		case "ZSH_VERSION", "-", "status":
 			return true
 		}
 		return env.rawVariable(name).Set

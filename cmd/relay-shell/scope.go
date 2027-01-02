@@ -271,6 +271,21 @@ func (m *machine) storeScalar(k, v string) error {
 	return nil
 }
 
+// Preserve the unformatted scalar and its type when removing -x.
+func (m *machine) clearExport(k string) error {
+	delete(m.pending, k)
+	if v, ok := m.rawEnv(k); ok {
+		if err := os.Unsetenv(k); err != nil {
+			return err
+		}
+		delete(m.rawExports, k)
+		if _, shell := m.vars[k]; !shell {
+			m.setShell(k, v)
+		}
+	}
+	return nil
+}
+
 func (m *machine) exportVar(k string) error {
 	if _, ok := m.arrays[k]; ok || m.assoc[k] != nil {
 		// Zsh records the export attribute on arrays, but no
@@ -334,7 +349,7 @@ const defaultWordChars = "*?_-.[]~=/&;!#$%^(){}<>"
 
 func specialString(k string) bool {
 	switch k {
-	case "KEYBOARD_HACK", "WORDCHARS", "SPROMPT", "NULLCMD", "READNULLCMD":
+	case "_", "KEYBOARD_HACK", "WORDCHARS", "SPROMPT", "NULLCMD", "READNULLCMD":
 		return true
 	}
 	return len(sharedScalarNames(k)) != 0
@@ -427,7 +442,7 @@ type declItem struct {
 // typeset and declare create a dynamic local that hides any outer value,
 // including an exported one, until the function returns.
 func (m *machine) scopedDeclaration(variant string, opts declOptions) bool {
-	return !opts.global && m.frame != nil && (variant == "local" || variant == "private" || (variant != "export" && !opts.export))
+	return !opts.global && m.frame != nil && (variant == "local" || variant == "private" || (variant != "export" && !opts.export && !opts.clearExport))
 }
 
 func (m *machine) declare(variant string, opts declOptions, items []declItem) error {
@@ -595,6 +610,11 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 		}
 		if err := m.declareItem(variant, itemOpts, it, scoped, isLocal); err != nil {
 			return err
+		}
+		if opts.clearExport {
+			if err := m.clearExport(k); err != nil {
+				return err
+			}
 		}
 		if variant == "private" && scoped {
 			if m.frame.private == nil {
@@ -894,7 +914,7 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 			return nil
 		}
 		if !export && st.set {
-			if !opts.global {
+			if !opts.global && !opts.clearExport {
 				fmt.Println(k + "=" + declarationQuote(st.value))
 			}
 			return nil
@@ -1035,6 +1055,7 @@ func (m *machine) markCase(k, flag string) {
 }
 
 type declOptions struct {
+	clearExport                                                                      bool
 	floatMode, clearFloat                                                            byte
 	precision                                                                        int
 	justify                                                                          justification
@@ -1143,6 +1164,10 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 			if f[0] == '+' {
 				on = -1
 			}
+			if strings.Contains(f, "x") {
+				opts.export, opts.clearExport = on > 0, on < 0
+				f = f[:1] + strings.ReplaceAll(f[1:], "x", "")
+			}
 			if strings.Contains(f, "H") {
 				opts.hideValue = on
 			}
@@ -1181,9 +1206,9 @@ func declFlags(variant string, flags []string) (declOptions, error) {
 			opts.unique = true
 			opts.clearUnique = false
 		}
-		opts.export = opts.export || strings.Contains(f, "x")
+
 	}
-	if variant == "export" && !opts.tied {
+	if variant == "export" && !opts.tied && !opts.clearExport {
 		opts.export = true
 	}
 	if opts.lower > 0 && opts.upper > 0 {

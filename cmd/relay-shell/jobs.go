@@ -159,6 +159,11 @@ func (m *machine) spawn(cmds []command, bg, detached bool, src string, scratch *
 					cmds[i].argv = append([]string(nil), c.argv...)
 				}
 				cmds[i].argv[0] = path
+				// External programs receive the executable path. Internal
+				// stages inherit the previous argument in the shell snapshot.
+				if path != m.exe {
+					cmds[i].env = append(c.env, "_="+path)
+				}
 			}
 		}
 		fds := m.descriptors

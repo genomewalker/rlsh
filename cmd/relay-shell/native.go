@@ -62,6 +62,7 @@ type machine struct {
 	functionFiles                    map[string]functionOrigin
 	childLines                       map[*syntax.Stmt]int
 	pendingLines                     []int
+	childWrapper                     bool
 	functionOrder                    assocOrder
 	sourceBase, sourceLine           int
 	commandEnd                       int
@@ -246,6 +247,11 @@ func native(home string, args []string) error {
 	}
 	m.loadShellVars(child)
 	if !child {
+		// Inherited _ describes the invoking executable, not an argument.
+		if err := os.Unsetenv("_"); err != nil {
+			return err
+		}
+		m.setShell("_", "")
 		m.ttyDevice = initialTTY()
 		if err := m.storeScalar("TTY", m.ttyDevice); err != nil {
 			return err
@@ -570,9 +576,12 @@ func native(home string, args []string) error {
 		files, order := m.functionFiles, m.functionOrder
 		m.functionOrder = assocOrder{}
 		m.functionFiles = nil
+		// Generated option setup and function declarations are invisible to $_.
+		incoming, _ := m.lookupVar("_")
 		if err := m.program(args[3], false); err != nil {
 			return err
 		}
+		m.rememberArgument(incoming)
 		m.sourceName, m.stdinScript = childSource, childStdin
 		m.extra.disabledPatterns = disabledPatterns
 		// Child setup uses builtins such as setopt even when disabled by the caller.
@@ -715,6 +724,8 @@ func native(home string, args []string) error {
 			m.errorTrap = job.ErrorTrap
 			m.sourceBase = job.LineOffset
 			m.pendingLines = job.Lines
+			// subshellCommand wraps the user's statements in one synthetic block.
+			m.childWrapper = true
 			m.commandEnd += job.LineOffset
 		}
 		if stageLine >= 0 {
@@ -2043,6 +2054,14 @@ func (m *machine) expansionConfig(preceding *wordEnv, subStatus *int, hasSubstit
 	return cfg
 }
 
+// Updating _ is internal to execution. It follows the last argument
+// even when readonly, but an explicit unset keeps it hidden.
+func (m *machine) rememberArgument(value string) {
+	if _, ok := m.lookupVar("_"); ok {
+		_ = m.storeScalar("_", value)
+	}
+}
+
 func (m *machine) eval(s *syntax.Stmt, src string) {
 	// Nested eval, source and function calls propagate a handled failure
 	// through their callers until the next statement starts.
@@ -2081,6 +2100,18 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	var body *syntax.Stmt
 	if _, compound := s.Cmd.(*syntax.WhileClause); !compound || len(s.Redirs) == 0 && !s.Background {
 		count, body = repeatBody(s)
+	}
+	if m.childWrapper {
+		m.childWrapper = false
+	} else if !s.Background {
+		switch s.Cmd.(type) {
+		case *syntax.Block, *syntax.Subshell, *syntax.IfClause, *syntax.WhileClause, *syntax.ForClause, *syntax.CaseClause, *syntax.FuncDecl:
+			m.rememberArgument("")
+		default:
+			if count != nil {
+				m.rememberArgument("")
+			}
+		}
 	}
 	if b, ok := s.Cmd.(*syntax.BinaryCmd); count == nil && ok && (b.Op == syntax.AndStmt || b.Op == syntax.OrStmt) {
 		m.testList([]*syntax.Stmt{b.X}, src)
@@ -2200,6 +2231,8 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 		}
 	}()
+	var lastArgument string
+	var remember, nestedText bool
 	var add func(*syntax.Stmt) error
 	add = func(st *syntax.Stmt) (err error) {
 		// Non-final pipeline stages and asynchronous lists expand in a subshell.
@@ -2374,10 +2407,18 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				break
 			}
 			c.variant = x.Variant.Value
+			remember, lastArgument = true, c.variant
+			// Assignments follow the argument vector in a declaration.
+			// Only the words preceding the first assignment contribute to _.
+			inAssignments := false
 			var flags []string
 			query := declQuery{variant: c.variant, readonly: c.variant == "readonly"}
 			printing, endFlags, funcs := false, false, false
 			for _, a := range x.Args {
+				inAssignments = inAssignments || !a.Naked
+				if !inAssignments && a.Name != nil {
+					lastArgument = a.Name.Value
+				}
 				if !printing && a.Naked && a.Name != nil && a.Index != nil {
 					key, err := elementName(a, src)
 					if err != nil {
@@ -2401,6 +2442,9 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 					f, err := arrayLiteral(cfg, a.Value)
 					if err != nil {
 						return err
+					}
+					if !inAssignments {
+						lastArgument = f
 					}
 					if !endFlags && f == "--" {
 						endFlags = true
@@ -2894,6 +2938,28 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 		}
 		preceding = env
+		if _, simple := st.Cmd.(*syntax.CallExpr); simple && st == last && !s.Background {
+			remember = true
+			if len(c.argv) > 0 {
+				lastArgument = c.argv[len(c.argv)-1]
+				nestedText = listed("eval source .", c.argv[0])
+				if listed("integer float", c.argv[0]) {
+					lastArgument = c.argv[0]
+					for _, arg := range c.argv[1:] {
+						if strings.Contains(arg, "=") {
+							break
+						}
+						lastArgument = arg
+					}
+				}
+			} else {
+				for _, a := range assignments {
+					if a.Array != nil {
+						remember = false
+					}
+				}
+			}
+		}
 		redirectCfg := *cfg
 		redirectEnv := env
 		for _, r := range st.Redirs {
@@ -2969,6 +3035,15 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			m.fail(e)
 		}
 		return
+	}
+	// All words and redirects expand against the preceding command.
+	// A function sees its argument on entry and restores it on return.
+	// Eval and source leave the last command of the nested text visible.
+	if remember {
+		m.rememberArgument(lastArgument)
+		if !nestedText {
+			defer m.rememberArgument(lastArgument)
+		}
 	}
 	for i := range cmds {
 		c := &cmds[i]
