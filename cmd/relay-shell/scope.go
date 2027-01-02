@@ -415,6 +415,8 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 				var base int
 				if err == nil {
 					n, base, err = m.numericInitializer(expr)
+				} else {
+					err = m.initializerSyntaxError(it.value, err)
 				}
 				if err != nil {
 					if errors.Is(err, errInteger) {

@@ -3110,7 +3110,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			c.env = nil
 			c.inline = func() {
 				m.withCommandPrefix(prefix, c.integerBases, c.arrayWrites, false, func() {
-					if err := m.builtin(a, env.pipeline); err != nil {
+					if err := m.builtinWords(a, env.pipeline, c.numericWords); err != nil {
 						m.failCommand(a[0], err)
 					}
 				})
@@ -3341,6 +3341,10 @@ func cpuTime(t syscall.Timeval) string {
 }
 
 func (m *machine) builtin(a, previousPipe []string) error {
+	return m.builtinWords(a, previousPipe, nil)
+}
+
+func (m *machine) builtinWords(a, previousPipe []string, words []*syntax.Word) error {
 	prev := m.status
 	m.status = 0
 	if mod := builtinModule[a[0]]; mod != "" {
@@ -3516,7 +3520,7 @@ func (m *machine) builtin(a, previousPipe []string) error {
 			return errors.New("expected a declaration name")
 		}
 		var items []declItem
-		for _, arg := range args {
+		for i, arg := range args {
 			k, v, assigned := strings.Cut(arg, "=")
 			if !namePattern.MatchString(k) {
 				return invalidDeclaration(a[0], k)
@@ -3525,6 +3529,9 @@ func (m *machine) builtin(a, previousPipe []string) error {
 				return declarationError{a[0], k + ": inconsistent type for assignment"}
 			}
 			item := declItem{name: k, value: v, naked: !assigned}
+			if a[0] == "private" && assigned && len(words) == len(a)-1 {
+				item.literal = declarationLiteral(words[len(words)-len(args)+i], arg)
+			}
 			if opts.associative {
 				item.assoc = map[string]string{}
 			} else if opts.indexed && !assigned {

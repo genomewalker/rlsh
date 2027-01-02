@@ -91,6 +91,23 @@ func (m *machine) commandFields(cfg *expand.Config, words []*syntax.Word, c *com
 		var err error
 		if name == "hash" {
 			args, err = hashFields(&fields, words)
+		} else if name == "private" && len(pending) == 1 {
+			// private uses ordinary argument expansion. Keep literal provenance
+			// aligned even when earlier words expand to zero or many fields.
+			for _, w := range words {
+				values, e := arrayFields(&fields, w)
+				if e != nil {
+					return nil, e
+				}
+				args = append(args, values...)
+				for range values {
+					if len(values) == 1 {
+						c.numericWords = append(c.numericWords, w)
+					} else {
+						c.numericWords = append(c.numericWords, nil)
+					}
+				}
+			}
 		} else {
 			args, err = arrayFields(&fields, words...)
 		}

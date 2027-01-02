@@ -508,8 +508,81 @@ func declarationLiteral(w *syntax.Word, value string) bool {
 	return ok && s == value
 }
 
+func (m *machine) initializerEnv() wordEnv {
+	return wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc, opts: m.options()}
+}
+
+// Only reached for literal input accepted by parseLet's character filter.
+// Preserve trailing whitespace in the diagnostic and use let's ordering
+// for completed operations before the rejected token.
+func (m *machine) initializerSyntaxError(value string, original error) error {
+	s := strings.TrimLeft(value, " \t\n")
+	if len(s) > 4096 {
+		return original
+	}
+	at := letBoundary(s)
+	questions := []int{0}
+	unmatchedColon := false
+	for i := 0; i < len(s) && i <= at; i++ {
+		switch s[i] {
+		case '(':
+			questions = append(questions, 0)
+		case '?':
+			questions[len(questions)-1]++
+		case ':':
+			if questions[len(questions)-1] == 0 {
+				unmatchedColon = true
+			} else {
+				questions[len(questions)-1]--
+			}
+		case ')':
+			prefix := strings.TrimSpace(s[:i])
+			if prefix == "" || strings.ContainsAny(prefix[len(prefix)-1:], "(+-*/%&|^~<>=!?:,") && !postfixOperator(prefix) {
+				// A synthetic last operand exposes completed operations only.
+				if err := m.initializerPrefix(prefix+"0", len(prefix)); err != nil {
+					return err
+				}
+				return fmt.Errorf("bad math expression: operand expected at %c%s'", 96, mathErrorTail(s[i:]))
+			}
+			if len(questions) > 1 {
+				questions = questions[:len(questions)-1]
+			}
+		}
+	}
+	if unmatchedColon {
+		return errors.New("bad math expression: ':' without '?'")
+	}
+	if at < len(s) {
+		if _, err := m.letArgument(m.initializerEnv(), s); err != nil {
+			return err
+		}
+	} else if len(questions) > 1 {
+		// Finish the innermost open group, leaving outer operators pending.
+		if err := m.initializerPrefix(s, len(s)+1); err != nil {
+			return err
+		}
+	}
+	return original
+}
+
+func (m *machine) initializerPrefix(s string, end int) error {
+	closed := closeLetPrefix(s)
+	expr, err := parseLet(closed)
+	if err != nil {
+		return nil
+	}
+	cfg := &expand.Config{Env: arithmeticEnv{m.initializerEnv(), m, new(int)}}
+	if err := m.letPrefix(cfg, expr, end); err != nil {
+		return err
+	}
+	if end > len(s) && strings.HasPrefix(closed[len(s):], ")") {
+		return errors.New("bad math expression: ')' expected")
+	}
+	return nil
+}
+
 func (m *machine) numericInitializer(expr syntax.ArithmExpr) (formatValue, int, error) {
-	env := wordEnv{machine: m, shell: m.vars, arrays: m.arrays, assoc: m.assoc, opts: m.options()}
+	env := m.initializerEnv()
 	var base int
 	n, err := m.arithmeticNumber(&expand.Config{Env: arithmeticEnv{env, m, &base}}, expr)
 	return n, base, err

@@ -249,10 +249,14 @@ func (m *machine) missingOperator(env wordEnv, expr syntax.ArithmExpr, end int, 
 			return err
 		}
 	}
+	return fmt.Errorf("bad math expression: operator expected at %c%s'", 96, mathErrorTail(tail))
+}
+
+func mathErrorTail(tail string) string {
 	if len(tail) > 10 {
 		tail = tail[:10] + "..."
 	}
-	return fmt.Errorf("bad math expression: operator expected at %c%s'", 96, clean(tail))
+	return clean(tail)
 }
 
 // Balance unfinished groups without parsing any of the rejected suffix.

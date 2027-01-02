@@ -61,6 +61,16 @@ with tempfile.TemporaryDirectory() as d:
         "export x=g; g(){ /usr/bin/printenv x; print $x; }; f(){ private x=p; g; }; f",
         "x=(a b); g(){ print $x; }; f(){ private x=secret; (g); }; f",
         "f(){ private -i x=3; print ${(t)x} $x; }; f",
+        "f(){ private -i x='(a b)'; print bad; }; f; print bad",
+        "f(){ a=3; private -i x='(a+=2, a*3)'; print $a $x; }; f",
+        "f(){ integer x='1/0 2'; print bad; }; f; print bad",
+        "f(){ local -F x='1.3 4'; print bad; }; f; print bad",
+        "f(){ typeset -i x='(1+2'; print bad; }; f; print bad",
+        "f(){ float x='1+2)'; print bad; }; f; print bad",
+        "f(){ integer x='(1/0'; print bad; }; f; print bad",
+        "f(){ integer x='1 ? 2 : (1/0'; print bad; }; f; print bad",
+        "f(){ integer x='(a+ ) + 4'; print bad; }; f; print bad",
+        "f(){ integer x='(a ? (1 : b)'; print bad; }; f; print bad",
         "g(){ print ${x-missing}; }; f(){ private x=p; (print $x; g); print $(g); }; unset x; f; x=g; f",
         "f(){ private x=$1; if [[ $1 == a ]]; then f b; fi; print $x; }; f a",
         "f(){ private qqP=priv; local -L4 qqL=ok; private -H qqSecret=secret; private | grep '^local .*qq'; private -h | grep '^qq'; }; f",
@@ -75,6 +85,11 @@ with tempfile.TemporaryDirectory() as d:
         got = run([exe, "-fc", src])
         ref = run([shutil.which("zsh") or "zsh", "-fc", src])
         assert (got.returncode, got.stdout, got.stderr) == (ref.returncode, ref.stdout, ref.stderr), (src, got, ref)
+
+    # Expanded data must not acquire the write privileges of literal arithmetic.
+    for src in ("v='a=9'; private -i x=$v", "v=(x=a=9); private -i $v"):
+        got = run([exe, "-fc", "f(){ a=7; " + src + "; print $a; }; f"])
+        assert got.returncode == 1 and not got.stdout and "invalid integer expression" in got.stderr, got
 
     checks = [
         (["-Ifc", "set +I\nprint {a,b} $options[braceexpand]; a=({1..2}); print -l $a"], ""),
