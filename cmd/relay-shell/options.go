@@ -40,6 +40,7 @@ func (m *machine) setOptions(args []string) error {
 		return fail
 	}
 	opts := m.options()
+	keyboardChanged := false
 	option := func(name string, on bool) error {
 		if value, ok := nativeMode(optionKey(name)); ok {
 			if value != on {
@@ -52,6 +53,7 @@ func (m *machine) setOptions(args []string) error {
 			return errors.New("unknown option: " + name)
 		}
 		*p = on != invert
+		keyboardChanged = keyboardChanged || p == &opts.sunKeyboardHack
 		return nil
 	}
 	for len(args) > 0 {
@@ -89,6 +91,9 @@ func (m *machine) setOptions(args []string) error {
 		}
 	}
 	m.applyOptions(opts)
+	if keyboardChanged {
+		m.setKeyboardOption(opts.sunKeyboardHack)
+	}
 	return nil
 }
 
@@ -107,6 +112,11 @@ func (m *machine) childOptionsWith(body *bytes.Buffer, opts optionState) error {
 		opts.errexit = false
 	}
 	for _, name := range opts.listOptions(true, true) {
+		// Replaying this option would overwrite a subsequent KEYBOARD_HACK
+		// assignment. Its flag travels with the native child state instead.
+		if name == "sunkeyboardhack" {
+			continue
+		}
 		body.WriteString("setopt " + name + "\n")
 	}
 	for name, spec := range m.lazy {

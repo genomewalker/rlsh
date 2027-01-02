@@ -9,7 +9,7 @@ import (
 var optionLetters = map[rune]string{
 	'2': "nobadpattern", '3': "nonomatch", '4': "globdots", '8': "markdirs", 'C': "noclobber",
 	'D': "pushdtohome", 'E': "pushdsilent", 'F': "noglob", 'G': "nullglob", 'I': "ignorebraces",
-	'N': "autopushd", 'P': "rcexpandparam", 'a': "allexport", 'e': "errexit", 'f': "norcs", 'l': "login", 'u': "nounset",
+	'L': "sunkeyboardhack", 'N': "autopushd", 'P': "rcexpandparam", 'a': "allexport", 'e': "errexit", 'f': "norcs", 'l': "login", 'u': "nounset",
 	'w': "chaselinks", 'y': "shwordsplit",
 }
 
@@ -42,6 +42,9 @@ func (m *machine) optionCommand(cmd string, args []string) error {
 			return
 		}
 		*p = on != invert
+		if p == &opts.sunKeyboardHack {
+			m.setKeyboardOption(*p)
+		}
 	}
 	pattern, adjusted := false, false
 	for len(args) > 0 && len(args[0]) > 0 && (args[0][0] == '-' || args[0][0] == '+') {

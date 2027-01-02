@@ -33,17 +33,21 @@ func (m *machine) initEditorScalars(interactive bool) error {
 		}
 	}
 	m.setShell("KEYBOARD_HACK", "")
+	if m.extra.sunKeyboardHack {
+		m.setKeyboardOption(true)
+	}
 	defaults := map[string]string{"HISTCHARS": defaultHistChars, "PS1": "", "PS2": "", "PS3": "?# ", "PS4": "+%N:%i> "}
 	if interactive {
-		// Leave the editor's dynamic prompt and continuation fallback in place
-		// unless the caller supplied a prompt.
-		delete(defaults, "PS1")
-		delete(defaults, "PS2")
+		// Expose the standard parameters even when the editor uses its
+		// directory/status display. An explicit template always takes over.
+		defaults["PS1"], defaults["PS2"] = "%m%# ", "%_> "
+		m.defaultPrompts = map[string]bool{"PS1": true, "PS2": true}
 	}
 	for _, entry := range os.Environ() {
 		key, value, _ := strings.Cut(entry, "=")
 		if group := sharedScalarNames(key); len(group) > 0 {
 			defaults[group[0]] = value
+			delete(m.defaultPrompts, group[0])
 		}
 	}
 	for key, value := range defaults {
@@ -67,11 +71,14 @@ func (m *machine) storeScalarPeer(name, value string) error {
 // Readonly and unset apply to an individual name, not the shared value.
 func (m *machine) shareScalar(k, value string) error {
 	names := sharedScalarNames(k)
+	if len(names) != 0 {
+		delete(m.defaultPrompts, names[0])
+	}
 	for _, peer := range names {
 		if peer == k {
 			continue
 		}
-		if _, ok := m.lookupVar(peer); !ok && !(m.eventInteractive && (names[0] == "PS1" || names[0] == "PS2")) {
+		if _, ok := m.lookupVar(peer); !ok {
 			continue
 		}
 		if err := m.storeScalarPeer(peer, value); err != nil {
@@ -112,6 +119,9 @@ func (m *machine) saveSharedValue(k string) {
 var promptSGR = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
 func (m *machine) editorPrompt(key, fallback string) string {
+	if m.defaultPrompts[key] {
+		return fallback
+	}
 	for _, name := range sharedScalarNames(key) {
 		if template, ok := m.lookupVar(name); ok {
 			return m.renderEditorPrompt(template)
@@ -137,10 +147,33 @@ func (m *machine) renderEditorPrompt(template string) string {
 	return b.String()
 }
 
+func isKeyboardOption(name string) bool {
+	base, _ := optionBase(optionKey(name))
+	return base == "sunkeyboardhack"
+}
+
+// Explicit option writes reset the editor character even if the option
+// already has this value. Restoring LOCAL_OPTIONS only restores the flag.
+// An unset parameter stays unset, and exported snapshots stay unchanged.
+func (m *machine) setKeyboardOption(on bool) {
+	_, visible := m.lookupVar("KEYBOARD_HACK")
+	m.hiddenKeyboardHack = on && !visible
+	if visible {
+		key := ""
+		if on {
+			key = "`"
+		}
+		_ = m.storeScalarPeer("KEYBOARD_HACK", key)
+	}
+}
+
 // Apply KEYBOARD_HACK after zle-line-finish, only on command input.
 // A matching final quote may close a pair and must then be preserved.
 func (m *machine) keyboardHack(line string) string {
-	key, _ := m.lookupVar("KEYBOARD_HACK")
+	key, visible := m.lookupVar("KEYBOARD_HACK")
+	if !visible && m.hiddenKeyboardHack {
+		key = "`"
+	}
 	if len(key) != 1 || !strings.HasSuffix(line, key) {
 		return line
 	}

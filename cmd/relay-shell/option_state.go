@@ -6,7 +6,7 @@ import (
 )
 
 type optionState struct {
-	noShortLoops, shortRepeat                                                                            bool
+	noShortLoops, shortRepeat, sunKeyboardHack                                                           bool
 	noBareGlobQual, markDirs, ignoreBraces, globStarShort, noBadPattern                                  bool
 	disabledPatterns                                                                                     patternMask
 	bashRematch, bsdEcho, noCaseMatch                                                                    bool
@@ -31,7 +31,7 @@ func (m *machine) applyOptions(o optionState) {
 	m.extra = o
 }
 
-var optionNames = strings.Fields("aliases allexport autopushd badpattern bareglobqual bashrematch bsdecho caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots globstarshort hashcmds hashdirs ignorebraces kshautoload localoptions localpatterns localtraps login magicequalsubst markdirs multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shglob shortloops shortrepeat shwordsplit unset")
+var optionNames = strings.Fields("aliases allexport autopushd badpattern bareglobqual bashrematch bsdecho caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots globstarshort hashcmds hashdirs ignorebraces kshautoload localoptions localpatterns localtraps login magicequalsubst markdirs multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shglob shortloops shortrepeat shwordsplit sunkeyboardhack unset")
 
 func optionKey(name string) string {
 	return strings.ReplaceAll(strings.ToLower(name), "_", "")
@@ -136,6 +136,8 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 		return &o.shortRepeat, neg
 	case "shwordsplit":
 		return &o.shWordSplit, neg
+	case "sunkeyboardhack":
+		return &o.sunKeyboardHack, neg
 	case "unset":
 		return &o.nounset, !neg
 	}
@@ -160,7 +162,7 @@ var fixedOptionLetters = map[byte]string{
 	'i': "interactive", 'k': "interactivecomments", 'm': "monitor", 'n': "noexec",
 	'p': "privileged", 'r': "restricted", 's': "shinstdin", 't': "singlecommand",
 	'v': "verbose", 'x': "xtrace", 'B': "nobeep", 'H': "rmstarsilent",
-	'J': "autocd", 'K': "nobanghist", 'L': "sunkeyboardhack", 'M': "singlelinezle",
+	'J': "autocd", 'K': "nobanghist", 'M': "singlelinezle",
 	'O': "correctall", 'Q': "pathdirs", 'R': "longlistjobs", 'S': "recexact", 'T': "cdablevars",
 	'U': "mailwarning", 'V': "nopromptcr", 'W': "autoresume", 'X': "listtypes", 'Y': "menucomplete",
 	'Z': "zle", '0': "correct", '1': "printexitvalue", '5': "notify",
@@ -330,13 +332,14 @@ func (m *machine) emulate(args []string) error {
 		fmt.Println("zsh")
 		return nil
 	}
-	local := false
+	local, reset := false, false
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
 		for _, ch := range args[0][1:] {
 			switch ch {
 			case 'L':
 				local = true
 			case 'R':
+				reset = true
 			default:
 				return fmt.Errorf("unsupported emulate flag %c", ch)
 			}
@@ -346,7 +349,7 @@ func (m *machine) emulate(args []string) error {
 	if len(args) != 1 || args[0] != "zsh" {
 		return fmt.Errorf("use emulate [-LR] zsh")
 	}
-	m.applyOptions(optionState{login: m.extra.login, localOptions: local, localPatterns: local, localTraps: local})
+	m.applyOptions(optionState{login: m.extra.login, sunKeyboardHack: !reset && m.extra.sunKeyboardHack, localOptions: local, localPatterns: local, localTraps: local})
 	return nil
 }
 
@@ -375,7 +378,7 @@ func (m *machine) writeOption(name, value string) error {
 		m.reportCommandError("", fmt.Errorf("invalid value: %s", value))
 		return nil
 	}
-	if current == value {
+	if current == value && !isKeyboardOption(name) {
 		return nil
 	}
 	if !opts.setOptionValue(name, value) {
@@ -387,5 +390,8 @@ func (m *machine) writeOption(name, value string) error {
 		return fmt.Errorf("can't change option: %s", name)
 	}
 	m.applyOptions(opts)
+	if isKeyboardOption(name) {
+		m.setKeyboardOption(opts.sunKeyboardHack)
+	}
 	return nil
 }

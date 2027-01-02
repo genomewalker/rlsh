@@ -31,6 +31,8 @@ type machine struct {
 	secondsStart                     time.Time
 	events                           eventHistory
 	eventInteractive                 bool
+	defaultPrompts                   map[string]bool
+	hiddenKeyboardHack               bool
 	replayingEvent                   bool
 	explicitNofile                   bool
 	pendingLimits                    map[int]syscall.Rlimit

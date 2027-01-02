@@ -22,6 +22,7 @@ const shellVarsKey = "RLSH_SHELL_VARS"
 
 type varState struct {
 	secondsStart           time.Time
+	defaultPrompt          bool
 	assoc                  map[string]string
 	order                  assocOrder
 	array                  []string
@@ -75,7 +76,7 @@ func (m *machine) varState(k string) (state varState) {
 		return varState{indexed: true, array: list, pending: m.pending[k]}
 	}
 	if v, ok := m.vars[k]; ok {
-		return varState{value: v, set: true, pending: m.pending[k]}
+		return varState{value: v, set: true, pending: m.pending[k], defaultPrompt: m.defaultPrompts[k]}
 	}
 	if v, ok := os.LookupEnv(k); ok {
 		raw, _ := m.rawEnv(k)
@@ -85,6 +86,9 @@ func (m *machine) varState(k string) (state varState) {
 }
 
 func (m *machine) restoreVar(k string, st varState) {
+	if m.defaultPrompts != nil && (k == "PS1" || k == "PS2") {
+		m.defaultPrompts[k] = st.defaultPrompt
+	}
 	if k == "SECONDS" {
 		m.secondsStart = st.secondsStart
 	}
@@ -350,6 +354,9 @@ func (m *machine) prepareArray(k string) error {
 }
 
 func (m *machine) unsetVar(k string) error {
+	if k == "KEYBOARD_HACK" {
+		m.hiddenKeyboardHack = false
+	}
 	if k == "PATH" {
 		m.cmdHash = commandHashes{}
 	}
@@ -1294,7 +1301,9 @@ func (m *machine) stageVarsWith(increment bool, staged map[string]declItem) []st
 		Pending        []string            `json:"pending,omitempty"`
 		HideValue      []string            `json:"hideValue,omitempty"`
 		Unique         []string            `json:"unique,omitempty"`
-	}{start, m.trace, m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, m.stagePrivate(), sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, assoc, orders, m.cmdHash.snapshot(), m.detachedDirs, arrays, vars, sortedKeys(m.pending), sortedKeys(m.hideValue), sortedKeys(m.unique)})
+
+		SunKeyboardHack bool `json:"sunKeyboardHack,omitempty"`
+	}{start, m.trace, m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, m.stagePrivate(), sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, assoc, orders, m.cmdHash.snapshot(), m.detachedDirs, arrays, vars, sortedKeys(m.pending), sortedKeys(m.hideValue), sortedKeys(m.unique), m.extra.sunKeyboardHack})
 	if err != nil {
 		return nil
 	}
@@ -1309,6 +1318,7 @@ func (m *machine) loadShellVars(child bool) {
 	_ = os.Unsetenv(shellVarsKey)
 	var in struct {
 		SecondsStart           time.Time
+		SunKeyboardHack        bool
 		Trace                  shellTrace
 		DefinitionFile         string
 		FunctionOrder          assocOrder
@@ -1339,6 +1349,7 @@ func (m *machine) loadShellVars(child bool) {
 	}
 	if child {
 		m.secondsStart = in.SecondsStart
+		m.extra.sunKeyboardHack = in.SunKeyboardHack
 		m.restoreAutoloads(in.Autoloads)
 		m.functionOrder = in.FunctionOrder
 		m.trace = in.Trace
@@ -1447,7 +1458,7 @@ func (m *machine) loadShellVars(child bool) {
 		}
 		// Shared scalars, like timers, can diverge from their exported
 		// snapshot. Only internal stages inherit these live values.
-		shared := child && len(sharedScalarNames(k)) != 0
+		shared := child && (len(sharedScalarNames(k)) != 0 || k == "KEYBOARD_HACK")
 		// A numeric prefix must match the inherited text.
 		imported := child && importedInteger(k, raw, os.Getenv(k))
 		if v, ok := os.LookupEnv(k); ok && namePattern.MatchString(k) && (timer || shared || imported || v == strings.ToLower(raw) || v == strings.ToUpper(raw) || v == byteCase(raw, 'L') || v == byteCase(raw, 'U')) {
