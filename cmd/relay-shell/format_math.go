@@ -40,6 +40,29 @@ func (m *machine) formatExpression(s string) (float64, error) {
 var errBadFloatConstant = fmt.Errorf("bad floating point constant")
 var errDivisionByZero = fmt.Errorf("division by zero")
 
+func arithmeticLength(w *syntax.Word) bool {
+	if p, _ := shortArithmeticLength(w); p != nil {
+		return true
+	}
+	if len(w.Parts) != 1 {
+		return false
+	}
+	p, ok := w.Parts[0].(*syntax.ParamExp)
+	if !ok || !p.Length || p.Exp != nil || p.Slice != nil || p.Repl != nil || p.Excl || p.Width || p.Names != 0 || !syntax.ValidName(p.Param.Value) {
+		return false
+	}
+	if p.Index == nil {
+		return true
+	}
+	// Keep command substitutions and writes out of this read path.
+	idx := p.Index
+	if u, ok := idx.(*syntax.UnaryArithm); ok && (u.Op.String() == "-" || u.Op.String() == "+") {
+		idx = u.X
+	}
+	word, ok := idx.(*syntax.Word)
+	return ok && word.Lit() != ""
+}
+
 func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatValue, error) {
 	var zero formatValue
 	if depth > 64 {
@@ -65,13 +88,10 @@ func (m numericEvaluator) formatNode(expr syntax.ArithmExpr, depth int) (formatV
 	}
 	switch x := expr.(type) {
 	case *syntax.Word:
-		// Evaluate a plain parameter length only in the selected branch.
-		// Keep it integral until it participates in a mixed operation.
-		if m.writable && len(x.Parts) == 1 {
-			if p, ok := x.Parts[0].(*syntax.ParamExp); ok && p.Length && p.Index == nil && p.Exp == nil && p.Slice == nil && p.Repl == nil && !p.Excl && !p.Width && p.Names == 0 && syntax.ValidName(p.Param.Value) {
-				n, err := arithmetic(&expand.Config{Env: m.elementEnv(), NoUnset: m.nounset}, x)
-				return formatValue{i: n}, err
-			}
+		if m.writable && arithmeticLength(x) {
+			// A length stays integral until its first mixed operation.
+			n, err := arithmetic(&expand.Config{Env: m.elementEnv(), NoUnset: m.nounset}, x)
+			return formatValue{i: n}, err
 		}
 		s, display := numericName(x)
 		if p := arithmeticElement(x); p != nil {

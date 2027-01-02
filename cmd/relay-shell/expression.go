@@ -448,6 +448,18 @@ func addSignedOffset(cfg *expand.Config, n int, offset *syntax.ParamExp) (int, e
 	return n + d, nil
 }
 
+// The parser splits $#name into the positional count and a literal.
+func shortArithmeticLength(w *syntax.Word) (*syntax.ParamExp, *syntax.Lit) {
+	if len(w.Parts) == 2 {
+		p, short := w.Parts[0].(*syntax.ParamExp)
+		name, lit := w.Parts[1].(*syntax.Lit)
+		if short && p.Short && p.Param.Value == "#" && lit && namePattern.MatchString(name.Value) {
+			return p, name
+		}
+	}
+	return nil, nil
+}
+
 func arrayLengthKind(kind expand.ValueKind) bool {
 	return kind == expand.Indexed || kind == expand.Associative
 }
@@ -784,18 +796,12 @@ func arithmetic(cfg *expand.Config, expr syntax.ArithmExpr) (int, error) {
 				}
 			}
 		}
-		// The parser splits $#name into the positional count and a literal.
-		// Consume both only in this evaluated arithmetic branch.
-		if len(x.Parts) == 2 {
-			p, short := x.Parts[0].(*syntax.ParamExp)
-			name, lit := x.Parts[1].(*syntax.Lit)
-			if short && p.Short && p.Param.Value == "#" && lit && namePattern.MatchString(name.Value) {
-				vals, _, _, err := arrayParam(cfg, p, name, false, false, nil)
-				if err != nil || len(vals) == 0 {
-					return 0, err
-				}
-				return integerNumber(vals[0])
+		if p, name := shortArithmeticLength(x); p != nil {
+			vals, _, _, err := arrayParam(cfg, p, name, false, false, nil)
+			if err != nil || len(vals) == 0 {
+				return 0, err
 			}
+			return integerNumber(vals[0])
 		}
 		if len(x.Parts) == 1 {
 			if p, ok := x.Parts[0].(*syntax.ParamExp); ok {
