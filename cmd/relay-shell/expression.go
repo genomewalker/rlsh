@@ -77,6 +77,10 @@ func (m *machine) expression(s *syntax.Stmt, cfg *expand.Config) {
 	switch x := s.Cmd.(type) {
 	case *syntax.TestClause:
 		ok, err = testExpression(cfg, x.X)
+		if err == errTestSubscript {
+			m.invalidTestSubscript()
+			return
+		}
 		if _, unknown := err.(unknownCondition); unknown {
 			m.reportCommandError("", err)
 			m.interrupted = true

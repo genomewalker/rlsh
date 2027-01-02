@@ -11,6 +11,7 @@ import (
 
 	"github.com/chzyer/readline"
 	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // test and [ receive expanded arguments. In particular, neither side of
@@ -42,6 +43,8 @@ func (m *machine) runTest(argv, pipe []string, status int) {
 		p.err = errors.New("too many arguments")
 	}
 	switch {
+	case p.err == errTestSubscript:
+		m.invalidTestSubscript()
 	case p.err != nil:
 		m.reportCommandError(p.cmd, p.err)
 		m.status = 2
@@ -184,7 +187,7 @@ func (p *testParser) unary(op, v string) bool {
 	case "-z":
 		return v == ""
 	case "-v":
-		return testVariable(p.env, v)
+		return p.testVariable(v)
 	case "-t":
 		fd, _, err := integerValue(p.env, v)
 		if err != nil {
@@ -249,7 +252,22 @@ func (p *testParser) unary(op, v string) bool {
 	return false
 }
 
-func testVariable(env wordEnv, word string) bool {
+var errTestSubscript = errors.New("invalid subscript")
+
+// Zsh stops command processing on a malformed -v operand, even when
+// the enclosing command leaves status zero. Never run either branch.
+func (m *machine) invalidTestSubscript() {
+	m.reportCommandError("", errTestSubscript)
+	m.interrupted = true
+	m.textFailure = subscriptFailure
+	m.status = 0
+	if m.loopDepth != 0 {
+		m.status = 1
+	}
+}
+
+func (p *testParser) testVariable(word string) bool {
+	env := p.env
 	name, index, sub := strings.Cut(word, "[")
 	if !sub {
 		switch name {
@@ -265,11 +283,32 @@ func testVariable(env wordEnv, word string) bool {
 	}
 	index = index[:len(index)-1]
 	v := env.Get(name)
-	if index == "*" && v.Kind != expand.Associative {
+	if index == "" && v.IsSet() {
+		p.err = errTestSubscript
+		return false
+	}
+	// The two literal selectors have different set-test semantics.
+	if index == "*" {
 		return v.Set
+	}
+	if index == "@" {
+		return v.Set && v.Kind == expand.String
 	}
 	switch v.Kind {
 	case expand.Indexed:
+		// A variable index can supply a number, never another expression.
+		if ref, ok := strings.CutPrefix(index, "$"); ok {
+			if strings.HasPrefix(ref, "{") && strings.HasSuffix(ref, "}") {
+				ref = ref[1 : len(ref)-1]
+			}
+			if !namePattern.MatchString(ref) {
+				return false
+			}
+			index = strings.TrimSpace(env.Get(ref).Str)
+			if _, err := strconv.Atoi(index); err != nil {
+				return false
+			}
+		}
 		n, _, err := integerValue(env, index)
 		if err != nil {
 			return false
@@ -277,6 +316,16 @@ func testVariable(env wordEnv, word string) bool {
 		i, err := arrayOffset(strconv.Itoa(n), len(v.List))
 		return err == nil && i >= 0 && i < len(v.List)
 	case expand.Associative:
+		// Expand variable references once. A resulting * or @ is a key.
+		index = strings.TrimPrefix(index, "(e)")
+		if strings.Contains(index, "$") {
+			param := &syntax.ParamExp{Param: &syntax.Lit{Value: name}}
+			key, err := searchPattern(&expand.Config{Env: env}, param, index)
+			if err != nil {
+				return false
+			}
+			index = key
+		}
 		if name == "options" && env.assoc[name] == nil && (env.machine == nil || !env.machine.localParameter(name)) {
 			_, ok := env.optionSubscript(index)
 			return ok

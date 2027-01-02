@@ -113,6 +113,7 @@ type textFailureKind uint8
 
 const (
 	conditionFailure textFailureKind = iota + 1
+	subscriptFailure
 	jumpFailure
 	nestingFailure
 )

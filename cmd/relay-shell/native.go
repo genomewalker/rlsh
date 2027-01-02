@@ -2161,6 +2161,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 	}
 	if b, ok := s.Cmd.(*syntax.BinaryCmd); count == nil && ok && (b.Op == syntax.AndStmt || b.Op == syntax.OrStmt) {
 		m.testList([]*syntax.Stmt{b.X}, src)
+		// An invalid -v subscript interrupts the selected right-hand
+		// command of && before it can run.
+		if m.interrupted && m.textFailure == subscriptFailure && b.Op == syntax.AndStmt {
+			m.status = 1
+		}
 		// With an unknown condition pending, Zsh still assigns the
 		// failure status of a selected expression on the right of ||.
 		// Never evaluate that expression or its substitutions.
