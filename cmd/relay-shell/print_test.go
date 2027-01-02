@@ -54,7 +54,7 @@ func TestPrintAgainstZsh(t *testing.T) {
 			var opt printOptions
 			var args []string
 			if echo {
-				opt, args = parseEcho(argv[1:])
+				opt, args = parseEcho(argv[1:], false)
 			} else {
 				opt, args, err = parsePrint(argv[1:])
 				if err != nil {

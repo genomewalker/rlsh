@@ -9,7 +9,7 @@ type optionState struct {
 	noShortLoops, shortRepeat                                                                            bool
 	noBareGlobQual, markDirs, ignoreBraces, globStarShort, noBadPattern                                  bool
 	disabledPatterns                                                                                     patternMask
-	bashRematch, noCaseMatch                                                                             bool
+	bashRematch, bsdEcho, noCaseMatch                                                                    bool
 	allExport, noFunctionArgZero, noHashCmds                                                             bool
 	rcExpandParam, kshAutoload, shGlob                                                                   bool
 	autoPushd, pushdMinus, pushdIgnoreDups, pushdSilent, pushdToHome                                     bool
@@ -31,7 +31,7 @@ func (m *machine) applyOptions(o optionState) {
 	m.extra = o
 }
 
-var optionNames = strings.Fields("aliases allexport autopushd badpattern bareglobqual bashrematch caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots globstarshort hashcmds hashdirs ignorebraces kshautoload localoptions localpatterns localtraps login magicequalsubst markdirs multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shglob shortloops shortrepeat shwordsplit unset")
+var optionNames = strings.Fields("aliases allexport autopushd badpattern bareglobqual bashrematch bsdecho caseglob casematch casepaths chasedots chaselinks clobber equals errexit extendedglob functionargzero glob globdots globstarshort hashcmds hashdirs ignorebraces kshautoload localoptions localpatterns localtraps login magicequalsubst markdirs multios nomatch nullglob numericglobsort pipefail promptbang promptpercent pushdignoredups pushdminus pushdsilent pushdtohome rcexpandparam rcs shglob shortloops shortrepeat shwordsplit unset")
 
 func optionKey(name string) string {
 	return strings.ReplaceAll(strings.ToLower(name), "_", "")
@@ -70,6 +70,8 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 		return &o.markDirs, neg
 	case "bashrematch":
 		return &o.bashRematch, neg
+	case "bsdecho":
+		return &o.bsdEcho, neg
 	case "casematch":
 		return &o.noCaseMatch, !neg
 	case "caseglob":

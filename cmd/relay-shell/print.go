@@ -186,7 +186,7 @@ func parsePrint(args []string) (printOptions, []string, error) {
 	return opt, args, nil
 }
 
-func parseEcho(args []string) (printOptions, []string) {
+func parseEcho(args []string, bsdEcho bool) (printOptions, []string) {
 	opt := printOptions{fd: 1}
 	enableEscapes := false
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") && strings.Trim(args[0][1:], "neE") == "" {
@@ -199,7 +199,7 @@ func parseEcho(args []string) (printOptions, []string) {
 		opt.raw = opt.raw || strings.Contains(flag, "E")
 		enableEscapes = enableEscapes || strings.Contains(flag, "e")
 	}
-	opt.raw = opt.raw && !enableEscapes
+	opt.raw = (bsdEcho || opt.raw) && !enableEscapes
 	return opt, args
 }
 
@@ -211,7 +211,7 @@ func (m *machine) runPrint(argv []string, context *promptContext) int {
 		return m.runFormat(name, args, os.Stdout, printOptions{})
 	}
 	if name == "echo" {
-		opt, args = parseEcho(args)
+		opt, args = parseEcho(args, context != nil && context.BSDEcho)
 	} else {
 		opt, args, err = parsePrint(args)
 	}

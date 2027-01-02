@@ -52,6 +52,11 @@ with tempfile.TemporaryDirectory() as d:
         run([exe, "-c", program, "touch marker"])
     assert not Path(d, "marker").exists()
     checks = [
+        (["--bsd-echo", "-fc", r"echo 'a\tb'; echo -nE -e 'x\cy'; print '\t'"], ""),
+        (["-fc", r"setopt BSD_ECHO; echo 'a\tb' | cat; echo -eE 'c\td' | cat"], ""),
+        (["-fc", r"setopt bsdecho; echo 'a\tb' >out; cat out; unsetopt bsdecho; echo 'a\tb'"], ""),
+        (["-fc", r"setopt bsdecho; f() { emulate -L zsh; echo '\t'; }; f; echo '\t'"], ""),
+        (["-fc", "print $options[bsdecho]; setopt bsdecho; [[ -o BSD_ECHO ]] && print $options[bsdecho]"], ""),
         (["--pipe-fail", "-ec", "false | true; echo bad"], ""),
         (["-oPIPE_FAIL", "-c", "false | true"], ""),
         (["-o", "pipefail", "+opipefail", "-c", "false | true"], ""),
