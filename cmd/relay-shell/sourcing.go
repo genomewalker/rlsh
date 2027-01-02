@@ -95,6 +95,7 @@ type textFailureKind uint8
 const (
 	conditionFailure textFailureKind = iota + 1
 	jumpFailure
+	nestingFailure
 )
 
 func (m *machine) runBuiltinText(argv []string) error {
@@ -214,7 +215,7 @@ func (m *machine) runContextText(argv []string, frame string) error {
 	// Preserve the incoming $? for the first command. Empty input succeeds.
 	for line := range strings.SplitSeq(text, "\n") {
 		if s := strings.TrimLeft(line, " \t"); s != "" && !strings.HasPrefix(s, "#") {
-			// An unknown condition or invalid loop jump aborts only the innermost eval or
+			// A condition, loop jump or nesting error aborts only the innermost eval or
 			// source. Never clear a real interrupt at this boundary.
 			defer func() {
 				if m.textFailure != 0 {

@@ -187,7 +187,7 @@ func arrayAssignment(cfg *expand.Config, a *syntax.Assign, src string) ([]string
 	var items []string
 	insert := false
 	if a.Array != nil {
-		if a.Name.Value == "SECONDS" || a.Index != nil && prev.IsSet() && prev.Kind != expand.Indexed {
+		if a.Name.Value == "SECONDS" || a.Name.Value == "FUNCNEST" || a.Index != nil && prev.IsSet() && prev.Kind != expand.Indexed {
 			return nil, declarationError{"", a.Name.Value + ": attempt to assign array value to non-array"}
 		}
 		old := list

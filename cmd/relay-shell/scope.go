@@ -21,6 +21,7 @@ import (
 const shellVarsKey = "RLSH_SHELL_VARS"
 
 type varState struct {
+	hiddenFuncNest         int
 	secondsStart           time.Time
 	defaultPrompt          bool
 	assoc                  map[string]string
@@ -82,10 +83,13 @@ func (m *machine) varState(k string) (state varState) {
 		raw, _ := m.rawEnv(k)
 		return varState{value: raw, environment: v, set: true, exported: true}
 	}
-	return varState{pending: m.pending[k]}
+	return varState{pending: m.pending[k], hiddenFuncNest: m.hiddenFuncNest}
 }
 
 func (m *machine) restoreVar(k string, st varState) {
+	if k == "FUNCNEST" && !st.set {
+		m.hiddenFuncNest = st.hiddenFuncNest
+	}
 	if m.defaultPrompts != nil && (k == "PS1" || k == "PS2") {
 		m.defaultPrompts[k] = st.defaultPrompt
 	}
@@ -327,7 +331,7 @@ func (m *machine) canAssignArray(k string) bool {
 		return false
 	}
 	switch k {
-	case "pipestatus", "PIPESTATUS", "SECONDS", "SHLVL", "OPTIND", "HISTSIZE", "SAVEHIST":
+	case "pipestatus", "PIPESTATUS", "SECONDS", "SHLVL", "OPTIND", "FUNCNEST", "HISTSIZE", "SAVEHIST":
 		return false
 	case "CURSOR", "CURRENT":
 		if m.editing != nil && !m.localParameter(k) {
@@ -656,8 +660,17 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 			}
 		}
 	}
-	if (k == "SHLVL" || k == "OPTIND") && (scoped && !isLocal || !it.naked || opts.integer) {
-		opts.integer, opts.base = true, 10
+	if k == "FUNCNEST" && (opts.clearInteger || opts.floatMode != 0 || opts.indexed || opts.associative) {
+		return declarationError{variant, k + ": can't change type of a special parameter"}
+	}
+	if (k == "SHLVL" || k == "OPTIND" || k == "FUNCNEST") && (scoped && !isLocal || !it.naked || opts.integer) {
+		opts.integer = true
+		if k == "FUNCNEST" && opts.base == 0 {
+			opts.base = integerBase(m.types[k])
+		}
+		if k != "FUNCNEST" || opts.base == 0 {
+			opts.base = 10
+		}
 	}
 	// Declarations without a value have the export attribute but no
 	// environment entry until their first assignment.
@@ -1305,8 +1318,9 @@ func (m *machine) stageVarsWith(increment bool, staged map[string]declItem) []st
 		HideValue      []string            `json:"hideValue,omitempty"`
 		Unique         []string            `json:"unique,omitempty"`
 
+		HiddenFuncNest  int  `json:"hiddenFuncNest,omitempty"`
 		SunKeyboardHack bool `json:"sunKeyboardHack,omitempty"`
-	}{start, m.trace, m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, m.stagePrivate(), sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, assoc, orders, m.cmdHash.snapshot(), m.detachedDirs, arrays, vars, sortedKeys(m.pending), sortedKeys(m.hideValue), sortedKeys(m.unique), m.extra.sunKeyboardHack})
+	}{start, m.trace, m.definitionFile, m.functionOrder, m.functionFiles, m.childAutoloads(), m.optPosition, m.optOffset, m.stagePrivate(), sortedKeys(locals), m.contextLocals, ties, sortedKeys(m.readonly), m.justifications, m.caseFlags, m.rawExports, bases, floats, integers, assoc, orders, m.cmdHash.snapshot(), m.detachedDirs, arrays, vars, sortedKeys(m.pending), sortedKeys(m.hideValue), sortedKeys(m.unique), m.hiddenFuncNest, m.extra.sunKeyboardHack})
 	if err != nil {
 		return nil
 	}
@@ -1321,6 +1335,7 @@ func (m *machine) loadShellVars(child bool) {
 	_ = os.Unsetenv(shellVarsKey)
 	var in struct {
 		SecondsStart           time.Time
+		HiddenFuncNest         int
 		SunKeyboardHack        bool
 		Trace                  shellTrace
 		DefinitionFile         string
@@ -1352,6 +1367,7 @@ func (m *machine) loadShellVars(child bool) {
 	}
 	if child {
 		m.secondsStart = in.SecondsStart
+		m.hiddenFuncNest = in.HiddenFuncNest
 		m.extra.sunKeyboardHack = in.SunKeyboardHack
 		m.restoreAutoloads(in.Autoloads)
 		m.functionOrder = in.FunctionOrder

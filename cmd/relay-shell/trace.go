@@ -11,8 +11,9 @@ type traceFrame struct {
 }
 
 type shellTrace struct {
-	Root   string
-	Frames []traceFrame
+	FunctionDepth int `json:"functionDepth,omitempty"`
+	Root          string
+	Frames        []traceFrame
 }
 
 func location(file string, line int) string {

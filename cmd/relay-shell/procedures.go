@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/genomewalker/rlsh/internal/housekeeping"
 	"mvdan.cc/sh/v3/syntax"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -279,6 +280,8 @@ func (m *machine) callFunction(body *syntax.Stmt, argv []string, src string, scr
 	m.invokeFunction(body, argv, src, scratch, nil)
 }
 
+const defaultFuncNest = 700
+
 // Eager Ksh setup runs the replacement definition in a new call frame.
 // Only that invocation retains the autoload file as its trace location.
 func (m *machine) invokeFunction(body *syntax.Stmt, argv []string, src string, scratch *housekeeping.Scratch, first *functionOrigin) {
@@ -290,7 +293,28 @@ func (m *machine) invokeFunction(body *syntax.Stmt, argv []string, src string, s
 	if m.frame != nil {
 		depth += m.frame.depth
 	}
-	if depth > 128 {
+	// Include calls inherited across a native pipeline or subshell,
+	// but do not count source frames. Unsetting FUNCNEST hides the
+	// parameter without disabling its last configured limit.
+	limit := m.hiddenFuncNest
+	if raw, ok := m.lookupVar("FUNCNEST"); ok {
+		limit, _ = integerNumber(raw)
+	} else if m.types["FUNCNEST"] == "" {
+		// A zero-value machine has not initialized its special parameters.
+		limit = defaultFuncNest
+	}
+	if m.trace.FunctionDepth >= limit && limit >= 0 {
+		prefix := clean(argv[0]) + ":"
+		if m.sourceLine > 0 && !m.tty {
+			prefix += strconv.Itoa(m.sourceLine) + ":"
+		}
+		fmt.Fprintln(os.Stderr, prefix, "maximum nested function level reached; increase FUNCNEST?")
+		m.status, m.pipe, m.interrupted, m.textFailure = 1, nil, true, nestingFailure
+		return
+	}
+	// Bound runaway recursion even if the script disables FUNCNEST.
+	if depth > 4096 {
+		m.interrupted = true
 		m.fail(fmt.Errorf("function nesting limit reached"))
 		return
 	}
@@ -343,6 +367,7 @@ func (m *machine) invokeFunction(body *syntax.Stmt, argv []string, src string, s
 	}
 	popTrace := m.pushTrace(argv[0], fileName, origin.Line, false)
 	prev, args, zero := m.frame, m.args, m.zero
+	m.trace.FunctionDepth++
 	m.frame = &callFrame{scratch: scratch, parent: prev, locals: make(map[string]savedLocal), depth: depth}
 	m.args = argv[1:]
 	if !savedOpts.noFunctionArgZero {
@@ -416,6 +441,7 @@ func (m *machine) invokeFunction(body *syntax.Stmt, argv []string, src string, s
 	m.restoreLocals(m.frame.locals)
 	m.restoreContexts()
 	popTrace()
+	m.trace.FunctionDepth--
 	// LOCAL_PATTERNS and LOCAL_OPTIONS restore independent state.
 	if m.extra.localPatterns {
 		m.extra.disabledPatterns = savedOpts.disabledPatterns

@@ -28,6 +28,7 @@ import (
 // The native evaluator owns process creation, terminal control and the journal.
 // Only word expansion and parsing of ordinary command lists use shell libraries.
 type machine struct {
+	hiddenFuncNest                   int
 	secondsStart                     time.Time
 	events                           eventHistory
 	eventInteractive                 bool
@@ -136,6 +137,7 @@ type machine struct {
 	next                             int
 	pipe                             []string // nil implies a single status equal to $?, empty means no pipeline yet
 }
+
 // platformScalars follows the platform names used by the system shell.
 // CPUTYPE describes the current CPU, while MACHTYPE is a configure-time
 // value. Apple's universal Zsh retains its x86_64 build target on arm64.
@@ -254,6 +256,16 @@ func native(home string, args []string) error {
 	}
 	m.types["SHLVL"] = integerKind(10)
 	m.types["OPTIND"] = integerKind(10)
+	m.types["FUNCNEST"] = integerKind(10)
+	if !child {
+		if raw, ok := os.LookupEnv("FUNCNEST"); ok {
+			if err := os.Setenv("FUNCNEST", strconv.Itoa(inheritedInteger(raw))); err != nil {
+				return err
+			}
+		} else {
+			m.setShell("FUNCNEST", strconv.Itoa(defaultFuncNest))
+		}
+	}
 	for k, v := range map[string]string{"HISTSIZE": "30", "SAVEHIST": "0"} {
 		m.types[k] = integerKind(10)
 		if _, ok := m.lookupVar(k); !ok && !child {
@@ -2619,6 +2631,13 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				key := a.Name.Value
 				if a.Append {
 					key += "+"
+				}
+				if a.Name.Value == "FUNCNEST" && a.Array != nil && a.Index == nil {
+					message := "FUNCNEST: can't assign array value to non-array"
+					if !c.integer && c.floatMode == 0 {
+						message += " special"
+					}
+					return declarationError{c.variant, message}
 				}
 				if (c.integer && a.Array != nil) || ((c.indexed || c.associative) && !a.Naked && a.Array == nil) {
 					return declarationError{c.variant, key + ": inconsistent type for assignment"}
