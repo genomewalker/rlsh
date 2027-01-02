@@ -376,7 +376,11 @@ const simpleIndexPattern = `(-?[0-9]+|[@*]|(\$[0-9]+|\$?[a-zA-Z_][a-zA-Z_0-9]*)(
 
 const indexDecimal = `([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][-+]?[0-9]+)?`
 
-var mathIndex = regexp.MustCompile(`^([@*]|(-?` + indexDecimal + `|\$[0-9]+|\$?[a-zA-Z_][a-zA-Z_0-9]*)([-+]` + indexDecimal + `)?)$`)
+// Match only arithmetic operands from source. In particular, keep
+// assignments, updates and command substitutions out of the replay.
+const mathIndexOperand = `(` + indexDecimal + `|\$[0-9]+|\$?[a-zA-Z_][a-zA-Z_0-9]*)`
+
+var mathIndex = regexp.MustCompile(`^([@*]|[-+]?` + mathIndexOperand + `([ \t]*[-+*/%][ \t]*` + mathIndexOperand + `)*)$`)
 
 // Inside a group or the true arm of ?: the parser reports the opening
 // delimiter instead of the unexpected '['. Parse just the operand up to
