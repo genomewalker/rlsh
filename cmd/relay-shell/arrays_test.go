@@ -206,6 +206,19 @@ func TestSliceConditions(t *testing.T) {
 	}
 }
 
+func TestSlicePrecedence(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`f() { print -r -- "${1:1:(i+1<<1):u}" "${1:1:((i+1)<<1):u}"; }; i=1; f abcdefghi; i=2; f abcdefghi`, "BCD BCDE\nBCDE BCDEFG\n"},
+		{`v=abcdefghi; print -r -- "${v:1:$((2**2>>1**2)):u}" "${v:1:$[1+2<<1+1]:u}"`, "BC BCDEFG\n"},
+		{`v=abcdefghi; print -r -- "${v:1:$((1+1<<1<4?2:1/0)):u}" "${v:$((1+2&1)):2:u}"`, "BC BC\n"},
+	} {
+		out, status, err := runCaseProgram(t, tc.src)
+		if err != nil || status != 0 || out != tc.want {
+			t.Errorf("%s: got %q status %d err %v", tc.src, out, status, err)
+		}
+	}
+}
+
 func TestArraySliceGuards(t *testing.T) {
 	for _, stmt := range []string{"a[i++]=(x)", "a[1,2,3]=(x)", "a[1,v]=()", "a[65536]=(x y)", "a[65536]+=(x)", "a[1,65537]=()"} {
 		src := "i=1; v='1+1'; a=(a b); " + stmt + " || print rejected; print $a $i"
