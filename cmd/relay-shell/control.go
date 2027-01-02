@@ -809,6 +809,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		} else if key := literalJobSelector(src, at); key != "" && masks[at] == "" {
 			mask = key
 			keyIndexes[at] = mask
+		} else if pos, key := trailingIndex(src, e); key != "" && masks[pos] == "" {
+			at, mask = pos, key
+			keyIndexes[at] = mask
 		} else if e.Text == "- must be followed by an expression" && strings.HasPrefix(src[at:], "-]") {
 			// A trailing dash in a literal associative key is data.
 			// Confirm the entire subscript on the final parse.
@@ -1153,7 +1156,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 					}
 				}
 				if b.Name != nil && b.Index != nil {
-					restoreKeyIndex(b.Index, keyIndexes)
+					restoreKeyIndex(&b.Index, keyIndexes)
 					start, end := b.Index.Pos(), b.Index.End()
 					i, j := int(start.Offset()), int(end.Offset())
 					src := in.source.String()
@@ -1284,7 +1287,7 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 					err = restoreModifiers(b, in.source.String(), modifierMasks)
 				}
 				restoreMathName(b, mathNames)
-				restoreKeyIndex(b.Index, keyIndexes)
+				restoreKeyIndex(&b.Index, keyIndexes)
 				// Even a valid arithmetic tree like (R)*b means a search
 				// in a parameter. Use only its span in the original input.
 				if b.Index != nil {

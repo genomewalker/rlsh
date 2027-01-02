@@ -61,8 +61,8 @@ func TestInvalidIndexArithmeticPreservesArray(t *testing.T) {
 // These are fatal in Zsh, even on the left of ||. Inspect shell
 // state directly because no subsequent command should run.
 func TestFatalAssignmentIndex(t *testing.T) {
-	for _, idx := range []string{"1/0", "1%0", "1,1/0", "$empty", "1+$empty", "1+$empty*2", "1+$empty+2", "+$empty+1", "$bad+1", "$bad", `"1 2"`, "'1'", "a"} {
-		m := &machine{vars: map[string]string{"i": "1", "bad": "1 2", "empty": ""}, arrays: map[string][]string{"a": {"first", "second"}}}
+	for _, idx := range []string{"2*", "2*$empty*", "2*$star*", "2*$at*", "1/0", "1%0", "1,1/0", "$empty", "1+$empty", "1+$empty*2", "1+$empty+2", "+$empty+1", "$bad+1", "$bad", `"1 2"`, "'1'", "a"} {
+		m := &machine{vars: map[string]string{"i": "1", "bad": "1 2", "empty": "", "star": "*", "at": "@"}, arrays: map[string][]string{"a": {"first", "second"}}}
 		err := m.program("a["+idx+"]=x || i=2; i=3", false)
 		if err != nil || m.status != 1 || m.vars["i"] != "1" || !slices.Equal(m.arrays["a"], []string{"first", "second"}) {
 			t.Errorf("index %q: status %d, i=%s, a=%q, err=%v", idx, m.status, m.vars["i"], m.arrays["a"], err)

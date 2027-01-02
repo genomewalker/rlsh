@@ -933,6 +933,23 @@ func resolveArithmeticFields(expr syntax.ArithmExpr, fields, indexText map[*synt
 			// completes the power token. Keep the same bounded evaluator,
 			// and never parse the expansion as an expression.
 			if indexText != nil && op == "*" {
+				// A following power binds more tightly than multiply.
+				// When the intervening field disappears or contributes
+				// a star, Zsh pairs stars from the left before reporting
+				// the leftover operator.
+				if pow, ok := x.Y.(*syntax.BinaryArithm); ok && pow.Op.String() == "**" {
+					if w, ok := pow.X.(*syntax.Word); ok && at+1 == w.Pos().Offset() && w.End().Offset() == pow.OpPos.Offset() {
+						if v, expanded := indexText[w]; expanded && (v == "" || v == "*") {
+							walk(left)
+							f.then = prev
+							emit(at, "**", false)
+							emit(pow.OpPos.Offset()+uint(1-len(v)), "*"+v, false)
+							adjacent = ""
+							walk(pow.Y)
+							return
+						}
+					}
+				}
 				if w, ok := x.Y.(*syntax.Word); ok && indexText[w] == "*" && at+1 == w.Pos().Offset() {
 					walk(left)
 					f.then = prev

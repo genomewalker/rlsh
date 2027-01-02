@@ -155,6 +155,16 @@ func indexFields(cfg *expand.Config, expr syntax.ArithmExpr) (syntax.ArithmExpr,
 			if x.Lit() != "" {
 				return true
 			}
+			if len(x.Parts) == 1 {
+				if lit, ok := x.Parts[0].(*syntax.Lit); ok && lit.Value == "" && lit.Pos() == lit.End() {
+					if empty == nil {
+						empty = make(map[*syntax.Word]string)
+					}
+					empty[x] = ""
+					needed = true
+					return true
+				}
+			}
 			name, explicit := numericName(x)
 			if !explicit || name == "RANDOM" || !namePattern.MatchString(name) {
 				return false
@@ -605,22 +615,95 @@ func literalPunctuatedKey(src string, at int) (int, string) {
 
 var dashedKey = regexp.MustCompile(`^-?[a-zA-Z_][a-zA-Z0-9_-]*-$`)
 
+// A trailing operator is legal key text for a map. Delay an incomplete
+// arithmetic diagnostic until expansion, when the array type is known.
+// Only single-line names, decimal digits and simple parameters qualify.
+var trailingIndexPattern = regexp.MustCompile(`^(([0-9]+|\$?[a-zA-Z_][a-zA-Z_0-9]*|\$\{[a-zA-Z_][a-zA-Z_0-9]*\})([-+*/%]|\*\*))+$`)
+
+func trailingIndex(src string, e syntax.ParseError) (int, string) {
+	op, ok := strings.CutSuffix(e.Text, " must be followed by an expression")
+	at := int(e.Pos.Offset())
+	if !ok || (op != "**" && (len(op) != 1 || !strings.Contains("-+*/%", op))) || at >= len(src) || !strings.HasPrefix(src[at:], op+"]") {
+		return 0, ""
+	}
+	end := at + len(op)
+	start := max(0, end-4097)
+	open := strings.LastIndexByte(src[start:at], '[')
+	if open < 0 {
+		return 0, ""
+	}
+	start += open + 1
+	key := src[start:end]
+	if !trailingIndexPattern.MatchString(key) || len(key) > 4096 || strings.Count(key, "$") > 64 {
+		return 0, ""
+	}
+	return start, key
+}
+
+// Parse only the original source with a temporary final operand. Give
+// that operand zero width so the map key retains its exact spelling and
+// indexFields sees a missing field. Keep positions in the outer command.
+func incompleteIndex(key string, start syntax.Pos) syntax.ArithmExpr {
+	expr, err := syntax.NewParser().Arithmetic(strings.NewReader(key + "0"))
+	if err != nil || expr == nil || int(expr.End().Offset()) != len(key)+1 {
+		return nil
+	}
+	pos := func(p syntax.Pos) syntax.Pos {
+		return syntax.NewPos(start.Offset()+p.Offset(), start.Line(), start.Col()+p.Offset())
+	}
+	found := false
+	syntax.Walk(expr, func(n syntax.Node) bool {
+		switch x := n.(type) {
+		case *syntax.BinaryArithm:
+			x.OpPos = pos(x.OpPos)
+		case *syntax.ParamExp:
+			x.Dollar = pos(x.Dollar)
+			if !x.Short {
+				x.Rbrace = pos(x.Rbrace)
+			}
+		case *syntax.Lit:
+			if int(x.ValuePos.Offset()) == len(key) && x.Value == "0" {
+				x.Value, x.ValueEnd = "", x.ValuePos
+				found = true
+			}
+			x.ValuePos, x.ValueEnd = pos(x.ValuePos), pos(x.ValueEnd)
+		}
+		return true
+	})
+	if !found {
+		return nil
+	}
+	return expr
+}
+
 // Restore a complete literal key or the suffix of a single short
 // expansion. Normal array expansion supplies the text key.
-func restoreKeyIndex(expr syntax.ArithmExpr, indexes map[int]string) {
+func restoreKeyIndex(expr *syntax.ArithmExpr, indexes map[int]string) {
 	if len(indexes) == 0 {
 		return
 	}
-	w, ok := expr.(*syntax.Word)
+	w, ok := (*expr).(*syntax.Word)
 	if !ok || len(w.Parts) != 1 {
 		return
 	}
 	if lit, ok := w.Parts[0].(*syntax.Lit); ok {
 		at := int(lit.Pos().Offset())
-		if key := indexes[at]; key != "" && (dashedKey.MatchString(key) || jobSelectorKey.MatchString(key) || punctuatedKey.MatchString(key) || bracketKey.MatchString(key) || spacedKey.MatchString(key)) && lit.Value == strings.Repeat("_", len(key)) {
-			lit.Value = key
-			delete(indexes, at)
+		key := indexes[at]
+		if key == "" || lit.Value != strings.Repeat("_", len(key)) {
+			return
 		}
+		if len(key) <= 4096 && trailingIndexPattern.MatchString(key) {
+			tree := incompleteIndex(key, lit.Pos())
+			if tree == nil {
+				return
+			}
+			*expr = tree
+		} else if dashedKey.MatchString(key) || jobSelectorKey.MatchString(key) || punctuatedKey.MatchString(key) || bracketKey.MatchString(key) || spacedKey.MatchString(key) {
+			lit.Value = key
+		} else {
+			return
+		}
+		delete(indexes, at)
 		return
 	}
 	p, ok := w.Parts[0].(*syntax.ParamExp)
