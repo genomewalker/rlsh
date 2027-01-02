@@ -547,6 +547,14 @@ func native(home string, args []string) error {
 		if len(invocation) > 0 && invocation[0] == "--profile" {
 			invocation = invocation[1:]
 		}
+		// Keep the original argument before parsing or quote protection.
+		// Like ZSH_ARGZERO this is an ordinary scalar. Child stages
+		// inherit the caller's value, including any explicit unset.
+		if len(invocation) > 1 && invocation[0] == "-c" {
+			if err := m.setVar("ZSH_EXECUTION_STRING", invocation[1]); err != nil {
+				return err
+			}
+		}
 		if len(invocation) > 2 && invocation[0] == "-c" {
 			initial = invocation[2]
 		} else if len(invocation) > 1 && invocation[0] == "run" {
