@@ -57,7 +57,7 @@ func findCallEnd(s string, open int, source bool) int {
 type mathCall struct {
 	raw     string
 	right   int // closing delimiter of the enclosing arithmetic expression
-	missing int // offset of a group without an operator
+	missing int // group offset after a literal or parameter
 	word    *syntax.Word
 }
 type mathCalls map[int]mathCall
@@ -86,6 +86,21 @@ func (calls mathCalls) scan(src string, at int, source bool) bool {
 	found := false
 	depth := 0
 	for i := at; i < len(src) && i-at < 4096; i++ {
+		if source && src[i] == '$' {
+			// Scan across simple parameter names only. A substitution
+			// has its own grammar and is not part of this scan.
+			if i+1 == len(src) || src[i+1] == '(' {
+				break
+			}
+			if src[i+1] == '{' {
+				j := strings.IndexByte(src[i+2:], '}')
+				if j < 0 || !syntax.ValidName(src[i+2:i+2+j]) {
+					break
+				}
+				i += j + 2
+			}
+			continue
+		}
 		if !strings.ContainsRune(mathChars, rune(src[i])) {
 			break
 		}
@@ -117,8 +132,22 @@ func (calls mathCalls) add(src string, open int, source bool) bool {
 			endName--
 		}
 	}
+	braced := source && endName == open && open > 0 && src[open-1] == '}'
 	start := endName
+	if braced {
+		start--
+	}
 	for start > 0 && strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.", rune(src[start-1])) {
+		start--
+	}
+	dynamic := source && endName == open && !braced && start > 0 && src[start-1] == '$'
+	if braced {
+		if start < 2 || src[start-2:start] != "${" {
+			return false
+		}
+		start -= 2
+		dynamic = true
+	} else if dynamic {
 		start--
 	}
 	if start == endName || start > 0 && src[start-1] == '$' || calls[start].raw != "" {
@@ -130,7 +159,14 @@ func (calls mathCalls) add(src string, open int, source bool) bool {
 		return false
 	}
 	call := mathCall{raw: src[start:end]}
-	if !syntax.ValidName(name) || endName != open {
+	if dynamic {
+		// Only a group taken verbatim from the source can become
+		// executable arithmetic when the leading parameter is empty.
+		if callEnd(src, open) != end {
+			return false
+		}
+		call.missing = open - start
+	} else if !syntax.ValidName(name) || endName != open {
 		// In source, f (1) and 2(1) are two operands. Keep the
 		// diagnostic until execution, including in skipped branches.
 		if !source || !syntax.ValidName(name) && numericLiteral(name) == nil || strings.ContainsAny(call.raw, "${}") {
@@ -141,6 +177,17 @@ func (calls mathCalls) add(src string, open int, source bool) bool {
 	if strings.ContainsAny(call.raw, "${}") {
 		call.word = sourceCall(call.raw)
 		if call.word == nil {
+			return false
+		}
+	}
+	if dynamic {
+		if len(call.word.Parts) != 2 {
+			return false
+		}
+		if _, ok := call.word.Parts[0].(*syntax.ParamExp); !ok {
+			return false
+		}
+		if group, ok := call.word.Parts[1].(*syntax.Lit); !ok || group.Value != src[open:end] {
 			return false
 		}
 	}
@@ -177,14 +224,20 @@ func (calls mathCalls) restore(node syntax.Node, src string) {
 		if call := calls[at]; call.raw != "" && w.Lit() == strings.Repeat("_", len(call.raw)) {
 			if call.missing != 0 {
 				// Keep the exact rejected suffix for Zsh's ten-byte excerpt.
-				// Each part is a literal, never a new expression to parse.
+				// Retain a little extra text for adjacent parameter groups
+				// whose names may shrink during expansion.
 				open, right := at+call.missing, call.right
 				if right < at+len(call.raw) || right > len(src) {
 					return
 				}
 				lit := w.Parts[0].(*syntax.Lit)
-				lit.Value = call.raw[:call.missing]
-				w.Parts = append(w.Parts, &syntax.Lit{Value: src[open:min(right, open+11)], ValuePos: lit.ValueEnd, ValueEnd: lit.ValueEnd})
+				if call.word != nil {
+					w.Parts = call.word.Parts
+					lit.ValueEnd = syntax.NewPos(uint(open), lit.ValueEnd.Line(), lit.ValueEnd.Col()-uint(len(call.raw)-call.missing))
+				} else {
+					lit.Value = call.raw[:call.missing]
+				}
+				w.Parts = append(w.Parts, &syntax.Lit{Value: src[open:min(right, open+64)], ValuePos: lit.ValueEnd, ValueEnd: lit.ValueEnd})
 			} else if call.word != nil {
 				w.Parts = call.word.Parts
 			} else {
@@ -257,10 +310,10 @@ func (m *machine) readOnlyCall(s string) (formatValue, bool, error) {
 }
 
 // Parse a source call as a word to keep expansion before arithmetic
-// short-circuiting. Accept simple parameters and nested numeric expansions
-// only. In particular this recovery cannot introduce a command substitution.
+// short-circuiting. Only the original source reaches this parser. Require a
+// complete simple command for a substitution inside the argument list.
 func sourceCall(raw string) *syntax.Word {
-	if len(raw) > 4096 || strings.Contains(strings.ReplaceAll(raw, "$((", ""), "$(") {
+	if len(raw) > 4096 {
 		return nil
 	}
 	w, err := syntax.NewParser().Document(strings.NewReader(raw))
@@ -272,7 +325,14 @@ func sourceCall(raw string) *syntax.Word {
 		switch x := n.(type) {
 		case *syntax.ParamExp:
 			valid = valid && x.Index == nil && x.Exp == nil && x.Repl == nil && x.Slice == nil && !x.Excl && !x.Length && !x.Width && (syntax.ValidName(x.Param.Value) || decimalToken(x.Param.Value))
-		case *syntax.CmdSubst, *syntax.ProcSubst:
+		case *syntax.CmdSubst:
+			if len(x.Stmts) != 1 || len(x.Stmts[0].Redirs) != 0 || x.Stmts[0].Background || x.Stmts[0].Negated {
+				valid = false
+				return false
+			}
+			_, simple := x.Stmts[0].Cmd.(*syntax.CallExpr)
+			valid = valid && simple
+		case *syntax.ProcSubst:
 			valid = false
 		}
 		return valid
@@ -307,7 +367,7 @@ func expandCallArgs(cfg *expand.Config, w *syntax.Word) (syntax.ArithmExpr, bool
 			if _, err := arithmeticText(cfg, x.X); err != nil {
 				return nil, true, err
 			}
-		case *syntax.ParamExp:
+		case *syntax.ParamExp, *syntax.CmdSubst:
 			if _, err := expand.Literal(cfg, &syntax.Word{Parts: []syntax.WordPart{x}}); err != nil {
 				return nil, true, err
 			}
@@ -331,4 +391,70 @@ func rejectedGroup(w *syntax.Word) error {
 		}
 	}
 	return nil
+}
+
+type groupParameter struct {
+	size  uint
+	value string
+}
+type groupExcerpts struct {
+	tails      []*syntax.Lit
+	parameters map[uint]groupParameter
+}
+
+// Use the original source offsets to substitute later call names into
+// earlier diagnostics. Never expand a parameter again to print an error.
+func (e groupExcerpts) finish() {
+	for _, tail := range e.tails {
+		var b strings.Builder
+		for i := uint(0); i < uint(len(tail.Value)) && b.Len() <= 10; {
+			if p, ok := e.parameters[tail.Pos().Offset()+i]; ok {
+				b.WriteString(p.value[:min(len(p.value), 11)])
+				i += p.size
+			} else {
+				b.WriteByte(tail.Value[i])
+				i++
+			}
+		}
+		tail.Value = b.String()
+	}
+}
+
+// A leading parameter selects the meaning of the source group. Its
+// value is data only, even when it contains operators or shell syntax.
+func (e *groupExcerpts) parameterGroup(cfg *expand.Config, w *syntax.Word) (syntax.ArithmExpr, bool, error) {
+	if len(w.Parts) != 3 {
+		return nil, false, nil
+	}
+	param, ok := w.Parts[0].(*syntax.ParamExp)
+	group, g := w.Parts[1].(*syntax.Lit)
+	tail, t := w.Parts[2].(*syntax.Lit)
+	if !ok || !g || !t || tail.ValuePos != tail.ValueEnd || !strings.HasPrefix(tail.Value, "(") || callEnd(group.Value, 0) != len(group.Value) {
+		return nil, false, nil
+	}
+	value, err := expand.Literal(cfg, &syntax.Word{Parts: w.Parts[:1]})
+	if err != nil {
+		return nil, true, err
+	}
+	if e.parameters != nil {
+		size := param.End().Offset() - param.Pos().Offset()
+		e.parameters[tail.Pos().Offset()-size] = groupParameter{size, value}
+	}
+	if strings.TrimSpace(value) == "" {
+		expr, err := parseZshArithmetic(group.Value, true)
+		return expr, true, err
+	}
+	if syntax.ValidName(value) {
+		return mathLiteral(value + "()"), true, nil
+	}
+	if strings.Contains(tail.Value, "$") {
+		if e.parameters == nil {
+			e.parameters = make(map[uint]groupParameter)
+		}
+		copyTail := *tail
+		tail = &copyTail
+		e.tails = append(e.tails, tail)
+	}
+	left := &syntax.Lit{Value: value, ValueEnd: tail.ValuePos}
+	return &syntax.Word{Parts: []syntax.WordPart{left, tail}}, true, nil
 }

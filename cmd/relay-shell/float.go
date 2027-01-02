@@ -342,7 +342,8 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) 
 		if _, ok := node.(*syntax.ArithmExp); ok {
 			nested = true
 		}
-		if _, ok := node.(*syntax.ParamExp); ok {
+		switch node.(type) {
+		case *syntax.ParamExp, *syntax.CmdSubst:
 			params = true
 		}
 		return !writes || !nested || !params
@@ -350,6 +351,7 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) 
 	if !writes && !nested && !params {
 		return expr, nil
 	}
+	var excerpts groupExcerpts
 	var irregular map[*syntax.Word]string
 	// Only explicit expansions contribute fields to surrounding math.
 	// Keep bare names as reads at evaluation time, including after writes.
@@ -362,6 +364,9 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) 
 	}
 	var visit func(*syntax.Word) (syntax.ArithmExpr, error)
 	visit = func(x *syntax.Word) (syntax.ArithmExpr, error) {
+		if result, ok, err := excerpts.parameterGroup(cfg, x); ok {
+			return result, err
+		}
 		if result, ok, err := expandCallArgs(cfg, x); ok {
 			return result, err
 		}
@@ -445,6 +450,7 @@ func (m *machine) prepareArithmetic(cfg *expand.Config, expr syntax.ArithmExpr) 
 		return nestedArithmeticWord(cfg, arithmeticText, x)
 	}
 	prepared, err := mapArithmeticWords(expr, visit)
+	excerpts.finish()
 	if err != nil || len(irregular) == 0 {
 		return prepared, err
 	}

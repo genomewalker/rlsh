@@ -1293,6 +1293,10 @@ func expansionDiagnostic(e error) (error, bool) {
 
 func (m *machine) fail(e error) { m.failCommand("", e) }
 func (m *machine) failCommand(cmd string, e error) {
+	m.failWithStatus(cmd, e, 1)
+}
+
+func (m *machine) failWithStatus(cmd string, e error, status int) {
 	if expansionFailure(e) || (m.tryDepth > 0 && e.Error() == "division by zero") {
 		m.interrupted = true
 	}
@@ -1302,7 +1306,7 @@ func (m *machine) failCommand(cmd string, e error) {
 	}
 	m.pipe = nil
 	m.reportCommandError(cmd, e)
-	m.status = 1
+	m.status = status
 	m.checkFailure()
 }
 
@@ -2021,7 +2025,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		m.vars = map[string]string{}
 	}
 	var preceding wordEnv
-	var subStatus int
+	var subStatus, argumentStatus int
 	var hasSubstitution bool
 	cfg := m.expansionConfig(&preceding, &subStatus, &hasSubstitution)
 	env := preceding
@@ -2113,7 +2117,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			return add(b.Y)
 		}
 		var c command
-		subStatus, hasSubstitution = 0, false
+		subStatus, hasSubstitution, argumentStatus = 0, false, 0
 		// Expand each stage in order, preserving multios in the parent.
 		// Only the final foreground stage can change the caller's variables.
 		env := env
@@ -2428,6 +2432,15 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		expandedArgs := false
 		expandArgs := func() error {
 			expandedArgs = true
+			// An arithmetic error in a command word inherits the last substitution
+			// status from its arguments, excluding prefixes and previous stages.
+			argConfig := *cfg
+			argConfig.CmdSubst = func(w io.Writer, sub *syntax.CmdSubst) error {
+				err := cfg.CmdSubst(w, sub)
+				argumentStatus = subStatus
+				return err
+			}
+			cfg := &argConfig
 			var e error
 			preceding = env
 			if len(args) > 0 && (args[0].Lit() == "integer" || args[0].Lit() == "float" || listed("export local readonly typeset declare", args[0].Lit())) {
@@ -2458,6 +2471,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			if len(args) > 0 && len(c.argv) == 0 && len(assignments) == 0 {
 				return errors.New("empty command")
 			}
+			argumentStatus = 0
 			return nil
 		}
 		isolateExternal := func() {
@@ -2819,7 +2833,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		return nil
 	}
 	if e := add(s); e != nil {
-		m.fail(e)
+		if argumentStatus > 0 && (arithmeticDiagnostic(e) || e == errBadFloatConstant || errors.Is(e, errExpansionDivision)) {
+			m.failWithStatus("", e, argumentStatus)
+		} else {
+			m.fail(e)
+		}
 		return
 	}
 	for i := range cmds {
