@@ -158,6 +158,30 @@ func TestSliceLengthModifiers(t *testing.T) {
 	}
 }
 
+func TestArithmeticSliceBounds(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{`f() { print -r -- "${1:$((i)):$((i+1)):u}" "<${1:$((i)): }>"; }; i=1; f abcdef; i=2; f abcdef`, "BC <>\nCDE <>\n"},
+		{`v=abcdef; i=1; print -r -- "${v:1:$((1+$((i)))):u}" "${v:$((1+i)):2}"`, "BC cd\n"},
+		{`if false; then print "${v:1:2:s/b/a/:x}" "${v:1:2:s/b}" "${v:1:}"; fi; print ok`, "ok\n"},
+	} {
+		out, status, err := runCaseProgram(t, tc.src)
+		if err != nil || status != 0 || out != tc.want {
+			t.Errorf("%s: got %q status %d err %v", tc.src, out, status, err)
+		}
+	}
+	for _, expr := range []string{"${v:$((i++))}", "${v:1:$((i=4)):t}", "${v:1:$((bad)):u}", "${v:1:$((1+$((i++)))):u}", "${v:$((2**40)):1}", "${v:$((i++)): }"} {
+		out, _, _ := runCaseProgram(t, `i=1; v=abc; bad='i++'; print "`+expr+`" || print rejected; print $i`)
+		if out != "rejected\n1\n" {
+			t.Errorf("%s: got %q", expr, out)
+		}
+	}
+	for _, src := range []string{`${v:1:$((1+$(print 2))):u}`, `${v:$(print 2): }`, `${v:1:$((i)):s/a/$(print b)/}`, `${v:1:$((i)):s/$(print 2)}`} {
+		if _, mask := modifierMask(src, len(src)-1); mask != "" {
+			t.Errorf("masked %s as %q", src, mask)
+		}
+	}
+}
+
 func TestArraySliceGuards(t *testing.T) {
 	for _, stmt := range []string{"a[i++]=(x)", "a[1,2,3]=(x)", "a[1,v]=()", "a[65536]=(x y)", "a[65536]+=(x)", "a[1,65537]=()"} {
 		src := "i=1; v='1+1'; a=(a b); " + stmt + " || print rejected; print $a $i"

@@ -69,8 +69,8 @@ func sliceParameter(cfg *expand.Config, s *syntax.Slice, list []string, count in
 		if expr == nil {
 			return 0, nil
 		}
-		v, err := indexNumber(cfg, expr, 0)
-		return int(v), err
+		v, err := evalIndex(cfg, expr, 0, false, sliceIndex)
+		return v.integer(), err
 	}
 	start, err := number(s.Offset)
 	if err != nil {

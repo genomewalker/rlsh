@@ -74,9 +74,14 @@ type indexMode uint8
 
 const (
 	restrictedIndex indexMode = iota
+	sliceIndex
 	parameterIndex
 	assignmentIndex
 )
+
+func (m indexMode) restricted() bool {
+	return m == restrictedIndex || m == sliceIndex
+}
 
 func writeBound(cfg *expand.Config, expr syntax.ArithmExpr) (int64, error) {
 	n, err := evalIndex(cfg, expr, 0, false, assignmentIndex)
@@ -208,7 +213,7 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 	if depth > 64 {
 		return zero, errIndex
 	}
-	if depth == 0 && mode != restrictedIndex {
+	if depth == 0 && !mode.restricted() {
 		if _, word := expr.(*syntax.Word); !word {
 			var err error
 			expr, err = indexFields(cfg, expr)
@@ -253,6 +258,13 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 				return zero, invalidIndexText(cfg, lit.Value, true)
 			}
 			return eval(sub)
+		case *syntax.ArithmExp:
+			// A slice bound can contain $((...)). Reuse the read-only
+			// evaluator and its depth limit, even for nested expansions.
+			if mode != sliceIndex || p.X == nil {
+				return zero, errIndex
+			}
+			return eval(p.X)
 		case *syntax.ParamExp:
 			positional = p.Param.Value != "" && strings.Trim(p.Param.Value, "0123456789") == ""
 			if p.Index != nil || p.Exp != nil || p.Repl != nil || p.Slice != nil || p.Excl || !positional && !namePattern.MatchString(p.Param.Value) {
@@ -273,7 +285,7 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 				v = cfg.Env.Get(raw)
 			}
 			if !v.IsSet() && cfg.NoUnset {
-				if mode != restrictedIndex {
+				if !mode.restricted() {
 					return zero, unsetParameter(raw)
 				}
 				return zero, errors.New("unset array index variable")
@@ -295,7 +307,7 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 				return zero, errIndex
 			}
 			raw = v.Str
-			if mode != restrictedIndex {
+			if !mode.restricted() {
 				if !bare && depth == 0 && raw == "" {
 					return zero, errEmptyIndex
 				}
@@ -412,7 +424,7 @@ func evalIndex(cfg *expand.Config, expr syntax.ArithmExpr, depth int, direct boo
 		}
 		if op == "**" && b.number() >= 0 {
 			if !a.real && !b.real {
-				return indexPower(a.i, b.i, depth == 0 && mode != restrictedIndex)
+				return indexPower(a.i, b.i, depth == 0 && !mode.restricted())
 			}
 			if b.number() > 31 {
 				return zero, errIndex

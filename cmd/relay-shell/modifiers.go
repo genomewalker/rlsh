@@ -127,22 +127,31 @@ func bracedModifiers(slice *syntax.Slice) (*syntax.Slice, []parameterModifier, e
 			bounds = &syntax.Slice{Offset: slice.Offset}
 		}
 		if !modifierStart(raw[0]) {
-			// A restored length and its suffix share one literal so the
-			// printer can reproduce them for a child. Only parse the
-			// original length here. Its values go through indexNumber.
-			length, suffix, found := strings.Cut(raw, ":")
-			if !found || i != 1 {
+			// Keep each masked bound with its original suffix so a child
+			// can print and reparse it. Evaluate only the bound as math.
+			bound, suffix, found := strings.Cut(raw, ":")
+			if !found {
 				continue
 			}
-			// A second separator with no intervening length means zero.
-			if strings.TrimSpace(length) == "" {
-				length = "0"
+			if strings.TrimSpace(bound) == "" {
+				bound = "0"
 			}
-			expr, err := parseZshArithmetic(length, false)
-			if err != nil || expr == nil || int(expr.End().Offset()) != len(strings.TrimRight(length, " \t")) {
+			expr, err := parseZshArithmetic(bound, false)
+			if err != nil || expr == nil || int(expr.End().Offset()) != len(strings.TrimRight(bound, " \t")) {
 				return nil, nil, errIndex
 			}
-			bounds.Length, raw = expr, suffix
+			if i == 0 {
+				// With no length to mask, the placeholder spans the
+				// offset too. A blank is zero, a bare colon is an error.
+				bounds = &syntax.Slice{Offset: expr}
+				if suffix != "" && strings.TrimSpace(suffix) == "" {
+					bounds.Length = &syntax.Word{Parts: []syntax.WordPart{&syntax.Lit{Value: "0"}}}
+					return bounds, nil, nil
+				}
+			} else {
+				bounds.Length = expr
+			}
+			raw = suffix
 		}
 		chain := ":" + raw
 		mods, used := scanModifiers(chain, true)
@@ -150,7 +159,7 @@ func bracedModifiers(slice *syntax.Slice) (*syntax.Slice, []parameterModifier, e
 			msg := "unrecognized modifier"
 			if chain[used] == ':' && used+1 < len(chain) {
 				c := chain[used+1]
-				if c == 's' {
+				if c == 's' || strings.HasPrefix(chain[used:], ":gs") {
 					msg = "bad substitution"
 				} else {
 					msg += " `" + string(c) + "'"
@@ -259,8 +268,10 @@ func nestedModifier(src string, start int) (int, string) {
 
 // Only simple arithmetic text can share a placeholder with modifiers.
 // Reject command substitutions, quoted syntax and ambiguous ternaries.
-var sliceLengthText = regexp.MustCompile(`^[a-zA-Z0-9_.$() +*/%&|^~!<>=\t-]*$`)
+var sliceBoundText = regexp.MustCompile(`^[a-zA-Z0-9_.$() +*/%&|^~!<>=\t-]*$`)
+var commandInBound = regexp.MustCompile(`\$\((?:[^(]|$)`)
 
+var incompleteSubstitution = regexp.MustCompile(`^:g?s/[a-zA-Z0-9_ .-]*$`)
 var simpleModifierText = regexp.MustCompile(`^[a-zA-Z0-9_ :&\t]*$`)
 
 // Mask a modifier chain or the length field containing it. Check
@@ -294,25 +305,36 @@ func modifierMask(src string, at int) (int, string) {
 	if mods, _ := parseModifiers(":"+tail, true); len(mods) > 0 {
 		return pos, tail
 	}
-	// Leave the offset to the normal parser. A colon after a length
+	// Leave the offset to the normal parser when possible. A colon after a length
 	// (or a second modifier after an offset) is outside Bash syntax.
 	offset, field, ok := strings.Cut(tail, ":")
+	if !ok || offset == "" || modifierStart(offset[0]) || pos+len(offset) > at ||
+		strings.Contains(offset, "?") || strings.ContainsRune(field, 96) {
+		return 0, ""
+	}
+	if strings.TrimSpace(field) == "" && sliceBoundText.MatchString(offset) && !commandInBound.MatchString(offset) {
+		return pos, tail
+	}
 	pos += len(offset) + 1
-	if !ok || offset == "" || modifierStart(offset[0]) || pos > at ||
-		strings.Contains(offset, "?") || strings.Contains(field, "$(") || strings.ContainsRune(field, 96) {
+	if pos > at {
 		return 0, ""
 	}
 	chain := field
 	if field != "" && !modifierStart(field[0]) {
 		length, rest, more := strings.Cut(field, ":")
-		if !more || !sliceLengthText.MatchString(length) {
+		if !more || !sliceBoundText.MatchString(length) || commandInBound.MatchString(length) {
 			return 0, ""
 		}
 		chain = rest
 	}
+	if strings.Contains(chain, "$(") {
+		return 0, ""
+	}
 	// Keep simple invalid modifiers for expansion-time diagnostics,
 	// after any offset and length errors have been reported.
-	if mods, _ := parseModifiers(":"+chain, true); len(mods) > 0 || simpleModifierText.MatchString(chain) {
+	rest := ":" + chain
+	_, used := scanModifiers(rest, true)
+	if simpleModifierText.MatchString(rest[used:]) || incompleteSubstitution.MatchString(rest[used:]) {
 		return pos, field
 	}
 	return 0, ""
@@ -360,7 +382,9 @@ func restoreModifiers(p *syntax.ParamExp, src string, masked map[int]bool) error
 			}
 		}
 		mods, used := scanModifiers(raw, true)
-		if used != len(raw) {
+		// A masked length has already passed modifierMask. Keep its
+		// diagnostics until expansion so an invalid bound takes priority.
+		if used != len(raw) && !(masked[i] && field == &p.Slice.Length) {
 			if startsSubstitution(raw[used:]) {
 				return errors.New("bad substitution")
 			}
