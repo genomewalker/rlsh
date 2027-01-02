@@ -681,6 +681,7 @@ func (m *machine) saveLocal(k string) {
 		}
 		delete(m.ties, k)
 	} else {
+		m.savePromptValue(k)
 		m.saveBinding(m.frame.locals, k)
 	}
 	delete(m.readonly, k)

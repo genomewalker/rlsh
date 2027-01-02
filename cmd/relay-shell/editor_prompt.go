@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"regexp"
 	"strings"
 )
@@ -11,28 +12,89 @@ func promptNames(k string) []string {
 		return []string{"PS1", "PROMPT", "prompt"}
 	case "PS2", "PROMPT2":
 		return []string{"PS2", "PROMPT2"}
+	case "PS3", "PROMPT3":
+		return []string{"PS3", "PROMPT3"}
+	case "PS4", "PROMPT4":
+		return []string{"PS4", "PROMPT4"}
 	}
 	return nil
 }
 
-// Share ordinary prompt scalars. Never overwrite an independent typed,
-// tied, array, or protected binding as a side effect of assigning a peer.
+// The last inherited spelling supplies the shared value. Each spelling
+// keeps its own export snapshot, even after a write through another name.
+func (m *machine) initPrompts(interactive bool) error {
+	defaults := map[string]string{"PS1": "", "PS2": "", "PS3": "?# ", "PS4": "+%N:%i> "}
+	if interactive {
+		// Leave the editor's dynamic prompt and continuation fallback in place
+		// unless the caller supplied a prompt.
+		delete(defaults, "PS1")
+		delete(defaults, "PS2")
+	}
+	for _, entry := range os.Environ() {
+		key, value, _ := strings.Cut(entry, "=")
+		if group := promptNames(key); len(group) > 0 {
+			defaults[group[0]] = value
+		}
+	}
+	for key, value := range defaults {
+		for _, name := range promptNames(key) {
+			if err := m.storePromptPeer(name, value); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (m *machine) storePromptPeer(name, value string) error {
+	if snapshot, ok := os.LookupEnv(name); ok {
+		return m.storeEnv(name, value, snapshot)
+	}
+	m.setShell(name, value)
+	return nil
+}
+
+// Readonly and unset apply to an individual name, not the shared value.
 func (m *machine) sharePrompt(k, value string) error {
-	for _, peer := range promptNames(k) {
-		if peer == k || m.readonly[peer] || m.types[peer] != "" {
+	names := promptNames(k)
+	for _, peer := range names {
+		if peer == k {
 			continue
 		}
-		if _, tied := m.ties[peer]; tied {
+		if _, ok := m.lookupVar(peer); !ok && !(m.eventInteractive && (names[0] == "PS1" || names[0] == "PS2")) {
 			continue
 		}
-		if _, indexed := m.arrays[peer]; indexed || m.assoc[peer] != nil {
-			continue
-		}
-		if err := m.storeScalar(peer, value); err != nil {
+		if err := m.storePromptPeer(peer, value); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// When several spellings are local, Zsh restores them in parameter
+// bucket order. Preserve the last one's entry value across the group,
+// without changing which names or exports exist in the outer scope.
+func (m *machine) savePromptValue(k string) {
+	names := promptNames(k)
+	if len(names) == 0 {
+		return
+	}
+	saved := m.frame.locals
+	if _, ok := saved[k]; !ok {
+		return
+	}
+	for _, peer := range names {
+		if old, ok := saved[peer]; ok && !old.peerOnly && parameterBucket(peer) > parameterBucket(k) {
+			return
+		}
+	}
+	value, _ := m.lookupVar(k)
+	for _, peer := range names {
+		if old, ok := saved[peer]; ok && old.state.set {
+			old.state.value = value
+			saved[peer] = old
+		}
+	}
 }
 
 // Readline accounts for SGR width. Other terminal controls could move

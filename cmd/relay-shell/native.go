@@ -571,6 +571,9 @@ func native(home string, args []string) error {
 		if len(invocation) > 0 && invocation[0] == "--profile" {
 			invocation = invocation[1:]
 		}
+		if err := m.initPrompts(len(invocation) == 0 && readline.IsTerminal(int(os.Stdin.Fd()))); err != nil {
+			return err
+		}
 		// Keep the original argument before parsing or quote protection.
 		// Like ZSH_ARGZERO this is an ordinary scalar. Child stages
 		// inherit the caller's value, including any explicit unset.
@@ -2745,7 +2748,17 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 				v = formatInteger(n, base)
 			} else if a.Append {
-				v = local.rawVariable(a.Name.Value).Str + v
+				old := local.rawVariable(a.Name.Value)
+				if !old.IsSet() {
+					// An unset spelling can still append to a live alias.
+					for _, peer := range promptNames(a.Name.Value) {
+						if other := local.rawVariable(peer); other.IsSet() {
+							old = other
+							break
+						}
+					}
+				}
+				v = old.Str + v
 			}
 			if c.variant != "" {
 				c.decls = append(c.decls, declItem{name: a.Name.Value, value: v, literal: !a.Append && declarationLiteral(literalEscapes(a.Value), v)})

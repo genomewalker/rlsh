@@ -275,7 +275,7 @@ func specialString(k string) bool {
 	case "WORDCHARS", "SPROMPT", "NULLCMD", "READNULLCMD":
 		return true
 	}
-	return false
+	return len(promptNames(k)) != 0
 }
 
 // A whole-array assignment replaces ordinary Zsh numeric parameters,
@@ -833,6 +833,11 @@ func (m *machine) declareItem(variant string, opts declOptions, it declItem, sco
 			return err
 		}
 		m.setShell(k, "")
+		if it.naked {
+			if err := m.sharePrompt(k, ""); err != nil {
+				return err
+			}
+		}
 	} else if it.naked {
 		if _, set := m.lookupVar(k); !set {
 			m.setShell(k, "")
@@ -1406,10 +1411,12 @@ func (m *machine) loadShellVars(child bool) {
 			_, ferr := strconv.ParseFloat(raw, 64)
 			timer = ierr == nil || ferr == nil
 		}
-		// A child can recover a numeric prefix only when it matches
-		// the inherited text. Never accept arbitrary replacement values.
+		// Shared prompts, like timers, can diverge from their exported
+		// snapshot. Only internal stages inherit these live values.
+		prompt := child && len(promptNames(k)) != 0
+		// A numeric prefix must match the inherited text.
 		imported := child && importedInteger(k, raw, os.Getenv(k))
-		if v, ok := os.LookupEnv(k); ok && namePattern.MatchString(k) && (timer || imported || v == strings.ToLower(raw) || v == strings.ToUpper(raw) || v == byteCase(raw, 'L') || v == byteCase(raw, 'U')) {
+		if v, ok := os.LookupEnv(k); ok && namePattern.MatchString(k) && (timer || prompt || imported || v == strings.ToLower(raw) || v == strings.ToUpper(raw) || v == byteCase(raw, 'L') || v == byteCase(raw, 'U')) {
 			if m.rawExports == nil {
 				m.rawExports = make(map[string]string)
 			}
