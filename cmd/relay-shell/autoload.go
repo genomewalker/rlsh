@@ -16,12 +16,12 @@ import (
 
 // These names may also be printed in a child shell's declaration prelude.
 // Never admit arbitrary argument text or path components as program text.
-var functionName = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_.-]*$")
+var functionName = regexp.MustCompile("^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 
 // A relative path is an fpath lookup key, including any leading ./.
 // A final slash leaves an unresolved entry even for an absolute operand.
 // These keys travel as data only, never as identifiers in child source.
-var pathFunction = regexp.MustCompile(`^(?:[A-Za-z0-9_.-]+/)+[A-Za-z_][A-Za-z0-9_.-]*$|^/?(?:[A-Za-z0-9_.-]+/)+$`)
+var pathFunction = regexp.MustCompile(`^(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_][A-Za-z0-9_.-]*$|^/?(?:[A-Za-z0-9_.-]+/)+$`)
 
 func validAutoloadKey(name string) bool {
 	return functionName.MatchString(name) || pathFunction.MatchString(name) && !strings.Contains("/"+name, "/../")

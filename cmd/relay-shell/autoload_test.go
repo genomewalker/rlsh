@@ -9,12 +9,12 @@ import (
 func TestAutoloadBoundaries(t *testing.T) {
 	dir := t.TempDir()
 	m := &machine{arrays: map[string][]string{"fpath": {dir}}}
-	for _, name := range []string{"../bad", ".", "..", "../bad.sh", "bad.sh;echo", "bad.sh$(id)", "one/../bad.sh", "bad;echo", "bad\nname", "/tmp/bad;echo", "/tmp/bad\nname", "a/../bad", "one/bad;echo", "/tmp/bad;echo/", "one/$(id)", "one/bad\nname", "/tmp/a\x00b/x", "$(id)", "x()"} {
+	for _, name := range []string{"10;echo", "2$(id)", "3\nprint", "4/../5", "../bad", ".", "..", "../bad.sh", "bad.sh;echo", "bad.sh$(id)", "one/../bad.sh", "bad;echo", "bad\nname", "/tmp/bad;echo", "/tmp/bad\nname", "a/../bad", "one/bad;echo", "/tmp/bad;echo/", "one/$(id)", "one/bad\nname", "/tmp/a\x00b/x", "$(id)", "x()"} {
 		if err := m.autoload([]string{"-Uz", name}); err == nil {
 			t.Fatalf("accepted unsafe name %q", name)
 		}
 	}
-	for _, name := range []string{"./one/foo", "one/_todo.sh", "one/foo", "/tmp/"} {
+	for _, name := range []string{"one/10", "./one/foo", "one/_todo.sh", "one/foo", "/tmp/"} {
 		if err := m.autoload([]string{"-Uz", name}); err != nil {
 			t.Fatal(err)
 		}
