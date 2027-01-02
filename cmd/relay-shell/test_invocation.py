@@ -178,6 +178,18 @@ with tempfile.TemporaryDirectory() as d:
         got = run([exe, *args], src) if args == ["-f"] else run([exe, *args, src])
         assert not Path(d, "marker").exists(), got
         assert (got.returncode, got.stderr) == (1, prefix + " not an identifier: bad-name\n"), got
+    # Failed lookups name the operand at script top level. Nested files
+    # retain their own source, and pipeline stages inherit the caller line.
+    Path(d, "inner-file").write_text(". ./missing\n")
+    src = "true\nsource ./missing 2>&1 | cat\nsource ./inner-file\nprint status:$?\n"
+    Path(d, "source-test").write_text(src)
+    for args, data, prefix in ((["-f"], src, "source:"),
+                               (["-fc", src], "", "rlsh:source:2:"),
+                               (["-f", "source-test"], "", "./missing:source:2:")):
+        got = run([exe, *args], data)
+        detail = " no such file or directory: ./missing\n"
+        assert (got.returncode, got.stdout, got.stderr) == (
+            0, prefix + detail + "status:127\n", "./inner-file:.:1:" + detail), (args, got)
     # Invalid options identify the first bad flag and respect the caller's
     # diagnostic location and redirects, including in child print stages.
     for command, name, detail in (("print -nQ", "print", "bad option: -Q"),

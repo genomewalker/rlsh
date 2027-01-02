@@ -36,7 +36,12 @@ func (m *machine) returning() bool {
 // the current directory before PATH. Preserve explicit ./ and ../ paths.
 func readSource(command, name string) ([]byte, error) {
 	if strings.ContainsRune(name, '/') || name == "" {
-		return os.ReadFile(name)
+		data, err := os.ReadFile(name)
+		// Explicit directories open successfully and yield no commands.
+		if errors.Is(err, syscall.EISDIR) {
+			return nil, nil
+		}
+		return data, err
 	}
 	path, set := os.LookupEnv("PATH")
 	dirs := filepath.SplitList(path)
@@ -44,7 +49,12 @@ func readSource(command, name string) ([]byte, error) {
 		dirs = []string{""}
 	}
 	if command == "source" {
-		dirs = append([]string{""}, dirs...)
+		// This preliminary lookup is distinct from an explicit PATH entry.
+		if data, err := os.ReadFile(name); err == nil {
+			return data, nil
+		} else if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, os.ErrPermission) && !errors.Is(err, syscall.EISDIR) && !errors.Is(err, syscall.ELOOP) {
+			return nil, err
+		}
 	}
 	for _, dir := range dirs {
 		candidate := name
@@ -87,6 +97,7 @@ func (m *machine) runContextText(argv []string, frame string) error {
 	if m.textDepth >= 64 {
 		return errors.New("source/eval nesting limit reached")
 	}
+	topScript := m.sourceName != "" && m.vars[contextScalar] == "toplevel"
 	defer m.pushContext(frame)()
 	m.textDepth++
 	defer func() { m.textDepth-- }()
@@ -128,12 +139,28 @@ func (m *machine) runContextText(argv []string, frame string) error {
 		}
 	} else {
 		if len(args) == 0 {
-			return fmt.Errorf("%s: expected a file", cmd)
+			return errors.New("not enough arguments")
 		}
 		name := args[0]
 		data, err := readSource(cmd, name)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "rlsh:", cmd, clean(err.Error()))
+			var pathErr *os.PathError
+			if errors.As(err, &pathErr) {
+				err = pathErr.Err
+				name = pathErr.Path
+			}
+			if err == os.ErrNotExist || strings.IndexByte(name, 0) >= 0 {
+				err = syscall.ENOENT
+			}
+			byteMode := byteLocale(wordEnv{machine: m, shell: m.vars})
+			diagnostic := executionDiagnostic{fmt.Errorf("%s: %s", err, name), byteMode}
+			// At script top level Zsh has already assigned the operand to
+			// $0. Nested calls still identify the enclosing file or function.
+			if topScript && !m.extra.noFunctionArgZero {
+				m.writeCommandErrorAt(os.Stderr, visibleParameter(args[0], byteMode), cmd, diagnostic)
+			} else {
+				m.reportCommandError(cmd, diagnostic)
+			}
 			m.status = 127
 			return nil
 		}

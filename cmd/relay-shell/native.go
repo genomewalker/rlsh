@@ -549,6 +549,9 @@ func native(home string, args []string) error {
 		}
 		if stageBuiltin != nil {
 			m.sourceLine = 1
+			if stageLine >= 0 {
+				m.sourceLine = stageLine
+			}
 			if err := m.builtin(stageBuiltin, m.pipe); err != nil {
 				m.failCommand(stageBuiltin[0], err)
 			}
@@ -1253,6 +1256,14 @@ func (m *machine) reportCommandError(cmd string, e error) {
 }
 
 func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
+	name := m.sourceName
+	if name == "" {
+		name = "rlsh"
+	}
+	m.writeCommandErrorAt(out, clean(name), cmd, e)
+}
+
+func (m *machine) writeCommandErrorAt(out *os.File, name, cmd string, e error) {
 	builtin := ""
 	message := e.Error()
 	var decl declarationError
@@ -1266,7 +1277,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 		builtin = decl.variant
 	} else {
 		switch cmd {
-		case "read", "break", "continue", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zmodload", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "ulimit", "limit", "unlimit", "setopt", "unsetopt":
+		case "source", ".", "read", "break", "continue", "exit", "bye", "logout", "times", "enable", "disable", "ttyctl", "zmodload", "fc", "history", "r", "echoti", "echotc", "bindkey", "zle", "vared", "compadd", "compset", "comptags", "comptry", "compfiles", "compquote", "comparguments", "zformat", "getln", "return", "alias", "unalias", "[", "test", "whence", "type", "which", "where", "umask", "shift", "trap", "unset", "functions", "unfunction", "hash", "unhash", "rehash", "dirs", "cd", "pushd", "popd", "chdir", "print", "printf", "let", "wait", "jobs", "disown", "kill", "ulimit", "limit", "unlimit", "setopt", "unsetopt":
 			builtin = cmd
 			message = strings.TrimPrefix(message, cmd+": ")
 		}
@@ -1274,11 +1285,7 @@ func (m *machine) writeCommandError(out *os.File, cmd string, e error) {
 	// Unnamed stdin has no source or line prefix for builtin errors.
 	// Shell errors (such as command lookup) still name the shell.
 	unnamed := m.stdinScript && m.sourceName == ""
-	name := m.sourceName
-	if name == "" {
-		name = "rlsh"
-	}
-	prefix := clean(name) + ":"
+	prefix := name + ":"
 	if builtin != "" {
 		if unnamed {
 			prefix = ""
@@ -3082,7 +3089,11 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 				}
 				// Pass words as data. Reprinting the statement here would
 				// repeat substitutions and could change quoting.
-				header := "@builtin:" + strconv.Itoa(len(a)) + "\n"
+				line := m.sourceLine
+				if m.tty {
+					line = 0
+				}
+				header := "@builtin:" + strconv.Itoa(len(a)) + "\n@line:" + strconv.Itoa(max(0, line)) + "\n"
 				words := append(a[:len(a):len(a)], m.args...)
 				c.argv = m.childWithHeader(&program, program.Len(), m.zero, words, header)
 				continue
