@@ -8,10 +8,12 @@ import (
 	"strings"
 )
 
-func accountTable(k string) bool { return k == "usergroups" || k == "userdirs" }
+func readonlyModuleTable(k string) bool {
+	return k == "usergroups" || k == "userdirs" || jobParameterName(k)
+}
 
-func (m *machine) accountParameter(k string) bool {
-	if !accountTable(k) || m.localParameter(k) {
+func (m *machine) readonlyModuleParameter(k string) bool {
+	if !readonlyModuleTable(k) || m.localParameter(k) {
 		return false
 	}
 	return m.parameterEnabled(k)
@@ -25,12 +27,12 @@ func (m *machine) parameterEnabled(k string) bool {
 }
 
 func (m *machine) readonlyTable(k string) bool {
-	return m.functionSourceParameter(k) || m.accountParameter(k)
+	return m.functionSourceParameter(k) || m.readonlyModuleParameter(k)
 }
 
 func (m *machine) tablePlaceholder(k string) bool {
 	return m.readonlyTable(k) && m.lazyParams[k] == paramUnloaded &&
-		(!accountTable(k) || !m.loadedModules["zsh/parameter"]["p:"+k])
+		(!readonlyModuleTable(k) || !m.loadedModules["zsh/parameter"]["p:"+k])
 }
 
 // Read process membership, independent of login name and shell variables.
@@ -54,7 +56,7 @@ func membership() (map[string]string, []string) {
 	return table, keys
 }
 
-func (m *machine) declareAccountTable(variant, k string, opts declOptions, it declItem) error {
+func (m *machine) declareReadonlyModuleTable(variant, k string, opts declOptions, it declItem) error {
 	placeholder := m.tablePlaceholder(k)
 	changeType := opts.integer || opts.floatMode != 0 || it.indexed
 	if it.naked && placeholder && (changeType || it.assoc != nil) {

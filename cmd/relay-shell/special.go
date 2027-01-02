@@ -101,11 +101,17 @@ func (e wordEnv) specialMap(name string) (map[string]string, bool) {
 		}
 		m.modules().load(mod)["p:widgets"] = true
 		return m.widgets.parameters(), true
-	case "userdirs", "usergroups":
-		if !m.accountParameter(name) {
+	case "userdirs", "usergroups", "jobdirs", "jobstates", "jobtexts":
+		if !m.readonlyModuleParameter(name) {
 			return nil, false
 		}
 		m.loadParameter(name)
+		if jobParameterName(name) {
+			if e.isolateJobs {
+				return map[string]string{}, true
+			}
+			return m.jobValues(name, "", false), true
+		}
 		if name == "userdirs" {
 			// The system Zsh on macOS leaves this table empty, including after
 			// tilde expansion. Explicit hash -d entries belong to nameddirs.
@@ -215,6 +221,15 @@ func (e wordEnv) externalCommands(key string, single bool) map[string]string {
 func (e wordEnv) lookupTable(name, idx string, single bool) (map[string]string, bool) {
 	if _, overridden := e.assoc[name]; overridden || e.machine == nil || e.machine.loadedModules.removed("zsh/parameter", "p:"+name) {
 		return nil, false
+	}
+	if jobParameterName(name) {
+		if !e.machine.readonlyModuleParameter(name) {
+			return nil, false
+		}
+		if e.isolateJobs {
+			return map[string]string{}, true
+		}
+		return e.machine.jobValues(name, idx, single), true
 	}
 	e.machine.loadParameter(name)
 	if name == "parameters" {

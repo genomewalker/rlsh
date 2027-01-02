@@ -21,6 +21,7 @@ import (
 type job struct {
 	dir                string
 	stages             []jobStage
+	stageStatus        map[int]syscall.WaitStatus
 	scratch            *housekeeping.Scratch
 	id, group, lastPID int
 	desc               string
@@ -781,6 +782,7 @@ func (j *job) wait(block bool) error {
 		if pid == 0 {
 			return nil
 		}
+		j.recordStage(pid, status)
 		if status.Stopped() {
 			j.stopped = true
 			return nil
@@ -876,6 +878,11 @@ func (m *machine) jobControl(a []string) error {
 		return err
 	}
 	j.stopped = false
+	for pid, status := range j.stageStatus {
+		if status.Stopped() {
+			delete(j.stageStatus, pid)
+		}
+	}
 	if a[0] == "fg" {
 		m.status = m.foreground(j)
 	}

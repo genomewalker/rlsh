@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -217,11 +218,9 @@ func (m *machine) listJobs(args []string) int {
 }
 
 func (m *machine) printJob(t jobTable, j jobEntry, o jobOptions) {
-	marker := " "
-	if j.id == t.current {
-		marker = "+"
-	} else if j.id == t.previous {
-		marker = "-"
+	marker := t.marker(j.id)
+	if marker == "" {
+		marker = " "
 	}
 	prefix := fmt.Sprintf("%-5s%s ", fmt.Sprintf("[%d]", j.id), marker)
 	state := "running"
@@ -242,4 +241,133 @@ func (m *machine) printJob(t jobTable, j jobEntry, o jobOptions) {
 	if len(j.stages) > 0 && o.dir {
 		fmt.Printf("(pwd : %s)\n", clean(m.shortDirectory(j.dir)))
 	}
+}
+
+func (t jobTable) marker(id int) string {
+	switch id {
+	case t.current:
+		return "+"
+	case t.previous:
+		return "-"
+	}
+	return ""
+}
+
+func jobParameterName(name string) bool {
+	return name == "jobdirs" || name == "jobstates" || name == "jobtexts"
+}
+
+func sortJobNumbers(keys []string) {
+	slices.SortFunc(keys, func(a, b string) int {
+		i, _ := strconv.Atoi(a)
+		j, _ := strconv.Atoi(b)
+		return i - j
+	})
+}
+
+// The shell exit code loses the distinction between an exit and a
+// signal. Keep wait status only while a displayed pipeline can need it.
+func (j *job) recordStage(pid int, status syscall.WaitStatus) {
+	if len(j.stages) == 0 || len(j.stages) == 1 && !status.Stopped() {
+		return
+	}
+	if j.stageStatus == nil {
+		j.stageStatus = make(map[int]syscall.WaitStatus)
+	}
+	j.stageStatus[pid] = status
+}
+
+func (j *job) stageState(pid int) string {
+	status, ok := j.stageStatus[pid]
+	switch {
+	case !ok:
+		return "running"
+	case status.Stopped():
+		if !j.stopped {
+			return "running"
+		}
+		if status.StopSignal() == syscall.SIGSTOP {
+			return "suspended (signal)"
+		}
+		return "suspended"
+	case status.Signaled():
+		return status.Signal().String()
+	case status == 0:
+		return "done"
+	default:
+		return "exit " + strconv.Itoa(int(status))
+	}
+}
+
+func (m *machine) jobState(entry jobEntry, marker string) string {
+	// The script waiter owns pending and stageStatus. Snapshot them
+	// together without waiting for any live process to finish.
+	j := m.jobs[entry.id]
+	if a := m.background.active[entry.id]; a != nil {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		j = a.child
+	}
+	var b strings.Builder
+	if entry.stopped {
+		b.WriteString("suspended:")
+	} else {
+		b.WriteString("running:")
+	}
+	b.WriteString(marker)
+	for _, stage := range entry.stages {
+		fmt.Fprintf(&b, ":%d=%s", stage.pid, j.stageState(stage.pid))
+	}
+	return b.String()
+}
+
+func (m *machine) jobValues(name, key string, single bool) map[string]string {
+	m.background.collect(false)
+	t := m.jobTable()
+	values := make(map[string]string)
+	entries := t.entries
+	if single {
+		spec := key
+		if n, err := strconv.Atoi(key); err == nil {
+			if n <= 0 {
+				return values
+			}
+			spec = "%" + strconv.Itoa(n)
+		}
+		entry, err := t.lookup(spec)
+		// Only %?text requests a substring search in a job parameter.
+		if strings.HasPrefix(key, "?") {
+			err = fmt.Errorf("job not found: %s", key)
+		}
+		if err != nil {
+			// Missing numbers and current/previous slots expand quietly.
+			if !strings.HasPrefix(spec, "%") || len(spec) > 1 && !strings.ContainsRune("0123456789?%+-", rune(spec[1])) {
+				m.reportCommandError("", err)
+			}
+			return values
+		}
+		entries = []jobEntry{entry}
+	}
+	for _, entry := range entries {
+		// Subshells reserve a hidden slot that has no process handles.
+		if len(entry.stages) == 0 {
+			continue
+		}
+		if !single {
+			key = strconv.Itoa(entry.id)
+		}
+		switch name {
+		case "jobdirs":
+			values[key] = entry.dir
+		case "jobtexts":
+			var text strings.Builder
+			for _, stage := range entry.stages {
+				text.WriteString(stage.text)
+			}
+			values[key] = text.String()
+		case "jobstates":
+			values[key] = m.jobState(entry, t.marker(entry.id))
+		}
+	}
+	return values
 }

@@ -1779,6 +1779,7 @@ type wordEnv struct {
 	staged         map[string]declItem
 	pendingScalars []string
 	stageWrites    map[string]savedLocal
+	isolateJobs    bool
 	machine        *machine
 	opts           optionState
 	assignDefault  func(string, string) error
@@ -2311,6 +2312,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			cfg.Env = env
 		}
 		if st != last || s.Background {
+			env.isolateJobs = true
 			isolate()
 		}
 		// A final external command also isolates its redirections below.
@@ -3056,7 +3058,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			var desc bytes.Buffer
 			bare := *st
 			bare.Background, bare.Coprocess = false, false
-			if syntax.NewPrinter().Print(&desc, &bare) == nil {
+			if syntax.NewPrinter(syntax.SpaceRedirects(true)).Print(&desc, &bare) == nil {
 				c.jobText = clean(desc.String())
 			}
 		}
@@ -3662,7 +3664,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 		var desc bytes.Buffer
 		bare := *s
 		bare.Background, bare.Coprocess = false, false
-		if syntax.NewPrinter().Print(&desc, &bare) == nil {
+		if syntax.NewPrinter(syntax.SpaceRedirects(true)).Print(&desc, &bare) == nil {
 			src = desc.String()
 		}
 	}

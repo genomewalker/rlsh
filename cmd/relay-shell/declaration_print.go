@@ -272,7 +272,9 @@ func (m *machine) declarationParts(k string, st varState) (string, string) {
 		for key := range st.assoc {
 			keys = append(keys, key)
 		}
-		if m.accountParameter(k) {
+		if jobParameterName(k) && m.readonlyModuleParameter(k) {
+			sortJobNumbers(keys)
+		} else if m.readonlyModuleParameter(k) {
 			keys = m.groupOrder
 			if k == "userdirs" {
 				keys = nil
@@ -467,5 +469,5 @@ func (m *machine) declarationAttributes(k string, st varState, filter string) (s
 }
 
 func (m *machine) skipReplay(k string) bool {
-	return processInteger(k) || m.accountParameter(k) || m.privateParameter(k) || k == contextScalar || k == contextArray || k == subshellLevel || (k == "HISTCMD" || k == "history") && !m.localParameter(k)
+	return processInteger(k) || m.readonlyModuleParameter(k) || m.privateParameter(k) || k == contextScalar || k == contextArray || k == subshellLevel || (k == "HISTCMD" || k == "history") && !m.localParameter(k)
 }

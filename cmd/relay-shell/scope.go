@@ -504,8 +504,8 @@ func (m *machine) declare(variant string, opts declOptions, items []declItem) er
 				}
 				continue
 			}
-			if m.accountParameter(k) {
-				if err := m.declareAccountTable(variant, k, opts, it); err != nil {
+			if m.readonlyModuleParameter(k) {
+				if err := m.declareReadonlyModuleTable(variant, k, opts, it); err != nil {
 					return err
 				}
 				continue

@@ -514,13 +514,14 @@ func (f paramFlags) entries(env expand.Environ, name string, a map[string]string
 	for len(keys) >= int(buckets)*2 {
 		buckets *= 4
 	}
-	historyOrder := false
+	jobOrder, historyOrder := false, false
 	var groupOrder []string
 	var order assocOrder
 	if e, ok := env.(wordEnv); ok && e.machine != nil {
+		jobOrder = jobParameterName(name) && e.machine.readonlyModuleParameter(name)
 		historyOrder = name == "history" && !e.machine.localParameter(name)
 		m := e.machine
-		if name == "usergroups" && m.accountParameter(name) && len(keys) == len(m.groupOrder) {
+		if name == "usergroups" && m.readonlyModuleParameter(name) && len(keys) == len(m.groupOrder) {
 			groupOrder = m.groupOrder
 		} else if m.aliasParameter(name) {
 			order = m.aliasOrder
@@ -535,6 +536,8 @@ func (f paramFlags) entries(env expand.Environ, name string, a map[string]string
 	}
 	if groupOrder != nil {
 		copy(keys, groupOrder)
+	} else if jobOrder {
+		sortJobNumbers(keys)
 	} else if historyOrder {
 		sort.Slice(keys, func(i, j int) bool {
 			a, _ := strconv.Atoi(keys[i])

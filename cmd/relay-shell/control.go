@@ -786,6 +786,9 @@ func parseShell(in *commandInput, short, probe bool) ([]*syntax.Stmt, string, er
 		} else if pos, sub := modifierMask(src, at); sub != "" && masks[pos] == "" {
 			at, mask = pos, sub
 			modifierMasks[pos] = true
+		} else if key := literalJobSelector(src, at); key != "" && masks[at] == "" {
+			mask = key
+			keyIndexes[at] = mask
 		} else if e.Text == "- must be followed by an expression" && strings.HasPrefix(src[at:], "-]") {
 			// A trailing dash in a literal associative key is data.
 			// Confirm the entire subscript on the final parse.

@@ -849,7 +849,7 @@ func (c *paramContext) expand(cfg *expand.Config, p *syntax.ParamExp, next *synt
 		}
 		v = env.Get(name)
 	}
-	if assoc && (name == "commands" || name == "parameters") {
+	if assoc && (name == "commands" || name == "parameters" || jobParameterName(name) && single && search == "") {
 		if e, ok := env.(interface {
 			lookupTable(string, string, bool) (map[string]string, bool)
 		}); ok {

@@ -69,3 +69,15 @@ func TestKillJobWait(t *testing.T) {
 		}
 	}
 }
+
+func TestJobParameterStages(t *testing.T) {
+	j := &job{stages: []jobStage{{11, "a"}, {12, "b"}, {13, "c"}, {14, "d"}}}
+	j.recordStage(11, 0)
+	j.recordStage(12, 1<<8)
+	j.recordStage(13, syscall.WaitStatus(syscall.SIGTERM))
+	m := machine{jobs: map[int]*job{1: j}}
+	e := jobEntry{id: 1, stages: j.stages}
+	if got, want := m.jobState(e, "+"), "running:+:11=done:12=exit 256:13=terminated:14=running"; got != want {
+		t.Errorf("jobstates: got %q, want %q", got, want)
+	}
+}

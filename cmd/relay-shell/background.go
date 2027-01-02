@@ -126,6 +126,7 @@ func (j *job) pollChildren() error {
 				return err
 			}
 			if got > 0 {
+				j.recordStage(pid, status)
 				j.codes[i] = status.ExitStatus()
 				if status.Signaled() {
 					j.codes[i] = 128 + int(status.Signal())

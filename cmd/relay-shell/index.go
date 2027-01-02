@@ -333,6 +333,21 @@ func nestedKeyIndex(src string, at int) string {
 	return src[at : at+end+1]
 }
 
+var jobSelectorKey = regexp.MustCompile(`^(%[?%+a-zA-Z0-9_./-]*|[?][a-zA-Z0-9_./-]*|[+-])$`)
+
+// The Bash arithmetic parser rejects literal job selectors. Only
+// mask unexpanded keys. restoreKeyIndex confirms the complete index.
+func literalJobSelector(src string, at int) string {
+	if at < 1 || at >= len(src) || src[at-1] != '[' || !strings.ContainsRune("%+-?", rune(src[at])) {
+		return ""
+	}
+	end := strings.IndexByte(src[at:min(len(src), at+4097)], ']')
+	if end < 1 || !jobSelectorKey.MatchString(src[at:at+end]) {
+		return ""
+	}
+	return src[at : at+end]
+}
+
 var dashedKey = regexp.MustCompile(`^-?[a-zA-Z_][a-zA-Z0-9_-]*-$`)
 
 // Restore a complete literal key or the suffix of a single short
@@ -347,7 +362,7 @@ func restoreKeyIndex(expr syntax.ArithmExpr, indexes map[int]string) {
 	}
 	if lit, ok := w.Parts[0].(*syntax.Lit); ok {
 		at := int(lit.Pos().Offset())
-		if key := indexes[at]; key != "" && dashedKey.MatchString(key) && lit.Value == strings.Repeat("_", len(key)) {
+		if key := indexes[at]; key != "" && (dashedKey.MatchString(key) || jobSelectorKey.MatchString(key)) && lit.Value == strings.Repeat("_", len(key)) {
 			lit.Value = key
 			delete(indexes, at)
 		}
