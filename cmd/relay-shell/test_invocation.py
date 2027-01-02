@@ -52,6 +52,16 @@ with tempfile.TemporaryDirectory() as d:
         run([exe, "-c", program, "touch marker"])
     assert not Path(d, "marker").exists()
     checks = [
+        (["-Ifc", "set +I\nprint {a,b} $options[braceexpand]; a=({1..2}); print -l $a"], ""),
+        (["-Ifs"], "set +I; print {a,b}\nprint {a,b}\n"),
+        (["-Ifc", "set +I; (print {a,b}); { print {a,b}; } | cat; print $(print {a,b}); eval 'print {a,b}'"], ""),
+        (["-fs"], "set -I\nf(){ print {a,b}; }\nset +I\nf; (f); print {a,b}\n"),
+        (["-fc", "set -I; eval 'set +I; print {a,b}'; print {a,b}"], ""),
+        (["-2fc", "print $- $options[badpattern]; print [; set +2; print $- $options[badpattern]"], ""),
+        (["--no-brace-expand", "-fc", "print {a,b} $options[braceexpand]; setopt braceexpand; print {a,b}"], ""),
+        (["-fc", "unsetopt trackall; print $options[hashall]; setopt hashall; print $options[trackall]"], ""),
+        (["-fc", "setopt physical dotglob; print $options[chaselinks] $options[dotglob] $-"], ""),
+        (["-fc", "unsetopt -m 'braceexp*'; setopt -m 'phys*'; print $options[braceexpand] $options[physical]"], ""),
         (["--bsd-echo", "-fc", r"echo 'a\tb'; echo -nE -e 'x\cy'; print '\t'"], ""),
         (["-fc", r"setopt BSD_ECHO; echo 'a\tb' | cat; echo -eE 'c\td' | cat"], ""),
         (["-fc", r"setopt bsdecho; echo 'a\tb' >out; cat out; unsetopt bsdecho; echo 'a\tb'"], ""),

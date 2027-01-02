@@ -37,15 +37,16 @@ type callFrame struct {
 // Zsh quotes an autoload directory separately from its lookup key.
 // A copy or nested declaration instead records the full filename.
 type functionOrigin struct {
-	File      string
-	Autoload  bool
-	Line, Gap int
-	Lines     []int `json:"lines,omitempty"`
-	Nested    []int `json:"nested,omitempty"`
+	IgnoreBraces bool `json:"ignorebraces,omitempty"`
+	File         string
+	Autoload     bool
+	Line, Gap    int
+	Lines        []int `json:"lines,omitempty"`
+	Nested       []int `json:"nested,omitempty"`
 }
 
 func (m *machine) setFunctionFile(name string, origin functionOrigin) {
-	if origin.File == "" && origin.Line == 0 && origin.Gap == 0 && len(origin.Lines) == 0 {
+	if !origin.IgnoreBraces && origin.File == "" && origin.Line == 0 && origin.Gap == 0 && len(origin.Lines) == 0 {
 		delete(m.functionFiles, name)
 		return
 	}
@@ -183,7 +184,7 @@ func (m *machine) definitionOrigin() functionOrigin {
 	if frames := m.trace.Frames; len(frames) != 0 {
 		line += frames[len(frames)-1].Line
 	}
-	return functionOrigin{File: m.definitionFile, Line: line}
+	return functionOrigin{File: m.definitionFile, Line: line, IgnoreBraces: m.grammar.ignoreBraces}
 }
 
 // A child prelude may reformat the body, and bare autoload files parse
@@ -250,6 +251,9 @@ func (m *machine) restoreNested(body *syntax.Stmt, lines []int) {
 }
 
 func (m *machine) evalFunctionBody(body *syntax.Stmt, origin functionOrigin, src string) {
+	saved := m.grammar.ignoreBraces
+	defer func() { m.grammar.ignoreBraces = saved }()
+	m.grammar.ignoreBraces = origin.IgnoreBraces
 	m.sourceBase = origin.Gap - m.stmtLine(body)
 	block, ok := body.Cmd.(*syntax.Block)
 	if !ok || len(body.Redirs) != 0 || body.Negated || body.Background || len(block.Stmts) != len(origin.Lines) {

@@ -353,6 +353,10 @@ func native(home string, args []string) error {
 			}
 			args[3] = prelude
 		}
+		if prelude, ok := strings.CutPrefix(args[3], "@literal-braces\n"); ok {
+			m.grammar.ignoreBraces = true
+			args[3] = prelude
+		}
 		if len(args) >= 7 && args[4] == "-c" && strings.HasPrefix(args[3], "@aliases:") {
 			raw, prelude, ok := strings.Cut(args[3][9:], "\n")
 			if !ok || m.loadAliases(raw) != nil {
@@ -980,10 +984,12 @@ type parseGrammar struct {
 	braceBudget                 *int // shared across nested short forms within a brace conditional
 	disabled                    map[string]bool
 	noShortLoops, noShortRepeat bool
+	ignoreBraces                bool
 }
 
 func (m *machine) currentGrammar() parseGrammar {
 	return parseGrammar{disabled: maps.Clone(m.disabledReserved),
+		ignoreBraces:  m.extra.ignoreBraces,
 		noShortLoops:  m.extra.noShortLoops,
 		noShortRepeat: m.extra.noShortLoops && !m.extra.shortRepeat}
 }
@@ -1348,11 +1354,12 @@ func (m *machine) inputLine(events *terminalEvents, mode inputMode, src string, 
 		events.start()
 		m.runQuery(m.restoreCommandText(src))
 	} else {
-		grammar := m.currentGrammar()
-		if m.fixedGrammar {
-			grammar = m.grammar
+		if !m.fixedGrammar {
+			saved := m.grammar
+			defer func() { m.grammar = saved }()
+			m.grammar = m.currentGrammar()
 		}
-		stmts, full, query, err := parseInputLine(src, next, grammar, mode, newline)
+		stmts, full, query, err := parseInputLine(src, next, m.grammar, mode, newline)
 		if err != nil {
 			return err
 		}
@@ -1872,7 +1879,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			return nil
 		}
-		argv, err := m.subshellCommand(sub.Stmts, false, preceding)
+		argv, err := m.subshellCommand(sub.Stmts, false, preceding, m.extra.ignoreBraces)
 		if err != nil {
 			return err
 		}

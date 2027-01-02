@@ -401,7 +401,7 @@ func (m *machine) prepareFunction(name string, eager, copying bool) error {
 	if ksh && eager {
 		spec.eager = &eager
 	}
-	origin := functionOrigin{Autoload: true}
+	origin := functionOrigin{Autoload: true, IgnoreBraces: m.extra.ignoreBraces}
 	body, err := m.functionFile(name, string(data), ksh, &origin)
 	if err != nil {
 		return err

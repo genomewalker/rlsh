@@ -44,7 +44,7 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 		name = name[2:]
 	}
 	switch name {
-	case "hashcmds":
+	case "hashcmds", "hashall", "trackall":
 		return &o.noHashCmds, !neg
 	case "allexport":
 		return &o.allExport, neg
@@ -64,6 +64,8 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 		return &o.noBadPattern, !neg
 	case "bareglobqual":
 		return &o.noBareGlobQual, !neg
+	case "braceexpand":
+		return &o.ignoreBraces, !neg
 	case "ignorebraces":
 		return &o.ignoreBraces, neg
 	case "markdirs":
@@ -80,7 +82,7 @@ func (o *optionState) lookup(name string) (*bool, bool) {
 		return &o.casePaths, neg
 	case "chasedots":
 		return &o.chaseDots, neg
-	case "chaselinks":
+	case "chaselinks", "physical":
 		return &o.chaseLinks, neg
 	case "clobber":
 		return &o.noClobber, !neg
@@ -161,7 +163,7 @@ var fixedOptionLetters = map[byte]string{
 	'J': "autocd", 'K': "nobanghist", 'L': "sunkeyboardhack", 'M': "singlelinezle",
 	'O': "correctall", 'Q': "pathdirs", 'R': "longlistjobs", 'S': "recexact", 'T': "cdablevars",
 	'U': "mailwarning", 'V': "nopromptcr", 'W': "autoresume", 'X': "listtypes", 'Y': "menucomplete",
-	'Z': "zle", '0': "correct", '1': "printexitvalue", '2': "nobadpattern", '5': "notify",
+	'Z': "zle", '0': "correct", '1': "printexitvalue", '5': "notify",
 	'6': "bgnice", '7': "ignoreeof", '9': "autolist",
 }
 
@@ -253,6 +255,11 @@ func (e wordEnv) optionParameters() map[string]string {
 		}
 	}
 	for _, name := range optionNames {
+		add(name)
+	}
+	// Aliases are valid subscripts but setopt listings and -m patterns
+	// use only the canonical names in optionNames.
+	for _, name := range []string{"braceexpand", "dotglob", "hashall", "physical", "trackall"} {
 		add(name)
 	}
 	for name := range inspectedOptions {

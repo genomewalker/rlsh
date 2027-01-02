@@ -7,7 +7,7 @@ import (
 
 // Zsh uses its own option letters outside sh emulation.
 var optionLetters = map[rune]string{
-	'3': "nonomatch", '4': "globdots", '8': "markdirs", 'C': "noclobber",
+	'2': "nobadpattern", '3': "nonomatch", '4': "globdots", '8': "markdirs", 'C': "noclobber",
 	'D': "pushdtohome", 'E': "pushdsilent", 'F': "noglob", 'G': "nullglob", 'I': "ignorebraces",
 	'N': "autopushd", 'P': "rcexpandparam", 'a': "allexport", 'e': "errexit", 'f': "norcs", 'l': "login", 'u': "nounset",
 	'w': "chaselinks", 'y': "shwordsplit",

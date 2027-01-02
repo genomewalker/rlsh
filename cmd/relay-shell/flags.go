@@ -805,7 +805,7 @@ func (result *wordResult) parameterDefault(cfg *expand.Config, p *syntax.ParamEx
 	word := defaultWord(e.Word, quoted)
 	var value string
 	env, _ := cfg.Env.(wordEnv)
-	expandBraces := !quoted && !env.opts.ignoreBraces && word != nil && hasBrace(word)
+	expandBraces := !quoted && !env.ignoreBraces() && word != nil && hasBrace(word)
 	if e.Word != nil {
 		// Evaluate substitutions once before distributing the resulting
 		// fields over literal brace alternatives in the selected operand.

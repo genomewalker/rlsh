@@ -15,6 +15,12 @@ func nativeFields(cfg *expand.Config, words ...*syntax.Word) ([]string, error) {
 	return expandFieldWords(cfg, false, words...)
 }
 
+// Braces read with IGNORE_BRACES are literal even if the option is
+// cleared later. An active option also suppresses expansion at runtime.
+func (e wordEnv) ignoreBraces() bool {
+	return e.opts.ignoreBraces || e.machine != nil && e.machine.grammar.ignoreBraces
+}
+
 func expandFieldWords(cfg *expand.Config, assignment bool, words ...*syntax.Word) ([]string, error) {
 	var fields []string
 	for _, word := range words {
@@ -109,7 +115,7 @@ func nativeFieldWords(cfg *expand.Config, word *syntax.Word) ([]*syntax.Word, er
 			for i := 0; i < len(lit); i++ {
 				// Quote just the opener so expand.Fields cannot re-expand
 				// ignored braces, while adjacent glob operators stay active.
-				if env.opts.ignoreBraces && lit[i] == '{' {
+				if env.ignoreBraces() && lit[i] == '{' {
 					if i > 0 {
 						current = append(current, &syntax.Lit{Value: lit[:i]})
 					}

@@ -142,7 +142,7 @@ func (m *machine) childOptions(body *bytes.Buffer) error {
 // Keep argv out of the source and keep the body inside a single compound
 // command so line-level prompt shortcuts cannot reinterpret its words.
 func (m *machine) subshell(sub *syntax.Subshell, src string) {
-	argv, err := m.subshellCommand(sub.Stmts, sub == m.finalSub, wordEnv{zero: m.zero, args: m.args, pipeline: m.pipe})
+	argv, err := m.subshellCommand(sub.Stmts, sub == m.finalSub, wordEnv{zero: m.zero, args: m.args, pipeline: m.pipe}, m.grammar.ignoreBraces)
 	if err != nil {
 		m.fail(err)
 		return
@@ -150,7 +150,9 @@ func (m *machine) subshell(sub *syntax.Subshell, src string) {
 	m.status = m.spawn([]command{{argv: argv, env: m.shellVarsEnv()}}, false, false, src, nil)
 }
 
-func (m *machine) subshellCommand(stmts []*syntax.Stmt, final bool, env wordEnv) ([]string, error) {
+// Subshells inherit the enclosing parse. Command and process substitutions
+// are parsed when expanded, using the options in effect at that point.
+func (m *machine) subshellCommand(stmts []*syntax.Stmt, final bool, env wordEnv, ignoreBraces bool) ([]string, error) {
 	var body bytes.Buffer
 	if err := m.childOptions(&body); err != nil {
 		return nil, err
@@ -182,7 +184,7 @@ func (m *machine) subshellCommand(stmts []*syntax.Stmt, final bool, env wordEnv)
 		}
 	}
 	raw, _ := json.Marshal(job)
-	return m.childWithHeader(&body, start, env.zero, env.args, "@job:"+string(raw)+"\n"), nil
+	return m.childProgram(&body, start, env.zero, env.args, "@job:"+string(raw)+"\n", ignoreBraces), nil
 }
 
 func (m *machine) childCommand(body *bytes.Buffer, start int, zero string, args []string) []string {
@@ -192,6 +194,13 @@ func (m *machine) childCommand(body *bytes.Buffer, start int, zero string, args 
 // Separate the parsed prelude from the user command. Setup commands and
 // function declarations must not overwrite the incoming status.
 func (m *machine) childWithHeader(body *bytes.Buffer, start int, zero string, args []string, header string) []string {
+	return m.childProgram(body, start, zero, args, header, m.grammar.ignoreBraces)
+}
+
+func (m *machine) childProgram(body *bytes.Buffer, start int, zero string, args []string, header string, ignoreBraces bool) []string {
+	if ignoreBraces {
+		header += "@literal-braces\n"
+	}
 	text := body.String()
 	prelude := text[:start]
 	if len(m.disabledFunctions) > 0 {
