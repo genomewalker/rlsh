@@ -20,13 +20,23 @@ import (
 // become a lookup key. Keep flags and shell operators out of the prelude.
 var functionName = regexp.MustCompile(`^(?:[A-Za-z0-9_@]|\.[A-Za-z0-9_])[A-Za-z0-9_.:@+%,-]*$`)
 
+// Additional literal names, including non-ASCII letters, travel only as
+// keys in the child function table. Never interpolate them in the prelude.
+const literalNameChars = `\p{L}\p{M}\p{N}_.:@+%,!^~#=-`
+
+var literalFunctionName = regexp.MustCompile(`^[` + literalNameChars + `]+$`)
+
+func validFunctionName(name string) bool {
+	return name != "." && name != ".." && literalFunctionName.MatchString(name)
+}
+
 // A relative path is an fpath lookup key, including any leading ./.
 // A final slash leaves an unresolved entry even for an absolute operand.
 // These keys travel as data only, never as identifiers in child source.
 var pathFunction = regexp.MustCompile(`^(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_][A-Za-z0-9_.-]*$|^/?(?:[A-Za-z0-9_.-]+/)+$`)
 
 func validAutoloadKey(name string) bool {
-	return functionName.MatchString(name) || pathFunction.MatchString(name) && !strings.Contains("/"+name, "/../")
+	return validFunctionName(name) || pathFunction.MatchString(name) && !strings.Contains("/"+name, "/../")
 }
 
 type autoloadSpec struct {
@@ -97,7 +107,7 @@ func (m *machine) restoreAutoloads(in map[string]childAutoload) {
 	}
 }
 
-// Keep a loaded path function's parsed body across cd, file changes and
+// Keep a function with an opaque name across cd, file changes and
 // subshells. Only a fixed placeholder is ever parsed as the declaration.
 func (m *machine) childPathBodies(buf *bytes.Buffer) error {
 	var bodies map[string][]byte
@@ -322,7 +332,7 @@ func (m *machine) functionFile(name, text string, ksh bool, origin *functionOrig
 	}
 	if !ksh && len(stmts) == 1 {
 		s := stmts[0]
-		if f, ok := s.Cmd.(*syntax.FuncDecl); ok && f.Name.Value == name && !s.Background && len(s.Redirs) == 0 {
+		if f, ok := s.Cmd.(*syntax.FuncDecl); ok && nameQuotes.Replace(f.Name.Value) == name && !s.Background && len(s.Redirs) == 0 {
 			m.recordLines(origin, f.Body, int(s.Pos().Line()))
 			return f.Body, nil
 		}

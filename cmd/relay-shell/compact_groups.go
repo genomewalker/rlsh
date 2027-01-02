@@ -190,7 +190,11 @@ func probeGroups(src string) ([]*syntax.Stmt, error) {
 }
 
 func groupStart(prefix string) bool {
-	list, err := probeGroups(prefix + "{x")
+	return groupStartWithSuffix(prefix, "")
+}
+
+func groupStartWithSuffix(prefix, suffix string) bool {
+	list, err := probeGroups(prefix + "{x" + suffix)
 	// A loop over positional arguments can start its body directly
 	// after the variables. Require the brace to end that very header.
 	if e, ok := err.(syntax.ParseError); ok && e.Text == forHeaderError && int(e.Pos.Offset()) < len(prefix) {

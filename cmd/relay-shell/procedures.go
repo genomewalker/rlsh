@@ -65,15 +65,34 @@ func (m *machine) setFunctionFile(name string, origin functionOrigin) {
 // Fold literal names into a single token of the same width. Check command
 // position before masking and require an actual declaration on restoration.
 // In particular, text in quotes and heredocs must remain data.
-const literalNamePart = `(?:[A-Za-z0-9_.:@+%,-]|\\[A-Za-z0-9_.:@+%,-]|'[A-Za-z0-9_.:@+%,-]*'|"[A-Za-z0-9_.:@+%,-]*")`
+const literalNamePart = `(?:[` + literalNameChars + `]|\\[` + literalNameChars + `]|'[` + literalNameChars + `]*'|"[` + literalNameChars + `]*")`
 
-var multiHeader = regexp.MustCompile(`(?:^|[;{}&|])[ \t]*(?:(?:then|else|do)[ \t]+)?(function[ \t]+)?(` + literalNamePart + `+(?:[ \t]+` + literalNamePart + `+)*)[ \t]*(\([ \t]*\)|\{)`)
+var multiHeader = regexp.MustCompile(`(?:^|[;{}&|(\n])[ \t]*(?:(?:then|else|do)[ \t]+)?(function[ \t]+)?(` + literalNamePart + `+(?:[ \t]+` + literalNamePart + `+)*)[ \t]*(\([ \t]*\)|\{)`)
 var nameQuotes = strings.NewReplacer(`'`, "", `"`, "", `\`, "")
 
 func (in *commandInput) maskFunctionNames(buf []byte) {
 	for pos, names := range in.multiNames {
 		copy(buf[pos:], strings.Repeat("_", len(names)))
 	}
+}
+
+func bareFunctionEqual(field string) bool {
+	for i := 0; i < len(field); i++ {
+		switch field[i] {
+		case '=':
+			return true
+		case '\\':
+			i++
+		case '\'', '"':
+			// literalNamePart only accepts balanced, literal quotes.
+			end := strings.IndexByte(field[i+1:], field[i])
+			if end < 0 {
+				return true
+			}
+			i += 1 + end
+		}
+	}
+	return false
 }
 
 func (in *commandInput) prepareFunctionNames(line string) string {
@@ -95,13 +114,16 @@ func (in *commandInput) prepareFunctionNames(line string) string {
 		names := line[idx[4]:idx[5]]
 		// Only literal fragments can match the header. Keep the original
 		// spelling until restoration so offsets survive parser retries.
-		if !strings.ContainsAny(names, " \t'\"\\") {
+		if !strings.ContainsAny(names, "= \t'\"\\") {
 			continue
 		}
 		fields := strings.Fields(names)
 		valid := true
 		for _, field := range fields {
-			if !functionName.MatchString(nameQuotes.Replace(field)) {
+			// A bare # starts a comment. Outside a keyword declaration,
+			// an unquoted equals sign can introduce an array assignment.
+			if strings.HasPrefix(field, "#") || idx[2] < 0 && bareFunctionEqual(field) ||
+				!validFunctionName(nameQuotes.Replace(field)) {
 				valid = false
 				break
 			}
@@ -119,7 +141,8 @@ func (in *commandInput) prepareFunctionNames(line string) string {
 			in.maskFunctionNames(buf)
 			copy(buf[start:], line)
 		}
-		if !groupStart(string(buf[:start+pos])) {
+		prefix := string(buf[:start+pos])
+		if !groupStart(prefix) && !groupStartWithSuffix(prefix, ")") {
 			continue
 		}
 		if in.multiNames == nil {
@@ -144,7 +167,9 @@ func (in *commandInput) restoreFunctionNames(list []*syntax.Stmt) bool {
 			if f, ok := n.(*syntax.FuncDecl); ok {
 				at := int(f.Name.Pos().Offset())
 				if names := in.multiNames[at]; names != "" && f.Name.Value == strings.Repeat("_", len(names)) {
-					f.Name.Value = nameQuotes.Replace(names)
+					// A child may print this nested declaration before it
+					// executes. Keep its quoting until the name is consumed.
+					f.Name.Value = names
 					delete(in.multiNames, at)
 				}
 			}
@@ -155,9 +180,9 @@ func (in *commandInput) restoreFunctionNames(list []*syntax.Stmt) bool {
 }
 
 func (m *machine) declareFunction(f *syntax.FuncDecl, s *syntax.Stmt) {
-	names := strings.Fields(f.Name.Value)
+	names := strings.Fields(nameQuotes.Replace(f.Name.Value))
 	for _, name := range names {
-		if name != "-" && name != "]]" && !functionName.MatchString(name) {
+		if name != "]]" && !validFunctionName(name) {
 			m.fail(fmt.Errorf("expected a foreground function definition"))
 			return
 		}

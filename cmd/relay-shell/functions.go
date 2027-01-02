@@ -70,7 +70,7 @@ func printFunctionBody(b *strings.Builder, printer *syntax.Printer, stmt *syntax
 		}
 		b.WriteString(indent)
 		if f, ok := s.Cmd.(*syntax.FuncDecl); ok && !s.Background && !s.Negated && !s.Coprocess && len(s.Redirs) == 0 && len(f.Body.Redirs) == 0 {
-			b.WriteString(f.Name.Value + " () {\n")
+			b.WriteString(nameQuotes.Replace(f.Name.Value) + " () {\n")
 			if err := printFunctionBody(b, printer, f.Body, indent+"\t"); err != nil {
 				return err
 			}
@@ -136,14 +136,14 @@ func (m *machine) showFunctionWidth(name string, width int) bool {
 		}
 		body = strings.Join(lines, "\n")
 	}
-	fmt.Printf("%s () {\n%s\n}\n", zshQuote(name), body)
+	fmt.Printf("%s () {\n%s\n}\n", quoteMinimal(name, true, byteLocale(wordEnv{machine: m, shell: m.vars})), body)
 	return true
 }
 
 func (m *machine) copyFunction(from, to string) int {
 	// Destinations can be emitted in childOptions, so enforce exactly
 	// the same grammar as a parsed definition before touching the table.
-	if !functionName.MatchString(to) {
+	if !validFunctionName(to) {
 		m.reportCommandError("functions", fmt.Errorf("invalid function name: %s", to))
 		return 1
 	}
