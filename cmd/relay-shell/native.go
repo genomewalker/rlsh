@@ -3067,7 +3067,7 @@ func (m *machine) eval(s *syntax.Stmt, src string) {
 			}
 			var value string
 			if r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc {
-				value, e = heredocBody(cfg, r, src)
+				value, e = heredocBody(&redirectCfg, r, src)
 			} else {
 				value, e = arrayLiteral(&redirectCfg, literalEscapes(r.Word))
 				if r.Op == syntax.WordHdoc {

@@ -215,13 +215,48 @@ func heredocBody(cfg *expand.Config, r *syntax.Redirect, src string) (string, er
 	// Preserve expansion order and stop before any later substitutions.
 	for i, part := range body.Parts {
 		if p, ok := part.(*syntax.ParamExp); ok && p.Short && strings.HasPrefix(p.Param.Value, "{") {
-			if _, err := expand.Document(cfg, &syntax.Word{Parts: body.Parts[:i]}); err != nil {
+			if _, err := expandHeredoc(cfg, &syntax.Word{Parts: body.Parts[:i]}); err != nil {
 				return "", err
 			}
 			return "", errDocSubstitution
 		}
 	}
-	return expand.Document(cfg, body)
+	return expandHeredoc(cfg, body)
+}
+
+// Use the same ordered Zsh expansions and stage-local writes as other
+// redirects. Document still handles literal backslashes according to
+// here-document rules, without tilde expansion, splitting or globbing.
+func expandHeredoc(cfg *expand.Config, body *syntax.Word) (string, error) {
+	// Parameter operands behave as quoted text (in particular, a
+	// leading ~ is literal), but a backslash before " must survive.
+	quoted := &syntax.DblQuoted{Parts: body.Parts}
+	words, err := arrayWords(cfg, false, &syntax.Word{Parts: []syntax.WordPart{quoted}})
+	if err != nil {
+		return "", err
+	}
+	var out strings.Builder
+	for i, word := range words {
+		// arrayWords keeps the original wrapper if nothing changed,
+		// or wraps individual remaining literal parts after expansion.
+		parts := make([]syntax.WordPart, 0, len(word.Parts))
+		for _, part := range word.Parts {
+			if q, ok := part.(*syntax.DblQuoted); ok {
+				parts = append(parts, q.Parts...)
+			} else {
+				parts = append(parts, part)
+			}
+		}
+		value, err := expand.Document(cfg, &syntax.Word{Parts: parts})
+		if err != nil {
+			return "", err
+		}
+		if i > 0 {
+			out.WriteByte(' ')
+		}
+		out.WriteString(value)
+	}
+	return out.String(), nil
 }
 
 // An unlinked file cannot block on pipe capacity or leave a writer behind

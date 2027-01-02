@@ -36,6 +36,8 @@ func TestHeredoc(t *testing.T) {
 		name, program, want string
 		fail                bool
 	}{
+		{"external writes stay local", "unset x; i=1; cat <<A\n${x:=one} $x $((i++)) $i\nA\nprint -r -- $i:$x\n", "one one 1 2\n1:\n", false},
+		{"builtin writes persist", "unset x; i=1; read -r line <<A\n${x:=one} $x $((i++)) $i\nA\nprint -r -- $i:$x:$line\n", "2:one:one one 1 2\n", false},
 		{"many continued tabs", "cat <<-AB\n" + strings.Repeat("x\\\n\tAB\n", 130) + "exit 42\nA\\\nB\nprint after\n", strings.Repeat("x\tAB\n", 130) + "exit 42\nafter\n", false},
 		{"continued tab is data", "cat <<-A\nx\\\n\tA\nexit 42\nA\nprint after\n", "x\tA\nexit 42\nafter\n", false},
 		{"continued masked tab", "cat <<-$V\n\\\n\t$V\nexit 42\n$V\nprint after\n", "\ttwo words\nexit 42\nafter\n", false},
