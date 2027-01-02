@@ -70,7 +70,7 @@ func printFunctionBody(b *strings.Builder, printer *syntax.Printer, stmt *syntax
 		}
 		b.WriteString(indent)
 		if f, ok := s.Cmd.(*syntax.FuncDecl); ok && !s.Background && !s.Negated && !s.Coprocess && len(s.Redirs) == 0 && len(f.Body.Redirs) == 0 {
-			b.WriteString(nameQuotes.Replace(f.Name.Value) + " () {\n")
+			b.WriteString(f.Name.Value + " () {\n")
 			if err := printFunctionBody(b, printer, f.Body, indent+"\t"); err != nil {
 				return err
 			}
@@ -141,9 +141,9 @@ func (m *machine) showFunctionWidth(name string, width int) bool {
 }
 
 func (m *machine) copyFunction(from, to string) int {
-	// Destinations can be emitted in childOptions, so enforce exactly
-	// the same grammar as a parsed definition before touching the table.
-	if !validFunctionName(to) {
+	// Copy destinations are runtime strings. Keep the restricted grammar
+	// independent of the quoting accepted in literal declarations.
+	if to == "." || to == ".." || !copyFunctionName.MatchString(to) {
 		m.reportCommandError("functions", fmt.Errorf("invalid function name: %s", to))
 		return 1
 	}

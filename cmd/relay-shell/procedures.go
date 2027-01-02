@@ -65,7 +65,11 @@ func (m *machine) setFunctionFile(name string, origin functionOrigin) {
 // Fold literal names into a single token of the same width. Check command
 // position before masking and require an actual declaration on restoration.
 // In particular, text in quotes and heredocs must remain data.
-const literalNamePart = `(?:[` + literalNameChars + `]|\\[` + literalNameChars + `]|'[` + literalNameChars + `]*'|"[` + literalNameChars + `]*")`
+// No expansions in double quotes, including a literal dollar sign.
+// Escaped and single-quoted characters cannot introduce substitutions.
+const literalNamePart = `(?:[` + literalNameChars + `]|\\[` + quotedNameChars + `]|'[` + quotedNameChars + `]*'|"[` + doubleNameChars + `]*")`
+
+var nameField = regexp.MustCompile(literalNamePart + `+`)
 
 var multiHeader = regexp.MustCompile(`(?:^|[;{}&|(\n])[ \t]*(?:(?:then|else|do)[ \t]+)?(function[ \t]+)?(` + literalNamePart + `+(?:[ \t]+` + literalNamePart + `+)*)[ \t]*(\([ \t]*\)|\{)`)
 var nameQuotes = strings.NewReplacer(`'`, "", `"`, "", `\`, "")
@@ -117,8 +121,8 @@ func (in *commandInput) prepareFunctionNames(line string) string {
 		if !strings.ContainsAny(names, "= \t'\"\\") {
 			continue
 		}
-		fields := strings.Fields(names)
-		valid := true
+		fields := functionFields(names)
+		valid := len(fields) > 0
 		for _, field := range fields {
 			// A bare # starts a comment. Outside a keyword declaration,
 			// an unquoted equals sign can introduce an array assignment.
@@ -179,9 +183,39 @@ func (in *commandInput) restoreFunctionNames(list []*syntax.Stmt) bool {
 	return len(in.multiNames) == 0
 }
 
+// Split before removing quotes. A quoted or escaped space belongs to
+// the current name, even when the header declares several functions.
+func functionFields(raw string) []string {
+	if !strings.ContainsAny(raw, " \t'\"\\") {
+		return []string{raw}
+	}
+	var fields []string
+	end := 0
+	for _, span := range nameField.FindAllStringIndex(raw, -1) {
+		if strings.Trim(raw[end:span[0]], " \t") != "" {
+			return nil
+		}
+		fields = append(fields, raw[span[0]:span[1]])
+		end = span[1]
+	}
+	if end != len(raw) {
+		return nil
+	}
+	return fields
+}
+
+func singleFunctionName(raw string) string {
+	if fields := functionFields(raw); len(fields) == 1 {
+		return nameQuotes.Replace(fields[0])
+	}
+	return ""
+}
+
 func (m *machine) declareFunction(f *syntax.FuncDecl, s *syntax.Stmt) {
-	names := strings.Fields(nameQuotes.Replace(f.Name.Value))
-	for _, name := range names {
+	names := functionFields(f.Name.Value)
+	for i, field := range names {
+		name := nameQuotes.Replace(field)
+		names[i] = name
 		if name != "]]" && !validFunctionName(name) {
 			m.fail(fmt.Errorf("expected a foreground function definition"))
 			return

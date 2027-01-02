@@ -24,7 +24,14 @@ var functionName = regexp.MustCompile(`^(?:[A-Za-z0-9_@]|\.[A-Za-z0-9_])[A-Za-z0
 // keys in the child function table. Never interpolate them in the prelude.
 const literalNameChars = `\p{L}\p{M}\p{N}_.:@+%,!^~#=-`
 
-var literalFunctionName = regexp.MustCompile(`^[` + literalNameChars + `]+$`)
+// Quoted operators are data in a declaration. Autoload still uses
+// the narrower filename grammar, independently of declaration quoting.
+const quotedNameChars = "$" + doubleNameChars
+const doubleNameChars = ` \t;&|()<>*?\[\]{}` + literalNameChars
+
+var copyFunctionName = regexp.MustCompile(`^[` + literalNameChars + `]+$`)
+var literalFunctionName = regexp.MustCompile(`^[` + quotedNameChars + `]+$`)
+var autoloadName = regexp.MustCompile(`^[ \t` + literalNameChars + `]+$`)
 
 func validFunctionName(name string) bool {
 	return name != "." && name != ".." && literalFunctionName.MatchString(name)
@@ -36,7 +43,10 @@ func validFunctionName(name string) bool {
 var pathFunction = regexp.MustCompile(`^(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_][A-Za-z0-9_.-]*$|^/?(?:[A-Za-z0-9_.-]+/)+$`)
 
 func validAutoloadKey(name string) bool {
-	return validFunctionName(name) || pathFunction.MatchString(name) && !strings.Contains("/"+name, "/../")
+	if pathFunction.MatchString(name) {
+		return !strings.Contains("/"+name, "/../")
+	}
+	return name != "." && name != ".." && autoloadName.MatchString(name)
 }
 
 type autoloadSpec struct {
@@ -141,7 +151,7 @@ func (m *machine) restorePathBodies(raw string) error {
 	}
 	for name, data := range bodies {
 		// The literal ]] is a valid declaration, never an autoload path.
-		if name != "]]" && (!validAutoloadKey(name) || functionName.MatchString(name)) {
+		if functionName.MatchString(name) || name != "]]" && !validFunctionName(name) && !validAutoloadKey(name) {
 			return errors.New("invalid child function path")
 		}
 		body, err := m.functionFile("__body", "__body() "+string(data), false, &functionOrigin{})
@@ -332,7 +342,7 @@ func (m *machine) functionFile(name, text string, ksh bool, origin *functionOrig
 	}
 	if !ksh && len(stmts) == 1 {
 		s := stmts[0]
-		if f, ok := s.Cmd.(*syntax.FuncDecl); ok && nameQuotes.Replace(f.Name.Value) == name && !s.Background && len(s.Redirs) == 0 {
+		if f, ok := s.Cmd.(*syntax.FuncDecl); ok && singleFunctionName(f.Name.Value) == name && !s.Background && len(s.Redirs) == 0 {
 			m.recordLines(origin, f.Body, int(s.Pos().Line()))
 			return f.Body, nil
 		}
